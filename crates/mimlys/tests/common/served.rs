@@ -84,6 +84,10 @@ const NOT_SERVED: &[(&str, &str)] = &[
     ),
     // The subject is the end of an embedded process, or its start.
     (
+        "req_conf_008_an_old_wide_entry_is_replaced_at_start",
+        "its subject is what an embedded runtime does at its start, and says in its own log: under a daemon, the daemon's start, in its log",
+    ),
+    (
         "req_sched_005_a_finished_run_leaves_no_worker_and_no_lock",
         "its subject is the end of the embedded process: a daemon keeps its worker and the store's lock",
     ),
