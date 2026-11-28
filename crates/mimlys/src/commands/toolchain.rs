@@ -5,6 +5,7 @@
 //! `grant` and `revoke` have nothing to apply and say so.
 
 use crate::app::{App, AppError, ReadApp};
+use crate::daemon::wire::{DaemonStopped, ToolchainAnswer, ToolchainRequest};
 use crate::messages;
 use crate::output::Output;
 use crate::prompt::Interaction;
@@ -55,6 +56,95 @@ pub fn list(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Where the commands that write permissions are done: **by the process that holds the store**.
+/// With a daemon running the request goes to the daemon, which applies it (the machine's
+/// permissions are written by its process, which is the user's, and the record of them by its own
+/// handle); otherwise this process applies it (handoff 014d-5; external design §19.5).
+fn ask(app: &App, request: ToolchainRequest) -> Result<ToolchainAnswer, AppError> {
+    let id = mimlys_core::ids::RequestId::new(&mimlys_core::ids::SystemIds);
+    match tokio::task::block_in_place(|| app.client.toolchain(id, &request)) {
+        Some(answer) => answer,
+        None => apply(app, &request),
+    }
+}
+
+/// Does what a `toolchain` request asks, over this process's own container: the embedded command
+/// does it, and a daemon does it for a client. Everything the request names is checked here
+/// again, whoever resolved it first, and the host tools a task is offered are read again after,
+/// so that a task that starts after this sees the permission.
+pub fn apply(app: &App, request: &ToolchainRequest) -> Result<ToolchainAnswer, AppError> {
+    let answer = {
+        let mut guard = app.container.lock().expect("container");
+        let Some(container) = guard.as_mut() else {
+            return Ok(ToolchainAnswer::NotNeeded);
+        };
+        match request {
+            ToolchainRequest::Grant { path } => {
+                let dir = existing_dir(path)?;
+                check_grant(&dir, &app.data_dir)?;
+                crate::toolchain::grant(container, &app.data_dir, Path::new(&dir))?;
+                ToolchainAnswer::Granted
+            }
+            ToolchainRequest::Revoke { path } => {
+                let dir = existing_path(path)?;
+                check_revoke(container, &dir, path)?;
+                let held = crate::toolchain::revoke(container, &app.data_dir, Path::new(&dir))?;
+                ToolchainAnswer::Revoked { held }
+            }
+            ToolchainRequest::RevokeAll => {
+                let (plan, _) = revoke_all_plan(app, container);
+                ToolchainAnswer::RevokedAll {
+                    outcome: crate::toolchain::revoke_all(container, &app.data_dir, &plan),
+                    stopped: None,
+                }
+            }
+        }
+    };
+    app.refresh_host_tools();
+    Ok(answer)
+}
+
+/// The container's profile, or `None` where this platform needs none.
+fn profile_of(app: &App) -> Option<String> {
+    app.container
+        .lock()
+        .expect("container")
+        .as_ref()
+        .map(|c| c.profile.clone())
+}
+
+/// REQ-CONF-011: the same refusal as a declaration's `read_paths`; an entry for the container
+/// covers the whole directory.
+fn check_grant(dir: &str, data_dir: &Path) -> Result<(), AppError> {
+    match crate::toolchain::read_path_refusal(dir, Some(data_dir)) {
+        Some(detail) => Err(AppError::Io { detail }),
+        None => Ok(()),
+    }
+}
+
+/// A file is accepted here only to be refused when it is one of mimlys's own (the worker binary,
+/// an interpreter module: RFC 017); a user's entry is on a directory, which is what `grant`
+/// makes.
+fn check_revoke(
+    container: &crate::toolchain::Container,
+    dir: &str,
+    path: &str,
+) -> Result<(), AppError> {
+    if container.record.entries.iter().any(|e| {
+        e.source == crate::toolchain::Source::Runtime && crate::toolchain::same_path(&e.path, dir)
+    }) {
+        return Err(AppError::Io {
+            detail: messages::toolchain_revoke_runtime_path(dir),
+        });
+    }
+    if !Path::new(dir).is_dir() {
+        return Err(AppError::Io {
+            detail: format!("{path} is not a directory"),
+        });
+    }
+    Ok(())
+}
+
 /// Grants the container read access to a toolchain directory (Windows).
 pub fn grant(
     app: &App,
@@ -63,24 +153,19 @@ pub fn grant(
     interaction: &mut dyn Interaction,
     out: &Output,
 ) -> Result<(), AppError> {
-    let mut guard = app.container.lock().expect("container");
-    let Some(container) = guard.as_mut() else {
+    let Some(profile) = profile_of(app) else {
         out.line(messages::TOOLCHAIN_NOTHING_TO_APPLY);
         out.value(&serde_json::json!({"applied": false, "reason": "not_needed"}));
         return Ok(());
     };
     let dir = existing_dir(path)?;
-    // REQ-CONF-011: the same refusal as a declaration's `read_paths`; an
-    // entry for the container covers the whole directory.
-    if let Some(reason) = crate::toolchain::read_path_refusal(&dir, Some(&app.data_dir)) {
-        return Err(AppError::Io { detail: reason });
-    }
-    if !yes && !interaction.confirm(&messages::toolchain_grant_confirm(&dir, &container.profile)) {
+    check_grant(&dir, &app.data_dir)?;
+    if !yes && !interaction.confirm(&messages::toolchain_grant_confirm(&dir, &profile)) {
         out.line(messages::TOOLCHAIN_NOT_CONFIRMED);
         out.value(&serde_json::json!({"applied": false, "reason": "not_confirmed"}));
         return Ok(());
     }
-    crate::toolchain::grant(container, &app.data_dir, Path::new(&dir))?;
+    ask(app, ToolchainRequest::Grant { path: dir.clone() })?;
     out.line(messages::toolchain_granted(&dir));
     out.value(&serde_json::json!({"applied": true, "path": dir}));
     Ok(())
@@ -95,34 +180,27 @@ pub fn revoke(
     interaction: &mut dyn Interaction,
     out: &Output,
 ) -> Result<(), AppError> {
-    let mut guard = app.container.lock().expect("container");
-    let Some(container) = guard.as_mut() else {
-        out.line(messages::TOOLCHAIN_NOTHING_TO_APPLY);
-        out.value(&serde_json::json!({"applied": false, "reason": "not_needed"}));
-        return Ok(());
+    let dir = {
+        let guard = app.container.lock().expect("container");
+        let Some(container) = guard.as_ref() else {
+            out.line(messages::TOOLCHAIN_NOTHING_TO_APPLY);
+            out.value(&serde_json::json!({"applied": false, "reason": "not_needed"}));
+            return Ok(());
+        };
+        let dir = existing_path(path)?;
+        check_revoke(container, &dir, path)?;
+        dir
     };
-    // A file is accepted here only to be refused when it is one of mimlys's own
-    // (the worker binary, an interpreter module: RFC 017); a user's entry is on a
-    // directory, which is what `grant` makes.
-    let dir = existing_path(path)?;
-    if container.record.entries.iter().any(|e| {
-        e.source == crate::toolchain::Source::Runtime && crate::toolchain::same_path(&e.path, &dir)
-    }) {
-        return Err(AppError::Io {
-            detail: messages::toolchain_revoke_runtime_path(&dir),
-        });
-    }
-    if !Path::new(&dir).is_dir() {
-        return Err(AppError::Io {
-            detail: format!("{path} is not a directory"),
-        });
-    }
     if !yes && !interaction.confirm(&messages::toolchain_revoke_confirm(&dir)) {
         out.line(messages::TOOLCHAIN_NOT_CONFIRMED);
         out.value(&serde_json::json!({"applied": false, "reason": "not_confirmed"}));
         return Ok(());
     }
-    let held = crate::toolchain::revoke(container, &app.data_dir, Path::new(&dir))?;
+    let held = match ask(app, ToolchainRequest::Revoke { path: dir.clone() })? {
+        ToolchainAnswer::Revoked { held } => held,
+        // A platform that needs nothing said so before it got here.
+        _ => false,
+    };
     let (line, value) = revoke_report(&dir, held);
     out.line(line);
     out.value(&value);
@@ -160,13 +238,122 @@ pub fn revoke_all(
     interaction: &mut dyn Interaction,
     out: &Output,
 ) -> Result<(), AppError> {
-    let guard = app.container.lock().expect("container");
-    let Some(container) = guard.as_ref() else {
-        out.line(messages::TOOLCHAIN_REVOKE_ALL_NOTHING);
+    let (profile, plan, task_entries) = {
+        let guard = app.container.lock().expect("container");
+        let Some(container) = guard.as_ref() else {
+            out.line(messages::TOOLCHAIN_REVOKE_ALL_NOTHING);
+            out.value(&crate::toolchain::Outcome::default().to_json());
+            return Ok(());
+        };
+        let (plan, task_entries) = revoke_all_plan(app, container);
+        (container.profile.clone(), plan, task_entries)
+    };
+    let rows: Vec<(String, &str, &str)> = plan
+        .iter()
+        .map(|p| {
+            let (source, found) = p.words();
+            (p.path.clone(), source, found)
+        })
+        .collect();
+    for line in messages::toolchain_revoke_all_plan(&profile, &rows, task_entries) {
+        out.line(line);
+    }
+    // A daemon that holds the store stops first: it cannot go on without the permissions it runs
+    // its tasks under. The user is told before the question, never after.
+    if app.client.toolchain_runs_in_daemon() {
+        out.line(messages::TOOLCHAIN_REVOKE_ALL_STOPS_THE_DAEMON);
+    }
+    let confirmed = yes
+        || (interaction.interactive()
+            && !out.json()
+            && interaction.confirm(&messages::toolchain_revoke_all_confirm(
+                plan.len() + task_entries.unwrap_or(0),
+                &profile,
+            )));
+    if !confirmed {
+        if !interaction.interactive() || out.json() {
+            return Err(AppError::Io {
+                detail: messages::TOOLCHAIN_REVOKE_ALL_NEEDS_YES.to_owned(),
+            });
+        }
+        out.line(messages::TOOLCHAIN_NOT_CONFIRMED);
         out.value(&crate::toolchain::Outcome::default().to_json());
         return Ok(());
+    }
+    let (outcome, stopped) = match ask(app, ToolchainRequest::RevokeAll)? {
+        ToolchainAnswer::RevokedAll { outcome, stopped } => (outcome, stopped),
+        // A platform that needs nothing said so before it got here.
+        _ => (crate::toolchain::Outcome::default(), None),
     };
-    // The bounded scan: mimlys's own directories and the declared read paths.
+    for p in &outcome.removed {
+        out.line(messages::toolchain_revoke_all_removed(&p.path));
+    }
+    if outcome.tasks.removed > 0 {
+        out.line(messages::toolchain_revoke_all_tasks_removed(
+            outcome.tasks.removed,
+        ));
+    }
+    for (p, reason) in &outcome.failed {
+        out.line(messages::toolchain_revoke_all_failed(&p.path, reason));
+    }
+    for (path, reason) in &outcome.tasks.failed {
+        out.line(messages::toolchain_revoke_all_failed(path, reason));
+    }
+    out.line(messages::toolchain_revoke_all_profile(
+        outcome.profile_deleted,
+        outcome.record_deleted,
+    ));
+    // The daemon that ran it ended: said as `daemon stop` says it.
+    if let Some(stopped) = &stopped {
+        out.line(messages::daemon_stopped(stopped.pid));
+        for id in &stopped.paused {
+            out.line(messages::daemon_paused(id));
+        }
+        for id in &stopped.queued {
+            out.line(messages::daemon_queued_not_started(id));
+        }
+    }
+    let report = revoke_all_report(&outcome, stopped.as_ref());
+    if outcome.complete() {
+        out.value(&report);
+        Ok(())
+    } else {
+        Err(AppError::Partial {
+            message: format!(
+                "{} permission(s) could not be removed; run `mimlys toolchain revoke --all` again to retry exactly those",
+                outcome.failed.len() + outcome.tasks.failed.len()
+            ),
+            report,
+        })
+    }
+}
+
+/// What `revoke --all` reports: the documented shape, and, when a daemon stopped to do it (it ran
+/// the request), `daemon` with its process and the tasks the stop paused or left in line.
+fn revoke_all_report(
+    outcome: &crate::toolchain::Outcome,
+    stopped: Option<&DaemonStopped>,
+) -> serde_json::Value {
+    let mut report = outcome.to_json();
+    if let Some(stopped) = stopped {
+        report["daemon"] = serde_json::json!({
+            "stopped": true,
+            "pid": stopped.pid,
+            "paused": stopped.paused,
+            "queued": stopped.queued,
+        });
+    }
+    report
+}
+
+/// The list of `revoke --all` over this process's own view of the machine, and the per-task
+/// entries it will remove: the bounded scan names mimlys's own directories and the declared read
+/// paths, never a walk of the disk. Planned by the client to ask the user, and again by the
+/// process that applies it.
+fn revoke_all_plan(
+    app: &App,
+    container: &crate::toolchain::Container,
+) -> (Vec<crate::toolchain::Planned>, Option<usize>) {
     let mut candidates: Vec<(String, crate::toolchain::Source)> = Vec::new();
     let mut own: Vec<std::path::PathBuf> = vec![
         app.data_dir.join("workspaces"),
@@ -193,65 +380,7 @@ pub fn revoke_all(
     let plan = crate::toolchain::plan_revoke_all(&container.record, &candidates, |p| {
         crate::toolchain::entry_in_force(container, Path::new(p)) == Some(true)
     });
-    let task_entries = crate::toolchain::task_entry_count(&app.data_dir);
-    let rows: Vec<(String, &str, &str)> = plan
-        .iter()
-        .map(|p| {
-            let (source, found) = p.words();
-            (p.path.clone(), source, found)
-        })
-        .collect();
-    for line in messages::toolchain_revoke_all_plan(&container.profile, &rows, task_entries) {
-        out.line(line);
-    }
-    let confirmed = yes
-        || (interaction.interactive()
-            && !out.json()
-            && interaction.confirm(&messages::toolchain_revoke_all_confirm(
-                plan.len() + task_entries.unwrap_or(0),
-                &container.profile,
-            )));
-    if !confirmed {
-        if !interaction.interactive() || out.json() {
-            return Err(AppError::Io {
-                detail: messages::TOOLCHAIN_REVOKE_ALL_NEEDS_YES.to_owned(),
-            });
-        }
-        out.line(messages::TOOLCHAIN_NOT_CONFIRMED);
-        out.value(&crate::toolchain::Outcome::default().to_json());
-        return Ok(());
-    }
-    let outcome = crate::toolchain::revoke_all(container, &app.data_dir, &plan);
-    for p in &outcome.removed {
-        out.line(messages::toolchain_revoke_all_removed(&p.path));
-    }
-    if outcome.tasks.removed > 0 {
-        out.line(messages::toolchain_revoke_all_tasks_removed(
-            outcome.tasks.removed,
-        ));
-    }
-    for (p, reason) in &outcome.failed {
-        out.line(messages::toolchain_revoke_all_failed(&p.path, reason));
-    }
-    for (path, reason) in &outcome.tasks.failed {
-        out.line(messages::toolchain_revoke_all_failed(path, reason));
-    }
-    out.line(messages::toolchain_revoke_all_profile(
-        outcome.profile_deleted,
-        outcome.record_deleted,
-    ));
-    if outcome.complete() {
-        out.value(&outcome.to_json());
-        Ok(())
-    } else {
-        Err(AppError::Partial {
-            message: format!(
-                "{} permission(s) could not be removed; run `mimlys toolchain revoke --all` again to retry exactly those",
-                outcome.failed.len() + outcome.tasks.failed.len()
-            ),
-            report: outcome.to_json(),
-        })
-    }
+    (plan, crate::toolchain::task_entry_count(&app.data_dir))
 }
 
 /// The directory as the record names it: canonical, without the verbatim prefix.

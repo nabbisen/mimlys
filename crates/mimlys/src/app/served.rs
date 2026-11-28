@@ -116,6 +116,7 @@ impl App {
             fetch_worker: None,
             container: std::sync::Mutex::new(container),
             host_tools_unavailable,
+            usable_host_tools: crate::workspace::HostToolList::default(),
             xcrun_cache_missing: None,
         })
     }

@@ -351,6 +351,15 @@ pub fn daemon_connection_lost(detail: &str) -> String {
     format!("the daemon does not answer ({detail}); the connection was made again once and failed")
 }
 
+/// `toolchain revoke --all` through a daemon, and the connection broke before the answer. It is
+/// not sent again (the daemon stops as it runs it), and it is safe to run again: it removes
+/// exactly what is left.
+pub fn toolchain_revoke_all_connection_lost(detail: &str) -> String {
+    format!(
+        "the connection to the daemon was lost while it ran `mimlys toolchain revoke --all` ({detail}); the permissions may or may not be removed: run `mimlys toolchain revoke --all` again, which removes exactly what is left"
+    )
+}
+
 /// `--detach` without a daemon (external design §19.5): refused before anything is created.
 pub const DETACH_NEEDS_A_DAEMON: &str = "--detach needs a daemon, and none runs for this data directory: start one with `mimlys daemon start`, or leave the command to follow the task";
 
@@ -366,7 +375,7 @@ pub fn applied_earlier_gone(verb: &str, task_id: &str) -> String {
     format!("{verb}: it took effect earlier, and task {task_id} has been deleted since")
 }
 
-/// A command that needs the store itself (`model probe`, `toolchain grant`), reached while the
+/// A command that needs the store itself, in a process that does not hold it, reached while the
 /// daemon holds it.
 pub const NEEDS_THE_STORE_ITSELF: &str =
     "this command needs the store itself, which the daemon holds: run `mimlys daemon stop` first";

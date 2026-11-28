@@ -714,13 +714,12 @@ fn detach_of(command: &Command) -> bool {
     }
 }
 
-/// Whether the daemon serves the command: every one that goes through the control API and the
-/// store's readers, and `model probe` (a request the daemon runs, on the store it holds: the
-/// probe builds a runtime of its own over the store, which only the process that holds the lock
-/// may do, REQ-PERS-014). Not `toolchain grant` and `toolchain revoke` (they write this machine's
-/// permissions and the store's record of them): those need the store itself, and are refused,
-/// naming the daemon, while one holds it.
-fn servable(command: &Command) -> bool {
+/// Whether a command that finds no daemon starts one under `serve = "on_demand"`: every one that
+/// goes through the control API, and `model probe`. Not `toolchain grant` and `toolchain revoke`:
+/// they are requests a daemon runs when one holds the store (REQ-PERS-014; handoff 014d-5), but
+/// a chore on the machine's permissions is no reason to start a process that stays; with no
+/// daemon they run embedded, as ever.
+fn starts_a_daemon(command: &Command) -> bool {
     !matches!(
         command,
         Command::Toolchain(ToolchainCommand::Grant { .. } | ToolchainCommand::Revoke { .. })
@@ -734,14 +733,13 @@ fn route(
     command: &Command,
 ) -> Result<Option<std::sync::Arc<dyn mimlys::client::Transport>>, AppError> {
     use mimlys::daemon::command as lifecycle;
-    if !servable(command) {
-        return Ok(None);
-    }
     let daemon = match lifecycle::find(loaded, false)? {
         Some(daemon) => daemon,
         // No daemon: `manual` (the default) runs embedded; `on_demand` starts one, and a start
         // that fails is the command's failure, never a silent run of another mode (§19.5).
-        None if loaded.config.runtime.serve == mimlys::config::ServeMode::OnDemand => {
+        None if loaded.config.runtime.serve == mimlys::config::ServeMode::OnDemand
+            && starts_a_daemon(command) =>
+        {
             lifecycle::start_on_demand(loaded)?
         }
         None => return Ok(None),

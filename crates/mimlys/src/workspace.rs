@@ -135,12 +135,42 @@ impl ToolProvider for ComposedTools {
     }
 }
 
+/// The declared host tools that a task may be offered (RFC 011 §6), which a daemon changes while it
+/// runs: a `toolchain grant` or `revoke` it serves makes a tool available or not for the tasks
+/// that start after it (handoff 014d-5). Clones share the one list.
+#[derive(Clone, Default)]
+pub struct HostToolList(Arc<Mutex<Vec<mimlys_core::host_tool::HostToolDeclaration>>>);
+
+impl HostToolList {
+    /// A list of these declarations.
+    pub fn new(tools: Vec<mimlys_core::host_tool::HostToolDeclaration>) -> Self {
+        Self(Arc::new(Mutex::new(tools)))
+    }
+
+    /// The list now.
+    pub fn get(&self) -> Vec<mimlys_core::host_tool::HostToolDeclaration> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the list: the tasks whose tools are built after this see it.
+    pub fn set(&self, tools: Vec<mimlys_core::host_tool::HostToolDeclaration>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = tools;
+    }
+}
+
 /// The worker and what the `run_*` definitions need.
 pub struct SandboxTools {
     /// The worker.
     pub worker: Arc<mimlys_exec::worker::Worker>,
-    /// The declared host tools (RFC 011 §6).
-    pub host_tools: Vec<mimlys_core::host_tool::HostToolDeclaration>,
+    /// The declared host tools a task is offered (RFC 011 §6): those whose paths carry the
+    /// container's permission, read when the task's tools are built.
+    pub host_tools: HostToolList,
     /// Whether host tools are available here (tier `full`).
     pub host_tools_available: bool,
     /// The dependency step's worker (RFC 011 §8).
@@ -665,7 +695,7 @@ impl WorkspaceProvider for LocalWorkspaces {
                     s.deadline_ms,
                 )
                 .with_host_tools(
-                    s.host_tools.clone(),
+                    s.host_tools.get(),
                     s.host_tools_available,
                     s.fetch_worker.clone(),
                 ),

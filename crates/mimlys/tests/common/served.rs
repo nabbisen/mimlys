@@ -9,11 +9,11 @@
 //! compares are the embedded ones, byte for byte**: nothing here changes what a command says.
 //!
 //! A test that cannot be served says why, by its name, as the skip tier does
-//! ([`super::skip`]): the test then runs embedded, as it always did. Three kinds:
-//! the **command** needs the store itself (`toolchain grant`), the **subject** is
-//! embedded mode itself (the store's lock, the registry's slots between runtimes), or the test
-//! runs its commands **outside** `run_bounded` (a pseudo-terminal, a process it signals), which
-//! this hook never sees.
+//! ([`super::skip`]): the test then runs embedded, as it always did. Two kinds: the **subject**
+//! is embedded mode itself (the store's lock, the registry's slots between runtimes, the
+//! lines a step writes), or the test runs its commands **outside** `run_bounded` (a pseudo-terminal,
+//! a process it signals), which this hook never sees. (Until 014d-5 a third kind was a command
+//! that needed the store itself, `toolchain grant`: it is a request the daemon runs now.)
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -245,14 +245,8 @@ pub fn before(cmd: &Command) {
         stop(&run_dir, &config);
         return;
     }
-    // `model probe` is a request the daemon runs (014c-5): it is served like the rest.
-    if word == "toolchain" && matches!(second.as_deref(), Some("grant" | "revoke")) {
-        not_served(&format!(
-            "`{word}` needs the store itself, which the daemon holds"
-        ));
-        stop(&run_dir, &config);
-        return;
-    }
+    // `model probe` (014c-5) and `toolchain grant|revoke` (014d-5) are requests the daemon runs:
+    // they are served like the rest.
     let envs: Vec<_> = cmd
         .get_envs()
         .map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned)))

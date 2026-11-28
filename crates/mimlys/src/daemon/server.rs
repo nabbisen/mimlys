@@ -18,7 +18,7 @@ use crate::client::Transport as _;
 use crate::daemon::plat::{self, Peer};
 use crate::daemon::wire::{
     self, ClientHello, DaemonHello, DaemonStatus, HelloAnswer, ProbeFailure, Refusal, RefusalKind,
-    Reply, Request,
+    Reply, Request, ToolchainFailure,
 };
 use crate::embedded::InProcess;
 use crate::probe;
@@ -34,7 +34,7 @@ use mimlys_core::runtime::{RuntimeError, Session};
 use mimlys_core::task::TaskState;
 use mimlys_exec::frame::FrameError;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -100,9 +100,62 @@ pub struct Served {
     /// The stop handles of the probes that run now (`model probe` through the daemon): a stop of
     /// the daemon signals each, as a stop signal ends a probe of a command.
     probes: Mutex<Vec<Arc<Stop>>>,
+    /// The answers to the last `toolchain` requests, for a request sent once more.
+    toolchain_done: RememberedToolchain,
     /// The test seam of the repeat after a break ([`CUT_ANSWER_ENV`]): the request whose first
     /// answer is not sent. Always none in a release.
     cut_answer: Mutex<Option<String>>,
+}
+
+/// The answers to the last `toolchain` requests that took effect, by the id each came under: a
+/// client that sends a request once more (its connection broke before the answer) gets the first
+/// answer back, and a permission is never written twice nor a revoke answered "held nothing"
+/// for a directory it has just freed. Only successes are kept: a request that failed took no
+/// effect that the repeat would have to answer for.
+#[derive(Default)]
+struct RememberedToolchain(Mutex<VecDeque<(RequestId, wire::ToolchainAnswer)>>);
+
+impl RememberedToolchain {
+    /// How many answers are kept.
+    const KEPT: usize = 16;
+
+    /// The answer to `id`: the one kept, or what `run` makes of it, kept when it succeeded. The
+    /// lock is held while `run` runs, so a repeat that arrives while the first is still at work
+    /// waits for it and is answered the same.
+    fn answer(
+        &self,
+        id: RequestId,
+        run: impl FnOnce() -> Result<wire::ToolchainAnswer, ToolchainFailure>,
+    ) -> Result<wire::ToolchainAnswer, ToolchainFailure> {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, answer)) = kept.iter().find(|(kept_id, _)| *kept_id == id) {
+            return Ok(answer.clone());
+        }
+        let answer = run()?;
+        if kept.len() >= Self::KEPT {
+            kept.pop_front();
+        }
+        kept.push_back((id, answer.clone()));
+        Ok(answer)
+    }
+}
+
+/// A failure of a `toolchain` request as the wire says it: the refusals of the permissions' lock
+/// keep their kind (`unavailable`, retrying is the remedy), the rest their words.
+fn toolchain_failure(error: &AppError) -> ToolchainFailure {
+    use mimlys_exec::confine::dacl_wait::Refusal;
+    match error {
+        AppError::Permissions(Refusal::Held { dir }) => ToolchainFailure::Held { dir: dir.clone() },
+        AppError::Permissions(Refusal::LockUnavailable { dir, system_error }) => {
+            ToolchainFailure::LockUnavailable {
+                dir: dir.clone(),
+                system_error: system_error.clone(),
+            }
+        }
+        other => ToolchainFailure::Other {
+            detail: other.to_string(),
+        },
+    }
 }
 
 /// The connections that are open, by the pid of the peer's process: a client **process** is what
@@ -474,6 +527,34 @@ impl Served {
                 }
                 // A stop request with no probe to stop is nothing.
                 Request::StopProbe => {}
+                Request::Toolchain {
+                    request_id,
+                    what: request,
+                } => {
+                    // It writes the machine's permissions and the record of them: a client whose
+                    // configuration or secrets differ may not ask for it, as for any request that
+                    // changes state.
+                    if let Some(refusal) = &writes_refused {
+                        wire::write(
+                            stream,
+                            &Reply::Refused {
+                                refusal: refusal.clone(),
+                            },
+                        )?;
+                        return Ok(());
+                    }
+                    let name = request.name();
+                    let (reply, ends) = self.toolchain(request_id, request);
+                    // The seam: the request was applied, and the connection ends before the answer.
+                    if self.cut_answer_of(name) {
+                        return Ok(());
+                    }
+                    wire::write(stream, &reply)?;
+                    if ends {
+                        self.shutdown.notify_one();
+                        return Ok(());
+                    }
+                }
             }
         }
     }
@@ -786,6 +867,63 @@ impl Served {
         })
     }
 
+    /// A `toolchain grant`, `revoke` or `revoke --all`, run here (handoff 014d-5): the machine's
+    /// permissions are written by this process, which is the user's, and the record of them by
+    /// the daemon's own handle on the data directory it holds (REQ-PERS-014). The same code runs
+    /// as in embedded mode ([`crate::commands::toolchain::apply`]), and what a task's tools are
+    /// built from is read again after it, so that the next task sees the grant.
+    ///
+    /// **`revoke --all` stops the daemon first**, as `daemon stop` does (the tasks that run
+    /// pause at their boundary, the line is listed), and the daemon ends after the answer: it
+    /// runs its tasks under the permissions that the request removes, with the profile and the
+    /// record, and it would otherwise go on without them. Where the platform has no permission to
+    /// remove (Linux, macOS) nothing stops. The answer to a request sent once more under the
+    /// same id is the first one's: nothing is applied twice. Returns the reply, and whether the
+    /// daemon ends.
+    fn toolchain(&self, id: RequestId, request: wire::ToolchainRequest) -> (Reply, bool) {
+        self.touch();
+        let failed = |failure| Reply::ToolchainFailed { failure };
+        if self.stopping.load(Ordering::SeqCst) {
+            return (
+                failed(ToolchainFailure::Other {
+                    detail: crate::messages::daemon_stopping(),
+                }),
+                false,
+            );
+        }
+        let ends = matches!(request, wire::ToolchainRequest::RevokeAll)
+            && self.app.container.lock().is_ok_and(|c| c.is_some());
+        let stopped = ends.then(|| {
+            let (paused, queued) = self.stop();
+            wire::DaemonStopped {
+                pid: std::process::id(),
+                paused,
+                queued,
+            }
+        });
+        let result = self.toolchain_done.answer(id, || {
+            crate::commands::toolchain::apply(&self.app, &request)
+                .map(|answer| match answer {
+                    wire::ToolchainAnswer::RevokedAll { outcome, .. } => {
+                        wire::ToolchainAnswer::RevokedAll {
+                            outcome,
+                            stopped: stopped.clone(),
+                        }
+                    }
+                    other => other,
+                })
+                .map_err(|e| toolchain_failure(&e))
+        });
+        self.touch();
+        let reply = match result {
+            Ok(answer) => Reply::Toolchain {
+                answer: Box::new(answer),
+            },
+            Err(failure) => failed(failure),
+        };
+        (reply, ends)
+    }
+
     /// What keeps the daemon from idling out, in words for its log: a client is connected, or a
     /// task is running, queued or waiting for the user (LIM-O13). `None` when it has nothing to do.
     fn busy_reason(&self) -> Option<&'static str> {
@@ -867,6 +1005,7 @@ pub async fn serve(app: App, options: Options, ready: impl FnOnce()) -> Result<(
         shutdown: tokio::sync::Notify::new(),
         stopped: Mutex::new(None),
         probes: Mutex::new(Vec::new()),
+        toolchain_done: RememberedToolchain::default(),
         cut_answer: Mutex::new(
             std::env::var(crate::daemon::transport::CUT_ANSWER_ENV)
                 .ok()

@@ -44,3 +44,88 @@ fn req_cli_008_connections_are_counted_under_the_process_that_holds_them() {
     drop(other);
     assert_eq!(open.counts(), (0, 0));
 }
+
+/// REQ-CONF-008 (014d-5), external design §4: **a `toolchain` request sent once more under its id
+/// is answered with the first answer, and nothing is applied twice.** A request that failed took no
+/// effect that a repeat has to answer for: it is run again. Only the last few are kept.
+/// (`mutation: the remembered answer not used` runs the second request again)
+#[test]
+fn req_conf_008_a_toolchain_request_sent_again_is_answered_with_the_first_answer() {
+    use crate::daemon::wire::ToolchainAnswer;
+    use mimlys_core::ids::SystemIds;
+    let kept = RememberedToolchain::default();
+    let id = RequestId::new(&SystemIds);
+    let runs = std::cell::Cell::new(0);
+    let revoke = || {
+        runs.set(runs.get() + 1);
+        // The first revoke finds an entry; a second, were it run, would find none.
+        Ok(ToolchainAnswer::Revoked {
+            held: runs.get() == 1,
+        })
+    };
+    assert_eq!(
+        kept.answer(id, revoke),
+        Ok(ToolchainAnswer::Revoked { held: true })
+    );
+    assert_eq!(
+        kept.answer(id, revoke),
+        Ok(ToolchainAnswer::Revoked { held: true }),
+        "the repeat is answered with what the first did"
+    );
+    assert_eq!(runs.get(), 1, "and applied once");
+    // Another id is another request.
+    let other = RequestId::new(&SystemIds);
+    assert_eq!(
+        kept.answer(other, revoke),
+        Ok(ToolchainAnswer::Revoked { held: false })
+    );
+    // A failure is not kept: the repeat runs again, and may succeed.
+    let failing = RequestId::new(&SystemIds);
+    let held = ToolchainFailure::Held {
+        dir: "d".to_owned(),
+    };
+    assert_eq!(kept.answer(failing, || Err(held.clone())), Err(held));
+    assert_eq!(
+        kept.answer(failing, || Ok(ToolchainAnswer::Granted)),
+        Ok(ToolchainAnswer::Granted)
+    );
+    // Only the last few are kept.
+    for _ in 0..RememberedToolchain::KEPT {
+        let _ = kept.answer(RequestId::new(&SystemIds), || Ok(ToolchainAnswer::Granted));
+    }
+    let mut again = 0;
+    let _ = kept.answer(id, || {
+        again += 1;
+        Ok(ToolchainAnswer::Granted)
+    });
+    assert_eq!(again, 1, "an answer past the bound is forgotten");
+}
+
+/// REQ-CONF-008 (014d-5): a refusal of the permissions' lock keeps its kind on the wire, so that
+/// the client shows it as the embedded command does (`unavailable`, retrying is the remedy).
+#[test]
+fn req_conf_008_the_locks_refusals_keep_their_kind_on_the_wire() {
+    use mimlys_exec::confine::dacl_wait::Refusal;
+    assert_eq!(
+        toolchain_failure(&AppError::Permissions(Refusal::Held { dir: "d".into() })),
+        ToolchainFailure::Held { dir: "d".into() }
+    );
+    assert_eq!(
+        toolchain_failure(&AppError::Permissions(Refusal::LockUnavailable {
+            dir: "d".into(),
+            system_error: "e".into()
+        })),
+        ToolchainFailure::LockUnavailable {
+            dir: "d".into(),
+            system_error: "e".into()
+        }
+    );
+    assert_eq!(
+        toolchain_failure(&AppError::Io {
+            detail: "words".into()
+        }),
+        ToolchainFailure::Other {
+            detail: "words".into()
+        }
+    );
+}

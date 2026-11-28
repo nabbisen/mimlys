@@ -251,8 +251,8 @@ fn req_sec_016_the_socket_is_0600_in_a_0700_directory_and_the_daemon_is_recorded
     assert!(!names.iter().any(|n| n.ends_with(".entry")), "{names:?}");
 }
 
-/// REQ-PERS-014: the daemon holds the store's lock for its life; a command that writes and does
-/// not go through it is refused, naming the daemon and its process.
+/// REQ-PERS-014: the daemon holds the store's lock for its life; a runtime that writes and does
+/// not go through it is refused, naming the holder's process.
 #[test]
 fn req_pers_014_a_command_that_writes_beside_the_daemon_is_refused_naming_it() {
     let env = Env::new();
@@ -260,17 +260,17 @@ fn req_pers_014_a_command_that_writes_beside_the_daemon_is_refused_naming_it() {
     let pid = serde_json::from_str::<Value>(started.stdout.trim()).unwrap()["daemon"]["pid"]
         .as_u64()
         .unwrap();
-    // `toolchain grant` writes the store's record of a permission, which only the process that holds
-    // the store may do: it is not a request the daemon serves (`model probe` is, since 014c-5).
-    let refused = env.run(&[
-        "toolchain",
-        "grant",
-        "/toolchain-that-is-not-there",
-        "--yes",
-    ]);
+    // Every command that writes goes through the daemon now (`model probe` since 014c-5,
+    // `toolchain grant` and `revoke` since 014d-5). A runtime that does not find the daemon (it
+    // looks in another registry directory) is an embedded one, and meets the lock.
+    let elsewhere = common::Registry::new();
+    let refused = env.run_with(
+        &["task", "pause", "no-such-task"],
+        &[("MIMLYS_RUN_DIR", elsewhere.path().to_str().unwrap())],
+    );
     assert_eq!(refused.code(), 1, "{}\n{}", refused.stdout, refused.stderr);
     assert!(
-        refused.stderr.contains("the daemon") && refused.stderr.contains(&format!("pid {pid}")),
+        refused.stderr.contains(&format!("runtime {pid}")),
         "{}",
         refused.stderr
     );

@@ -381,3 +381,45 @@ fn req_cli_008_the_status_counts_processes_and_connections_apart() {
     let older: DaemonStatus = serde_json::from_value(value).unwrap();
     assert_eq!(older.connections, 0);
 }
+
+/// REQ-CONF-008 (014d-5): `toolchain grant|revoke` through the daemon is one additive request and
+/// two additive answers, whose shapes are these.
+#[test]
+fn req_conf_008_the_toolchain_frames_have_their_shapes() {
+    let id: RequestId =
+        serde_json::from_value(json!("0198c3b5-6a3e-7d52-8d0e-0a8f5e5c1b11")).unwrap();
+    same_on_the_wire(
+        &Request::Toolchain {
+            request_id: id,
+            what: ToolchainRequest::Grant { path: "p".into() },
+        },
+        json!({"version": 1, "request": "toolchain", "request_id": id.to_string(),
+               "what": {"verb": "grant", "path": "p"}}),
+    );
+    same_on_the_wire(
+        &Request::Toolchain {
+            request_id: id,
+            what: ToolchainRequest::RevokeAll,
+        },
+        json!({"version": 1, "request": "toolchain", "request_id": id.to_string(),
+               "what": {"verb": "revoke_all"}}),
+    );
+    same_on_the_wire(
+        &Reply::Toolchain {
+            answer: Box::new(ToolchainAnswer::Revoked { held: false }),
+        },
+        json!({"version": 1, "response": "toolchain", "answer": {"result": "revoked", "held": false}}),
+    );
+    same_on_the_wire(
+        &Reply::Toolchain {
+            answer: Box::new(ToolchainAnswer::NotNeeded),
+        },
+        json!({"version": 1, "response": "toolchain", "answer": {"result": "not_needed"}}),
+    );
+    same_on_the_wire(
+        &Reply::ToolchainFailed {
+            failure: ToolchainFailure::Held { dir: "d".into() },
+        },
+        json!({"version": 1, "response": "toolchain_failed", "failure": {"failure": "held", "dir": "d"}}),
+    );
+}

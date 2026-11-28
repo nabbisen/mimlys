@@ -468,7 +468,7 @@ pub fn task_entry_count(_data_dir: &Path) -> Option<usize> {
 }
 
 /// What `toolchain revoke --all` did to the per-task entries.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskRevoke {
     /// Tasks that had an entry and no longer do.
     pub removed: usize,
@@ -699,7 +699,7 @@ pub fn revoke(
 }
 
 /// How an entry reached the list of `toolchain revoke --all`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FoundBy {
     /// It is in the record file.
@@ -709,7 +709,7 @@ pub enum FoundBy {
 }
 
 /// One entry to remove.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Planned {
     /// The directory.
     pub path: String,
@@ -773,7 +773,7 @@ pub fn plan_revoke_all(
 }
 
 /// What a run of `toolchain revoke --all` did.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Outcome {
     /// Removed (a directory that no longer exists counts: nothing is left to undo).
     pub removed: Vec<Planned>,

@@ -75,6 +75,26 @@ pub trait Transport: Send + Sync {
     ) -> Option<Result<crate::probe::run::Ended, crate::app::AppError>> {
         None
     }
+
+    /// Whether [`Transport::toolchain`] goes to a daemon, so that a command can say what that
+    /// means before it asks the user.
+    fn toolchain_in_daemon(&self) -> bool {
+        false
+    }
+
+    /// Asks the process that holds the store to do a `toolchain grant`, `revoke` or `revoke
+    /// --all` (REQ-CONF-008): where that is not this process, a transport to a daemon asks the
+    /// daemon, which writes the machine's permissions as the user and its record of them over its
+    /// own store. A request sent again after a break goes under the same `id`, and is answered
+    /// with what the first one did. `None`: this transport does not run it, and the caller does,
+    /// as embedded mode does.
+    fn toolchain(
+        &self,
+        _id: RequestId,
+        _request: &crate::daemon::wire::ToolchainRequest,
+    ) -> Option<Result<crate::daemon::wire::ToolchainAnswer, crate::app::AppError>> {
+        None
+    }
 }
 
 /// A connection that broke while a request was in flight, or could not be made: whether the
@@ -156,6 +176,21 @@ impl Client {
         stop: &Arc<crate::probe::drive::Stop>,
     ) -> Option<Result<crate::probe::run::Ended, crate::app::AppError>> {
         self.transport.probe(backend, stop)
+    }
+
+    /// The `toolchain` request, run where the store is held when that is not this process
+    /// ([`Transport::toolchain`]); `None` when the caller runs it itself.
+    pub fn toolchain(
+        &self,
+        id: RequestId,
+        request: &crate::daemon::wire::ToolchainRequest,
+    ) -> Option<Result<crate::daemon::wire::ToolchainAnswer, crate::app::AppError>> {
+        self.transport.toolchain(id, request)
+    }
+
+    /// Whether a `toolchain` request goes to a daemon ([`Transport::toolchain_in_daemon`]).
+    pub fn toolchain_runs_in_daemon(&self) -> bool {
+        self.transport.toolchain_in_daemon()
     }
 
     /// Sends `request` under a new id, and returns its reply, or the error the runtime gave.

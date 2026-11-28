@@ -318,6 +318,130 @@ fn req_sec_016_a_changed_configuration_is_refused_what_changes_state() {
     assert_eq!(listed.stdout.trim(), "[]");
 }
 
+/// A `toolchain` request on the wire, under `id`.
+fn toolchain_request(id: mimlys_core::ids::RequestId, what: wire::ToolchainRequest) -> Request {
+    Request::Toolchain {
+        request_id: id,
+        what,
+    }
+}
+
+/// REQ-SEC-016, REQ-CONF-008 (014d-5): **a `toolchain` request writes the machine's permissions,
+/// so a client whose configuration differs is refused it**, as for a creation: nothing is
+/// applied, and the refusal names `mimlys daemon restart`.
+/// (`mutation: a toolchain request served whatever the client's configuration`)
+#[test]
+fn req_sec_016_a_changed_configuration_is_refused_a_toolchain_request() {
+    let env = Env::new();
+    env.start();
+    let (mut stream, hello) = env.greeted();
+    wire::write(
+        &mut stream,
+        &client_hello(
+            &hello,
+            &hello.runtime_version,
+            "not-the-daemons-hash",
+            "secret-value-one",
+        ),
+    )
+    .unwrap();
+    let answer: HelloAnswer = wire::read(&mut stream).unwrap();
+    assert!(answer.accepted, "{answer:?}");
+    wire::write(
+        &mut stream,
+        &toolchain_request(
+            mimlys_core::ids::RequestId::new(&mimlys_core::ids::SystemIds),
+            wire::ToolchainRequest::Grant {
+                path: env.data.path().to_string_lossy().into_owned(),
+            },
+        ),
+    )
+    .unwrap();
+    let Reply::Refused { refusal } = wire::read::<Reply>(&mut stream).unwrap() else {
+        panic!("a refusal")
+    };
+    assert_eq!(refusal.kind, RefusalKind::Configuration);
+    assert!(
+        refusal.message.contains("mimlys daemon restart"),
+        "{refusal:?}"
+    );
+}
+
+/// REQ-CONF-008 (014d-5), external design §4, §19.5: **the daemon answers a `toolchain` request**
+/// on every platform. Where no permission is needed (Linux, macOS) it says so for each of the
+/// three and goes on serving: `revoke --all` stops no daemon that has nothing to remove. Where
+/// permissions are written (Windows) a grant is recorded, and **a revoke sent once more under its
+/// id is answered with the first one's answer** (a second, run afresh, would find the directory
+/// freed and say it held nothing).
+#[test]
+fn req_conf_008_the_daemon_answers_a_toolchain_request_and_a_repeat_the_same() {
+    use mimlys_core::ids::{RequestId, SystemIds};
+    use wire::{ToolchainAnswer, ToolchainRequest};
+    let env = Env::new();
+    env.start();
+    let tools = tempfile::tempdir().unwrap();
+    let dir = tools.path().to_string_lossy().into_owned();
+    // One connection of its own for each request, as the client makes them.
+    let ask = |id: RequestId, what: ToolchainRequest| -> ToolchainAnswer {
+        let (mut stream, hello) = env.greeted();
+        wire::write(
+            &mut stream,
+            &client_hello(
+                &hello,
+                &hello.runtime_version,
+                &hello.config_hash,
+                "secret-value-one",
+            ),
+        )
+        .unwrap();
+        let answer: HelloAnswer = wire::read(&mut stream).unwrap();
+        assert!(
+            answer.accepted && answer.writes_refused.is_none(),
+            "{answer:?}"
+        );
+        wire::write(&mut stream, &toolchain_request(id, what)).unwrap();
+        match wire::read::<Reply>(&mut stream).unwrap() {
+            Reply::Toolchain { answer } => *answer,
+            other => panic!("not a toolchain answer: {other:?}"),
+        }
+    };
+    let first = RequestId::new(&SystemIds);
+    let granted = ask(first, ToolchainRequest::Grant { path: dir.clone() });
+    let revoke_id = RequestId::new(&SystemIds);
+    let revoked = ask(revoke_id, ToolchainRequest::Revoke { path: dir.clone() });
+    let again = ask(revoke_id, ToolchainRequest::Revoke { path: dir.clone() });
+    assert_eq!(revoked, again, "a repeat is answered with the first answer");
+    let fresh = ask(
+        RequestId::new(&SystemIds),
+        ToolchainRequest::Revoke { path: dir.clone() },
+    );
+    #[cfg(windows)]
+    {
+        assert_eq!(granted, ToolchainAnswer::Granted);
+        assert_eq!(revoked, ToolchainAnswer::Revoked { held: true });
+        assert_eq!(
+            fresh,
+            ToolchainAnswer::Revoked { held: false },
+            "a new request finds the directory freed"
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(granted, ToolchainAnswer::NotNeeded);
+        assert_eq!(revoked, ToolchainAnswer::NotNeeded);
+        assert_eq!(fresh, ToolchainAnswer::NotNeeded);
+        let all = ask(RequestId::new(&SystemIds), ToolchainRequest::RevokeAll);
+        assert_eq!(all, ToolchainAnswer::NotNeeded);
+        // Nothing was removed, so nothing stopped: the daemon still answers.
+        let status = env.run(&["--json", "daemon", "status"]);
+        assert_eq!(status.code(), 0, "{}\n{}", status.stdout, status.stderr);
+        assert_eq!(
+            serde_json::from_str::<Value>(status.stdout.trim()).unwrap()["daemon"]["running"],
+            true
+        );
+    }
+}
+
 /// REQ-SEC-016, external design §19.5 (014c-6): **a refusal's word is read by any client.** A
 /// daemon of a later release refuses in a word this one does not know; the client reads the whole
 /// answer, shows the daemon's message (with the word), and refuses as for any refusal: it fails,

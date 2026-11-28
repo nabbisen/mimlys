@@ -632,7 +632,7 @@ fn req_arch_008_the_restart_count_is_cleared_when_the_task_ends() {
     .unwrap()
     .with_sandbox(mimlys::workspace::SandboxTools {
         worker: Arc::clone(&fx.worker),
-        host_tools: vec![],
+        host_tools: mimlys::workspace::HostToolList::default(),
         host_tools_available: false,
         fetch_worker: None,
         languages: vec![],

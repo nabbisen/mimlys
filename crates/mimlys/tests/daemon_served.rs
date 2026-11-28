@@ -193,8 +193,9 @@ env_allow = ["PATH", "MIMLYS_TESTSERVER_RUN_AT_START", "SystemRoot", "ComSpec", 
     }
 
     /// Windows: the container is granted the folder of the tools, as a user does for a declared
-    /// toolchain directory (REQ-CONF-008), before a daemon holds the store (the grant is a command
-    /// that needs it). Once for an environment.
+    /// toolchain directory (REQ-CONF-008), **through the daemon that holds the store** (014d-5:
+    /// it is a request the daemon runs, and the daemon offers the tool to the tasks that start
+    /// after it). Once for an environment.
     #[cfg(windows)]
     fn grant_tools(&self) {
         if self.granted.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -210,10 +211,16 @@ env_allow = ["PATH", "MIMLYS_TESTSERVER_RUN_AT_START", "SystemRoot", "ComSpec", 
         let _ = &self.granted;
     }
 
-    fn start_daemon(&self) {
-        self.grant_tools();
+    /// The daemon, started with nothing granted: on Windows the tool is unavailable to it until
+    /// a grant.
+    fn start_daemon_only(&self) {
         let out = self.run(&["daemon", "start"]);
         assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+    }
+
+    fn start_daemon(&self) {
+        self.start_daemon_only();
+        self.grant_tools();
     }
 
     fn scope(&self) -> PathBuf {
@@ -1475,4 +1482,170 @@ fn req_sched_008_two_creations_at_once_through_a_running_daemon_both_succeed() {
     for r in &results {
         assert_eq!(r.code(), 0, "{}\n{}", r.stdout, r.stderr);
     }
+}
+
+/// The folder of the tools the daemon's configuration declares for `probe`, as `toolchain grant`
+/// takes it.
+fn tools_dir(env: &Env) -> String {
+    tool_in(&env.tools).1.to_string_lossy().into_owned()
+}
+
+/// REQ-CONF-008, REQ-PERS-014 (014d-5), external design §19.5: **`toolchain grant` runs through
+/// the daemon that holds the store**, and the next task's tool sees it. The daemon starts before
+/// anything is granted (on Windows the tool is then unavailable to it, and a grant of it is
+/// refused with the reason); the grant is made while it holds the store, is not refused for the
+/// lock, and is the daemon's own: a task that starts after it runs the tool. Elsewhere the command
+/// says that nothing is needed, and the same task runs.
+/// (`mutation: toolchain grant refused for the lock again` fails the grant's exit code;
+/// `mutation: the daemon's tools not read again` fails the task's tool, on Windows)
+#[test]
+fn req_conf_008_a_grant_through_a_daemon_is_seen_by_the_next_tasks_tool() {
+    let env = Env::new(&[probe(&["ok"]), complete()]);
+    if !full_tier(
+        &env,
+        "req_conf_008_a_grant_through_a_daemon_is_seen_by_the_next_tasks_tool",
+    ) {
+        return;
+    }
+    env.start_daemon_only();
+    #[cfg(windows)]
+    {
+        let scope = env.scope();
+        let (code, refused) = env.json(&[
+            "run",
+            "goal",
+            "--detach",
+            "--scope",
+            scope.to_str().unwrap(),
+            "--grant",
+            "host_tool:probe",
+        ]);
+        assert_eq!(code, 1, "{refused}");
+        assert!(
+            refused.to_string().contains("acl_not_applied"),
+            "before the grant the tool is unavailable, and the grant of it says why: {refused}"
+        );
+    }
+    let (code, granted) = env.json(&["toolchain", "grant", &tools_dir(&env), "--yes"]);
+    assert_eq!(code, 0, "{granted}\n{}", env.daemon_log());
+    assert_eq!(granted["applied"], cfg!(windows), "{granted}");
+    let id = env.run_detached(&["--grant", "host_tool:probe"]);
+    env.wait_state(&id, "completed");
+    let finished: Vec<Value> = env
+        .events(&id)
+        .into_iter()
+        .filter(|e| e["event"] == "action.finished")
+        .collect();
+    assert!(
+        finished.iter().any(|e| e["status"] == "succeeded"),
+        "the tool ran in the task that started after the grant: {finished:?}"
+    );
+    // The daemon was not asked to stop, nor restarted: it is the one that held the store.
+    assert!(env.daemon_pid().is_some());
+}
+
+/// REQ-CONF-008 (014d-5): **`toolchain revoke` runs through the daemon too**, is not refused for
+/// the lock, and a task that starts after it no longer has the tool (Windows: the grant of the
+/// tool is refused with the reason again; elsewhere nothing is needed, and it says so).
+#[test]
+fn req_conf_008_a_revoke_through_a_daemon_withdraws_what_a_grant_gave() {
+    let env = Env::new(&[probe(&["ok"]), complete()]);
+    env.start_daemon();
+    let dir = tools_dir(&env);
+    let (code, revoked) = env.json(&["toolchain", "revoke", &dir, "--yes"]);
+    assert_eq!(code, 0, "{revoked}\n{}", env.daemon_log());
+    assert_eq!(revoked["applied"], cfg!(windows), "{revoked}");
+    #[cfg(windows)]
+    {
+        let scope = env.scope();
+        let (code, refused) = env.json(&[
+            "run",
+            "goal",
+            "--detach",
+            "--scope",
+            scope.to_str().unwrap(),
+            "--grant",
+            "host_tool:probe",
+        ]);
+        assert_eq!(code, 1, "{refused}");
+        assert!(refused.to_string().contains("acl_not_applied"), "{refused}");
+        // And a grant again gives it back, through the same daemon.
+        let (code, granted) = env.json(&["toolchain", "grant", &dir, "--yes"]);
+        assert_eq!(code, 0, "{granted}");
+        let id = env.run_detached(&["--grant", "host_tool:probe"]);
+        env.wait_state(&id, "completed");
+    }
+    assert!(env.daemon_pid().is_some(), "the daemon goes on");
+}
+
+/// REQ-CONF-008 (014d-5), external design §19.5: **`toolchain revoke --all` through a daemon stops
+/// it first**, as `daemon stop` does, because the permissions it runs its tasks under are what the
+/// command removes; it says so before it asks, and ends after the answer. Where the platform has
+/// nothing to remove (Linux, macOS) the command says so and the daemon goes on.
+#[test]
+fn req_conf_008_revoke_all_through_a_daemon_stops_it_first_and_says_so() {
+    let env = Env::new(&[complete()]);
+    env.start_daemon();
+    let pid = env.daemon_pid().expect("a daemon runs");
+    let out = env.run(&["toolchain", "revoke", "--all", "--yes"]);
+    assert_eq!(
+        out.code(),
+        0,
+        "{}\n{}\n{}",
+        out.stdout,
+        out.stderr,
+        env.daemon_log()
+    );
+    #[cfg(windows)]
+    {
+        assert!(
+            out.stdout.contains("it stops first"),
+            "said with the plan, before the question: {}",
+            out.stdout
+        );
+        assert!(
+            out.stdout
+                .contains(&format!("the daemon (pid {pid}) stopped")),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            wait_for(Duration::from_secs(30), || env
+                .daemon_pid_quietly()
+                .is_none()),
+            "the daemon ended after the answer"
+        );
+        // The next command starts mimlys again, and applies its own entries again.
+        let (code, listed) = env.json(&["toolchain", "list"]);
+        assert_eq!(code, 0, "{listed}");
+    }
+    #[cfg(not(windows))]
+    {
+        assert!(
+            out.stdout
+                .contains("nothing was changed outside the data directory"),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(env.daemon_pid(), Some(pid), "the daemon goes on");
+    }
+}
+
+/// REQ-CONF-008 (014d-5), external design §4: **a `toolchain revoke` sent once more after the
+/// connection broke is answered with what the first one did.** The daemon applies it and cuts the
+/// connection before the answer (the seam of the repeat); the client sends it again under the same
+/// id and is told that the permission was removed, not that the directory held none, which a
+/// second revoke would say. (Windows: elsewhere no request is made.)
+/// (`mutation: the daemon's remembered answers not used`)
+#[cfg(windows)]
+#[test]
+fn req_conf_008_a_revoke_sent_again_after_a_break_says_what_the_first_did() {
+    let env = Env::new(&[complete()]).env("MIMLYS_DAEMON_CUT_ANSWER", "toolchain_revoke");
+    env.start_daemon();
+    let (code, revoked) = env.json(&["toolchain", "revoke", &tools_dir(&env), "--yes"]);
+    assert_eq!(code, 0, "{revoked}\n{}", env.daemon_log());
+    assert_eq!(
+        revoked["applied"], true,
+        "the first revoke removed it; the repeat says so: {revoked}"
+    );
 }

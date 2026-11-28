@@ -16,11 +16,13 @@ use crate::client::{ConnectionBroken, Transport};
 use crate::config::Loaded;
 use crate::daemon::connect::{self, Daemon, Reach};
 use crate::daemon::plat;
-use crate::daemon::wire::{self, ProbeFailure, Reply, Request};
+use crate::daemon::wire::{
+    self, ProbeFailure, Reply, Request, ToolchainAnswer, ToolchainFailure, ToolchainRequest,
+};
 use crate::probe::drive::Stop;
 use crate::probe::run::Ended;
 use mimlys_core::api::{Envelope, Line, Notice, Outcome, Response};
-use mimlys_core::ids::TaskId;
+use mimlys_core::ids::{RequestId, TaskId};
 use mimlys_core::runtime::RuntimeError;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -158,6 +160,79 @@ impl Socket {
         }
     }
 
+    /// One `toolchain` request over a connection of its own: the daemon's answer (or its
+    /// failure, as the error a command shows), or that the connection broke.
+    fn toolchain_once(
+        &self,
+        id: RequestId,
+        request: &ToolchainRequest,
+    ) -> Result<Result<ToolchainAnswer, crate::app::AppError>, ConnectionBroken> {
+        let broken = |detail: String| ConnectionBroken { detail };
+        let io = |detail: String| crate::app::AppError::Io { detail };
+        let mut daemon = match self.attempt() {
+            Attempt::Usable(daemon) => daemon,
+            // A refusal is the daemon's answer, and no connection that broke.
+            Attempt::Refused(message) => return Ok(Err(io(message))),
+            Attempt::Broken(message) => return Err(broken(message)),
+        };
+        wire::write(
+            &mut daemon.stream,
+            &Request::Toolchain {
+                request_id: id,
+                what: request.clone(),
+            },
+        )
+        .map_err(|e| broken(e.to_string()))?;
+        Ok(
+            match wire::read::<Reply>(&mut daemon.stream).map_err(|e| broken(e.to_string()))? {
+                Reply::Toolchain { answer } => Ok(*answer),
+                Reply::ToolchainFailed { failure } => Err(match failure {
+                    ToolchainFailure::Held { dir } => crate::app::AppError::Permissions(
+                        mimlys_exec::confine::dacl_wait::Refusal::Held { dir },
+                    ),
+                    ToolchainFailure::LockUnavailable { dir, system_error } => {
+                        crate::app::AppError::Permissions(
+                            mimlys_exec::confine::dacl_wait::Refusal::LockUnavailable {
+                                dir,
+                                system_error,
+                            },
+                        )
+                    }
+                    ToolchainFailure::Other { detail } => io(detail),
+                }),
+                Reply::Refused { refusal } => Err(io(refusal.shown())),
+                other => Err(io(format!(
+                    "the daemon answered {other:?} to a toolchain request"
+                ))),
+            },
+        )
+    }
+
+    /// A `toolchain` request, made once, and again under the same id if the connection broke
+    /// before the answer: the daemon answers the second with what the first did. `revoke --all`
+    /// is not sent again (the daemon stops as it runs it), and says how to run it again.
+    fn toolchain_through(
+        &self,
+        id: RequestId,
+        request: &ToolchainRequest,
+    ) -> Result<ToolchainAnswer, crate::app::AppError> {
+        let once_only = matches!(request, ToolchainRequest::RevokeAll);
+        let mut lost = String::new();
+        for _ in 0..if once_only { 1 } else { 2 } {
+            match self.toolchain_once(id, request) {
+                Ok(answered) => return answered,
+                Err(broken) => lost = broken.detail,
+            }
+        }
+        Err(crate::app::AppError::Io {
+            detail: if once_only {
+                crate::messages::toolchain_revoke_all_connection_lost(&lost)
+            } else {
+                crate::messages::daemon_connection_lost(&lost)
+            },
+        })
+    }
+
     /// Begins the subscription: a thread that holds a connection and notifies the follower of
     /// each frame the daemon sends over it.
     fn subscribe(&self) {
@@ -281,6 +356,18 @@ impl Transport for Socket {
         stop: &Arc<Stop>,
     ) -> Option<Result<Ended, crate::app::AppError>> {
         Some(self.probe_through(backend, stop))
+    }
+
+    fn toolchain_in_daemon(&self) -> bool {
+        true
+    }
+
+    fn toolchain(
+        &self,
+        id: RequestId,
+        request: &ToolchainRequest,
+    ) -> Option<Result<ToolchainAnswer, crate::app::AppError>> {
+        Some(self.toolchain_through(id, request))
     }
 
     fn queued(&self, task_id: TaskId) -> Option<Line> {

@@ -668,7 +668,7 @@ pub fn toolchain_revoke_confirm(path: &str) -> String {
 pub const TOOLCHAIN_NOT_CONFIRMED: &str = "nothing changed; confirm with --yes";
 /// `toolchain grant`: done.
 pub fn toolchain_granted(path: &str) -> String {
-    format!("permission applied to {path}; start mimlys again for the worker to use it")
+    format!("permission applied to {path}; the tasks that start from now on use it")
 }
 /// `toolchain revoke`: done.
 pub fn toolchain_revoked(path: &str) -> String {
@@ -725,6 +725,8 @@ pub const MIGRATION_PENDING: &str = "permissions     not yet moved to this relea
 pub fn toolchain_revoke_all_confirm(count: usize, profile: &str) -> String {
     format!("Remove {count} permission(s) and delete the container profile {profile}?")
 }
+/// `toolchain revoke --all` while a daemon holds the store: said with the plan, before the question.
+pub const TOOLCHAIN_REVOKE_ALL_STOPS_THE_DAEMON: &str = "a daemon runs for this data directory: it stops first, as `mimlys daemon stop` does, because the permissions its tasks run under are removed; start it again afterwards with `mimlys daemon start`";
 /// `toolchain revoke --all`: without a terminal and without `--yes`.
 pub const TOOLCHAIN_REVOKE_ALL_NEEDS_YES: &str = "nothing changed; `toolchain revoke --all` asks before it removes anything: run it in a terminal or add --yes";
 /// `toolchain revoke --all`: the per-task entries removed.

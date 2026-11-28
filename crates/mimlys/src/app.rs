@@ -252,6 +252,9 @@ pub struct App {
     /// Declared host tools this machine cannot run yet, with the reason
     /// (`acl_not_applied: <path>` until `toolchain grant` is run).
     pub host_tools_unavailable: std::collections::BTreeMap<String, String>,
+    /// The declared host tools a task's tools are built from, which a daemon refreshes when it
+    /// serves a `toolchain grant` or `revoke` ([`App::refresh_host_tools`]).
+    pub usable_host_tools: crate::workspace::HostToolList,
     /// macOS, an Xcode selected: `xcrun`'s cache file when the runtime could
     /// not make it before starting the worker (external design §13.3); `status`
     /// says so with the remedy. `None` everywhere else and when it is there.
@@ -575,11 +578,13 @@ impl App {
                     .map(|reason| (d.name.clone(), reason))
             })
             .collect();
-        let usable_host_tools: Vec<mimlys_core::host_tool::HostToolDeclaration> = host_tools
-            .iter()
-            .filter(|d| !host_tools_unavailable.contains_key(&d.name))
-            .cloned()
-            .collect();
+        let usable_host_tools = crate::workspace::HostToolList::new(
+            host_tools
+                .iter()
+                .filter(|d| !host_tools_unavailable.contains_key(&d.name))
+                .cloned()
+                .collect(),
+        );
         // REQ-CONF-009: what a previous runtime left behind dies first.
         let record = data_dir.join("worker.json");
         let orphans = mimlys_exec::worker::reap_orphans(&record);
@@ -663,7 +668,7 @@ impl App {
                 worker: Arc::clone(&worker),
                 languages,
                 deadline_ms: config.sandbox.deadline_ms,
-                host_tools: usable_host_tools,
+                host_tools: usable_host_tools.clone(),
                 host_tools_available,
                 fetch_worker: fetch_worker.clone(),
             })
@@ -873,6 +878,7 @@ impl App {
             fetch_worker,
             container: std::sync::Mutex::new(container),
             host_tools_unavailable,
+            usable_host_tools,
             xcrun_cache_missing,
         })
     }
@@ -891,6 +897,23 @@ impl App {
             });
         }
         Ok(())
+    }
+
+    /// Reads again which declared host tools this machine can run, from the directories' own
+    /// permissions, and offers exactly those to the tasks whose tools are built from now on. A
+    /// daemon calls it after a `toolchain grant` or `revoke` it serves (handoff 014d-5): its
+    /// list was read when it started, and a grant made through it is for the next task's tool.
+    /// A task already running keeps the tools it was given.
+    pub fn refresh_host_tools(&self) {
+        let usable: Vec<_> = {
+            let guard = self.container.lock().expect("container");
+            self.host_tools
+                .iter()
+                .filter(|d| crate::toolchain::unavailable_reason(guard.as_ref(), d).is_none())
+                .cloned()
+                .collect()
+        };
+        self.usable_host_tools.set(usable);
     }
 
     /// Whether a path of the read set carries the container's entry on

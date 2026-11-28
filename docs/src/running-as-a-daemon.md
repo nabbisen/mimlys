@@ -77,6 +77,10 @@ and sends its request through it. The daemon outlives that command, and ends by 
   are that command's. See [what a daemon reads when it starts](#what-a-daemon-reads-when-it-starts).
 - Commands that only read (`status`, `events`, `task list`, `task show`, `metrics`) and
   `daemon stop` never start one.
+- `toolchain grant` and `toolchain revoke` go through a daemon that runs (they are never refused
+  because a daemon holds the store), and never start one: with none running they run embedded.
+  On Windows, `toolchain revoke --all` stops the daemon first, because the permissions it runs its
+  tasks under are what it removes; it says so before it asks.
 
 ## What is different, plainly
 

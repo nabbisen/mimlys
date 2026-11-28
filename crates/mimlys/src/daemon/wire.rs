@@ -9,7 +9,7 @@
 //! a daemon of different versions never exchange them (the hello refuses first).
 
 use mimlys_core::api::{Envelope, Line, Notice, Response};
-use mimlys_core::ids::TaskId;
+use mimlys_core::ids::{RequestId, TaskId};
 use mimlys_core::limits::LIM_O22_DAEMON_FRAME_BYTES;
 use mimlys_core::runtime::RuntimeError;
 use mimlys_exec::frame::{FrameError, read_frame_versioned, write_frame_versioned};
@@ -230,6 +230,106 @@ pub enum Request {
     /// the signal of a command does (REQ-CLI-005). Sent once for each signal, on the probe's
     /// connection; a connection that ends has the same effect as the first.
     StopProbe,
+    /// `mimlys toolchain grant`, `revoke` and `revoke --all` (REQ-CONF-008), run by the daemon:
+    /// the machine's permissions are written by its process, which is the user's, and its record
+    /// of them by its own handle on the store's directory (handoff 014d-5). The client has
+    /// resolved the path and asked the user; the daemon checks again what it is asked. The answer
+    /// is [`Reply::Toolchain`]. **A request sent once more under the same id** (after a connection
+    /// broke) **is answered with what the first one did**, and nothing is applied twice.
+    Toolchain {
+        /// The id the client sends the request under, and again if it sends it once more.
+        request_id: RequestId,
+        /// What is asked.
+        what: ToolchainRequest,
+    },
+}
+
+/// What `toolchain grant|revoke` asks of the daemon.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "verb", rename_all = "snake_case")]
+pub enum ToolchainRequest {
+    /// Give the container read access to a directory, and record it.
+    Grant {
+        /// The directory, as the client resolved it.
+        path: String,
+    },
+    /// Take the container's entries off a directory, and drop its record.
+    Revoke {
+        /// The path, as the client resolved it.
+        path: String,
+    },
+    /// Remove every permission mimlys or the user added, the profile and the record. The daemon
+    /// cannot go on without them, so it **stops first, as `daemon stop` does**, and ends after the
+    /// answer.
+    RevokeAll,
+}
+
+impl ToolchainRequest {
+    /// The request's name, as the test seam of the repeat after a break names it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Grant { .. } => "toolchain_grant",
+            Self::Revoke { .. } => "toolchain_revoke",
+            Self::RevokeAll => "toolchain_revoke_all",
+        }
+    }
+}
+
+/// What a `toolchain` request came to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum ToolchainAnswer {
+    /// This platform needs no permission: nothing was applied.
+    NotNeeded,
+    /// The directory carries the container's entry, recorded.
+    Granted,
+    /// The directory no longer carries it.
+    Revoked {
+        /// Whether it held an entry of the container (when it held none, nothing was written).
+        held: bool,
+    },
+    /// `revoke --all` ran.
+    RevokedAll {
+        /// What it removed, and what it could not.
+        outcome: crate::toolchain::Outcome,
+        /// Where a daemon ran it: the daemon stopped first, and ends after this answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stopped: Option<DaemonStopped>,
+    },
+}
+
+/// What the stop that a daemon makes before `revoke --all` did, as `daemon stop` says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonStopped {
+    /// The daemon's process.
+    pub pid: u32,
+    /// The tasks its stop paused.
+    pub paused: Vec<String>,
+    /// The tasks that waited in line and did not start.
+    pub queued: Vec<String>,
+}
+
+/// Why a `toolchain` request failed, as the daemon says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "failure", rename_all = "snake_case")]
+pub enum ToolchainFailure {
+    /// The lock of the directory's permissions is held by another runtime past LIM-O7.
+    Held {
+        /// The directory.
+        dir: String,
+    },
+    /// The system will not give the directory's lock.
+    LockUnavailable {
+        /// The directory.
+        dir: String,
+        /// The system's error.
+        system_error: String,
+    },
+    /// Any other failure, in words.
+    Other {
+        /// What failed.
+        detail: String,
+    },
 }
 
 /// What the daemon answers.
@@ -294,6 +394,16 @@ pub enum Reply {
     ProbeFailed {
         /// What failed.
         failure: ProbeFailure,
+    },
+    /// The answer to `toolchain`.
+    Toolchain {
+        /// What it came to.
+        answer: Box<ToolchainAnswer>,
+    },
+    /// The answer to `toolchain` when it failed: nothing more was done than the message says.
+    ToolchainFailed {
+        /// What failed.
+        failure: ToolchainFailure,
     },
 }
 
