@@ -261,19 +261,23 @@ fn req_pers_014_a_command_that_writes_beside_the_daemon_is_refused_naming_it() {
         .as_u64()
         .unwrap();
     // Every command that writes goes through the daemon now (`model probe` since 014c-5,
-    // `toolchain grant` and `revoke` since 014d-5). A runtime that does not find the daemon (it
-    // looks in another registry directory) is an embedded one, and meets the lock.
-    let elsewhere = common::Registry::new();
-    let refused = env.run_with(
-        &["task", "pause", "no-such-task"],
-        &[("MIMLYS_RUN_DIR", elsewhere.path().to_str().unwrap())],
-    );
-    assert_eq!(refused.code(), 1, "{}\n{}", refused.stdout, refused.stderr);
-    assert!(
-        refused.stderr.contains(&format!("runtime {pid}")),
-        "{}",
-        refused.stderr
-    );
+    // `toolchain grant` and `revoke` since 014d-5). A runtime that does not find the daemon (on
+    // Unix it looks in another registry directory; a Windows pipe is named by the user and the
+    // data directory alone, so every client finds it) is an embedded one, and meets the lock.
+    #[cfg(unix)]
+    {
+        let elsewhere = common::Registry::new();
+        let refused = env.run_with(
+            &["task", "pause", "no-such-task"],
+            &[("MIMLYS_RUN_DIR", elsewhere.path().to_str().unwrap())],
+        );
+        assert_eq!(refused.code(), 1, "{}\n{}", refused.stdout, refused.stderr);
+        assert!(
+            refused.stderr.contains(&format!("runtime {pid}")),
+            "{}",
+            refused.stderr
+        );
+    }
     // A second daemon of the same store says who holds it, and exits.
     let second = env.run(&["daemon", "start", "--foreground"]);
     assert_eq!(second.code(), 1, "{}\n{}", second.stdout, second.stderr);
