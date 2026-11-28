@@ -1,5 +1,7 @@
 # Handoff 014d — The daemon on Windows, on-demand start, and the book's page (release 0.14, phase 3)
 
+**Status (2026-11-29):** items 0 to 4 landed at `a5da8f7` (`.git-exclude/reviewed/handoff-014d/README.md`); 014d-5 next.
+
 **RFC.** [RFC 014](../../accepted/014-local-daemon.md), read with its **Amendment 1**, items 4, 5, 10 and 11. **From.** The scope of 0.14 (`ROADMAP.md`, "Release 0.14", phase 3). It is the last handoff of the daemon.
 
 **Specification** (written before this handoff):
@@ -89,3 +91,27 @@ Run each, and say which test kills it:
   - the served run on Windows, and what it cannot serve, with why;
   - what is still open, and why;
   - anything in §19.5 that Windows showed to be wrong or unclear. Say it, and do not work around it.
+
+## After review: 014d-5
+
+The review of 2026-11-29 (`.git-exclude/reviewed/handoff-014d/README.md`) approved the stack #238 to #242 and landed it by fast-forward (`main` = `a5da8f7`). **Accepted as you did them:**
+- the Job Object of the daemon's own for each MCP server, with its residual;
+- `CREATE_NO_WINDOW` with a new process group;
+- the DACL read back;
+- the client's server check with `SECURITY_IDENTIFICATION`;
+- the accept after a client that left;
+- the standard handles kept from the daemon;
+- **creations and resumptions one at a time through a daemon:** a defect of 014c, rightly fixed with the test that found it;
+- the second test that kills the lock's mutation.
+
+External design §19.5 now says the three that changed its words. One thing remains before the release.
+
+1. **`toolchain grant` and `revoke` run through the daemon** (your served run: 29 of windows-latest's 46 `not served`, and Unix's `toolchain` lines among its 23).
+   - **What is wrong:** with a daemon running, these two are refused for the store's lock, as `model probe` was before 014c-5. A user would have to stop the daemon to grant a toolchain.
+   - **Change:** each is a request the daemon runs, as `model probe` is. The machine's permissions are written by the daemon's process, which is the user's, and the store's record of them goes through the daemon's own store (external design §19.5). `toolchain list` stays a reader.
+   - **Tests:** the tests that are not served for this reason are served. Each runner's `not served` line falls by that many, and the remaining names keep their reasons. A grant made through a daemon is seen by the next task's tool, on each platform.
+   - **Mutation:** `toolchain grant` refused for the lock again. Say which test kills it.
+
+**Also, before the release candidate:** list the `not served` reasons that remain on each runner, so that the candidate's review can read them as a baseline, as the skip lines are.
+
+**Return:** `.git-exclude/review-requests/014d-5-after-review/README.md`.

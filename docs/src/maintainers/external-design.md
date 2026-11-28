@@ -1004,7 +1004,7 @@ One daemon per operating-system user and data directory serves the control API (
 - **Windows** (from 014d): a named pipe, `\\.\pipe\mimlys-d-<hash>`, from a short hash of the user's SID and the data directory's canonical path, because a pipe's name is global to the machine.
   - **The daemon creates it as its first instance,** with a DACL that admits the user's SID alone, never the default DACL (which lets Everyone read).
   - **The client checks the server's process** before it sends anything (`GetNamedPipeServerProcessId`): owned by the user's SID, else refused, as a socket of another user is.
-  - **The daemon reads the client's process** from the pipe (`GetNamedPipeClientProcessId`) for the session's pid and the own-tree check. The own tree is a process in the worker's Job Object or in an MCP server's.
+  - **The daemon reads the client's process** from the pipe (`GetNamedPipeClientProcessId`) for the session's pid and the own-tree check. The own tree is a process in the worker's Job Object, or in the Job Object of its own in which the daemon puts each MCP server the moment it is spawned (the server's library keeps its own job private). A process a server starts in the instant before that is not caught, as a descendant that leaves its session is not on Unix (THR-39; review of 014d).
   - **An AppContainer's token** is not the user's SID, so the pipe's DACL refuses a confined tool by construction.
   - **The Win32 calls** live in `mimlys-exec`'s module for the daemon's transport (REQ-CONF-010).
 - **The daemon's own tree is refused** (Amendment 1, item 5). A request from a process in a session that the daemon made (the worker's, an MCP server's) is refused, the reason said and the refusal recorded. On Unix this is the peer's session id (`getsid`), against the sessions of the daemon's children; on Windows, Job Object membership. A descendant that leaves its session (a new `setsid`) is not caught: THR-39 says so.
@@ -1029,13 +1029,14 @@ One daemon per operating-system user and data directory serves the control API (
 - **Idle:** no client connected, and no task running, queued or waiting for the user. A daemon idle for LIM-O13 exits and says so in its log. `[runtime] daemon_idle` sets it, `never` included.
 - **A dead daemon:** a client whose connect is refused, or not answered within LIM-O14, with the store's lock free, removes the stale socket, says `daemon not running` once, and runs embedded.
 - **On-demand start** (from 014d; `[runtime] serve = "on_demand"`, opt-in; the default `manual` is the behaviour above).
-  - **The first client that finds no daemon starts one,** detached (Unix: a new session; Windows: a detached process with no console), waits for its hello within LIM-O23, then sends its request through it. The daemon outlives that client.
+  - **The first client that finds no daemon starts one,** detached (Unix: a new session; Windows: a new process group with a console that has no window, which its children share, so that a tool server opens no window and the terminal's Ctrl-C and closing do not reach it; review of 014d), waits for its hello within LIM-O23, then sends its request through it. The daemon outlives that client.
   - **Two clients that start one at once:** the store's lock decides. The second daemon names the first and exits, and its client connects to the first.
   - **A daemon started on demand** inherits that client's environment (§19.5, secrets), and the client says once that it started one, with its pid.
   - **A start that fails** says why, and the command does not run embedded instead: a user who asked for a daemon is not given another mode silently.
 
 **One owner, one scheduler** (REQ-PERS-014, REQ-SCHED-008).
-- **The daemon holds the store's lock for its life.** An embedded runtime that meets it names the daemon's pid. **What a command does with its own runtime goes through the daemon** while one serves: `mimlys model probe` is a request the daemon runs, never refused for the lock (review of 014c).
+- **The daemon holds the store's lock for its life.** An embedded runtime that meets it names the daemon's pid. **What a command does with its own runtime goes through the daemon** while one serves: `mimlys model probe` and `mimlys toolchain grant` and `revoke` are requests the daemon runs, never refused for the lock (reviews of 014c and 014d).
+- **Two creations or resumptions at once** through one daemon are taken one at a time, each for its request alone, so that LIM-X1 and the snapshots see one at a time (review of 014d).
 - **The daemon's record in the registry** is a file of its own kind (`daemon-<id>.daemon`, with its lock held), not an entry, so that an older release, which reaps an entry it cannot parse, leaves it alone.
 - **The daemon's driver owns every client's tasks:** LIM-X1 and LIM-X2 are counted across them, and the engine gate is the daemon's. Its clients take no registry slots, and the daemon is recorded in the registry, so that the machine view of `status` shows it.
 - **A task that waits in line says so:** `queued behind task <id>, running since <time>`.
