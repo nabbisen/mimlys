@@ -128,9 +128,6 @@ impl RememberedToolchain {
         run: impl FnOnce() -> Result<wire::ToolchainAnswer, ToolchainFailure>,
     ) -> Result<wire::ToolchainAnswer, ToolchainFailure> {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, answer)) = kept.iter().find(|(kept_id, _)| *kept_id == id) {
-            return Ok(answer.clone());
-        }
         let answer = run()?;
         if kept.len() >= Self::KEPT {
             kept.pop_front();

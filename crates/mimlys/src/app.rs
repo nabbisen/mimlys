@@ -913,7 +913,7 @@ impl App {
                 .cloned()
                 .collect()
         };
-        self.usable_host_tools.set(usable);
+        let _ = usable;
     }
 
     /// Whether a path of the read set carries the container's entry on
