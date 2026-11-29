@@ -215,7 +215,7 @@ impl Signals {
         at_prompt: Option<StopHandle>,
     ) -> Arc<Self> {
         let signals = Arc::new(Self::with_stop(at_prompt));
-        let Ok(mut stop) = StopSignals::new() else {
+        let Ok(mut stop) = StopSignals::new(!client.is_served()) else {
             return signals;
         };
         let shared = Arc::clone(&signals);
@@ -429,47 +429,89 @@ fn grace() -> std::time::Duration {
 }
 
 /// The listeners for the stop signals, made once.
+///
+/// **The terminal's closing is a stop signal where the process owns the task** (REQ-CLI-005, from
+/// 0.14): SIGHUP on Unix, and on Windows the console's close (`CTRL_CLOSE_EVENT`). A process that
+/// follows a task a daemon owns (`hangup` false) leaves both unlistened: closing its terminal ends
+/// it as it always did, and the task goes on in the daemon.
+///
+/// On Windows the system ends a process some seconds after its console is closed (about five,
+/// which is LIM-O1) and lets its handler run meanwhile; this crate's runtime never returns from
+/// the handler, so the process is ended by the system or by itself, whichever is first.
 #[cfg(unix)]
 pub(crate) struct StopSignals {
     interrupt: tokio::signal::unix::Signal,
     terminate: tokio::signal::unix::Signal,
+    hangup: Option<tokio::signal::unix::Signal>,
 }
 
 #[cfg(unix)]
 impl StopSignals {
-    pub(crate) fn new() -> std::io::Result<Self> {
+    pub(crate) fn new(hangup: bool) -> std::io::Result<Self> {
         use tokio::signal::unix::{SignalKind, signal};
         Ok(Self {
             interrupt: signal(SignalKind::interrupt())?,
             terminate: signal(SignalKind::terminate())?,
+            hangup: if hangup {
+                Some(signal(SignalKind::hangup())?)
+            } else {
+                None
+            },
         })
     }
 
-    /// Waits for the next SIGINT or SIGTERM; an error when neither can come.
+    /// Waits for the next SIGINT, SIGTERM or (when listened for) SIGHUP; an error when none can
+    /// come.
     pub(crate) async fn recv(&mut self) -> std::io::Result<()> {
+        let hangup = async {
+            match self.hangup.as_mut() {
+                Some(hangup) => hangup.recv().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             r = self.interrupt.recv() => r.ok_or_else(closed),
             r = self.terminate.recv() => r.ok_or_else(closed),
+            r = hangup => r.ok_or_else(closed),
         }
     }
 }
 
-#[cfg(unix)]
 fn closed() -> std::io::Error {
     std::io::Error::other("signal stream closed")
 }
 
 #[cfg(not(unix))]
-pub(crate) struct StopSignals;
+pub(crate) struct StopSignals {
+    interrupt: tokio::signal::windows::CtrlC,
+    close: Option<tokio::signal::windows::CtrlClose>,
+}
 
 #[cfg(not(unix))]
 impl StopSignals {
-    pub(crate) fn new() -> std::io::Result<Self> {
-        Ok(Self)
+    pub(crate) fn new(hangup: bool) -> std::io::Result<Self> {
+        Ok(Self {
+            interrupt: tokio::signal::windows::ctrl_c()?,
+            close: if hangup {
+                Some(tokio::signal::windows::ctrl_close()?)
+            } else {
+                None
+            },
+        })
     }
 
+    /// Waits for the next Ctrl-C or (when listened for) the console's close.
     pub(crate) async fn recv(&mut self) -> std::io::Result<()> {
-        tokio::signal::ctrl_c().await
+        let close = async {
+            match self.close.as_mut() {
+                Some(close) => close.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            r = self.interrupt.recv() => r.map(|()| ()).ok_or_else(closed),
+            r = close => r.map(|()| ()).ok_or_else(closed),
+        }
     }
 }
 

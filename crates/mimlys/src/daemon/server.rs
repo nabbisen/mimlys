@@ -1072,7 +1072,7 @@ pub async fn serve(app: App, options: Options, ready: impl FnOnce()) -> Result<(
         });
     }
     // A stop signal pauses what runs, as `stop` does, and ends the daemon.
-    if let Ok(mut signals) = crate::follow::StopSignals::new() {
+    if let Ok(mut signals) = crate::follow::StopSignals::new(true) {
         let served = Arc::clone(&served);
         tokio::spawn(async move {
             if signals.recv().await.is_ok() {

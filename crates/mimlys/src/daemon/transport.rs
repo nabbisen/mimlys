@@ -358,6 +358,10 @@ impl Transport for Socket {
         Some(self.probe_through(backend, stop))
     }
 
+    fn served(&self) -> bool {
+        true
+    }
+
     fn toolchain_in_daemon(&self) -> bool {
         true
     }

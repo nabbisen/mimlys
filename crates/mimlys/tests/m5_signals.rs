@@ -907,3 +907,193 @@ fn req_cli_005_a_first_signal_ends_the_pin_check_of_a_non_idempotent_read_not_be
 fn req_cli_005_a_first_signal_ends_the_pin_check_of_an_idempotent_read_not_begun() {
     pin_check_ended_by_the_first_signal("external_read", true, false);
 }
+
+/// A pseudo-terminal whose master side is held here: closing it is the terminal's closing, which
+/// hangs up whatever has it as its controlling terminal, and breaks every write to it.
+struct Terminal {
+    master: Option<std::fs::File>,
+    slave: std::fs::File,
+}
+
+impl Terminal {
+    fn open() -> Self {
+        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)
+            .expect("a pty master");
+        grantpt(&master).expect("grantpt");
+        unlockpt(&master).expect("unlockpt");
+        let name = ptsname(&master, Vec::new()).expect("the pty's name");
+        // The terminal side is opened first, so that nothing written to it is lost.
+        let slave = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name.to_str().expect("a path"))
+            .expect("the pty's terminal side");
+        Self {
+            master: Some(std::fs::File::from(master)),
+            slave,
+        }
+    }
+
+    /// The terminal is closed: the master side goes.
+    fn close(&mut self) {
+        self.master = None;
+    }
+}
+
+/// How the terminal's closing reaches the process.
+#[derive(Clone, Copy, Debug)]
+enum Hangup {
+    /// The kernel's own: the process leads a session that has the terminal as its controlling
+    /// terminal (`setsid --ctty`, util-linux's), and the master side is closed. Linux.
+    TerminalClosed,
+    /// The signal alone (`kill -HUP`), after the terminal is closed, as the system sends it to a
+    /// process whose terminal went away on a system whose `setsid` has no such option.
+    Signal,
+}
+
+/// REQ-CLI-005 (014e, item 1b.2): **closing the terminal of an embedded `approve` that follows an
+/// action that cannot be undone pauses the task** as the first stop signal does: the process
+/// does not end at once (the hangup is a signal it takes), it waits for the action, which
+/// finishes by itself (`succeeded`, never interrupted), and the task is `paused` with one
+/// `task.pause_requested` and the process has exited by itself. Standard output is gone by then,
+/// and writing to it ends quietly (REQ-CLI-009). Judged by state.
+fn hangup_pauses_the_task(how: Hangup) {
+    let env = Env::new(3000, "external_write");
+    let id = env.create();
+    let mut terminal = Terminal::open();
+    let cmd = env.command(&["approve", &id]);
+    let mut wrapped = match how {
+        Hangup::TerminalClosed => {
+            let mut wrapped = Command::new("setsid");
+            wrapped
+                .arg("--ctty")
+                .arg(cmd.get_program())
+                .args(cmd.get_args());
+            for (key, value) in cmd.get_envs() {
+                match value {
+                    Some(value) => wrapped.env(key, value),
+                    None => wrapped.env_remove(key),
+                };
+            }
+            wrapped
+        }
+        Hangup::Signal => cmd,
+    };
+    let err_path = env.data.path().join("hangup.stderr");
+    let mut run = wrapped
+        .stdin(std::process::Stdio::from(
+            terminal.slave.try_clone().unwrap(),
+        ))
+        .stdout(std::process::Stdio::from(
+            terminal.slave.try_clone().unwrap(),
+        ))
+        .stderr(std::fs::File::create(&err_path).unwrap())
+        .spawn()
+        .expect("spawn");
+    drop(wrapped);
+    assert!(
+        wait_for(Duration::from_secs(120), || {
+            count_events(env.data.path(), "action.started") >= 1
+        }),
+        "the external call never started"
+    );
+    // The terminal is closed. Where the process has it as its terminal, the system hangs it up;
+    // elsewhere the signal is sent, as the system does.
+    terminal.close();
+    if matches!(how, Hangup::Signal) {
+        let _ = Command::new("kill")
+            .args(["-HUP", &run.id().to_string()])
+            .status();
+    }
+    let mut status = None;
+    wait_for(Duration::from_secs(120), || {
+        status = run.try_wait().unwrap();
+        status.is_some()
+    });
+    let Some(status) = status else {
+        // What the process was doing, where the system says (Linux).
+        let seen = std::fs::read_to_string(format!("/proc/{}/status", run.id()))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| {
+                ["State", "SigPnd", "SigCgt", "SigBlk"]
+                    .iter()
+                    .any(|k| l.starts_with(k))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let threads = std::fs::read_dir(format!("/proc/{}/task", run.id()))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|t| {
+                let p = t.path();
+                format!(
+                    "{} {}",
+                    std::fs::read_to_string(p.join("comm"))
+                        .unwrap_or_default()
+                        .trim(),
+                    std::fs::read_to_string(p.join("wchan")).unwrap_or_default()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let names = rusqlite::Connection::open_with_flags(
+            env.data.path().join("data/mimlys.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .and_then(|conn| {
+            let mut stmt = conn.prepare("select name from events order by position")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            Ok(rows.flatten().collect::<Vec<_>>().join(" "))
+        })
+        .unwrap_or_default();
+        let _ = run.kill();
+        let _ = run.wait();
+        panic!(
+            "{how:?}: the process did not exit\n{seen}\n{threads}\nevents: {names}\n{}",
+            std::fs::read_to_string(&err_path).unwrap_or_default()
+        );
+    };
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(
+        status.signal(),
+        None,
+        "{how:?}: the hangup was taken as a stop signal; the process was not ended by it: {status:?}"
+    );
+    assert_eq!(
+        env.task(&id)["task"]["state"],
+        "paused",
+        "{how:?}: neither running nor halted"
+    );
+    assert_eq!(
+        env.finished(&id),
+        ["succeeded"],
+        "{how:?}: the action that cannot be undone ended by itself"
+    );
+    assert_eq!(
+        env.events(&id)
+            .iter()
+            .filter(|e| e["event"] == "task.pause_requested")
+            .count(),
+        1,
+        "{how:?}: one pause was requested"
+    );
+}
+
+/// REQ-CLI-005 (014e, item 1b.2): the terminal's closing, as the kernel makes it, pauses the task.
+/// (`mutation: the hangup not handled`: the process ends by SIGHUP, the task stays `running`)
+#[cfg(target_os = "linux")]
+#[test]
+fn req_cli_005_closing_the_terminal_of_an_embedded_command_pauses_its_task() {
+    hangup_pauses_the_task(Hangup::TerminalClosed);
+}
+
+/// REQ-CLI-005 (014e, item 1b.2): the hangup signal alone, with the terminal closed, pauses the
+/// task: every Unix.
+/// (`mutation: the hangup not handled`)
+#[test]
+fn req_cli_005_sighup_in_an_embedded_command_pauses_its_task() {
+    hangup_pauses_the_task(Hangup::Signal);
+}

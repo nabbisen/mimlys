@@ -91,6 +91,16 @@ Embedded, closing the terminal ends the command, and the task pauses at its next
 follows a task asks for a pause at the next boundary, in both modes; closing the client leaves the
 task running.
 
+The terminal's closing is a stop signal for an embedded command (the hangup, SIGHUP, on Linux and
+macOS), with the first signal's rules: nothing new begins, an action that cannot be undone is
+waited for, and the command ends in about five seconds, a step that can be undone being
+interrupted and rolled back after four. What it writes after the terminal is gone is dropped. On
+Windows the console's close is the same signal, but **Windows ends a process a few seconds after
+its console is closed** (about five, as the signal's limit is), whatever it is doing: a step that
+has not ended by then, an action that cannot be undone in particular, leaves the task `running`,
+and the next command recovers it as it recovers a task whose process died (`halted`, a reversible
+action rolled back, an action that cannot be undone listed as of unknown outcome).
+
 ### `--detach`
 
 `run`, `task new`, `task resume`, `approve`, `reject` and `answer` follow the task until it needs

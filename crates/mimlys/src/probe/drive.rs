@@ -52,7 +52,7 @@ impl Stop {
     /// [`Stop::signal`]. Made before anything is created, so that a signal that arrives meanwhile
     /// is taken (the default action, which ends the process at once, no longer applies).
     pub fn listen(self: &Arc<Self>) {
-        let Ok(mut signals) = crate::follow::StopSignals::new() else {
+        let Ok(mut signals) = crate::follow::StopSignals::new(true) else {
             return;
         };
         let stop = Arc::clone(self);

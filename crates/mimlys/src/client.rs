@@ -76,6 +76,12 @@ pub trait Transport: Send + Sync {
         None
     }
 
+    /// Whether the tasks this transport follows are a daemon's: they go on when the client does
+    /// not (REQ-CLI-005: closing the terminal of such a client ends the client, not the task).
+    fn served(&self) -> bool {
+        false
+    }
+
     /// Whether [`Transport::toolchain`] goes to a daemon, so that a command can say what that
     /// means before it asks the user.
     fn toolchain_in_daemon(&self) -> bool {
@@ -186,6 +192,11 @@ impl Client {
         request: &crate::daemon::wire::ToolchainRequest,
     ) -> Option<Result<crate::daemon::wire::ToolchainAnswer, crate::app::AppError>> {
         self.transport.toolchain(id, request)
+    }
+
+    /// Whether the tasks this client follows are a daemon's ([`Transport::served`]).
+    pub fn is_served(&self) -> bool {
+        self.transport.served()
     }
 
     /// Whether a `toolchain` request goes to a daemon ([`Transport::toolchain_in_daemon`]).

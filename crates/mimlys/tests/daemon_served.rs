@@ -582,6 +582,63 @@ fn req_cli_005_a_client_that_goes_away_leaves_the_task_running() {
     env.wait_state(&id, "cancelled");
 }
 
+/// REQ-CLI-005 (014e, item 1b.2), external design §19.5: **closing the terminal of a client that
+/// follows a daemon's task does not pause the task**: the hangup is a stop signal only where the
+/// process owns the task (embedded mode). The client ends, as it always did, and the task goes on
+/// in the daemon: it is still `running`, and no pause was requested.
+/// (`mutation: a served client takes the hangup as a stop signal`)
+#[cfg(unix)]
+#[test]
+fn req_cli_005_closing_the_terminal_of_a_following_client_leaves_the_task_running() {
+    let env = Env::new(&[slow("1239"), complete()]);
+    if !full_tier(
+        &env,
+        "req_cli_005_closing_the_terminal_of_a_following_client_leaves_the_task_running",
+    ) {
+        return;
+    }
+    env.start_daemon();
+    let scope = env.scope();
+    let mut run = env
+        .command(&[
+            "run",
+            "sleep",
+            "--scope",
+            scope.to_str().unwrap(),
+            "--grant",
+            "host_tool:probe",
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    assert!(
+        wait_for(Duration::from_secs(60), || sleepers("1239") >= 1),
+        "the tool runs"
+    );
+    let _ = Command::new("kill")
+        .args(["-HUP", &run.id().to_string()])
+        .status();
+    assert!(
+        wait_for(common::BOUND, || run.try_wait().unwrap().is_some()),
+        "the client ends with its terminal"
+    );
+    let _ = run.kill();
+    let _ = run.wait();
+    let (_, tasks) = env.json(&["task", "list"]);
+    let id = tasks[0]["task_id"].as_str().unwrap().to_owned();
+    assert_eq!(env.state(&id), "running", "the task is the daemon's");
+    assert!(
+        !env.events(&id)
+            .iter()
+            .any(|e| e["event"] == "task.pause_requested"),
+        "no pause was asked for"
+    );
+    // `sleep 1239` is 1239 seconds: cancel it from another client, as a user would.
+    assert_eq!(env.run(&["task", "cancel", &id]).code(), 0);
+    env.wait_state(&id, "cancelled");
+}
+
 /// REQ-SEC-016, INV-13, THR-39, external design §20: **a request from the daemon's own tree is
 /// refused and the refusal recorded.** An MCP test server runs, as a child in its own session,
 /// `mimlys approve` for a task that waits for approval; the daemon refuses it, nothing is
