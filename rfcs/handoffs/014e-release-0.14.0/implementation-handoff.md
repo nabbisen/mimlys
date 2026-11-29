@@ -120,3 +120,19 @@ No security advisory, as for 0.10.0 to 0.13.0, unless you think the owner's reas
 - anything you could not do.
 
 The commands that push to `main`, tag, publish and create the release are not yours. Close your throwaway PRs and delete their branches when their result is in the request.
+
+## After review: 014e-5 (before the tag)
+
+The review of 2026-11-30 (`.git-exclude/reviewed/release-0.14.0/README.md`) approved the candidate's work and landed #245 and #246 by fast-forward (`main` = `45f03d0`). **The tag waits for this:** one defect in the candidate's code, which `main`'s CI caught and nobody read until this review.
+
+1. **A stop signal before the follower listens kills the command** (`main`'s run `46251722403`, on `e1d1b03`, the minimum Rust version).
+   - **What happened:** `m6a_host_tools::req_cli_005_one_stop_signal_cancels_a_model_request_that_outlasts_the_grace` failed. The command ended **by** the SIGINT (`unix_wait_status(2)`), not by its own pause. The test waits for `step.started`, then sends the signal.
+   - **The cause** (read in the code): since 014b the driver starts a task as soon as the request that makes it `running` is handled. `run` creates the task at `commands/run.rs:111`, and the follower installs the stop signals only in `follow::drive` (`Signals::install`), reached at `run.rs:158`. A signal in between finds no handler and the default kills the process. The task is left `running`, and the next command recovers it `halted`, rolling back an action in flight, which is what the hangup work of 1b was written to end. The same window exists for every command that starts a task and follows it: `task new`, `task resume`, `approve`, `reject` and `answer`, and in served mode for the client, whose stop signal would then never reach the daemon.
+   - **Change:** a command that will follow a task installs its stop signals **before** it sends the request that starts the task. A signal that arrives before the task exists is taken as the first stop signal of the task once it does: the task pauses at its first boundary, as REQ-CLI-005 says, and never runs on unasked.
+   - **Test, by state:** a seam (debug builds only, as the others) holds the command between the request and the follower; the signal is sent there; the task ends `paused`, and the process ends by itself, not by the signal. For `run` and for one of the verbs that follow. Run the old test many times on CI too (before: failing at times; after: never).
+   - **Mutation:** the signals installed after the request again. Say which test kills it.
+2. **`m1_demonstration_asserted` decides by state** (Rosetta, run `46266078066`: `left: "step.finished"`, `right: "task.state_changed"` at `m1_demo.rs:212`). A failure on slow runners is on record, so the test reads an order that timing decides. Make it read the state it means, not the order of two events written close together. Say whether the product's order is what §17.1 promises.
+
+**Then the candidate is the head of `main`.** Say whether anything of the CHANGELOG or the notes changes (nothing should: the defect was never released). The notes beside the request are corrected by the architect in two sentences (Unix's "about five seconds"; Windows's check of the server).
+
+**Return:** `.git-exclude/review-requests/014e-5-before-the-tag/README.md`.
