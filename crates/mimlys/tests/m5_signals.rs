@@ -918,8 +918,10 @@ struct Terminal {
 impl Terminal {
     fn open() -> Self {
         use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)
-            .expect("a pty master");
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a pty master");
+        // Not inherited by the process the test starts: a master side that the child held open
+        // would keep the terminal from ever being closed.
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).expect("close-on-exec");
         grantpt(&master).expect("grantpt");
         unlockpt(&master).expect("unlockpt");
         let name = ptsname(&master, Vec::new()).expect("the pty's name");
@@ -943,6 +945,8 @@ impl Terminal {
 
 /// How the terminal's closing reaches the process.
 #[derive(Clone, Copy, Debug)]
+// (`TerminalClosed` is made by the Linux test alone.)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 enum Hangup {
     /// The kernel's own: the process leads a session that has the terminal as its controlling
     /// terminal (`setsid --ctty`, util-linux's), and the master side is closed. Linux.
