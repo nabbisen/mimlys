@@ -87,6 +87,17 @@ const NOT_SERVED: &[(&str, &str)] = &[
         "req_conf_008_an_old_wide_entry_is_replaced_at_start",
         "its subject is what an embedded runtime does at its start, and says in its own log: under a daemon, the daemon's start, in its log",
     ),
+    // The subject is the terminal's closing in embedded mode (REQ-CLI-005): the process that is
+    // hung up is the one that owns the task. A client of a daemon ends with its terminal and the
+    // task, the daemon's, goes on (`daemon_served` has that test).
+    (
+        "req_cli_005_closing_the_terminal_of_an_embedded_command_pauses_its_task",
+        "its subject is the terminal's closing in embedded mode: a task that a daemon owns goes on",
+    ),
+    (
+        "req_cli_005_sighup_in_an_embedded_command_pauses_its_task",
+        "its subject is the terminal's closing in embedded mode: a task that a daemon owns goes on",
+    ),
     (
         "req_sched_005_a_finished_run_leaves_no_worker_and_no_lock",
         "its subject is the end of the embedded process: a daemon keeps its worker and the store's lock",
