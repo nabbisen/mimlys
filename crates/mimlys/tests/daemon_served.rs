@@ -741,8 +741,12 @@ fn req_sec_016_a_request_from_the_daemons_own_tree_is_refused_and_recorded() {
     let id = env.run_detached(&[]);
     env.wait_state(&id, "waiting_user");
     std::fs::write(&marker, &id).unwrap();
+    // The file has its content, not only its name: a batch file's redirection makes the file
+    // before `echo` writes to it (main's run 46321131724, Windows: the code read was empty).
     assert!(
-        wait_for(Duration::from_secs(60), || code_file.exists()),
+        wait_for(Duration::from_secs(60), || {
+            std::fs::read_to_string(&code_file).is_ok_and(|t| !t.trim().is_empty())
+        }),
         "the server's child never answered"
     );
     let code = std::fs::read_to_string(&code_file).unwrap();
