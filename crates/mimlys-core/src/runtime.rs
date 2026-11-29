@@ -883,6 +883,39 @@ impl Runtime {
         }
     }
 
+    /// Records that a task's place in a daemon's line changed (`task.line_changed`, external
+    /// design §17.1; RFC 014 decision 10), by `actor`. A failure to write is said in the log and
+    /// goes no further: the line starts its tasks whether or not its record could be made.
+    ///
+    /// **The event carries no request id**, though a request caused it. A request's id marks a
+    /// change that request made, and the runtime answers a repeat from it (`recorded_outcome`):
+    /// the wait is written before the request that ends it is applied, and the resume that waits
+    /// is applied later, under its own id, so an event with that id would make the runtime take
+    /// the resume (or the cancel) for one that was applied already.
+    pub fn record_line_change(
+        &self,
+        actor: Actor,
+        task_id: TaskId,
+        state: crate::event::LineState,
+        behind: Option<TaskId>,
+        waited_ms: Option<u64>,
+    ) {
+        let record = self.event(
+            actor,
+            Some(task_id),
+            None,
+            None,
+            Event::TaskLineChanged {
+                state,
+                behind,
+                waited_ms,
+            },
+        );
+        if let Err(error) = self.deps.persistence.append_event(&record) {
+            tracing::warn!(%task_id, "the change of the task's place in the line could not be recorded: {error}");
+        }
+    }
+
     /// Records `runtime.started` with the tier (`core` in M1).
     pub fn record_started(&self) -> Result<(), RuntimeError> {
         let backend = self.guard(MODEL_BACKEND, || self.deps.backend.describe())?;

@@ -1753,3 +1753,196 @@ fn req_arch_004_a_revoke_cut_after_it_was_sent_is_sent_again_once_under_the_same
         env.daemon_log()
     );
 }
+
+/// The `task.line_changed` events of a task, in the order they were written.
+fn line_events(env: &Env, id: &str) -> Vec<Value> {
+    env.events(id)
+        .into_iter()
+        .filter(|e| e["event"] == "task.line_changed")
+        .collect()
+}
+
+/// The names of a task's events, in order, for the places a line event stands in.
+fn event_names(env: &Env, id: &str) -> Vec<String> {
+    env.events(id)
+        .iter()
+        .map(|e| e["event"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// `metrics` of a task (`Some`) or of every task (`None`): `(line_wait_ms, line_waits)`.
+fn line_metrics(env: &Env, task: Option<&str>) -> (u64, u64) {
+    let mut args = vec!["metrics"];
+    if let Some(task) = task {
+        args.extend(["--task", task]);
+    }
+    let (code, metrics) = env.json(&args);
+    assert_eq!(code, 0, "{metrics}");
+    (
+        metrics["line_wait_ms"].as_u64().expect("line_wait_ms"),
+        metrics["line_waits"].as_u64().expect("line_waits"),
+    )
+}
+
+/// REQ-SCHED-008, REQ-OBS-001, REQ-OBS-009 (014e, item 1b.1), external design §17.1, §19.5:
+/// **a task that waits in the daemon's line says so, and says that it started.** The second task
+/// joins the line behind the first (`waiting`, naming it), and when the first leaves `running`
+/// it starts (`started`, with how long it waited), in that order, the start after the task's own
+/// change to `running`. `metrics` counts that one wait, per task and over all tasks.
+/// (`mutation: the event not written when a task joins the line` fails the `waiting` of this
+/// test, of the next, and of the one after; `mutation: the event not written when a task starts`
+/// fails the `started` here)
+#[test]
+fn req_sched_008_a_task_that_waits_in_line_records_that_it_waited_and_that_it_started() {
+    let Some((env, ids)) = with_a_line(
+        "req_sched_008_a_task_that_waits_in_line_records_that_it_waited_and_that_it_started",
+        "1247",
+        false,
+    ) else {
+        return;
+    };
+    let (first, second) = (&ids[0], &ids[1]);
+    // The wait is recorded as it begins, naming the task ahead.
+    let begun = line_events(&env, second);
+    assert_eq!(begun.len(), 1, "one event while it waits: {begun:?}");
+    assert_eq!(begun[0]["state"], "waiting", "{begun:?}");
+    assert_eq!(begun[0]["behind"], first.as_str(), "{begun:?}");
+    assert!(begun[0].get("waited_ms").is_none(), "{begun:?}");
+    // (No request id: the request that put it in line is applied later, and an event that
+    // carried its id would make the runtime take it for one applied already.)
+    assert!(begun[0].get("request_id").is_none(), "{begun:?}");
+    assert_eq!(
+        line_metrics(&env, Some(second)),
+        (0, 0),
+        "a wait that has not ended is not counted"
+    );
+    // The first leaves `running`; the second starts and completes.
+    assert_eq!(env.run(&["task", "cancel", first]).code(), 0);
+    env.wait_state(second, "completed");
+    let line = line_events(&env, second);
+    assert_eq!(line.len(), 2, "{line:?}");
+    assert_eq!(line[1]["state"], "started", "{line:?}");
+    assert!(line[1].get("behind").is_none(), "{line:?}");
+    let waited = line[1]["waited_ms"].as_u64().expect("how long it waited");
+    assert!(waited > 0, "it waited for the first: {line:?}");
+    let at = |e: &Value| {
+        mimlys_core::clock::Instant::parse(e["at"].as_str().unwrap())
+            .unwrap()
+            .unix_millis()
+    };
+    assert!(
+        u64::try_from(at(&line[1]) - at(&line[0])).unwrap() >= waited,
+        "the wait is what lies between the two events: {line:?}"
+    );
+    let names = event_names(&env, second);
+    let position = |name: &str| names.iter().position(|n| n == name).unwrap();
+    let running = names
+        .iter()
+        .enumerate()
+        .skip(position("task.line_changed"))
+        .find(|(_, n)| *n == "task.state_changed")
+        .map(|(i, _)| i)
+        .expect("its change to running");
+    assert!(
+        position("task.line_changed") < running
+            && running
+                < names
+                    .iter()
+                    .rposition(|n| n == "task.line_changed")
+                    .unwrap(),
+        "waiting, then running, then started: {names:?}"
+    );
+    // One wait, counted by the task and over all tasks (the first never waited).
+    assert_eq!(line_metrics(&env, Some(second)), (waited, 1));
+    assert_eq!(line_metrics(&env, None), (waited, 1));
+    assert_eq!(line_metrics(&env, Some(first)), (0, 0));
+}
+
+/// REQ-SCHED-008, REQ-OBS-001, REQ-OBS-009 (014e, item 1b.1): **a task taken out of the line says
+/// that it left**, with how long it waited, and is counted. A task that was created held and is
+/// resumed into the line joins it by the other way (`task resume`), and a cancel takes it out.
+/// (`mutation: the event not written when a task joins the line` fails the `waiting` here too,
+/// for the resume's way in)
+#[test]
+fn req_sched_008_a_task_taken_out_of_the_line_records_that_it_left() {
+    let Some((env, ids)) = with_a_line(
+        "req_sched_008_a_task_taken_out_of_the_line_records_that_it_left",
+        "1248",
+        false,
+    ) else {
+        return;
+    };
+    let first = &ids[0];
+    // A task created held, then resumed while the first runs: it waits behind it.
+    let other = env.data.path().join("held");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("c.txt"), "c\n").unwrap();
+    let (code, made) = env.json(&[
+        "task",
+        "new",
+        "held",
+        "--hold",
+        "--scope",
+        other.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{made}");
+    let held = made["task"]["task_id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        line_events(&env, &held).len(),
+        0,
+        "a task that is only created has no wait"
+    );
+    let resumed = env.run(&["task", "resume", &held, "--detach"]);
+    assert_eq!(resumed.code(), 0, "{}\n{}", resumed.stdout, resumed.stderr);
+    assert!(
+        resumed
+            .stderr
+            .contains(&format!("queued behind task {first}, running since")),
+        "{}",
+        resumed.stderr
+    );
+    let begun = line_events(&env, &held);
+    assert_eq!(begun.len(), 1, "{begun:?}");
+    assert_eq!(begun[0]["state"], "waiting", "{begun:?}");
+    assert_eq!(begun[0]["behind"], first.as_str(), "{begun:?}");
+    // A cancel takes it out of the line.
+    assert_eq!(env.run(&["task", "cancel", &held]).code(), 0);
+    let line = line_events(&env, &held);
+    assert_eq!(line.len(), 2, "{line:?}");
+    assert_eq!(line[1]["state"], "left", "{line:?}");
+    assert!(line[1]["waited_ms"].as_u64().is_some(), "{line:?}");
+    assert!(
+        !line.iter().any(|e| e["state"] == "started"),
+        "it never started: {line:?}"
+    );
+    assert_eq!(env.state(&held), "cancelled");
+    assert_eq!(env.state(first), "running", "the first goes on");
+    let waited = line[1]["waited_ms"].as_u64().unwrap();
+    assert_eq!(line_metrics(&env, Some(&held)), (waited, 1));
+    // The first goes, and nothing is left in the line to start.
+    assert_eq!(env.run(&["task", "cancel", first]).code(), 0);
+}
+
+/// REQ-CLI-008, REQ-OBS-001 (014e, item 1b.1): **a daemon that stops says, for each task that
+/// waited in its line, that it left**, as the one it lists as not started. (`mutation: the event
+/// not written when the line is emptied by a stop`)
+#[test]
+fn req_cli_008_stop_records_that_the_tasks_in_line_left_it() {
+    let Some((env, ids)) = with_a_line(
+        "req_cli_008_stop_records_that_the_tasks_in_line_left_it",
+        "1249",
+        true,
+    ) else {
+        return;
+    };
+    let (second, third) = (&ids[1], &ids[2]);
+    let stopped = env.run(&["daemon", "stop"]);
+    assert_eq!(stopped.code(), 0, "{}\n{}", stopped.stdout, stopped.stderr);
+    for task in [second, third] {
+        let line = line_events(&env, task);
+        let states: Vec<&str> = line.iter().map(|e| e["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["waiting", "left"], "{task}: {line:?}");
+        assert!(line[1]["waited_ms"].as_u64().is_some(), "{line:?}");
+        assert_eq!(env.state(task), "created", "nothing started it");
+    }
+}

@@ -60,6 +60,8 @@ pub fn run(app: &ReadApp, task: Option<&str>, out: &Output) -> Result<(), AppErr
     for (name, value) in [
         ("admission_wait_ms", metrics.admission_wait_ms),
         ("admission_waits", metrics.admission_waits),
+        ("line_wait_ms", metrics.line_wait_ms),
+        ("line_waits", metrics.line_waits),
         ("engine_wait_ms", metrics.engine_wait_ms),
         ("engine_waits", metrics.engine_waits),
     ] {

@@ -583,7 +583,7 @@ A task's persisted decisions and tool results shall be replayable through the fa
 Rejections by code, denials by grant kind and halts by reason shall be counted; the documentation names a rising rejection rate as an interface defect. (CLR-12)
 
 ### REQ-OBS-009 Machine view — M7b · T
-`status` shall show the user's runtimes executing or waiting (pid, data directory, task, since when), the engine gates held and the slots taken against LIM-X5; `metrics` gains `admission_wait_ms`, `admission_waits`, `engine_wait_ms` and `engine_waits`, per task and over all. (RFC 013)
+`status` shall show the user's runtimes executing or waiting (pid, data directory, task, since when), the engine gates held and the slots taken against LIM-X5; `metrics` gains `admission_wait_ms`, `admission_waits`, `engine_wait_ms` and `engine_waits`, per task and over all (RFC 013), and, from 0.14, `line_wait_ms` and `line_waits`: the waits of tasks in a daemon's line, recorded as `task.line_changed` (RFC 014, decision 10).
 
 ### REQ-OBS-010 Cost visibility — M8 · T
 `task show` shall answer what a task cost: its effort level, the steps used of its envelope, model time, prompt and completion tokens where reported, and the backend; `metrics` aggregates per level. (RFC 015)

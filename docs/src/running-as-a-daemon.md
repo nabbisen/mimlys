@@ -125,6 +125,14 @@ it says what, and what it waits behind.
 | **The store, held by another process** | the command that tried | Refused, naming the holder: `the store is in use by runtime <pid> since <time>` (a daemon is called one) |
 | **You** (an approval, an answer) | `task show`, `status` | `waiting for your approval` or `waiting for your answer`; it does not expire |
 
+**A wait in the line is recorded, so that a late start explains itself.** The task's events say
+`task.line_changed` when it joins the line (`waiting`, with the task it waits behind), and again
+when it leaves it: `started`, or `left` (a cancel, a pause or a delete took it out, the daemon
+stopped, or its start was refused), each with how long it waited. `mimlys metrics` counts the
+waits that ended (`line_wait_ms`, `line_waits`), for a task with `--task` and over all tasks, as it
+counts the waits for a slot. How long the line is now, and who is connected, are not metrics:
+`mimlys daemon status` shows them.
+
 **The line lives in the daemon, not in the store.** If a daemon ends in any way but `stop`, the
 tasks that waited in line are left `created`, and `status` lists them as `not started`, with the
 command that starts each. `daemon stop` lists them, and `daemon restart` puts them back in line.

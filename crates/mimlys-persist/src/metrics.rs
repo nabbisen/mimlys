@@ -1,7 +1,7 @@
 //! Metrics derived from events and records (REQ-OBS-003, REQ-OBS-008).
 
 use crate::sqlite::{poisoned, storage};
-use mimlys_core::event::{AdmissionState, Event, EventRecord};
+use mimlys_core::event::{AdmissionState, Event, EventRecord, LineState};
 use mimlys_core::ids::TaskId;
 use mimlys_core::newer::{Read, UnknownWord};
 use mimlys_core::rejection::RejectionCode;
@@ -134,6 +134,16 @@ pub fn metrics(
                 } => {
                     m.admission_wait_ms += waited_ms;
                     m.admission_waits += 1;
+                }
+                // REQ-OBS-009: the waits in a daemon's line that ended, by a start or by a
+                // task's leaving the line.
+                Event::TaskLineChanged {
+                    state: LineState::Started | LineState::Left,
+                    waited_ms: Some(waited_ms),
+                    ..
+                } => {
+                    m.line_wait_ms += waited_ms;
+                    m.line_waits += 1;
                 }
                 _ => {}
             }

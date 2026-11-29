@@ -491,6 +491,13 @@ fn req_main_006_every_vocabulary_of_every_kind_of_record_is_held_by_its_word() {
         ),
         (
             RecordKind::Event,
+            "line state",
+            event("task.line_changed", json!({"state": w})),
+            "state",
+            w,
+        ),
+        (
+            RecordKind::Event,
             "decision transport",
             event("decision.received", json!({"hash": hash, "transport": w})),
             "transport",

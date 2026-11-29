@@ -1413,6 +1413,9 @@ mod deletion_journal_tests;
 mod halts_tests;
 
 #[cfg(test)]
+mod line_metrics_tests;
+
+#[cfg(test)]
 mod newer_tests;
 
 #[cfg(test)]

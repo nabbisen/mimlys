@@ -13,6 +13,7 @@
 
 use crate::api::{Envelope, Line, Notice, Outcome, Reply, Request, Response};
 use crate::clock::Instant;
+use crate::event::{Actor, LineState as LineChange};
 use crate::ids::{RequestId, SystemIds, TaskId};
 use crate::limits::LIM_X1_RUNNING_TASKS;
 use crate::runtime::{Runtime, RuntimeError};
@@ -64,6 +65,8 @@ pub struct Driver {
 struct LineState {
     /// The resumes that wait, the next to start first, as their clients sent them.
     waiting: VecDeque<Envelope>,
+    /// When each task that waits joined the line (`task.line_changed` says how long it waited).
+    joined: HashMap<TaskId, Instant>,
     /// Since when the driver has run each task it owns.
     since: HashMap<TaskId, Instant>,
 }
@@ -160,14 +163,46 @@ impl Driver {
     /// Empties the line, which then starts nothing (a daemon that stops): the tasks that waited,
     /// in order. They stay as they were, `created`, `paused` or `halted`, for the user to resume.
     pub fn drain_waiting(&self) -> Vec<TaskId> {
-        self.line()
+        let drained: Vec<TaskId> = self
+            .line()
             .map(|mut l| {
                 l.waiting
                     .drain(..)
                     .filter_map(|e| e.request.task_id())
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for task_id in &drained {
+            self.end_wait(*task_id, LineChange::Left, Actor::Runtime);
+        }
+        drained
+    }
+
+    /// Records that `task_id`'s wait in the line is over (`task.line_changed`: it `started`, or
+    /// `left` without starting), with how long it lasted. No event carries a request id: see
+    /// [`Runtime::record_line_change`].
+    fn end_wait(&self, task_id: TaskId, state: LineChange, actor: Actor) {
+        let now = self.runtime.now();
+        let waited_ms = self
+            .line()
+            .and_then(|mut l| l.joined.remove(&task_id))
+            .map(|joined| u64::try_from(joined.millis_until(now)).unwrap_or(0));
+        self.runtime
+            .record_line_change(actor, task_id, state, None, waited_ms);
+    }
+
+    /// Records that `task_id` joined the line, behind the task `behind` (`task.line_changed`).
+    fn begin_wait(&self, task_id: TaskId, behind: TaskId, envelope: &Envelope) {
+        if let Some(mut l) = self.line() {
+            l.joined.insert(task_id, self.runtime.now());
+        }
+        self.runtime.record_line_change(
+            envelope.session.actor(),
+            task_id,
+            LineChange::Waiting,
+            Some(behind),
+            None,
+        );
     }
 
     /// The tasks the driver owns, running or about to run.
@@ -201,27 +236,37 @@ impl Driver {
                 Outcome::Done(Reply::Task(task) | Reply::Noted(task))
                     if task.state == TaskState::Running =>
                 {
+                    self.end_wait(task_id, LineChange::Started, Actor::Runtime);
                     self.hand_over(task.task_id);
                 }
                 Outcome::Failed(error) => {
                     tracing::warn!(%task_id, %request_id, "a resume that waited in line was refused: {error}");
+                    self.end_wait(task_id, LineChange::Left, Actor::Runtime);
                     self.failures().insert(task_id, error);
                 }
-                _ => {}
+                _ => {
+                    self.end_wait(task_id, LineChange::Left, Actor::Runtime);
+                }
             }
         }
     }
 
     /// Takes a request that ends a task's wait in line out of the line: the client cancelled,
     /// paused or deleted the task, which then is not started.
-    fn leave_line(&self, request: &Request) {
+    fn leave_line(&self, envelope: &Envelope) {
         if matches!(
-            request,
+            envelope.request,
             Request::CancelTask { .. } | Request::PauseTask { .. } | Request::DeleteTask { .. }
-        ) && let (Some(task_id), Some(mut line)) = (request.task_id(), self.line())
+        ) && let (Some(task_id), Some(mut line)) = (envelope.request.task_id(), self.line())
         {
+            let before = line.waiting.len();
             line.waiting
                 .retain(|e| e.request.task_id() != Some(task_id));
+            let left = line.waiting.len() < before;
+            drop(line);
+            if left {
+                self.end_wait(task_id, LineChange::Left, envelope.session.actor());
+            }
         }
     }
 
@@ -239,7 +284,7 @@ impl Driver {
 
     /// As [`Driver::handle`], telling `notice` what the request says while it waits.
     pub fn handle_noticing(&self, envelope: Envelope, notice: &dyn Fn(Notice)) -> Response {
-        self.leave_line(&envelope.request);
+        self.leave_line(&envelope);
         if let Some(response) = self.queue_resume(&envelope) {
             return response;
         }
@@ -304,6 +349,7 @@ impl Driver {
             },
         };
         self.line()?.waiting.push_back(start);
+        self.begin_wait(task.task_id, line.behind, envelope);
         Some(Response {
             request_id: envelope.request_id,
             outcome: Outcome::Done(Reply::Queued { task, line }),
@@ -326,12 +372,16 @@ impl Driver {
         }
         let mut waiting = self.line()?;
         // The same request sent again (after a broken connection) is the one that waits.
-        if !waiting
+        let joins = !waiting
             .waiting
             .iter()
-            .any(|e| e.request_id == envelope.request_id)
-        {
+            .any(|e| e.request_id == envelope.request_id);
+        if joins {
             waiting.waiting.push_back(envelope.clone());
+        }
+        drop(waiting);
+        if joins {
+            self.begin_wait(*task_id, line.behind, envelope);
         }
         Some(Response {
             request_id: envelope.request_id,

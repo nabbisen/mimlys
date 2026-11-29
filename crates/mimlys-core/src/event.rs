@@ -69,6 +69,20 @@ pub enum AdmissionState {
     Unadmitted,
 }
 
+/// What changed in a task's place in a daemon's line (`task.line_changed`, external design §17.1,
+/// §19.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineState {
+    /// The task joined the line: LIM-X1 allows no other `running` task, and it waits behind one.
+    Waiting,
+    /// The task left the line by starting.
+    Started,
+    /// The task left the line without starting: a cancel, a pause or a delete took it out, the
+    /// daemon stopped, or its start was refused.
+    Left,
+}
+
 /// The installation's tier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,6 +154,20 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
         /// How long the wait lasted, in milliseconds (`admitted` after a wait only).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waited_ms: Option<u64>,
+    },
+    /// The task waited in a daemon's line, or left it (from 0.14; external design §17.1, §19.5;
+    /// RFC 014 decision 10). The task is not `running` meanwhile: it waits behind the task that
+    /// is. Written by a daemon only: embedded mode has no line.
+    #[serde(rename = "task.line_changed")]
+    TaskLineChanged {
+        /// What changed.
+        state: LineState,
+        /// The task it waits behind (`waiting` only).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behind: Option<TaskId>,
+        /// How long the wait lasted, in milliseconds (`started` and `left`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waited_ms: Option<u64>,
     },
@@ -417,6 +445,7 @@ impl Event {
             Event::TaskCreated { .. } => "task.created",
             Event::TaskStateChanged { .. } => "task.state_changed",
             Event::TaskAdmissionChanged { .. } => "task.admission_changed",
+            Event::TaskLineChanged { .. } => "task.line_changed",
             Event::TaskPauseRequested => "task.pause_requested",
             Event::TaskDeleted { .. } => "task.deleted",
             Event::StepStarted => "step.started",

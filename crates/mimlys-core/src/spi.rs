@@ -975,6 +975,14 @@ pub struct Metrics {
     /// How many such waits there were.
     #[serde(default)]
     pub admission_waits: u64,
+    /// Milliseconds the tasks waited in a daemon's line (REQ-OBS-009; from 0.14): the waits that
+    /// ended, by the task's start or by its leaving the line (`task.line_changed` with
+    /// `waited_ms`), summed over the task, or over every task.
+    #[serde(default)]
+    pub line_wait_ms: u64,
+    /// How many such waits there were.
+    #[serde(default)]
+    pub line_waits: u64,
     /// The names above that this release does not know, which a newer release wrote
     /// (REQ-MAIN-006): each with the group that holds it (`events_by_name`, `tasks_by_state`,
     /// `halts_by_reason`, …). They are counted in their group like any other name. Empty, and
