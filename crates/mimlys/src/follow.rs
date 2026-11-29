@@ -509,8 +509,8 @@ impl StopSignals {
             }
         };
         tokio::select! {
-            r = self.interrupt.recv() => r.map(|()| ()).ok_or_else(closed),
-            r = close => r.map(|()| ()).ok_or_else(closed),
+            r = self.interrupt.recv() => r.ok_or_else(closed),
+            r = close => r.ok_or_else(closed),
         }
     }
 }
