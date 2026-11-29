@@ -1887,9 +1887,12 @@ fn req_sched_008_a_task_that_waits_in_line_records_that_it_waited_and_that_it_st
             .unwrap()
             .unix_millis()
     };
+    // The wait is what lies between the two events, to within the few milliseconds the second
+    // is written after the end of the wait and the first is written after its beginning.
+    let between = at(&line[1]) - at(&line[0]);
     assert!(
-        u64::try_from(at(&line[1]) - at(&line[0])).unwrap() >= waited,
-        "the wait is what lies between the two events: {line:?}"
+        (between - i64::try_from(waited).unwrap()).abs() < 1000,
+        "the wait is what lies between the two events: {between} ms, {waited} ms: {line:?}"
     );
     let names = event_names(&env, second);
     let position = |name: &str| names.iter().position(|n| n == name).unwrap();
