@@ -1453,6 +1453,52 @@ fn req_cli_005_one_stop_signal_cancels_a_model_request_that_outlasts_the_grace()
     assert_eq!(steps, ["cancelled"], "the one step ended cancelled");
 }
 
+/// REQ-CLI-005 (handoff 014e-5): **a stop signal that comes after the request that starts the task
+/// and before the follower listens is the task's first stop signal**, and does not end the
+/// command. Since 014b the driver runs the task as soon as the request is handled, and the stop
+/// signals were installed only by the follower: a signal in between met no handler, the default
+/// ended the process by it, and the task stayed `running` for the next command to recover `halted`
+/// (main's run 46251722403). The seam holds `run` in that window (its file says when it is
+/// there); the signal is sent there. Judged by state: the process ends by itself, not by the
+/// signal; the task is `paused`; no action began (the model's request was still in flight).
+#[test]
+fn req_cli_005_a_stop_signal_before_the_follower_listens_pauses_the_task_of_run() {
+    use std::os::unix::process::ExitStatusExt;
+    let env = Env::new(
+        &[
+            json!({"raw": probe(&["ok"]).to_string(), "delay_ms": 30000}),
+            probe(&["ok"]),
+            complete(),
+        ],
+        "",
+    );
+    let held = env.data.path().join("held");
+    let mut run = Followed::spawn_held(&env, "stopped before it is followed", Some(&held));
+    run.await_state(&env, "the command never reached the follower", "", || {
+        held.exists()
+    });
+    run.interrupt();
+    let status = run.exit(&env, "");
+    let stderr = run.stderr();
+    assert_eq!(
+        status.signal(),
+        None,
+        "the signal was taken as a stop signal, and did not end the process: {status:?}\n{stderr}"
+    );
+    assert!(
+        stderr.contains("the task pauses when the step in flight has finished"),
+        "the signal was the task's first: {stderr}"
+    );
+    let id = run.task_id();
+    let (_, task) = env.json(&["task", "show", &id]);
+    assert_eq!(task["task"]["state"], "paused", "{task}");
+    assert_eq!(
+        count_events(env.data.path(), "action.started"),
+        0,
+        "nothing began after the signal"
+    );
+}
+
 /// The `action.finished` statuses of the task, in order.
 fn finished_statuses(env: &Env, id: &str) -> Vec<String> {
     env.events(id)
@@ -1577,19 +1623,29 @@ impl Followed {
 
     /// Starts `run <goal>` of the probe tool.
     fn spawn(env: &Env, goal: &str) -> Self {
+        Self::spawn_held(env, goal, None)
+    }
+
+    /// As [`Followed::spawn`], and with `held` the command is held between the request that
+    /// starts the task and its follower, until a stop signal has come (the seam
+    /// `MIMLYS_HOLD_BEFORE_FOLLOW`, handoff 014e-5): the file it names is written when it is.
+    fn spawn_held(env: &Env, goal: &str, held: Option<&Path>) -> Self {
         let scope = env.scope();
         let out_path = env.data.path().join("run.stdout");
         let err_path = env.data.path().join("run.stderr");
-        let run = env
-            .command(&[
-                "--json",
-                "run",
-                goal,
-                "--scope",
-                scope.to_str().unwrap(),
-                "--grant",
-                "host_tool:probe",
-            ])
+        let mut command = env.command(&[
+            "--json",
+            "run",
+            goal,
+            "--scope",
+            scope.to_str().unwrap(),
+            "--grant",
+            "host_tool:probe",
+        ]);
+        if let Some(held) = held {
+            command.env("MIMLYS_HOLD_BEFORE_FOLLOW", held);
+        }
+        let run = command
             .stdout(std::fs::File::create(&out_path).unwrap())
             .stderr(std::fs::File::create(&err_path).unwrap())
             .spawn()

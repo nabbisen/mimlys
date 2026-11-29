@@ -209,7 +209,30 @@ fn m1_demonstration_asserted() {
     );
     let n = names(&report);
     assert_eq!(n[0], "task.created");
-    assert_eq!(n.last().unwrap(), "task.state_changed");
+    // The task ends with its last step, and the events say so: the final step's own events are
+    // the last ones, `step.finished` and the `task.state_changed` to `completed`, in whichever
+    // order the report finds them. The runtime commits the step's end with the task's new state
+    // (`step.finished`) and appends `task.state_changed` after it, so that a reader that sees the
+    // task `completed` may read the events before the second one is written: external design §17.1
+    // lists the events and promises no order among them, and the state is `completed` above
+    // (Rosetta, run 46266078066, found `step.finished` last). The state is what is judged here,
+    // not the order of two events written one after the other.
+    let last_step = n.iter().rposition(|name| name == "step.started").unwrap();
+    let tail = &n[last_step..];
+    assert!(
+        tail.iter().all(|name| [
+            "step.started",
+            "decision.received",
+            "step.finished",
+            "task.state_changed"
+        ]
+        .contains(&name.as_str())),
+        "nothing but the last step's own events follows its start: {tail:?}"
+    );
+    assert!(
+        tail.iter().any(|name| name == "step.finished"),
+        "the last step finished: {tail:?}"
+    );
     // The workspace has the fix; the project does not (INV-10).
     let task_id = report["task_id"].as_str().unwrap();
     let tree = data

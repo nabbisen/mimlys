@@ -2,7 +2,8 @@
 
 use crate::app::{App, AppError};
 use crate::client::Applied;
-use crate::commands::finish;
+use crate::commands::{finish, listen_unless_running};
+use crate::follow;
 use crate::messages;
 use crate::output::Output;
 use crate::prompt::Interaction;
@@ -19,6 +20,7 @@ pub async fn run(
     let id = app.resolve_task(task)?;
     let grant_id = resolve_grant(app, id, grant)?;
     // See `grant`.
+    let early = listen_unless_running(app, id, interaction)?;
     let Applied::Done(grant) = app.client.revoke_capability(id, grant_id)? else {
         crate::commands::applied_earlier_gone(out, "revoke_capability", id);
         return Ok(());
@@ -28,7 +30,8 @@ pub async fn run(
     if out.json() {
         return Ok(());
     }
-    finish(app, id, interaction, out).await
+    let signals = early.unwrap_or_else(|| follow::listen(app, interaction));
+    finish(app, id, &signals, interaction, out).await
 }
 
 fn resolve_grant(

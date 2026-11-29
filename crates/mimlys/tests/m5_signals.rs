@@ -1101,3 +1101,81 @@ fn req_cli_005_closing_the_terminal_of_an_embedded_command_pauses_its_task() {
 fn req_cli_005_sighup_in_an_embedded_command_pauses_its_task() {
     hangup_pauses_the_task(Hangup::Signal);
 }
+
+/// REQ-CLI-005 (handoff 014e-5): **a stop signal that comes after the request that starts the
+/// task and before the follower listens is the task's first stop signal**, for the verbs that
+/// follow a task as for `run` (`m6a_host_tools` has `run`'s). `approve` starts the action of a
+/// task that waited, and the driver runs it at once; the seam holds the command in the window
+/// (its file says when it is there) and the signal is sent there. Judged by state: the process
+/// ends by itself, not by the signal; it waited for the action that cannot be undone, which ended
+/// by itself (`succeeded`, never interrupted); the task is `paused`, with one
+/// `task.pause_requested`.
+///
+/// (`mutation: the stop signals listened for after the request again`: the process is ended by
+/// the signal, and the task stays `running`.)
+#[test]
+fn req_cli_005_a_stop_signal_before_the_follower_listens_pauses_the_task_of_approve() {
+    use std::os::unix::process::ExitStatusExt;
+    let env = Env::new(5000, "external_write");
+    // The task that waits for approval, made by a command of its own: no daemon is started for
+    // this environment when the suite is served, and `approve` below is an embedded command.
+    let scope = env.scope();
+    let created = env
+        .command(&[
+            "--json",
+            "run",
+            "send it",
+            "--scope",
+            scope.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run");
+    let created: Value = serde_json::from_slice(&created.stdout).expect("the task as JSON");
+    let id = created["task"]["task_id"].as_str().unwrap().to_owned();
+    assert_eq!(created["task"]["state"], "waiting_user", "{created}");
+    let held = env.data.path().join("held");
+    let out_path = env.data.path().join("follow.stdout");
+    let err_path = env.data.path().join("follow.stderr");
+    let run = env
+        .command(&["--json", "approve", &id])
+        .env("MIMLYS_HOLD_BEFORE_FOLLOW", &held)
+        .stdout(std::fs::File::create(&out_path).unwrap())
+        .stderr(std::fs::File::create(&err_path).unwrap())
+        .spawn()
+        .unwrap();
+    let mut followed = Followed {
+        run,
+        out_path,
+        err_path,
+    };
+    followed.await_state(&env, "the command never reached the follower", || {
+        held.exists()
+    });
+    followed.interrupt();
+    let status = followed.exit(&env);
+    assert_eq!(
+        status.signal(),
+        None,
+        "the signal was taken as a stop signal, and did not end the process: {status:?}\n{}",
+        followed.stderr()
+    );
+    assert_eq!(
+        env.task(&id)["task"]["state"],
+        "paused",
+        "{}",
+        followed.stderr()
+    );
+    assert_eq!(
+        env.finished(&id),
+        ["succeeded"],
+        "the action that cannot be undone ended by itself"
+    );
+    assert_eq!(
+        env.events(&id)
+            .iter()
+            .filter(|e| e["event"] == "task.pause_requested")
+            .count(),
+        1,
+        "one pause was requested"
+    );
+}

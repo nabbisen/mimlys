@@ -18,7 +18,7 @@ use mimlys_core::spi::PositionedEvent;
 use mimlys_core::step::StepOutcome;
 use mimlys_core::task::{TaskState, WaitKind};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Nothing requested, a pause requested, a cancellation requested.
 const NONE: u8 = 0;
@@ -179,6 +179,18 @@ pub struct Signals {
     prompt: Mutex<Prompt>,
     /// Ends the wait of the prompt, when the channel to the user has one that can be ended.
     stop: Option<StopHandle>,
+    /// What the signals act on, once the task is known, and the signals that came before.
+    early: Mutex<Early>,
+}
+
+/// Where the signals stand before the task they are for is followed: the step they act on is
+/// not known until [`Signals::bind`], and a signal that comes before is held.
+#[derive(Default)]
+struct Early {
+    /// What the signals act on: set by `bind`.
+    step: Option<Arc<dyn Interrupt>>,
+    /// The signals that came before `bind`, each to be taken as it was the task's own.
+    held: u32,
 }
 
 /// Whether a prompt waits for the user, and whether a stop signal came to it.
@@ -193,43 +205,91 @@ enum Prompt {
 }
 
 impl Signals {
-    /// Installs the signal handler for `task_id`: the first signal asks the
-    /// step to start no new action and the task to pause and, when the step in
-    /// flight cannot be interrupted without leaving an outcome unknown, says
-    /// that it waits; the second interrupts anyway. A step that does not reach
-    /// its end within LIM-O1 has what can be undone in it interrupted.
+    /// Listens for the stop signals, **before the request that starts the task is sent**
+    /// (handoff 014e-5; REQ-CLI-005): since 014b the driver runs a task as soon as the request
+    /// that makes it `running` is handled, and a signal that came before the follower listened
+    /// met no handler, and the default ended the process with the task `running`.
     ///
-    /// The listeners are made here, once, before the task that waits on them
-    /// starts: a signal that arrives from now on is taken (the default action,
-    /// which ends the process, no longer applies to it), and one that arrives
-    /// while the first is being handled is not lost to a listener made after
-    /// it.
+    /// The listeners are made here, once, before the task that waits on them starts: a signal
+    /// that arrives from now on is taken (the default action, which ends the process, no longer
+    /// applies to it), and one that arrives while the first is being handled is not lost to a
+    /// listener made after it. The task is not known yet: a signal that comes before
+    /// [`Signals::bind`] is held, and **taken as the first stop signal of the task once it is
+    /// bound** (and a second one as the second): the task pauses at its first boundary, and
+    /// never runs on unasked.
     ///
-    /// A signal that comes while a prompt waits for the user (`begin_prompt`)
-    /// ends that wait through `at_prompt` instead: nothing runs at a prompt, so
-    /// there is nothing to pause or to cancel.
-    pub fn install(
-        runtime: Reader,
-        client: Client,
-        task_id: TaskId,
-        at_prompt: Option<StopHandle>,
-    ) -> Arc<Self> {
+    /// The first signal asks the step to start no new action and the task to pause and, when the
+    /// step in flight cannot be interrupted without leaving an outcome unknown, says that it
+    /// waits; the second interrupts anyway. A step that does not reach its end within LIM-O1 has
+    /// what can be undone in it interrupted.
+    ///
+    /// A signal that comes while a prompt waits for the user (`begin_prompt`) ends that wait
+    /// through `at_prompt` instead: nothing runs at a prompt, so there is nothing to pause or to
+    /// cancel.
+    ///
+    /// `hangup`: the terminal's closing is a stop signal too (the process owns the task).
+    pub fn listen(hangup: bool, at_prompt: Option<StopHandle>) -> Arc<Self> {
         let signals = Arc::new(Self::with_stop(at_prompt));
-        let Ok(mut stop) = StopSignals::new(!client.is_served()) else {
+        let Ok(mut stop) = StopSignals::new(hangup) else {
             return signals;
         };
         let shared = Arc::clone(&signals);
+        tokio::spawn(async move {
+            while stop.recv().await.is_ok() {
+                shared.arrived();
+            }
+        });
+        signals
+    }
+
+    /// The signals of a command that does not follow: none is listened for.
+    pub fn deaf() -> Arc<Self> {
+        Arc::new(Self::with_stop(None))
+    }
+
+    /// The task exists and is followed: the signals act on it from now on, and those that came
+    /// before are taken as its own, in order.
+    pub fn bind(self: &Arc<Self>, runtime: Reader, client: Client, task_id: TaskId) {
         let step: Arc<dyn Interrupt> = Arc::new(StepOf {
             runtime,
             client,
             task_id,
         });
-        tokio::spawn(async move {
-            while stop.recv().await.is_ok() {
-                shared.stopped(&step, grace());
+        self.bind_step(&step);
+    }
+
+    fn bind_step(self: &Arc<Self>, step: &Arc<dyn Interrupt>) {
+        let held = {
+            let mut early = self.early.lock().unwrap_or_else(PoisonError::into_inner);
+            early.step = Some(Arc::clone(step));
+            std::mem::take(&mut early.held)
+        };
+        for _ in 0..held {
+            self.stopped(step, grace());
+        }
+    }
+
+    /// One signal came: it acts on the step, or is held until there is one.
+    fn arrived(self: &Arc<Self>) {
+        let step = {
+            let mut early = self.early.lock().unwrap_or_else(PoisonError::into_inner);
+            match &early.step {
+                Some(step) => Arc::clone(step),
+                None => {
+                    early.held += 1;
+                    return;
+                }
             }
-        });
-        signals
+        };
+        self.stopped(&step, grace());
+    }
+
+    /// How many signals came before the task was bound (the test seam waits for one).
+    fn held(&self) -> u32 {
+        self.early
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .held
     }
 
     #[cfg(test)]
@@ -245,6 +305,7 @@ impl Signals {
             said: Mutex::new(Vec::new()),
             prompt: Mutex::new(Prompt::Idle),
             stop,
+            early: Mutex::default(),
         }
     }
 
@@ -515,24 +576,66 @@ impl StopSignals {
     }
 }
 
+/// The stop signals of a command that will follow a task, listened for **before the request that
+/// starts the task is sent** (handoff 014e-5). A command that does not follow (`--detach`) listens
+/// for none: the daemon goes on with its task, and the signal ends the command as it always did.
+pub fn listen(app: &App, interaction: &dyn Interaction) -> Arc<Signals> {
+    if app.detach {
+        return Signals::deaf();
+    }
+    Signals::listen(!app.client.is_served(), interaction.stop_handle())
+}
+
+/// The test seam of handoff 014e-5: `MIMLYS_HOLD_BEFORE_FOLLOW=<file>` holds the command between
+/// the request that started the task and the follower, in a build with `debug_assertions` on only
+/// (as `MIMLYS_RUN_DIR` is). It writes the file, and waits until a stop signal has come (at most a
+/// minute), so that a test sends the signal where the window was, and by a state, not by a delay.
+pub const HOLD_BEFORE_FOLLOW_ENV: &str = "MIMLYS_HOLD_BEFORE_FOLLOW";
+
+/// The seam: see [`HOLD_BEFORE_FOLLOW_ENV`]. Nothing in a release build.
+pub async fn hold_before_follow(signals: &Signals) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let Some(marker) = std::env::var_os(HOLD_BEFORE_FOLLOW_ENV).filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let _ = std::fs::write(marker, b"held");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while signals.held() == 0 && std::time::Instant::now() < until {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 /// Follows the task until it waits for the user without an interactive channel, pauses, halts
 /// or ends: prints its events, prompts when it waits, and sends what the user decides, and the
 /// stop signals, as requests. **It never runs a step**: the driver does (external design §4, "The
 /// driver and the follower"), and in embedded mode lives as long as the command.
+///
+/// The signals are listened for here: for a command that has sent no request that starts a task
+/// first (the test loop's).
 pub async fn drive(
     app: &App,
     task_id: TaskId,
     interaction: &mut dyn Interaction,
     out: &Output,
 ) -> Result<TaskView, AppError> {
+    let signals = listen(app, interaction);
+    drive_with(app, task_id, &signals, interaction, out).await
+}
+
+/// As [`drive`], with the signals the command listened for before it sent its request
+/// ([`listen`]): those that came since are the task's own first, now it is known.
+pub async fn drive_with(
+    app: &App,
+    task_id: TaskId,
+    signals: &Arc<Signals>,
+    interaction: &mut dyn Interaction,
+    out: &Output,
+) -> Result<TaskView, AppError> {
     let runtime = app.reader.clone();
     let client = app.client.clone();
-    let signals = Signals::install(
-        runtime.clone(),
-        client.clone(),
-        task_id,
-        interaction.stop_handle(),
-    );
+    signals.bind(runtime.clone(), client.clone(), task_id);
     let mut position = last_position(&runtime, task_id)?;
     // A task that is running is the driver's: it takes the task whoever made it so.
     client.attach(task_id);
@@ -596,11 +699,11 @@ pub async fn drive(
                                     .map(|s| s.index)
                             });
                         if !signals.begin_prompt() {
-                            return Ok(leave_at_prompt(&signals, view));
+                            return Ok(leave_at_prompt(signals, view));
                         }
                         let decision = interaction.approve(&approval, step_index);
                         if signals.end_prompt() {
-                            return Ok(leave_at_prompt(&signals, view));
+                            return Ok(leave_at_prompt(signals, view));
                         }
                         match decision {
                             Decision::Approve => {
@@ -629,11 +732,11 @@ pub async fn drive(
                             return Ok(view);
                         };
                         if !signals.begin_prompt() {
-                            return Ok(leave_at_prompt(&signals, view));
+                            return Ok(leave_at_prompt(signals, view));
                         }
                         let decision = interaction.plan(&task_id.to_string(), &plan);
                         if signals.end_prompt() {
-                            return Ok(leave_at_prompt(&signals, view));
+                            return Ok(leave_at_prompt(signals, view));
                         }
                         match decision {
                             PlanDecision::Approve { note } => {
@@ -653,11 +756,11 @@ pub async fn drive(
                             return Ok(view);
                         };
                         if !signals.begin_prompt() {
-                            return Ok(leave_at_prompt(&signals, view));
+                            return Ok(leave_at_prompt(signals, view));
                         }
                         let answer = interaction.answer(&question);
                         if signals.end_prompt() {
-                            return Ok(leave_at_prompt(&signals, view));
+                            return Ok(leave_at_prompt(signals, view));
                         }
                         match answer {
                             Some(text) => {
@@ -1008,6 +1111,54 @@ mod tests {
         assert!(!signals.waiting_said());
         assert_eq!(signals.lines(), [messages::SIGNAL_PAUSING]);
         assert_eq!(fake.interrupted(), 1, "interrupted once, at the grace");
+    }
+
+    /// REQ-CLI-005, handoff 014e-5: a signal that comes before the task is bound (the request that
+    /// starts it is being sent) acts on nothing, is held, and is taken as the task's first stop
+    /// signal when it is bound: the step is asked for no new action, and nothing is interrupted.
+    #[tokio::test(start_paused = true)]
+    async fn req_cli_005_a_signal_before_the_task_is_known_is_its_first_signal() {
+        let signals = Arc::new(Signals::new());
+        let (fake, step) = step();
+        signals.arrived();
+        assert_eq!(signals.held(), 1, "held, not lost");
+        assert_eq!(fake.asked_no_new_action(), 0, "nothing to act on yet");
+        assert_eq!(signals.stage(), NONE);
+        signals.bind_step(&step);
+        assert_eq!(signals.held(), 0);
+        assert_eq!(
+            fake.asked_no_new_action(),
+            1,
+            "the first signal of the task"
+        );
+        assert_eq!(signals.stage(), PAUSE);
+        assert_eq!(
+            fake.interrupted_anyway(),
+            0,
+            "a first signal cancels nothing"
+        );
+        // One that comes after the task is bound is the second.
+        signals.arrived();
+        assert_eq!(
+            fake.interrupted_anyway(),
+            1,
+            "the second signal of the task"
+        );
+    }
+
+    /// REQ-CLI-005, handoff 014e-5: two signals before the task is bound are its first and its
+    /// second, in order.
+    #[tokio::test(start_paused = true)]
+    async fn req_cli_005_two_signals_before_the_task_is_known_are_its_first_and_second() {
+        let signals = Arc::new(Signals::new());
+        let (fake, step) = step();
+        signals.arrived();
+        signals.arrived();
+        assert_eq!(signals.held(), 2);
+        signals.bind_step(&step);
+        assert_eq!(fake.asked_no_new_action(), 1);
+        assert_eq!(fake.interrupted_anyway(), 1);
+        assert_eq!(signals.stage(), CANCEL);
     }
 
     /// REQ-CLI-005, handoff 010e-3: the first signal asks for no new action

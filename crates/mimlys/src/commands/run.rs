@@ -135,6 +135,13 @@ pub async fn run(
     interaction: &mut dyn Interaction,
     out: &Output,
 ) -> Result<(), AppError> {
+    // The stop signals first: the request that creates the task starts it, and the driver runs
+    // it at once (handoff 014e-5). A task that is held is not followed, and no signal is taken.
+    let signals = if args.hold {
+        crate::follow::Signals::deaf()
+    } else {
+        crate::follow::listen(app, interaction)
+    };
     let task = create(app, args)?;
     // The level, who chose it and what the task runs with, first (REQ-TASK-013).
     if let Some(effort) = &task.effort {
@@ -155,7 +162,7 @@ pub async fn run(
         print_view(&app.reader.get_task(task.task_id)?, out);
         return Ok(());
     }
-    finish(app, task.task_id, interaction, out).await
+    finish(app, task.task_id, &signals, interaction, out).await
 }
 
 /// What sets the level of a task that is below `standard` without having been asked for: the

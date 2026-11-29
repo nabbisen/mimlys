@@ -538,6 +538,65 @@ fn req_cli_005_ctrl_c_in_a_following_client_pauses_and_closing_it_leaves_the_tas
     env.wait_state(&id, "paused");
 }
 
+/// REQ-CLI-005 (handoff 014e-5): a stop signal that comes to a client after the request that
+/// starts the task and before it follows is **the task's first stop signal, and reaches the
+/// daemon**: the client does not end by it, and the daemon's task, which its request started,
+/// pauses. The seam holds `run` in that window (its file says when it is there). Judged by state.
+#[cfg(unix)]
+#[test]
+fn req_cli_005_a_stop_signal_before_a_client_follows_pauses_the_task_in_the_daemon() {
+    use std::os::unix::process::ExitStatusExt;
+    let env = Env::new(&[slow("1239"), complete()]);
+    if !full_tier(
+        &env,
+        "req_cli_005_a_stop_signal_before_a_client_follows_pauses_the_task_in_the_daemon",
+    ) {
+        return;
+    }
+    env.start_daemon();
+    let scope = env.scope();
+    let held = env.data.path().join("held");
+    let mut run = env
+        .command(&[
+            "run",
+            "sleep",
+            "--scope",
+            scope.to_str().unwrap(),
+            "--grant",
+            "host_tool:probe",
+        ])
+        .env("MIMLYS_HOLD_BEFORE_FOLLOW", &held)
+        .stdout(std::fs::File::create(env.data.path().join("run.stdout")).unwrap())
+        .stderr(std::fs::File::create(env.data.path().join("run.stderr")).unwrap())
+        .spawn()
+        .unwrap();
+    assert!(
+        wait_for(Duration::from_secs(60), || held.exists()),
+        "the client never reached the follower"
+    );
+    let _ = Command::new("kill")
+        .args(["-INT", &run.id().to_string()])
+        .status();
+    let mut status = None;
+    wait_for(common::BOUND, || {
+        status = run.try_wait().unwrap();
+        status.is_some()
+    });
+    let Some(status) = status else {
+        let _ = run.kill();
+        let _ = run.wait();
+        panic!("the client did not end after the stop signal");
+    };
+    assert_eq!(
+        status.signal(),
+        None,
+        "the signal was a stop signal, and did not end the client: {status:?}"
+    );
+    let (_, tasks) = env.json(&["task", "list"]);
+    let id = tasks[0]["task_id"].as_str().unwrap().to_owned();
+    env.wait_state(&id, "paused");
+}
+
 /// REQ-CLI-005, external design §19.5: a client that goes away (killed, a closed terminal)
 /// **leaves the task running**; the daemon goes on.
 #[test]

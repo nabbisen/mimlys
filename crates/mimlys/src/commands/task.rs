@@ -3,6 +3,7 @@
 use crate::app::{App, AppError, ReadApp};
 use crate::client::Deleted;
 use crate::commands::{finish, parse_duration_ms, print_view};
+use crate::follow;
 use crate::messages;
 use crate::output::Output;
 use crate::prompt::Interaction;
@@ -188,8 +189,10 @@ pub async fn resume(
     } else {
         None
     };
+    // The stop signals first: the request starts the task (handoff 014e-5).
+    let signals = follow::listen(app, interaction);
     app.client.resume_task(id, extend)?;
-    finish(app, id, interaction, out).await
+    finish(app, id, &signals, interaction, out).await
 }
 
 /// `task pause`: only meaningful for a task this process runs; from

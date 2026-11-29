@@ -2,7 +2,8 @@
 
 use crate::app::{App, AppError};
 use crate::client::Applied;
-use crate::commands::finish;
+use crate::commands::{finish, listen_unless_running};
+use crate::follow;
 use crate::messages;
 use crate::output::Output;
 use crate::prompt::{Interaction, parse_grant};
@@ -21,6 +22,8 @@ pub async fn run(
         detail: e.to_owned(),
     })?;
     app.check_host_tool_grant(&kind)?;
+    // The stop signals before the request, when it cannot wait for a step (handoff 014e-5).
+    let early = listen_unless_running(app, id, interaction)?;
     // Sent once, but a repeat after a broken connection may find it recorded and its task deleted
     // since: it took effect, and the task is gone.
     let Applied::Done(grant) = app.client.grant_capability(id, kind)? else {
@@ -35,5 +38,6 @@ pub async fn run(
     if out.json() {
         return Ok(());
     }
-    finish(app, id, interaction, out).await
+    let signals = early.unwrap_or_else(|| follow::listen(app, interaction));
+    finish(app, id, &signals, interaction, out).await
 }
