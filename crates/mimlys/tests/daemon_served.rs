@@ -546,7 +546,7 @@ fn req_cli_005_ctrl_c_in_a_following_client_pauses_and_closing_it_leaves_the_tas
 #[test]
 fn req_cli_005_a_stop_signal_before_a_client_follows_pauses_the_task_in_the_daemon() {
     use std::os::unix::process::ExitStatusExt;
-    let env = Env::new(&[slow("1239"), complete()]);
+    let env = Env::new(&[slow("1247"), complete()]);
     if !full_tier(
         &env,
         "req_cli_005_a_stop_signal_before_a_client_follows_pauses_the_task_in_the_daemon",
