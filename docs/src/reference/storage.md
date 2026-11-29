@@ -177,4 +177,14 @@ reason for a halt, an event. What each release does with the same store:
   release wrote, use 0.13 or later; to go on with its tasks, the release that wrote
   them.
 
+- **0.13.0 reads a store 0.14.0 wrote.** The events `task.line_changed` (a task's wait
+  in a daemon's line) and `daemon.refused` are shown by their names, marked `(unknown to
+  this release)`, and counted in `metrics` under their names; the fields 0.14 added to
+  other events (`request_id`, `error_kind`, `error_detail`) are not shown. Checked with
+  the real 0.13.0 binary. What 0.13.0 does not do is share the store with a running
+  daemon: a command of 0.13.0 that writes is refused while a 0.14 daemon holds the
+  store, naming it, and 0.13.0 has no `daemon` command, so stop the daemon with 0.14
+  (`mimlys daemon stop`) before you go back. A configuration that sets `daemon_idle`
+  or `serve` is refused by 0.13.0 as unknown: remove both keys.
+
 A store that holds no such word reads exactly as it did: no marker appears anywhere.

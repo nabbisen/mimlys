@@ -2,7 +2,7 @@
 
 **Status (2026-11-28): done.** Items 0 to 7 landed at `82eb524`, 014c-5 at `26b7af2` and 014c-6 at `1c87e80` (`.git-exclude/reviewed/handoff-014c/README.md` and its `-5` and `-6`).
 
-**RFC.** [RFC 014](../../accepted/014-local-daemon.md), read with its **Amendment 1**, items 4 to 11. **From.** The scope of 0.14 (`ROADMAP.md`, "Release 0.14", phase 2), after 014a and 014b.
+**RFC.** [RFC 014](../../done/014-local-daemon.md), read with its **Amendment 1**, items 4 to 11. **From.** The scope of 0.14 (`ROADMAP.md`, "Release 0.14", phase 2), after 014a and 014b.
 
 **Specification** (written before this handoff):
 - **external design §19.5 (new), whole;** §4 (requests, the request id, repeats); §20 (five new rows);
