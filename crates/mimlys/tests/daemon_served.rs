@@ -1649,3 +1649,107 @@ fn req_conf_008_a_revoke_sent_again_after_a_break_says_what_the_first_did() {
         "the first revoke removed it; the repeat says so: {revoked}"
     );
 }
+
+/// A transport to the daemon of `env`, as the client of a command makes it (the registry's
+/// directory, the data directory and the configuration the daemon was started with).
+fn socket_to(env: &Env) -> std::sync::Arc<mimlys::daemon::transport::Socket> {
+    let loaded = mimlys::config::Config::load(Some(&env.config)).expect("the configuration loads");
+    let data_dir = loaded.config.data_dir().expect("a data directory");
+    mimlys::daemon::transport::Socket::new(env.registry.path(), data_dir, loaded)
+}
+
+/// How many times the daemon's log says that a `toolchain` request arrived under `id`.
+fn arrivals(env: &Env, id: &mimlys_core::ids::RequestId) -> usize {
+    let id = id.to_string();
+    env.daemon_log()
+        .lines()
+        .filter(|l| l.contains("a toolchain request arrived") && l.contains(&id))
+        .count()
+}
+
+/// REQ-CONF-008, REQ-ARCH-004 (014e, item 1; the lead's mutation of 014d-5): **`toolchain revoke
+/// --all` is never sent twice.** The daemon applies it and cuts the connection before the answer
+/// (the seam of the repeat), as a connection that broke after the request took effect. The client
+/// does not send it again, whatever the platform (the daemon stops as it runs it where there is
+/// something to remove), and says that the permissions may or may not be removed and to run the
+/// command again, which removes exactly what is left. The daemon's log says that it arrived once.
+/// (Every platform: the request is made through the transport, as the command makes it where a
+/// container exists; elsewhere the daemon answers that nothing is needed.)
+/// (`mutation: revoke --all sent again`: the log says it arrived twice, and where the daemon
+/// still answers, the repeat is answered and the client says nothing was lost)
+#[test]
+fn req_conf_008_revoke_all_cut_after_it_was_sent_is_not_sent_again() {
+    use mimlys::client::Transport;
+    use mimlys::daemon::wire::ToolchainRequest;
+    let env = Env::new(&[complete()]).env("MIMLYS_DAEMON_CUT_ANSWER", "toolchain_revoke_all");
+    env.start_daemon();
+    let socket = socket_to(&env);
+    let id = mimlys_core::ids::RequestId::new(&mimlys_core::ids::SystemIds);
+    let answered = socket
+        .toolchain(id, &ToolchainRequest::RevokeAll)
+        .expect("the transport to a daemon runs the request itself");
+    let said = match answered {
+        Err(e) => e.to_string(),
+        Ok(answer) => panic!("the answer was cut, and a repeat answered {answer:?}"),
+    };
+    assert!(
+        said.contains("run `mimlys toolchain revoke --all` again")
+            && said.contains("may or may not be removed"),
+        "the client says what is not known and what to do: {said}"
+    );
+    assert!(
+        wait_for(Duration::from_secs(30), || arrivals(&env, &id) >= 1),
+        "the daemon logs the request: {}",
+        env.daemon_log()
+    );
+    assert_eq!(
+        arrivals(&env, &id),
+        1,
+        "it arrived once, and was not sent again: {}",
+        env.daemon_log()
+    );
+}
+
+/// REQ-ARCH-004, REQ-CONF-008 (014e, item 1): **beside it, a `toolchain revoke <path>` whose
+/// answer was cut is sent again once, under the same id**, and is answered with what the first one
+/// did (the daemon keeps the answer by the id). The log says that it arrived twice, both times
+/// under the one id, and the answer is the first's: on Windows the permission was removed, not
+/// "held none", which a second revoke would say; elsewhere nothing is needed.
+/// (`mutation: a revoke not sent again` and `mutation: the repeat under a new id` fail the
+/// arrivals under the id; `mutation: the daemon's remembered answers not used` fails the answer
+/// on Windows)
+#[test]
+fn req_arch_004_a_revoke_cut_after_it_was_sent_is_sent_again_once_under_the_same_id() {
+    use mimlys::client::Transport;
+    use mimlys::daemon::wire::{ToolchainAnswer, ToolchainRequest};
+    let env = Env::new(&[complete()]).env("MIMLYS_DAEMON_CUT_ANSWER", "toolchain_revoke");
+    env.start_daemon();
+    let socket = socket_to(&env);
+    let id = mimlys_core::ids::RequestId::new(&mimlys_core::ids::SystemIds);
+    let answer = socket
+        .toolchain(
+            id,
+            &ToolchainRequest::Revoke {
+                path: tools_dir(&env),
+            },
+        )
+        .expect("the transport to a daemon runs the request itself")
+        .unwrap_or_else(|e| panic!("the repeat was answered, not failed: {e}"));
+    let expected = if cfg!(windows) {
+        ToolchainAnswer::Revoked { held: true }
+    } else {
+        ToolchainAnswer::NotNeeded
+    };
+    assert_eq!(answer, expected, "the first one's answer");
+    assert!(
+        wait_for(Duration::from_secs(30), || arrivals(&env, &id) >= 2),
+        "the daemon logs both arrivals under the one id: {}",
+        env.daemon_log()
+    );
+    assert_eq!(
+        arrivals(&env, &id),
+        2,
+        "once, and once more: {}",
+        env.daemon_log()
+    );
+}

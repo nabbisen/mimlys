@@ -882,6 +882,10 @@ impl Served {
     /// daemon ends.
     fn toolchain(&self, id: RequestId, request: wire::ToolchainRequest) -> (Reply, bool) {
         self.touch();
+        // One line for each arrival, under its id: a request sent again after a break arrives
+        // twice under one id, and the log (and a test) can tell from a request sent twice by
+        // mistake (`revoke --all` is never sent again, REQ-ARCH-004).
+        tracing::info!(request_id = %id, request = request.name(), "a toolchain request arrived");
         let failed = |failure| Reply::ToolchainFailed { failure };
         if self.stopping.load(Ordering::SeqCst) {
             return (
