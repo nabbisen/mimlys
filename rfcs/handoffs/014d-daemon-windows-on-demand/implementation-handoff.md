@@ -1,6 +1,6 @@
 # Handoff 014d — The daemon on Windows, on-demand start, and the book's page (release 0.14, phase 3)
 
-**Status (2026-11-29):** items 0 to 4 landed at `a5da8f7` (`.git-exclude/reviewed/handoff-014d/README.md`); 014d-5 next.
+**Status (2026-11-29): done.** Items 0 to 4 landed at `a5da8f7`, and 014d-5 at `cce4afa` (`.git-exclude/reviewed/handoff-014d/README.md`, `.git-exclude/reviewed/handoff-014d-5/README.md`). RFC 014's daemon is complete with it.
 
 **RFC.** [RFC 014](../../accepted/014-local-daemon.md), read with its **Amendment 1**, items 4, 5, 10 and 11. **From.** The scope of 0.14 (`ROADMAP.md`, "Release 0.14", phase 3). It is the last handoff of the daemon.
 
