@@ -20,7 +20,7 @@ one** (`serve = "on_demand"`, below).
 | What it is | Each command is a runtime. | One process holds the store and runs every client's tasks; a command is a client. |
 | How it starts | By running a command. | `mimlys daemon start`, or, with `serve = "on_demand"`, by the first command that finds none. |
 | How it stops | When the command ends. | `mimlys daemon stop`; or by itself after `daemon_idle` (30 minutes by default) with nothing to do. |
-| Closing the terminal | **Stops the task** with the process. | **The task goes on.** |
+| Closing the terminal | **Pauses the task** at its next boundary, as Ctrl-C does, and the command ends. | **The task goes on.** |
 | Ctrl-C | Pauses the task at its next boundary. | Pauses it, in the client that follows it. |
 | `--detach` | Refused: it needs a daemon. | The command returns when the task is running. |
 | Your configuration and your secrets | Read by each command, so a change is the next command's. | **Read when the daemon starts.** |
@@ -86,7 +86,7 @@ and sends its request through it. The daemon outlives that command, and ends by 
 
 ### Closing the terminal
 
-Embedded, closing the terminal ends the process, and the task stops with it. As a daemon, the task
+Embedded, closing the terminal ends the command, and the task pauses at its next boundary first, as for Ctrl-C (`mimlys task resume` goes on with it). As a daemon, the task
 **goes on**: it belongs to the daemon, not to the terminal that started it. Ctrl-C in a client that
 follows a task asks for a pause at the next boundary, in both modes; closing the client leaves the
 task running.

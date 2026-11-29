@@ -106,3 +106,7 @@ The decisions were written against 0.10's code. Read against 0.13.0's code, and 
     - **5:** the user's SID alone, with no service account.
 
     The macOS socket path that does not fit is refused, saying why, never truncated.
+
+**Decided at the owner's re-review of 0.14 (2026-11-29), before its release candidate:**
+- **Decision 10's metrics, which Amendment 1 did not address.** A task's wait in the daemon's line is recorded (`task.line_changed`) and counted (`line_wait_ms`, `line_waits`), as an admission's wait is, so that `events` explains a late start. The line's length and the clients connected are a moment's state, and `mimlys daemon status` shows them. They are not metrics.
+- **Closing the terminal in embedded mode pauses the task,** as Ctrl-C does, rather than killing the process and leaving the task to be recovered `halted`. The terminal's hangup (SIGHUP) on Unix, and the console's close on Windows, are stop signals (REQ-CLI-005). The two modes then differ only where they must: in served mode the task goes on, because it is the daemon's.

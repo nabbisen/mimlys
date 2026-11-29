@@ -17,6 +17,26 @@
 - **The test:** a connection cut after `revoke --all` was sent (the seam `MIMLYS_DAEMON_CUT_ANSWER`). The client does not send it again, and says to run it again. Beside it, a cut `revoke <path>` is sent again once, under the same id.
 - **Mutation:** `revoke --all` sent again. Say which test kills it.
 
+## 1b. Before the candidate: two more, from the owner's re-review of 0.14 (2026-11-29)
+
+**If you have begun the candidate already, do these first, on `main`, then cut it again.** External design §17.1, §17.2, §19.5 and REQ-CLI-005 were amended for them, and RFC 014 says why.
+
+1. **A wait in the daemon's line is recorded and counted.**
+   - **What is wrong:** a task that waits in a daemon's line leaves no event. When the wait is over, nothing in `events` explains why the task started late, while a wait for an admission slot or for the engine is recorded (`task.admission_changed`). RFC 014's decision 10 promised "wait per task" in the metrics, and nothing delivered it.
+   - **Change:**
+     - **the event** `task.line_changed{state: waiting | started | left, behind?, waited_ms?}`: `waiting` when the task joins the line, naming the task ahead; `started` when it leaves the line by starting; `left` when a cancel, pause, delete or `stop` takes it out. Both of the last two carry how long it waited;
+     - **the metrics** `line_wait_ms` and `line_waits`, beside `admission_wait_ms` and `admission_waits`, per task with `--task` and over all tasks;
+     - **not metrics:** the line's length and the clients connected stay `daemon status`'s.
+   - **Check:** 0.13.0 reads a store with `task.line_changed` (an event it does not know, shown by name, 004e's rule).
+   - **Tests:** each state, through a real daemon; the metrics' counts. **Mutation:** the event not written when a task joins the line.
+2. **Closing the terminal pauses an embedded task** (REQ-CLI-005, amended).
+   - **What is wrong:** nothing handles the terminal's hangup. Closing the terminal of an embedded `run` kills the process, and the next command finds the task `running` and recovers it (`halted` `recovered`, an action in flight rolled back). The book said "stops the task", which is softer than what happens.
+   - **Change:**
+     - **Unix:** the hangup (SIGHUP) is a stop signal with the first signal's rules: no new action, a pause at the boundary, the irreversible action waited for, within LIM-O1. Standard output may be gone by then, and a write to it ends quietly (REQ-CLI-009).
+     - **Windows:** the console's close (`CTRL_CLOSE_EVENT`) is the same, within the time Windows gives a process. Say how long that is, and what happens to a task whose step does not end in it.
+   - **The book's page** already says "pauses the task at its next boundary". Make it true.
+   - **Tests:** an embedded `run` whose terminal is hung up (a pseudo-terminal closed, as `stop_at_prompt` does) leaves the task `paused`, not `running` or `halted`. **Mutation:** the hangup not handled.
+
 ## 2. Versions and the CHANGELOG
 
 - **Versions:** make every crate `0.14.0`, with every inter-crate pin and `Cargo.lock` agreeing.
@@ -27,6 +47,8 @@
 - **"Changed" leads with what an upgrading user meets first:**
   - the daemon is opt-in, and nothing changes until you start one (`mimlys daemon start`, or `serve = "on_demand"`);
   - the worker now leads a session of its own in both modes;
+  - closing the terminal of an embedded command pauses its task, as Ctrl-C does (1b, item 2);
+  - a wait in a daemon's line is recorded (`task.line_changed`) and counted (`line_wait_ms`, `line_waits`) (1b, item 1);
   - events carry `request_id`, `workspace.promotion_failed` carries `error_kind` and `error_detail`, and a first stop signal during a step writes one `task.pause_requested`;
   - `status` lists tasks that have not started;
   - LIM-O2's register row says `fixed` (it was never configurable).
