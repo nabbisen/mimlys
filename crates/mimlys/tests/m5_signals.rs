@@ -1107,9 +1107,9 @@ fn req_cli_005_sighup_in_an_embedded_command_pauses_its_task() {
 /// follow a task as for `run` (`m6a_host_tools` has `run`'s). `approve` starts the action of a
 /// task that waited, and the driver runs it at once; the seam holds the command in the window
 /// (its file says when it is there) and the signal is sent there. Judged by state: the process
-/// ends by itself, not by the signal; it waited for the action that cannot be undone, which ended
-/// by itself (`succeeded`, never interrupted); the task is `paused`, with one
-/// `task.pause_requested`.
+/// ends by itself, not by the signal; the action that cannot be undone was waited for (`succeeded`)
+/// or, when the request came before the step had recorded it as running, never begun
+/// (`cancelled`), and never interrupted; the task is `paused`, with one `task.pause_requested`.
 ///
 /// (`mutation: the stop signals listened for after the request again`: the process is ended by
 /// the signal, and the task stays `running`.)
@@ -1165,10 +1165,15 @@ fn req_cli_005_a_stop_signal_before_the_follower_listens_pauses_the_task_of_appr
         "{}",
         followed.stderr()
     );
-    assert_eq!(
-        env.finished(&id),
-        ["succeeded"],
-        "the action that cannot be undone ended by itself"
+    // Where the signal fell decides which of two right ends the action has, and a slow runner
+    // moves it (minimum Rust version, run 46324311986): the action had begun, and the process
+    // waited for it (`succeeded`, never interrupted); or the request came before the step
+    // recorded it as running, and it was closed without its call (`cancelled`, never begun,
+    // external design §19.2). What it is never: interrupted (`unknown`), or `halted`.
+    let finished = env.finished(&id);
+    assert!(
+        finished == ["succeeded"] || finished == ["cancelled"],
+        "the action that cannot be undone was waited for or never begun: {finished:?}"
     );
     assert_eq!(
         env.events(&id)
