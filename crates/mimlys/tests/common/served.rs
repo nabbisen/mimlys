@@ -82,6 +82,12 @@ const NOT_SERVED: &[(&str, &str)] = &[
         "req_priv_004_with_the_prompt_option_on_the_level_does_not_matter",
         "the lines of a step are written by the process that runs it: under a daemon, its log's",
     ),
+    // The subject is the absence of a daemon (018a): a served suite starts one for the first
+    // command that writes.
+    (
+        "req_cli_010_detach_without_a_daemon_is_invalid_request",
+        "its subject is a command that finds no daemon: a served suite starts one before it",
+    ),
     // The subject is the end of an embedded process, or its start.
     (
         "req_conf_008_an_old_wide_entry_is_replaced_at_start",

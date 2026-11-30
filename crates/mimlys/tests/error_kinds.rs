@@ -226,10 +226,6 @@ fn req_cli_010_what_the_person_must_fix_is_invalid_request() {
             vec!["run", "x", "--scope", &scope, "--completion-check", "{"],
         ),
         (
-            "--detach with no daemon",
-            vec!["run", "x", "--scope", &scope, "--detach"],
-        ),
-        (
             "a language mimlys has no interpreter for",
             vec!["interpreters", "install", "nolang"],
         ),
@@ -273,4 +269,22 @@ fn req_cli_010_a_file_that_cannot_be_read_is_still_internal() {
     let (code, _, stderr) = world.run(Some(&config), &["model", "probe"]);
     assert_eq!(code, 1, "{stderr}");
     assert!(stderr.starts_with("error (internal): "), "{stderr}");
+}
+
+/// REQ-CLI-010: `--detach` with no daemon is refused before anything is created, as a request the
+/// person must fix (start a daemon, or leave the command to follow the task).
+#[test]
+fn req_cli_010_detach_without_a_daemon_is_invalid_request() {
+    let world = World::new();
+    let config = world.with_script();
+    let scope = world.scope();
+    let (code, value) = world.json(Some(&config), &["run", "x", "--scope", &scope, "--detach"]);
+    assert_kind(code, &value, "invalid_request", "--detach without a daemon");
+    let (code, _, stderr) = world.run(Some(&config), &["run", "x", "--scope", &scope, "--detach"]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.starts_with("error (invalid_request): --detach needs a daemon"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("mimlys daemon start"), "{stderr}");
 }
