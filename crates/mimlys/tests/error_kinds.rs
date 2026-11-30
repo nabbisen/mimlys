@@ -124,16 +124,21 @@ fn req_cli_010_a_run_with_no_backend_to_decide_with_is_invalid_request() {
     let world = World::new();
     let scope = world.scope();
     // No configuration file at all: the built-in defaults, whose backend is a fake without a script.
-    let (code, _, stderr) = world.run(None, &["run", "x", "--scope", &scope]);
-    assert_eq!(code, 1, "{stderr}");
-    assert!(
-        stderr.starts_with("error (invalid_request): "),
-        "no backend is the person's to give: {stderr}"
-    );
-    assert!(stderr.contains("no backend to decide with"), "{stderr}");
-    let (code, value) = world.json(None, &["run", "x", "--scope", &scope]);
-    assert_kind(code, &value, "invalid_request", "no configuration");
-    assert!(value["error"]["detail"].get("component").is_none());
+    // Not on Windows: a command that writes makes the data directory first, and with no
+    // configuration that is the system's own Local AppData folder, which a runner of CI owns as
+    // Administrators and mimlys refuses to use. The file case below is the same check there.
+    if !cfg!(windows) {
+        let (code, _, stderr) = world.run(None, &["run", "x", "--scope", &scope]);
+        assert_eq!(code, 1, "{stderr}");
+        assert!(
+            stderr.starts_with("error (invalid_request): "),
+            "no backend is the person's to give: {stderr}"
+        );
+        assert!(stderr.contains("no backend to decide with"), "{stderr}");
+        let (code, value) = world.json(None, &["run", "x", "--scope", &scope]);
+        assert_kind(code, &value, "invalid_request", "no configuration");
+        assert!(value["error"]["detail"].get("component").is_none());
+    }
     // A file whose `default` is a fake without a script is the same setting.
     let config = world.config("[backends.default]\nkind = \"fake\"\n");
     let (code, value) = world.json(Some(&config), &["run", "x", "--scope", &scope]);
