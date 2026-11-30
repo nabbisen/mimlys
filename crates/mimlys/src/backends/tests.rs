@@ -491,3 +491,59 @@ fn req_cfg_007_make_default_is_default_or_absent() {
     assert_eq!(absent.adapter.describe().kind, "none");
     assert!(none.config.default_backend().is_err());
 }
+
+/// REQ-CLI-010 (RFC 018): what the person must give or fix is `invalid_request`: a fake backend
+/// without its script, in the built-in defaults and in a file, and a script that cannot be read.
+/// Each message names where the configuration is (REQ-CLI-010, CLR-13).
+#[test]
+fn req_cli_010_a_backend_without_a_usable_script_is_invalid_request() {
+    use crate::config::ConfigPlace;
+    // The built-in defaults: a fake backend without a script, and the path that was looked at.
+    let defaults = Loaded {
+        config: Config::default(),
+        path: None,
+        secrets: vec![],
+        deprecations: vec![],
+    };
+    let error = Backend::make_default(&defaults, None)
+        .unwrap()
+        .ready()
+        .unwrap_err();
+    assert_eq!(error.kind(), "invalid_request");
+    assert!(error.to_string().contains("no backend to decide with"));
+    if let ConfigPlace::NoFile(Some(path)) = defaults.place() {
+        assert!(error.to_string().contains(&path.display().to_string()));
+    }
+    // A file whose fake backend has no script names the file.
+    let file = Loaded {
+        config: load(&v2("[backends.default]\nkind = \"fake\"\n")).unwrap(),
+        path: Some(std::path::PathBuf::from("/x/mimlys.toml")),
+        secrets: vec![],
+        deprecations: vec![],
+    };
+    let error = Backend::make_default(&file, None)
+        .unwrap()
+        .ready()
+        .unwrap_err();
+    assert_eq!(error.kind(), "invalid_request");
+    assert!(error.to_string().contains("/x/mimlys.toml"), "{error}");
+    // A script that is not there is the setting `script`, to fix.
+    let missing = Loaded {
+        config: load(&v2(
+            "[backends.default]\nkind = \"fake\"\nscript = \"/no/such/script.json\"\n",
+        ))
+        .unwrap(),
+        path: None,
+        secrets: vec![],
+        deprecations: vec![],
+    };
+    let error = Backend::make(&missing, "default", None).err().unwrap();
+    assert_eq!(error.kind(), "invalid_request");
+    assert!(
+        error.to_string().contains("/no/such/script.json")
+            && error
+                .to_string()
+                .contains("fix `script` in [backends.default]"),
+        "{error}"
+    );
+}

@@ -162,13 +162,9 @@ fn req_cli_010_what_the_person_must_fix_is_invalid_request() {
             "{what}: {stderr}"
         );
     }
-    // A script that cannot be read is the setting `script` that the person must fix.
-    let unreadable = world.config(&format!(
-        "[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
-        world.dir.path().join("no-script.json").to_string_lossy()
-    ));
-    let (code, value) = world.json(Some(&unreadable), &["run", "x", "--scope", &scope]);
-    assert_kind(code, &value, "invalid_request", "an unreadable script");
+    // A script that cannot be read is the setting `script` that the person must fix: a unit test
+    // of `Backend::make` holds it (`req_cli_010_a_backend_without_a_usable_script_is_invalid_request`),
+    // because a daemon cannot start on such a configuration and a served run could not serve it.
 }
 
 /// REQ-CLI-010: a real fault stays `internal`. The record of probe results is a directory where a
