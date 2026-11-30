@@ -218,24 +218,24 @@ fn req_conf_006_the_runtimes_own_directories_are_never_links() {
     for name in ["workspaces", "tmp", "interpreters"] {
         let dir = data.join(name);
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(refuse_link(&dir), Ok(()), "{name} as a directory");
+        refuse_link(&dir).unwrap_or_else(|e| panic!("{name} as a directory: {e}"));
         let moved = data.join(format!("{name}-moved"));
         std::fs::rename(&dir, &moved).unwrap();
         link(&elsewhere, &dir);
         let e = refuse_link(&dir).unwrap_err();
+        // Handoff 018a-4: the refusal of a place carries its type, and names the path.
+        let place = UntrustedPlace::of(&e)
+            .unwrap_or_else(|| panic!("{name} as a link: not a typed refusal: {e}"));
+        assert_eq!(place.path, dir, "{name} as a link: the path it names");
         assert!(
-            e.contains(&dir.display().to_string()) && e.contains("link"),
+            place.detail.contains(&dir.display().to_string()) && place.detail.contains("link"),
             "{name} as a link: {e}"
         );
         unlink(&dir);
         std::fs::rename(&moved, &dir).unwrap();
-        assert_eq!(refuse_link(&dir), Ok(()), "{name} restored");
+        refuse_link(&dir).unwrap_or_else(|e| panic!("{name} restored: {e}"));
     }
-    assert_eq!(
-        refuse_link(&data.join("not-yet")),
-        Ok(()),
-        "a missing directory"
-    );
+    refuse_link(&data.join("not-yet")).expect("a missing directory");
 }
 
 /// REQ-CONF-006 (handoff 011n item 9), Unix: the descriptors are those of the

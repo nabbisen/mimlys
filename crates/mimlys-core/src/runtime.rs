@@ -127,6 +127,15 @@ pub enum RuntimeError {
         /// Which component.
         component: String,
     },
+    /// A daemon that a client cannot use: it does not answer, the connection was lost and not made
+    /// again, it refuses the request, or it runs another version, configuration or secret
+    /// (handoff 018a-4). `unavailable`, `component: "daemon"`; the message names the command that
+    /// helps (`mimlys daemon restart` or `mimlys daemon status`).
+    #[error("{detail}")]
+    DaemonUnusable {
+        /// Why, and the next step.
+        detail: String,
+    },
     /// The store failed.
     #[error("{0}")]
     Persistence(#[from] PersistenceError),
@@ -227,6 +236,7 @@ impl RuntimeError {
             RuntimeError::Denied { .. } => "denied",
             RuntimeError::Conflict { .. } => "conflict",
             RuntimeError::Unavailable { .. }
+            | RuntimeError::DaemonUnusable { .. }
             | RuntimeError::Backend(_)
             | RuntimeError::Workspace(WorkspaceError::PermissionsNotApplied { .. }) => {
                 "unavailable"
@@ -274,6 +284,7 @@ impl RuntimeError {
         match self {
             // The runtime names the component itself: the adapter whose call it contained.
             RuntimeError::Unavailable { component } => Some(component.clone()),
+            RuntimeError::DaemonUnusable { .. } => Some(DAEMON.into()),
             RuntimeError::Backend(_) => Some(MODEL_BACKEND.into()),
             RuntimeError::Workspace(w) => w.component().map(str::to_owned),
             RuntimeError::InvalidRequest { .. }
@@ -375,6 +386,9 @@ pub const MODEL_BACKEND: &str = "model_backend";
 
 /// The component of the guarded calls into the tool provider.
 pub const TOOL_PROVIDER: &str = "tool_provider";
+
+/// The component of a daemon that a client cannot use (handoff 018a-4).
+pub const DAEMON: &str = "daemon";
 
 /// The runtime.
 pub struct Runtime {

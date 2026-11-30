@@ -88,6 +88,16 @@ const NOT_SERVED: &[(&str, &str)] = &[
         "req_cli_010_detach_without_a_daemon_is_invalid_request",
         "its subject is a command that finds no daemon: a served suite starts one before it",
     ),
+    // The subject is a data directory that mimlys refuses to use (Windows, handoff 018a-4): no
+    // daemon can start on it either, and what is said is what the command that opens it says.
+    (
+        "req_cli_010_a_data_directory_of_another_owner_is_denied_untrusted_place_on_windows",
+        "its subject is a data directory that mimlys refuses to use: no daemon could start on it",
+    ),
+    (
+        "req_cli_010_a_link_where_a_directory_of_mimlys_must_be_is_denied_untrusted_place",
+        "its subject is a data directory that mimlys refuses to use: no daemon could start on it",
+    ),
     // The subject is the end of an embedded process, or its start.
     (
         "req_conf_008_an_old_wide_entry_is_replaced_at_start",

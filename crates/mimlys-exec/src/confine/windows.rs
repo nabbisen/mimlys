@@ -1278,6 +1278,7 @@ pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
     // it by type, `io::Error::get_ref`), any other failure as its text.
     let to_io = |e: acl::AclError| match e {
         acl::AclError::Refused(refusal) => std::io::Error::other(refusal),
+        acl::AclError::Untrusted(place) => place.into_io(),
         acl::AclError::Failed(text) => std::io::Error::other(text),
     };
     if let Some(parent) = path.parent()

@@ -17,6 +17,7 @@
 //! The names and the components are decided by pure functions, tested on every
 //! platform.
 
+use super::UntrustedPlace;
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
@@ -126,16 +127,25 @@ pub fn is_link(path: &Path) -> std::io::Result<bool> {
 
 /// The runtime's own directories (`workspaces`, `tmp`, `interpreters`) are
 /// never links (handoff 011o, D5): a link there would carry the container's
-/// permissions, or the tools' writes, to another place. `Err` names the path
-/// and the remedy. Checked at creation and at every start.
-pub fn refuse_link(path: &Path) -> Result<(), String> {
+/// permissions, or the tools' writes, to another place. A link is refused as an
+/// [`UntrustedPlace`], carried by its type in the error, with the path and the
+/// remedy in its words (handoff 018a-4); a directory that cannot be looked at
+/// is an ordinary I/O error. Checked at creation and at every start.
+pub fn refuse_link(path: &Path) -> std::io::Result<()> {
     match is_link(path) {
         Ok(false) => Ok(()),
-        Ok(true) => Err(format!(
-            "{} is a link (a symbolic link or a junction), and mimlys's own directories are never links: remove the link, and move what it points to into place as an ordinary directory",
-            path.display()
+        Ok(true) => Err(UntrustedPlace {
+            path: path.to_owned(),
+            detail: format!(
+                "{} is a link (a symbolic link or a junction), and mimlys's own directories are never links: remove the link, and move what it points to into place as an ordinary directory",
+                path.display()
+            ),
+        }
+        .into_io()),
+        Err(e) => Err(std::io::Error::new(
+            e.kind(),
+            format!("cannot look at {}: {e}", path.display()),
         )),
-        Err(e) => Err(format!("cannot look at {}: {e}", path.display())),
     }
 }
 

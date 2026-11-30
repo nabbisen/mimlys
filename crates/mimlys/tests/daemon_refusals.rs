@@ -259,7 +259,8 @@ impl Env {
 fn req_sec_016_a_changed_configuration_is_refused_what_changes_state() {
     let env = Env::new();
     env.start();
-    // On the wire: accepted, with the writes refused, and a creation answered `denied`.
+    // On the wire: accepted, with the writes refused, and a creation answered as a daemon that
+    // this client cannot use (`unavailable`, `daemon`; handoff 018a-4).
     let (mut stream, hello) = env.greeted();
     wire::write(
         &mut stream,
@@ -283,7 +284,9 @@ fn req_sec_016_a_changed_configuration_is_refused_what_changes_state() {
     assert!(
         matches!(
             answer.outcome,
-            mimlys_core::api::Outcome::Failed(mimlys_core::runtime::RuntimeError::Denied { .. })
+            mimlys_core::api::Outcome::Failed(
+                mimlys_core::runtime::RuntimeError::DaemonUnusable { .. }
+            )
         ),
         "{answer:?}"
     );
@@ -563,4 +566,90 @@ fn req_sec_016_a_changed_secret_is_refused_naming_the_reference_and_never_the_va
         accepted.stdout,
         accepted.stderr
     );
+}
+
+/// The `error` of a command that ended with exit code 1, in `--json`.
+fn error_of(out: &common::Bounded) -> Value {
+    assert_eq!(out.code(), 1, "{}\n{}", out.stdout, out.stderr);
+    let value: Value = serde_json::from_str(out.stdout.trim())
+        .unwrap_or_else(|e| panic!("not JSON ({e}): {}\n{}", out.stdout, out.stderr));
+    value["error"].clone()
+}
+
+/// External design §18 (handoff 018a-4): **a daemon that this client cannot use is `unavailable`,
+/// `component: "daemon"`**, whichever way it differs (another version, another configuration,
+/// another secret): the kind, the component and the command that helps are pinned in `--json`,
+/// and the text begins `error (unavailable): `. Never `denied`, never `internal`; and never a
+/// value of a secret.
+#[test]
+fn req_cli_010_a_daemon_that_refuses_this_client_is_unavailable_daemon() {
+    let env = Env::new();
+    env.start();
+    let scope = env.data.path().join("scope");
+    std::fs::create_dir_all(&scope).unwrap();
+    let scope = scope.to_str().unwrap();
+    let new = |extra: &[&'static str]| -> Vec<String> {
+        let mut args: Vec<String> = ["--json", "task", "new", "--hold", "g", "--scope", scope]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        args.extend(extra.iter().map(|s| (*s).to_owned()));
+        args
+    };
+    fn as_args(args: &[String]) -> Vec<&str> {
+        args.iter().map(String::as_str).collect()
+    }
+    // Another version.
+    let out = env.run_with_version(
+        "0.0.1-other",
+        &[
+            "--json",
+            "task",
+            "cancel",
+            "00000000-0000-0000-0000-000000000000",
+        ],
+    );
+    let error = error_of(&out);
+    assert_eq!(error["kind"], "unavailable", "{error}");
+    assert_eq!(error["detail"]["component"], "daemon", "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("0.0.1-other") && message.contains("`mimlys daemon restart`"),
+        "{message}"
+    );
+    // Another configuration.
+    let edited = env.data.path().join("edited.toml");
+    let mut text = std::fs::read_to_string(&env.config).unwrap();
+    text.push_str("# edited after the daemon started\n");
+    std::fs::write(&edited, text).unwrap();
+    let out = env.run_as(&edited, "secret-value-one", &as_args(&new(&[])));
+    let error = error_of(&out);
+    assert_eq!(error["kind"], "unavailable", "{error}");
+    assert_eq!(error["detail"]["component"], "daemon", "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("`mimlys daemon restart`"),
+        "{error}"
+    );
+    // The text: the kind first, and the same words.
+    let text_out = env.run_as(&edited, "secret-value-one", &as_args(&new(&[])[1..]));
+    assert_eq!(text_out.code(), 1, "{}", text_out.stderr);
+    assert!(
+        text_out.stderr.starts_with("error (unavailable): "),
+        "{}",
+        text_out.stderr
+    );
+    // Another secret: the reference is named, never the value.
+    let out = env.run_as(&env.config, "secret-value-TWO", &as_args(&new(&[])));
+    let error = error_of(&out);
+    assert_eq!(error["kind"], "unavailable", "{error}");
+    assert_eq!(error["detail"]["component"], "daemon", "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains(SECRET_NAME) && message.contains("`mimlys daemon restart`"),
+        "{message}"
+    );
+    assert!(!out.stdout.contains("secret-value"), "{}", out.stdout);
 }

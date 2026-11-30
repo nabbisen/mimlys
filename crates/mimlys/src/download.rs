@@ -210,9 +210,9 @@ async fn get(url: &str, deadline: Duration) -> Result<Vec<u8>, Failure> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(classify_body)? {
         if bytes.len() as u64 + chunk.len() as u64 > LIM_S5_MODULE_BYTES {
-            return Err(Failure::Fatal(
-                "the artifact is larger than the module size mimlys accepts (LIM-S5)".into(),
-            ));
+            return Err(Failure::Fatal(format!(
+                "the artifact is larger than the {LIM_S5_MODULE_BYTES} bytes mimlys accepts for a module (LIM-S5)"
+            )));
         }
         bytes.extend_from_slice(&chunk);
     }

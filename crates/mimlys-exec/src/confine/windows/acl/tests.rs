@@ -422,7 +422,9 @@ fn req_ws_001_a_directory_of_another_owner_is_refused() {
     let own = tempfile::tempdir().unwrap();
     check_owner_of(own.path()).expect("a directory the user made is the user's");
     let windows = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot"));
-    let refused = check_owner_of(&windows).expect_err("not the user's");
+    let refused = check_owner_of(&windows)
+        .expect_err("not the user's")
+        .to_string();
     assert!(refused.contains("is owned by"), "{refused}");
     assert!(
         refused.contains(&windows.display().to_string()),
@@ -431,6 +433,11 @@ fn req_ws_001_a_directory_of_another_owner_is_refused() {
     let before = counts(&Dir::open(&windows).unwrap());
     let err = super::super::create_private_dir(&windows).expect_err("refused");
     assert!(err.to_string().contains("is owned by"), "{err}");
+    // Handoff 018a-4: the refusal is a place mimlys refuses on purpose, recognized by its type
+    // (a typed `UntrustedPlace` inside the error), not by any word of its text.
+    let place = crate::confine::UntrustedPlace::of(&err)
+        .unwrap_or_else(|| panic!("a typed refusal of the place: {err}"));
+    assert_eq!(place.path, windows);
     assert_eq!(
         counts(&Dir::open(&windows).unwrap()),
         before,

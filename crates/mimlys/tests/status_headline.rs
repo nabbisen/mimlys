@@ -209,13 +209,27 @@ fn req_cli_010_a_configuration_that_does_not_load_is_the_first_reason() {
         ),
         "{stdout}"
     );
-    assert!(all[1].starts_with("next: correct "), "{stdout}");
+    // Handoff 018a-4: one sentence that is true in the text, where the error follows, and in
+    // `--json`, where nothing is below it.
+    let next = format!(
+        "correct {} as the error says (`mimlys check` shows it again)",
+        config.display()
+    );
+    assert_eq!(all[1], format!("next: {next}"), "{stdout}");
     assert!(stderr.starts_with("error (invalid_request): "), "{stderr}");
     let (code, value) = world.json(Some(&config), &["status"]);
     assert_eq!(code, 1, "{value}");
     assert_eq!(value["ready"], false, "{value}");
     assert_eq!(value["reason"], "configuration_invalid", "{value}");
+    assert_eq!(value["next"], next.as_str(), "{value}");
+    assert!(!next.contains("below"));
+    // The report of its own carries the error object beside it (handoff 018a-4, item 4).
     assert_eq!(value["error"]["kind"], "invalid_request", "{value}");
+    assert!(value["error"]["message"].is_string(), "{value}");
+    assert!(
+        value["error"]["detail"].get("parameter").is_some(),
+        "{value}"
+    );
     // Every other command reports an invalid configuration as before: the error alone.
     let (code, value) = world.json(Some(&config), &["task", "list"]);
     assert_eq!(code, 1, "{value}");

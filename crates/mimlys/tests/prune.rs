@@ -439,6 +439,17 @@ fn req_ws_014_a_prune_goes_on_past_a_task_deleted_with_files_left() {
                 .collect();
             assert_eq!(paths, held, "every path, and only those");
             assert!(value["failed"].is_null() && value["untouched"] == serde_json::json!([]));
+            // Handoff 018a-4: the report carries the error object beside it, `kind` first for a
+            // script, and the report's own fields are as they were.
+            assert_eq!(value["error"]["kind"], "internal", "{}", value["error"]);
+            assert!(
+                value["error"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("next start") && !m.contains("report it at")),
+                "{}",
+                value["error"]
+            );
+            assert_eq!(value["error"]["detail"], serde_json::json!({}));
         } else {
             let (code, stdout, stderr) = env.run(&["task", "prune", "--yes"]);
             assert_eq!(code, 1, "{stderr}");

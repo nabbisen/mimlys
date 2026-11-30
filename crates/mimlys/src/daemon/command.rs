@@ -17,6 +17,7 @@ use crate::daemon::plat;
 use crate::daemon::wire::{self, DaemonStatus, Reply, Request};
 use crate::messages;
 use crate::output::Output;
+use crate::readiness::{DaemonDiffers, Difference};
 use mimlys_core::api::{Envelope, Outcome, Reply as ControlReply, Request as Control};
 use mimlys_core::ids::{RequestId, SystemIds, TaskId};
 use mimlys_core::limits::{LIM_O23_DAEMON_START_MS, LIM_O24_DAEMON_STOP_MS};
@@ -28,11 +29,20 @@ use std::time::{Duration, Instant};
 /// How often a wait for the daemon looks again.
 const POLL: Duration = Duration::from_millis(50);
 
+/// A failure of this machine or of mimlys that nobody can fix by restarting a daemon: `internal`.
+/// What the daemon process itself fails at is this (a socket that cannot be bound, a registry that
+/// cannot be written).
 fn io(detail: impl Into<String>) -> AppError {
     AppError::Io {
         detail: detail.into(),
         fault: Fault::Internal,
     }
+}
+
+/// A daemon that this client cannot use: `unavailable`, `component: "daemon"`, the message naming
+/// `mimlys daemon restart` or `mimlys daemon status` (handoff 018a-4).
+fn unusable<S: AsRef<str>>(detail: S) -> AppError {
+    AppError::daemon_unusable(detail)
 }
 
 /// The registry's directory and the data directory a command is about.
@@ -49,7 +59,7 @@ pub fn places(loaded: &Loaded) -> Result<(PathBuf, PathBuf), AppError> {
 /// removed (external design §20).
 pub fn find(loaded: &Loaded, quiet: bool) -> Result<Option<Box<Daemon>>, AppError> {
     let (run_dir, data_dir) = places(loaded)?;
-    match connect::reach(&run_dir, &data_dir, loaded, true).map_err(|e| io(e.to_string()))? {
+    match connect::reach(&run_dir, &data_dir, loaded, true).map_err(AppError::from)? {
         Reach::Daemon(daemon) => Ok(Some(daemon)),
         Reach::Dead => {
             if !quiet {
@@ -74,13 +84,17 @@ pub fn control_once(
             envelope: Box::new(envelope),
         },
     )
-    .map_err(|e| io(e.to_string()))?;
+    .map_err(|e| unusable(e.to_string()))?;
     loop {
-        match wire::read::<Reply>(&mut daemon.stream).map_err(|e| io(e.to_string()))? {
+        match wire::read::<Reply>(&mut daemon.stream).map_err(|e| unusable(e.to_string()))? {
             Reply::Notice { notice: n } => notice(n),
             Reply::Control { answer } => return Ok(*answer),
-            Reply::Refused { refusal } => return Err(io(refusal.shown())),
-            other => return Err(io(format!("the daemon answered {other:?}, not a response"))),
+            Reply::Refused { refusal } => return Err(unusable(refusal.shown())),
+            other => {
+                return Err(unusable(format!(
+                    "the daemon answered {other:?}, not a response"
+                )));
+            }
         }
     }
 }
@@ -205,12 +219,15 @@ impl Spawned {
     /// `error (kind): ` a command puts before it), or its exit code.
     fn failure(self, status: std::process::ExitStatus, data_dir: &std::path::Path) -> String {
         let said = self.reader.join().unwrap_or_default();
-        let said = said
-            .trim()
-            .split_once("): ")
-            .filter(|(kind, _)| kind.starts_with("error ("))
-            .map_or(said.trim(), |(_, reason)| reason)
-            .to_owned();
+        // What the process said as an error of its own ends with its own next step when it is an
+        // `internal` one; this message has its own, and says it once.
+        let said = messages::without_internal_next(
+            said.trim()
+                .split_once("): ")
+                .filter(|(kind, _)| kind.starts_with("error ("))
+                .map_or(said.trim(), |(_, reason)| reason),
+        )
+        .to_owned();
         messages::daemon_did_not_start(
             status.code(),
             &said,
@@ -224,7 +241,7 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool) -> Result<(), AppError
     let (run_dir, data_dir) = places(loaded)?;
     if let Some(daemon) = find(loaded, false)? {
         if !daemon.usable() {
-            return Err(io(messages::daemon_version_refused(
+            return Err(unusable(messages::daemon_version_refused(
                 crate::daemon::wire::runtime_version(),
                 &daemon.hello.runtime_version,
             )));
@@ -244,7 +261,7 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool) -> Result<(), AppError
     let limit = Duration::from_millis(LIM_O23_DAEMON_START_MS);
     loop {
         if let Ok(Some(status)) = spawned.child.try_wait() {
-            return Err(io(spawned.failure(status, &data_dir)));
+            return Err(unusable(spawned.failure(status, &data_dir)));
         }
         if let Ok(Reach::Daemon(daemon)) = connect::reach(&run_dir, &data_dir, loaded, false)
             && daemon.hello.runtime_version == crate::daemon::wire::runtime_version()
@@ -264,7 +281,7 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool) -> Result<(), AppError
         if begun.elapsed() >= limit {
             let _ = spawned.child.kill();
             let _ = spawned.child.wait();
-            return Err(io(messages::daemon_start_timed_out(
+            return Err(unusable(messages::daemon_start_timed_out(
                 LIM_O23_DAEMON_START_MS,
                 &crate::daemon::log::log_path(&data_dir),
             )));
@@ -317,7 +334,7 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
                     if let Some(mut s) = spawned.take() {
                         let _ = s.child.kill();
                     }
-                    return Err(io(messages::daemon_version_refused(
+                    return Err(unusable(messages::daemon_version_refused(
                         crate::daemon::wire::runtime_version(),
                         &daemon.hello.runtime_version,
                     )));
@@ -340,7 +357,7 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
                 if let Some(mut s) = spawned.take() {
                     let _ = s.child.kill();
                 }
-                return Err(io(e.to_string()));
+                return Err(AppError::from(e));
             }
         }
         // The process this client started has ended: if nobody holds the store, it could not
@@ -352,7 +369,7 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
             let s = spawned.take().expect("just seen");
             let why = s.failure(status, &data_dir);
             if store_is_free(&data_dir) {
-                return Err(io(why));
+                return Err(unusable(why));
             }
             failure = Some(why);
         }
@@ -377,7 +394,7 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
                 let _ = s.child.kill();
                 let _ = s.child.wait();
             }
-            return Err(io(failure.unwrap_or_else(|| {
+            return Err(unusable(failure.unwrap_or_else(|| {
                 if store_is_free(&data_dir) {
                     messages::daemon_start_timed_out(
                         LIM_O23_DAEMON_START_MS,
@@ -569,8 +586,8 @@ fn stop_daemon(mut daemon: Box<Daemon>, loaded: &Loaded) -> Result<Stopped, AppE
         Some(Duration::from_millis(LIM_O24_DAEMON_STOP_MS)),
         None,
     )
-    .map_err(|e| io(e.to_string()))?;
-    wire::write(&mut daemon.stream, &Request::Stop).map_err(|e| io(e.to_string()))?;
+    .map_err(|e| unusable(e.to_string()))?;
+    wire::write(&mut daemon.stream, &Request::Stop).map_err(|e| unusable(e.to_string()))?;
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watch = watch_the_wait(data_dir.clone(), begun, std::sync::Arc::clone(&done));
     let reply = wire::read::<Reply>(&mut daemon.stream);
@@ -581,14 +598,14 @@ fn stop_daemon(mut daemon: Box<Daemon>, loaded: &Loaded) -> Result<Stopped, AppE
     if reply.is_ok() {
         say_the_wait_ended(&data_dir, &waited);
     }
-    let reply = reply.map_err(|e| io(e.to_string()))?;
+    let reply = reply.map_err(|e| unusable(e.to_string()))?;
     let Reply::Stopped {
         pid,
         paused,
         queued,
     } = reply
     else {
-        return Err(io(format!("the daemon answered {reply:?} to stop")));
+        return Err(unusable(format!("the daemon answered {reply:?} to stop")));
     };
     // The daemon ends after it has answered: its lock is free when it has.
     let begun = Instant::now();
@@ -653,7 +670,7 @@ pub fn restart(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
         return Ok(());
     };
     let Some(mut daemon) = find(loaded, true)? else {
-        return Err(io("the daemon that was started does not answer"));
+        return Err(unusable("the daemon that was started does not answer"));
     };
     let session = Session {
         id: format!("pid:{}", std::process::id()),
@@ -738,15 +755,16 @@ pub fn status(loaded: &Loaded, log: Option<usize>, out: &Output) -> Result<(), A
         return Ok(());
     };
     if !daemon.usable() {
-        return Err(io(messages::daemon_version_refused(
+        return Err(unusable(messages::daemon_version_refused(
             wire::runtime_version(),
             &daemon.hello.runtime_version,
         )));
     }
-    wire::write(&mut daemon.stream, &Request::Status).map_err(|e| io(e.to_string()))?;
-    let Reply::Status { status } = wire::read(&mut daemon.stream).map_err(|e| io(e.to_string()))?
+    wire::write(&mut daemon.stream, &Request::Status).map_err(|e| unusable(e.to_string()))?;
+    let Reply::Status { status } =
+        wire::read(&mut daemon.stream).map_err(|e| unusable(e.to_string()))?
     else {
-        return Err(io("the daemon did not answer with its status"));
+        return Err(unusable("the daemon did not answer with its status"));
     };
     let mine = wire::config_hash(loaded.path.as_deref());
     for line in messages::daemon_status_lines(&status, mine == status.config_hash) {
@@ -790,31 +808,92 @@ pub fn daemon_json(
     })
 }
 
+/// What `status` finds of the daemon of this data directory (external design §19.5; REQ-ARCH-009).
+#[derive(Clone, Debug, Default)]
+pub struct Mode {
+    /// The daemon that serves this data directory, with what `daemon status` says first; `None`:
+    /// embedded.
+    pub daemon: Option<DaemonStatus>,
+    /// Why a daemon that is there could not be reached, when that is not "there is none".
+    pub trouble: Option<String>,
+    /// A daemon that serves this data directory and would refuse this client's requests that
+    /// change state (handoff 018a-4): the sixth reason of `status`'s headline.
+    pub differs: Option<DaemonDiffers>,
+}
+
+/// How the daemon behind `daemon` differs from this client, when its hello would refuse what
+/// changes state: the version (which refuses every request but `stop`), the configuration file's
+/// hash, or the keyed hash of a secret. Found as `daemon status` finds "this file differs" and as
+/// the hello finds a version, from what the hellos already said: no request of its own. A daemon
+/// that refuses for another reason (it is stopping, or the client is in its own tree) does not
+/// differ.
+fn difference(daemon: &Daemon) -> Option<DaemonDiffers> {
+    let this = crate::daemon::wire::runtime_version();
+    let found = if daemon.hello.runtime_version != this {
+        Difference::Version {
+            daemon: daemon.hello.runtime_version.clone(),
+            this: this.to_owned(),
+        }
+    } else {
+        let refusal = daemon.answer.writes_refused.as_ref()?;
+        match refusal.kind {
+            wire::RefusalKind::Configuration => Difference::Configuration,
+            wire::RefusalKind::Secret => Difference::Secret {
+                reference: refusal.reference.clone(),
+            },
+            _ => return None,
+        }
+    };
+    Some(DaemonDiffers {
+        pid: daemon.peer.pid,
+        difference: found,
+    })
+}
+
 /// The mode `status` says (external design §19.5; REQ-ARCH-009): the daemon that serves this data
 /// directory, with what `daemon status` says first, or none (embedded). A daemon that cannot be
 /// reached for a reason that is not "there is none" (a directory that is not the user's own, a
 /// refusal) is said, and the mode is embedded: `status` is a diagnosis and does not stop at it.
-pub fn mode(loaded: &Loaded) -> (Option<DaemonStatus>, Option<String>) {
+/// A daemon that would refuse this client's requests that change state is named in
+/// [`Mode::differs`], whether or not what only reads is served.
+pub fn mode(loaded: &Loaded) -> Mode {
     let daemon = match find(loaded, false) {
         Ok(Some(daemon)) => daemon,
-        Ok(None) => return (None, None),
-        Err(e) => return (None, Some(e.to_string())),
+        Ok(None) => return Mode::default(),
+        Err(e) => {
+            return Mode {
+                trouble: Some(e.to_string()),
+                ..Mode::default()
+            };
+        }
     };
     let mut daemon = daemon;
+    let differs = difference(&daemon);
     if !daemon.usable() {
-        return (
-            None,
-            Some(messages::daemon_version_refused(
+        return Mode {
+            trouble: Some(messages::daemon_version_refused(
                 crate::daemon::wire::runtime_version(),
                 &daemon.hello.runtime_version,
             )),
-        );
+            differs,
+            ..Mode::default()
+        };
     }
     if wire::write(&mut daemon.stream, &Request::Status).is_err() {
-        return (None, None);
+        return Mode {
+            differs,
+            ..Mode::default()
+        };
     }
     match wire::read::<Reply>(&mut daemon.stream) {
-        Ok(Reply::Status { status }) => (Some(*status), None),
-        _ => (None, None),
+        Ok(Reply::Status { status }) => Mode {
+            daemon: Some(*status),
+            differs,
+            ..Mode::default()
+        },
+        _ => Mode {
+            differs,
+            ..Mode::default()
+        },
     }
 }

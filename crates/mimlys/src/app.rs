@@ -60,6 +60,18 @@ pub enum AppError {
     /// not `internal`.
     #[error("{0}")]
     Download(#[from] crate::download::DownloadError),
+    /// A place that mimlys refuses to use on purpose, because it cannot be kept private to the user
+    /// (another account's directory, a link where mimlys's own directory must be, a registry
+    /// directory or a socket that fails the daemon's own check): `denied`, with
+    /// `detail.reason: "untrusted_place"` and `detail.path` (external design §18; handoff
+    /// 018a-4). Made only from a typed refusal, never from text ([`AppError::untrusted`]).
+    #[error("{detail}")]
+    UntrustedPlace {
+        /// Why the place is refused, and what to do.
+        detail: String,
+        /// The place.
+        path: PathBuf,
+    },
     /// A command finished only in part: the message names what did not
     /// happen and the report (the command's own JSON shape) says what did.
     #[error("{message}")]
@@ -101,8 +113,8 @@ pub enum AppError {
     },
 }
 
-/// The component an `unavailable` error names (external design §18): these four words are the
-/// whole set (handoff 004d).
+/// The component an `unavailable` error names (external design §18): these five words are the
+/// whole set (handoff 004d; `daemon` from handoff 018a-4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Component {
     /// The model backend: an engine that does not answer.
@@ -113,6 +125,9 @@ pub enum Component {
     Permissions,
     /// An interpreter download.
     Download,
+    /// A daemon that a client cannot use: it does not answer, the connection is lost and not made
+    /// again, it refuses the request, or it runs another version, configuration or secret.
+    Daemon,
 }
 
 impl Component {
@@ -123,6 +138,7 @@ impl Component {
             Component::ToolProvider => "tool_provider",
             Component::Permissions => "permissions",
             Component::Download => "download",
+            Component::Daemon => "daemon",
         }
     }
 }
@@ -187,6 +203,7 @@ impl AppError {
             ) => "state",
             AppError::Workspace(_) => "internal",
             AppError::Output { kind, .. } => kind,
+            AppError::UntrustedPlace { .. } => "denied",
             AppError::StoreInUse { .. } => "conflict",
             AppError::TaskRef {
                 not_found: true, ..
@@ -211,16 +228,33 @@ impl AppError {
             AppError::Config(_)
             | AppError::Persistence(_)
             | AppError::Output { .. }
+            | AppError::UntrustedPlace { .. }
             | AppError::StoreInUse { .. }
             | AppError::TaskRef { .. } => None,
         }
     }
 
     /// The JSON error object.
+    ///
+    /// A command whose document is a report of its own ([`AppError::Partial`]) gets the error
+    /// object **beside** its report, `error: {kind, message, detail}`, so that a script reads the
+    /// kind of every exit 1 in one place (external design §18; handoff 018a-4). No field of the
+    /// report changes. A report that carries an error object already (`status` of a configuration
+    /// that does not load builds its own, with the setting's name) keeps it.
     pub fn to_json(&self) -> serde_json::Value {
+        let error = self.error_object();
         if let AppError::Partial { report, .. } = self {
-            return report.clone();
+            let mut document = report.clone();
+            if let Some(object) = document.as_object_mut() {
+                object.entry("error").or_insert(error);
+            }
+            return document;
         }
+        serde_json::json!({ "error": error })
+    }
+
+    /// The error object: `{kind, message, detail}`.
+    fn error_object(&self) -> serde_json::Value {
         let mut detail = match self {
             AppError::Config(e) => serde_json::json!({ "parameter": e.key }),
             AppError::Download(e) => serde_json::json!({
@@ -235,15 +269,40 @@ impl AppError {
             // answers a repeat with (external design §4).
             AppError::Runtime(e) => e.detail().unwrap_or_else(|| serde_json::json!({})),
             AppError::StoreInUse { pid, .. } => serde_json::json!({ "holder_pid": pid }),
+            AppError::UntrustedPlace { path, .. } => serde_json::json!({
+                "reason": UNTRUSTED_PLACE,
+                "path": path.to_string_lossy(),
+            }),
             _ => serde_json::json!({}),
         };
         // Every `unavailable` names the component that was not reachable.
         if let Some(component) = self.component() {
             detail["component"] = serde_json::json!(component);
         }
-        serde_json::json!({ "error": { "kind": self.kind(), "message": self.to_string(), "detail": detail } })
+        serde_json::json!({ "kind": self.kind(), "message": self.to_string(), "detail": detail })
+    }
+
+    /// A place that mimlys refuses on purpose, from the typed refusal that says so (never from a
+    /// text): `denied`, `detail.reason: "untrusted_place"`, `detail.path`.
+    pub fn untrusted(place: &mimlys_exec::confine::UntrustedPlace) -> Self {
+        AppError::UntrustedPlace {
+            detail: place.detail.clone(),
+            path: place.path.clone(),
+        }
+    }
+
+    /// A daemon that this client cannot use: `unavailable`, `component: "daemon"`, and a message
+    /// that names `mimlys daemon restart` or `mimlys daemon status` (handoff 018a-4).
+    pub fn daemon_unusable<S: AsRef<str>>(detail: S) -> Self {
+        AppError::Io {
+            detail: crate::messages::daemon_unusable(detail.as_ref()),
+            fault: Fault::Unavailable(Component::Daemon),
+        }
     }
 }
+
+/// `detail.reason` of a place that mimlys refuses on purpose (external design §18).
+pub const UNTRUSTED_PLACE: &str = "untrusted_place";
 
 /// The component of a workspace error of the kind `unavailable`: the permissions of a directory
 /// that could not be written (Windows).
@@ -500,8 +559,13 @@ pub fn worker_binary() -> PathBuf {
 /// (another runtime is writing the directory's permissions past LIM-O7, or
 /// the lock cannot be taken) is recognized by its type, never by its text:
 /// the start fails `unavailable` and the next applies them (external design
-/// §13.5, §18). Any other failure carries its text.
+/// §13.5, §18). So is a directory that mimlys refuses on purpose (owned by
+/// another account, Windows): `denied`, `untrusted_place` (handoff 018a-4).
+/// Any other failure carries its text.
 fn data_dir_error(data_dir: &Path, e: std::io::Error) -> AppError {
+    if let Some(place) = mimlys_exec::confine::UntrustedPlace::of(&e) {
+        return AppError::untrusted(place);
+    }
     match e
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<mimlys_exec::confine::dacl_wait::Refusal>())
@@ -608,9 +672,12 @@ impl App {
             // junction would carry them to another place); at every start.
             if cfg!(windows) {
                 mimlys_exec::confine::task_paths::refuse_link(&data_dir.join(dir)).map_err(
-                    |detail| AppError::Io {
-                        detail,
-                        fault: Fault::Internal,
+                    |e| match mimlys_exec::confine::UntrustedPlace::of(&e) {
+                        Some(place) => AppError::untrusted(place),
+                        None => AppError::Io {
+                            detail: e.to_string(),
+                            fault: Fault::Internal,
+                        },
                     },
                 )?;
             }

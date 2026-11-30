@@ -20,6 +20,42 @@ pub mod dacl_wait;
 pub mod linux;
 pub mod task_paths;
 
+/// A place on this machine that mimlys refuses to use on purpose, because it cannot be kept
+/// private to the user: a data directory another account owns (Windows), a link where mimlys's own
+/// directory must be, a registry directory or a socket that fails the daemon's own check. It
+/// travels inside an [`std::io::Error`] and is recognized by its type ([`UntrustedPlace::of`]),
+/// never by its text (external design §18, `denied` with `reason: "untrusted_place"`; handoff
+/// 018a-4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UntrustedPlace {
+    /// The place.
+    pub path: PathBuf,
+    /// Why it is refused and what to do, in words for a person.
+    pub detail: String,
+}
+
+impl UntrustedPlace {
+    /// The refusal an I/O error carries, if it carries one.
+    pub fn of(error: &std::io::Error) -> Option<&UntrustedPlace> {
+        error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<UntrustedPlace>())
+    }
+
+    /// The refusal as an I/O error, which carries it by type.
+    pub fn into_io(self) -> std::io::Error {
+        std::io::Error::other(self)
+    }
+}
+
+impl std::fmt::Display for UntrustedPlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for UntrustedPlace {}
+
 /// The sweeper (REQ-CONF-009): a process that outlives the worker and cleans
 /// up after it; the macOS backend uses it, and its pipe behaviour is tested
 /// on Linux too.

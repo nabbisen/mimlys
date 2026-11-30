@@ -85,7 +85,10 @@ pub enum InterpreterError {
         actual: String,
     },
     /// Larger than LIM-S5.
-    #[error("interpreter module for {language} is {bytes} bytes, above LIM-S5")]
+    #[error(
+        "interpreter module for {language} is {bytes} bytes, more than the {} bytes mimlys accepts for a module (LIM-S5)",
+        mimlys_core::limits::LIM_S5_MODULE_BYTES
+    )]
     TooLarge {
         /// Language.
         language: String,

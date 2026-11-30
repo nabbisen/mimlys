@@ -806,10 +806,9 @@ fn route(
                 &daemon.hello.runtime_version,
             ),
         };
-        return Err(AppError::Io {
-            detail,
-            fault: Fault::Internal,
-        });
+        // A daemon that is there and that this client cannot use (another version, or a request
+        // it refuses): `unavailable`, `component: "daemon"` (handoff 018a-4).
+        return Err(AppError::daemon_unusable(detail));
     }
     drop(daemon);
     let (run_dir, data_dir) = lifecycle::places(loaded)?;

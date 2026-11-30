@@ -51,12 +51,70 @@ fn req_sec_016_a_client_refuses_a_directory_that_is_not_0700() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     let refused = reach(&run, &data, &loaded(), true).err().unwrap();
     assert!(matches!(
-        refused,
+        &refused,
         ReachError::Socket(SocketError::Directory {
             fault: socket::Fault::Mode(0o755),
             ..
         })
     ));
+    // Handoff 018a-4: a registry directory that fails the client's own check is a place that
+    // mimlys refuses on purpose: `denied`, `untrusted_place`, naming the directory (Linux, macOS).
+    let error = AppError::from(refused);
+    assert_eq!(error.kind(), "denied", "{error}");
+    let json = error.to_json();
+    assert_eq!(
+        json["error"]["detail"]["reason"], "untrusted_place",
+        "{json}"
+    );
+    assert_eq!(
+        json["error"]["detail"]["path"],
+        run.to_string_lossy().as_ref(),
+        "{json}"
+    );
+    assert!(
+        json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("mode 0700")
+    );
+}
+
+/// Handoff 018a-4: a socket's file that fails the client's own check (another mode) is a place
+/// refused on purpose too; a failure of the system at the socket, and a peer that is another
+/// user's, are a daemon this client cannot use (`unavailable`, `daemon`), not a place.
+#[test]
+fn req_sec_016_what_a_client_refuses_of_a_socket_is_a_place_or_a_daemon_it_cannot_use() {
+    let base = tempfile::tempdir().unwrap();
+    let file = base.path().join("d-0.sock");
+    let place = AppError::from(ReachError::Socket(SocketError::File {
+        path: file.clone(),
+        fault: socket::Fault::OtherUser,
+    }));
+    assert_eq!(place.kind(), "denied", "{place}");
+    assert_eq!(
+        place.to_json()["error"]["detail"]["reason"],
+        "untrusted_place"
+    );
+    assert_eq!(
+        place.to_json()["error"]["detail"]["path"],
+        file.to_string_lossy().as_ref()
+    );
+    for other in [
+        ReachError::Socket(SocketError::Peer { uid: 4242 }),
+        ReachError::Socket(SocketError::Io {
+            what: "connecting to the daemon",
+            kind: std::io::ErrorKind::PermissionDenied,
+        }),
+        ReachError::Socket(SocketError::Directory {
+            path: base.path().to_owned(),
+            fault: socket::Fault::Missing,
+        }),
+        ReachError::Hello("it says other 9, not mimlys 1".into()),
+    ] {
+        let error = AppError::from(other);
+        assert_eq!(error.kind(), "unavailable", "{error}");
+        assert_eq!(error.component().as_deref(), Some("daemon"), "{error}");
+    }
 }
 
 /// REQ-CLI-008, external design §20: a socket whose daemon is gone, with the store's lock free,

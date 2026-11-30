@@ -2220,9 +2220,75 @@ pub fn metric_ratio(name: &str, value: f64) -> String {
 pub fn cannot_write_output(detail: &str) -> String {
     format!("cannot write to standard output: {detail}")
 }
-/// An error of the control API, for humans.
+/// What the text of every `internal` error ends with (external design §18; handoff 018a-4): the
+/// one next step, for a failure that is a defect of mimlys or one of this machine that mimlys did
+/// not expect. Added by [`error_line`], the one renderer of an error for a person, so that no
+/// message has to carry it and a new `internal` cannot forget it. `--json`'s `message` has none:
+/// its `kind` says it already.
+pub const INTERNAL_NEXT: &str = "if nothing on this machine explains it (a full disk, a directory removed while mimlys ran), report it at https://github.com/nabbisen/mimlys/issues with the output of mimlys --version and mimlys status --json";
+
+/// `message` ending, once, with [`INTERNAL_NEXT`]: a message that ends with it already is returned
+/// as it is (never twice).
+pub fn with_internal_next(message: &str) -> String {
+    let message = message.trim_end();
+    if message.ends_with(INTERNAL_NEXT) {
+        return message.to_owned();
+    }
+    let message = message.trim_end_matches(['.', ';', ':', ',']);
+    format!("{message}; {INTERNAL_NEXT}")
+}
+
+/// `text` without the [`INTERNAL_NEXT`] it ends with, for a message that carries what another
+/// process said (it said it as an error of its own, and the one that shows it adds its own).
+pub fn without_internal_next(text: &str) -> &str {
+    let trimmed = text.trim_end();
+    match trimmed.strip_suffix(INTERNAL_NEXT) {
+        Some(rest) => rest.trim_end().trim_end_matches(';').trim_end(),
+        None => text,
+    }
+}
+
+/// Where the module of an interpreter came from, for the words of an install that refused it:
+/// the file the person gave with `--from`, or the one downloaded.
+fn interpreter_file(language: &str, from: Option<&std::path::Path>) -> String {
+    match from {
+        Some(path) => format!("the file {} you gave for {language}", path.display()),
+        None => format!("the file downloaded for {language}"),
+    }
+}
+
+/// `interpreters install`: the file is not the build this release pins, and nothing was installed
+/// (handoff 018a-4). Said plainly, with both hashes, so that the person can compare them.
+pub fn interpreter_hash_differs(
+    language: &str,
+    from: Option<&std::path::Path>,
+    actual: &str,
+    expected: &str,
+) -> String {
+    format!(
+        "{} is not the build this release pins: its SHA-256 is {actual}, and the pin is {expected}; nothing was installed",
+        interpreter_file(language, from)
+    )
+}
+
+/// `interpreters install`: the file is larger than a module may be, its bound said in bytes
+/// first, and nothing was installed.
+pub fn interpreter_too_large(language: &str, from: Option<&std::path::Path>, bytes: u64) -> String {
+    format!(
+        "{} is {bytes} bytes, more than the {} bytes mimlys accepts for a module (LIM-S5); nothing was installed",
+        interpreter_file(language, from),
+        mimlys_core::limits::LIM_S5_MODULE_BYTES
+    )
+}
+
+/// An error of the control API, for humans. An `internal` one ends with what to do
+/// ([`INTERNAL_NEXT`]); the others carry their next step in their words.
 pub fn error_line(kind: &str, message: &str) -> String {
-    format!("error ({kind}): {message}")
+    if kind == "internal" {
+        format!("error ({kind}): {}", with_internal_next(message))
+    } else {
+        format!("error ({kind}): {message}")
+    }
 }
 /// A recovered task at startup.
 pub fn recovered(task_id: &str, disposition: &str, state: &str) -> String {
@@ -2726,5 +2792,50 @@ mod tests {
         assert!(engine_reason("status:503").contains("503"));
         assert!(engine_reason("redirect:example.org").contains("example.org"));
         assert!(engine_reason("timeout").contains("in time"));
+    }
+
+    /// External design §18, CLR-13 (handoff 018a-4): the text of an `internal` error ends, once,
+    /// with what to do, added by the renderer; no other kind has it, and a message that carries
+    /// it already is not given it twice. (`mutation: the tail written twice, or not at all`)
+    #[test]
+    fn clr_13_an_internal_error_ends_once_with_what_to_do() {
+        for message in [
+            "cannot write the store",
+            "cannot write the store.",
+            "cannot write the store: ",
+            "the message already says what to do; ",
+        ] {
+            let line = error_line("internal", message);
+            assert!(line.starts_with("error (internal): "), "{line}");
+            assert!(line.ends_with(INTERNAL_NEXT), "{line}");
+            assert_eq!(line.matches("report it at").count(), 1, "{line}");
+            assert!(
+                line.contains("https://github.com/nabbisen/mimlys/issues")
+                    && line.contains("mimlys --version")
+                    && line.contains("mimlys status --json"),
+                "{line}"
+            );
+            // Rendering what is already rendered adds nothing.
+            let again = error_line("internal", &line["error (internal): ".len()..]);
+            assert_eq!(again, line);
+        }
+        // The words of another process that said its own error, with its tail, are shown once.
+        let said = with_internal_next("cannot bind the socket");
+        assert_eq!(without_internal_next(&said), "cannot bind the socket");
+        // Every other kind is as it was.
+        for kind in [
+            "invalid_request",
+            "not_found",
+            "state",
+            "denied",
+            "conflict",
+            "unavailable",
+        ] {
+            assert_eq!(
+                error_line(kind, "words"),
+                format!("error ({kind}): words"),
+                "{kind}"
+            );
+        }
     }
 }

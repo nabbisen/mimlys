@@ -47,6 +47,15 @@ pub enum SocketError {
     },
 }
 
+impl SocketError {
+    /// The place that is refused on purpose: a pipe has no directory or file of its own to check
+    /// (its DACL is the user's alone, and the peer's user is checked instead), so there is none
+    /// here (handoff 018a-4; the Unix counterpart names the registry's directory and the socket).
+    pub fn refused_place(&self) -> Option<&Path> {
+        None
+    }
+}
+
 impl std::fmt::Display for SocketError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&crate::messages::daemon_socket_refused(self))

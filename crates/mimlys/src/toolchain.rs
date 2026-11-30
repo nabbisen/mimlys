@@ -232,6 +232,8 @@ fn acl_error(e: mimlys_exec::confine::windows::acl::AclError) -> AppError {
     use mimlys_exec::confine::windows::acl::AclError;
     match e {
         AclError::Refused(refusal) => AppError::Permissions(refusal),
+        // A directory of another owner is a place mimlys refuses on purpose (handoff 018a-4).
+        AclError::Untrusted(place) => AppError::untrusted(&place),
         AclError::Failed(detail) => AppError::Io {
             detail,
             fault: Fault::Internal,

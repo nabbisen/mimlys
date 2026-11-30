@@ -121,6 +121,14 @@ What only reads is not affected. After you edit the configuration, or change a s
 environment, restart the daemon. A version of mimlys that differs from the daemon's is refused
 the same way; see [Upgrading](#upgrading).
 
+**`mimlys status` tells you before a command is refused.** Its first line says `ready: no (the
+daemon (pid 4242) that serves this data directory runs another configuration than this file, and
+would refuse what changes state)`, and `next:` says to run `mimlys daemon restart`; with
+`--json`, `ready` is `false` and `reason` is `daemon_differs`. A daemon that cannot be used for
+this reason, or because it does not answer, is an error of the kind `unavailable` with
+`detail.component` `daemon`, and its message names `mimlys daemon status` or
+`mimlys daemon restart`.
+
 ## The line, and every reason a task waits
 
 A task is always in one of these states when it waits for something other than you. In both modes

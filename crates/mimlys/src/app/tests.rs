@@ -136,6 +136,16 @@ fn unavailable_sources() -> Vec<(&'static str, AppError, &'static str)> {
             "model_backend",
         ),
         (
+            "a daemon that does not answer, a request it refuses, another version (handoff 018a-4)",
+            AppError::Runtime(RuntimeError::DaemonUnusable { detail: "x".into() }),
+            "daemon",
+        ),
+        (
+            "a daemon this command cannot use, before any request (handoff 018a-4)",
+            AppError::daemon_unusable("x"),
+            "daemon",
+        ),
+        (
             "the backend, unreachable",
             AppError::Runtime(RuntimeError::Backend(BackendError::Unavailable {
                 detail: "status:503".into(),
@@ -211,6 +221,10 @@ fn other_errors() -> Vec<AppError> {
             detail: "x".into(),
             kind: "state",
         },
+        AppError::UntrustedPlace {
+            detail: "x".into(),
+            path: "/x".into(),
+        },
         AppError::TaskRef {
             detail: "x".into(),
             not_found: true,
@@ -264,7 +278,13 @@ fn req_cli_004_the_components_are_a_small_stable_set() {
     words.dedup();
     assert_eq!(
         words,
-        ["download", "model_backend", "permissions", "tool_provider"]
+        [
+            "daemon",
+            "download",
+            "model_backend",
+            "permissions",
+            "tool_provider"
+        ]
     );
     for word in words {
         assert!(
@@ -314,4 +334,140 @@ fn req_cli_010_a_local_failure_has_the_kind_its_construction_chose() {
             "{json}"
         );
     }
+}
+
+/// A refusal of a place that carries its type through an `io::Error`, as `create_private_dir` makes
+/// one, and a plain error that says the very same words.
+fn untrusted_io(detail: &str) -> (std::io::Error, std::io::Error) {
+    let place = mimlys_exec::confine::UntrustedPlace {
+        path: PathBuf::from("/the/place"),
+        detail: detail.to_owned(),
+    };
+    (place.into_io(), std::io::Error::other(detail.to_owned()))
+}
+
+/// External design §18 (handoff 018a-4): a place mimlys refuses on purpose is `denied`, with
+/// `detail.reason: "untrusted_place"` and `detail.path`, and no component. This holds on every
+/// platform: the typed refusal is made by the ownership check (Windows), the link check
+/// (`refuse_link`) and the daemon's checks (Unix), and recognized here.
+#[test]
+fn req_cli_010_a_place_refused_on_purpose_is_denied_with_its_reason_and_path() {
+    let (typed, _) = untrusted_io("this place cannot be kept private");
+    let error = data_dir_error(Path::new("/the/data"), typed);
+    assert_eq!(error.kind(), "denied");
+    assert_eq!(error.component(), None);
+    let json = error.to_json();
+    assert_eq!(json["error"]["kind"], "denied", "{json}");
+    assert_eq!(
+        json["error"]["detail"],
+        serde_json::json!({ "reason": "untrusted_place", "path": "/the/place" }),
+        "{json}"
+    );
+    assert_eq!(
+        json["error"]["message"], "this place cannot be kept private",
+        "the words are the refusal's own"
+    );
+}
+
+/// Handoff 018a-4: the refusal is recognized **by its type, never by its text**. A typed refusal
+/// whose words are anything at all is `denied`; a plain failure whose words are exactly those of a
+/// refusal is not (it is a failed write of the machine's own place: `internal`).
+/// (`mutation: the ownership refusal recognized by its text`)
+#[test]
+fn req_cli_010_a_refusal_of_a_place_is_recognized_by_its_type_and_not_by_its_text() {
+    // The words of Windows's ownership refusal, on a plain error: not a refusal of a place.
+    let words = "the data directory C:\\x is owned by S-1-5-32-544, not by the current user (S-1-5-21-1); its owner can change who may reach it, so mimlys will not use it";
+    let (typed, plain) = untrusted_io(words);
+    assert_eq!(
+        data_dir_error(Path::new("/d"), typed).kind(),
+        "denied",
+        "a typed refusal"
+    );
+    let error = data_dir_error(Path::new("/d"), plain);
+    assert_eq!(
+        error.kind(),
+        "internal",
+        "the same words, not typed: {error}"
+    );
+    // And a typed refusal with other words is still one.
+    let (typed, _) = untrusted_io("words nobody has matched on");
+    assert_eq!(data_dir_error(Path::new("/d"), typed).kind(), "denied");
+}
+
+/// External design §18 (handoff 018a-4): a command whose `--json` document is a report of its own
+/// carries the error object beside it, `error: {kind, message, detail}`, whatever its kind; no
+/// field of the report changes; a report that has an error object of its own keeps it.
+#[test]
+fn req_cli_010_a_report_of_its_own_carries_the_error_object_beside_it() {
+    for (fault, kind, detail) in [
+        (Fault::Internal, "internal", serde_json::json!({})),
+        (
+            Fault::Unavailable(Component::ModelBackend),
+            "unavailable",
+            serde_json::json!({ "component": "model_backend" }),
+        ),
+        (
+            Fault::InvalidRequest,
+            "invalid_request",
+            serde_json::json!({}),
+        ),
+    ] {
+        let report = serde_json::json!({ "deleted": [1], "left": [], "failed": null });
+        let json = AppError::Partial {
+            message: "two files are left".into(),
+            report: report.clone(),
+            fault,
+        }
+        .to_json();
+        // The report's own fields are as they were.
+        for (key, value) in report.as_object().unwrap() {
+            assert_eq!(&json[key], value, "{kind}: {json}");
+        }
+        assert_eq!(
+            json["error"],
+            serde_json::json!({ "kind": kind, "message": "two files are left", "detail": detail }),
+            "{json}"
+        );
+    }
+    // `status` of a configuration that does not load builds its own, with the setting's name.
+    let own = serde_json::json!({
+        "error": { "kind": "invalid_request", "message": "m", "detail": { "parameter": "runtime.x" } },
+        "ready": false,
+    });
+    let json = AppError::Partial {
+        message: "m".into(),
+        report: own.clone(),
+        fault: Fault::InvalidRequest,
+    }
+    .to_json();
+    assert_eq!(json, own);
+}
+
+/// Handoff 018a-4: every message of a daemon that a client cannot use names `mimlys daemon status`
+/// or `mimlys daemon restart` (one place makes them: a message that names neither is given the
+/// pair, one that names its own step is left as it is).
+#[test]
+fn req_cli_010_a_daemon_that_cannot_be_used_names_the_command_that_helps() {
+    for detail in [
+        "the daemon does not answer",
+        "the daemon answered Stopped to a probe.",
+        "what answered did not greet as a mimlys daemon does (x); nothing was sent",
+    ] {
+        let error = AppError::daemon_unusable(detail);
+        assert_eq!(error.kind(), "unavailable");
+        assert_eq!(error.component().as_deref(), Some("daemon"));
+        let message = error.to_string();
+        assert!(
+            message.contains("`mimlys daemon status`")
+                && message.contains("`mimlys daemon restart`"),
+            "{message}"
+        );
+        assert!(
+            message.starts_with(detail.trim_end_matches('.')),
+            "{message}"
+        );
+    }
+    // A message that names its own step is not given another.
+    let own = "this mimlys is 0.15.0 and the daemon runs 0.14.0: run `mimlys daemon restart` to restart it";
+    assert_eq!(AppError::daemon_unusable(own).to_string(), own);
 }

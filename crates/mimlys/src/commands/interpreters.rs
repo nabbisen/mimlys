@@ -117,8 +117,19 @@ pub fn install_cmd(
                 ),
             ),
         };
+        // What was wrong, in words that say what the file is and that nothing was installed
+        // (handoff 018a-4); the errors of a directory that cannot be written keep their own.
+        let what = match &e {
+            InterpreterError::HashMismatch {
+                actual, expected, ..
+            } => messages::interpreter_hash_differs(language, from, actual, expected),
+            InterpreterError::TooLarge { bytes, .. } => {
+                messages::interpreter_too_large(language, from, *bytes)
+            }
+            other => other.to_string(),
+        };
         AppError::Io {
-            detail: format!("{e}; {next}"),
+            detail: format!("{what}; {next}"),
             fault,
         }
     })?;

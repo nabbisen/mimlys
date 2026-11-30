@@ -30,12 +30,12 @@ pub fn daemon_socket_refused(error: &SocketError) -> String {
             crate::daemon::socket::SUN_PATH_MAX
         ),
         SocketError::Directory { path, fault } => format!(
-            "{}: {}; nothing was sent or read",
+            "{}: {}; mimlys will not use it, and nothing was sent or read: remove it, or make it your own with mode 0700, then run the command again",
             path.display(),
             what(fault, "the socket's directory")
         ),
         SocketError::File { path, fault } => format!(
-            "{}: {}; nothing was sent or read",
+            "{}: {}; mimlys will not use it, and nothing was sent or read: remove the file (the daemon makes it again when it starts), then run the command again",
             path.display(),
             what(fault, "the socket")
         ),
@@ -113,7 +113,25 @@ pub fn daemon_refused_for_another_reason(word: &str, message: &str) -> String {
 
 /// The daemon is stopping, and takes no new request.
 pub fn daemon_stopping() -> String {
-    "the daemon is stopping".to_owned()
+    "the daemon is stopping and takes no new request: wait for it to end (`mimlys daemon status` shows it), then run the command again".to_owned()
+}
+
+/// What a person does with a daemon that cannot be used, when the message has no step of its own.
+pub const DAEMON_NEXT: &str = "`mimlys daemon status` shows what runs for this data directory, and `mimlys daemon restart` starts it again";
+
+/// The words of a daemon that a client cannot use (`unavailable`, `component: "daemon"`; handoff
+/// 018a-4): `detail` as it is when it names `mimlys daemon restart` or `mimlys daemon status`, else
+/// with [`DAEMON_NEXT`] after it. The one place that makes the message, so that none is without a
+/// next step.
+pub fn daemon_unusable(detail: &str) -> String {
+    if detail.contains("mimlys daemon restart") || detail.contains("mimlys daemon status") {
+        detail.to_owned()
+    } else {
+        format!(
+            "{}; {DAEMON_NEXT}",
+            detail.trim_end().trim_end_matches(['.', ';', ':'])
+        )
+    }
 }
 
 /// A socket whose daemon is gone: removed, and the command runs embedded (§20); said once.
@@ -348,7 +366,9 @@ pub fn mode_served(pid: u32, version: &str, socket: &str) -> String {
 /// The connection to the daemon broke, and could not be made again within LIM-O14: the request was
 /// sent once more under its own id and was not answered either.
 pub fn daemon_connection_lost(detail: &str) -> String {
-    format!("the daemon does not answer ({detail}); the connection was made again once and failed")
+    format!(
+        "the daemon does not answer ({detail}); the connection was made again once and failed: {DAEMON_NEXT}"
+    )
 }
 
 /// `toolchain revoke --all` through a daemon, and the connection broke before the answer. It is
@@ -356,7 +376,7 @@ pub fn daemon_connection_lost(detail: &str) -> String {
 /// exactly what is left.
 pub fn toolchain_revoke_all_connection_lost(detail: &str) -> String {
     format!(
-        "the connection to the daemon was lost while it ran `mimlys toolchain revoke --all` ({detail}); the permissions may or may not be removed: run `mimlys toolchain revoke --all` again, which removes exactly what is left"
+        "the connection to the daemon was lost while it ran `mimlys toolchain revoke --all` ({detail}); the permissions may or may not be removed: run `mimlys toolchain revoke --all` again, which removes exactly what is left (`mimlys daemon status` shows whether the daemon runs)"
     )
 }
 

@@ -286,8 +286,12 @@ impl Client {
                 if deletion {
                     self.deletions().remove(&request_id);
                 }
-                RuntimeError::Unavailable {
-                    component: crate::messages::daemon_connection_lost(&broken.detail),
+                // A daemon that does not answer, twice: `unavailable`, `component: "daemon"`,
+                // the message naming the command that helps (handoff 018a-4).
+                RuntimeError::DaemonUnusable {
+                    detail: crate::messages::daemon_unusable(
+                        &crate::messages::daemon_connection_lost(&broken.detail),
+                    ),
                 }
             })?,
         };

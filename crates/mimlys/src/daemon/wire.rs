@@ -325,6 +325,12 @@ pub enum ToolchainFailure {
         /// The system's error.
         system_error: String,
     },
+    /// The daemon cannot take the request (it is stopping): the client's error is `unavailable`,
+    /// `component: "daemon"`, with these words (handoff 018a-4).
+    Unusable {
+        /// Why, and the next step.
+        detail: String,
+    },
     /// Any other failure, in words.
     Other {
         /// What failed.

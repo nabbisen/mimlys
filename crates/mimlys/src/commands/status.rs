@@ -340,7 +340,11 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     };
     let store = app.store_view()?;
     // Which mode is in force, and, when served, what `daemon status` says first.
-    let (daemon, daemon_trouble) = daemon_mode(&app.loaded);
+    let crate::daemon::command::Mode {
+        daemon,
+        trouble: daemon_trouble,
+        differs: daemon_differs,
+    } = daemon_mode(&app.loaded);
     // Whether a task can run now comes before every other line (REQ-CLI-010). In served mode the
     // daemon holds the store, which is how it is meant to be held: it is never the reason.
     let headline = {
@@ -373,6 +377,7 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
             place: &app.loaded.place(),
             default,
             store: &store,
+            daemon_differs: daemon_differs.as_ref(),
             served: daemon.is_some(),
         })
     };
@@ -654,9 +659,7 @@ fn mark_function_name_unavailable(servers: &mut [mimlys_mcp::ServerStatus]) {
 }
 
 /// The daemon of this store, and why it could not be reached when it could not.
-fn daemon_mode(
-    loaded: &crate::config::Loaded,
-) -> (Option<crate::daemon::wire::DaemonStatus>, Option<String>) {
+fn daemon_mode(loaded: &crate::config::Loaded) -> crate::daemon::command::Mode {
     crate::daemon::command::mode(loaded)
 }
 

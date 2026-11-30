@@ -88,6 +88,23 @@ pub enum SocketError {
     },
 }
 
+impl SocketError {
+    /// The place that is refused on purpose, when this is a refusal of one: the registry's
+    /// directory or the socket's file is a link, not what it should be, another user's, or of
+    /// another mode. A place that is not there, a path too long and a failure of the system are
+    /// not refusals of a place (handoff 018a-4).
+    pub fn refused_place(&self) -> Option<&Path> {
+        match self {
+            SocketError::Directory { path, fault } | SocketError::File { path, fault }
+                if *fault != Fault::Missing =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+}
+
 impl std::fmt::Display for SocketError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&crate::messages::daemon_socket_refused(self))

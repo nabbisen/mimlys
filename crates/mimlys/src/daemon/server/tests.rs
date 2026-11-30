@@ -130,3 +130,57 @@ fn req_conf_008_the_locks_refusals_keep_their_kind_on_the_wire() {
         }
     );
 }
+
+/// External design §18 (handoff 018a-4), Linux and macOS: the daemon's own check of its registry
+/// directory is a place that mimlys refuses on purpose: `denied`, `untrusted_place`, naming the
+/// directory, and the daemon makes no socket in it. What the daemon process itself fails at (a
+/// path past the system's limit, a failure of the system) stays `internal`.
+#[cfg(unix)]
+#[test]
+fn req_sec_016_the_daemons_own_check_of_its_directory_is_a_place_it_refuses() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = tempfile::tempdir().unwrap();
+    let data = base.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let real = base.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // A link where the registry's directory must be, and a directory of another mode.
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let open = base.path().join("open");
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for dir in [&link, &open] {
+        let error = match bind(dir, &data) {
+            Err(error) => error,
+            Ok(_) => panic!("{}: a daemon must not bind there", dir.display()),
+        };
+        assert_eq!(error.kind(), "denied", "{error}");
+        let json = error.to_json();
+        assert_eq!(
+            json["error"]["detail"]["reason"], "untrusted_place",
+            "{json}"
+        );
+        assert_eq!(
+            json["error"]["detail"]["path"],
+            dir.to_string_lossy().as_ref(),
+            "{json}"
+        );
+    }
+    assert!(
+        std::fs::read_dir(&real).unwrap().next().is_none(),
+        "no socket was made"
+    );
+    // The daemon's own failures stay `internal`.
+    let long = plat::SocketError::PathTooLong {
+        path: base.path().join("x"),
+        len: 200,
+    };
+    assert_eq!(socket_fault(long).kind(), "internal");
+    let system = plat::SocketError::Io {
+        what: "looking at the socket",
+        kind: std::io::ErrorKind::PermissionDenied,
+    };
+    assert_eq!(socket_fault(system).kind(), "internal");
+}

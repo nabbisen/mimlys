@@ -600,16 +600,19 @@ impl Served {
             request_id: envelope.request_id,
             outcome: Outcome::Failed(error),
         };
+        // A daemon that cannot take this client's request (it is stopping, or runs another
+        // configuration or secret) is `unavailable`, `component: "daemon"`, naming the command
+        // that helps (handoff 018a-4).
         if self.stopping.load(Ordering::SeqCst) {
-            return refuse(RuntimeError::Unavailable {
-                component: crate::messages::daemon_stopping(),
+            return refuse(RuntimeError::DaemonUnusable {
+                detail: crate::messages::daemon_unusable(&crate::messages::daemon_stopping()),
             });
         }
         if envelope.request.changes_state()
             && let Some(refusal) = writes_refused
         {
-            return refuse(RuntimeError::Denied {
-                detail: refusal.message.clone(),
+            return refuse(RuntimeError::DaemonUnusable {
+                detail: crate::messages::daemon_unusable(&refusal.message),
             });
         }
         let envelope = Envelope {
@@ -624,8 +627,8 @@ impl Served {
             // An in-process transport does not break; said anyway, never panicked.
             |broken| Response {
                 request_id,
-                outcome: Outcome::Failed(RuntimeError::Unavailable {
-                    component: broken.detail,
+                outcome: Outcome::Failed(RuntimeError::DaemonUnusable {
+                    detail: crate::messages::daemon_unusable(&broken.detail),
                 }),
             },
         )
@@ -777,8 +780,10 @@ impl Served {
         if self.stopping.load(Ordering::SeqCst) {
             return Ok(Reply::ProbeFailed {
                 failure: ProbeFailure::Runtime {
-                    error: RuntimeError::Unavailable {
-                        component: crate::messages::daemon_stopping(),
+                    error: RuntimeError::DaemonUnusable {
+                        detail: crate::messages::daemon_unusable(
+                            &crate::messages::daemon_stopping(),
+                        ),
                     },
                 },
             });
@@ -889,8 +894,8 @@ impl Served {
         let failed = |failure| Reply::ToolchainFailed { failure };
         if self.stopping.load(Ordering::SeqCst) {
             return (
-                failed(ToolchainFailure::Other {
-                    detail: crate::messages::daemon_stopping(),
+                failed(ToolchainFailure::Unusable {
+                    detail: crate::messages::daemon_unusable(&crate::messages::daemon_stopping()),
                 }),
                 false,
             );
@@ -1110,15 +1115,9 @@ fn bind(
     run_dir: &std::path::Path,
     data_dir: &std::path::Path,
 ) -> Result<(tokio::net::UnixListener, PathBuf), AppError> {
-    plat::check_directory(run_dir).map_err(|e| AppError::Io {
-        detail: e.to_string(),
-        fault: Fault::Internal,
-    })?;
+    plat::check_directory(run_dir).map_err(socket_fault)?;
     let path = plat::socket_path(run_dir, data_dir)
-        .map_err(|e| AppError::Io {
-            detail: e.to_string(),
-            fault: Fault::Internal,
-        })?
+        .map_err(socket_fault)?
         .ok_or_else(|| AppError::Io {
             detail: "the data directory is not there".to_owned(),
             fault: Fault::Internal,
@@ -1147,11 +1146,26 @@ fn bind(
                 fault: Fault::Internal,
             })?;
     }
-    plat::check_socket_file(&path).map_err(|e| AppError::Io {
-        detail: e.to_string(),
-        fault: Fault::Internal,
-    })?;
+    plat::check_socket_file(&path).map_err(socket_fault)?;
     Ok((listener, path))
+}
+
+/// What the daemon's own check of its registry directory or its socket's file says when it
+/// fails: a place that mimlys refuses on purpose is `denied`, `untrusted_place` (recognized by the
+/// type of the refusal); a path too long or a failure of the system is the daemon process's own
+/// failure, `internal` (handoff 018a-4).
+#[cfg(unix)]
+fn socket_fault(error: plat::SocketError) -> AppError {
+    match error.refused_place() {
+        Some(path) => AppError::untrusted(&mimlys_exec::confine::UntrustedPlace {
+            path: path.to_owned(),
+            detail: error.to_string(),
+        }),
+        None => AppError::Io {
+            detail: error.to_string(),
+            fault: Fault::Internal,
+        },
+    }
 }
 
 /// Makes the daemon's listener: its pipe, created as the first instance of its name with a DACL

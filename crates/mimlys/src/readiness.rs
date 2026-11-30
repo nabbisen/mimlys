@@ -1,9 +1,9 @@
 //! Whether a task can run now: `status`'s headline (REQ-CLI-010; external design §19.2, RFC 018).
 //!
 //! The decision is a pure function of what `status` has already found, so that its order is one
-//! place and a test can hold it: the first of five reasons that holds is the answer.
+//! place and a test can hold it: the first of six reasons that holds is the answer.
 //! `configuration_invalid`, `no_backend`, `backend_unavailable`, `model_not_listed`,
-//! `store_in_use`. `next` names only commands that exist.
+//! `daemon_differs`, `store_in_use`. `next` names only commands that exist.
 
 use crate::app::{StoreState, StoreView};
 use crate::config::ConfigPlace;
@@ -23,6 +23,9 @@ pub enum Reason {
     BackendUnavailable,
     /// It answers, and the configured model is not among those it lists.
     ModelNotListed,
+    /// A daemon serves this data directory and would refuse this client's requests that change
+    /// state: it runs another version, configuration or secret (handoff 018a-4).
+    DaemonDiffers,
     /// Another embedded runtime holds the store.
     StoreInUse,
 }
@@ -35,6 +38,7 @@ impl Reason {
             Reason::NoBackend => "no_backend",
             Reason::BackendUnavailable => "backend_unavailable",
             Reason::ModelNotListed => "model_not_listed",
+            Reason::DaemonDiffers => "daemon_differs",
             Reason::StoreInUse => "store_in_use",
         }
     }
@@ -110,6 +114,37 @@ pub enum DefaultBackend<'a> {
     },
 }
 
+/// How a daemon that serves this data directory differs from this client: what its hello refuses
+/// (handoff 018a-4). The client finds it as `daemon status` finds "your configuration file
+/// differs", and as the hello finds a version: no request of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Difference {
+    /// The daemon runs another version: it refuses every request but `stop`.
+    Version {
+        /// The daemon's version.
+        daemon: String,
+        /// This client's version.
+        this: String,
+    },
+    /// The configuration file hashes differently: what changes state is refused.
+    Configuration,
+    /// A secret's value differs: what changes state is refused. The reference, never the value.
+    Secret {
+        /// The reference the daemon names.
+        reference: Option<String>,
+    },
+}
+
+/// A daemon that serves this data directory and would refuse this client's requests that change
+/// state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DaemonDiffers {
+    /// The daemon's process, when the system gave it.
+    pub pid: Option<u32>,
+    /// How it differs.
+    pub difference: Difference,
+}
+
 /// What the decision reads.
 pub struct Inputs<'a> {
     /// Where the configuration is.
@@ -118,6 +153,10 @@ pub struct Inputs<'a> {
     pub default: DefaultBackend<'a>,
     /// The store as a reader finds it.
     pub store: &'a StoreView,
+    /// A daemon serves this data directory and would refuse this client's requests that change
+    /// state (its version, configuration or secret differs): the sixth reason, decided before the
+    /// store, which that daemon holds.
+    pub daemon_differs: Option<&'a DaemonDiffers>,
     /// A daemon serves this command: the daemon holds the store, which is how it is meant to be
     /// held, so the store is never the reason (external design §19.2: in served mode the daemon's
     /// view is the headline's).
@@ -228,7 +267,13 @@ pub fn decide(inputs: &Inputs<'_>) -> Headline {
             };
         }
     }
-    // 5. `store_in_use`: another embedded runtime holds it. A daemon that serves this command is
+    // 5. `daemon_differs`: a daemon serves this data directory and would refuse what this client
+    // changes. It comes before `store_in_use`, which a daemon of another version holds (it is not
+    // a runtime of yours that will finish).
+    if let Some(differs) = inputs.daemon_differs {
+        return daemon_differs(differs);
+    }
+    // 6. `store_in_use`: another embedded runtime holds it. A daemon that serves this command is
     // the holder by design, and is not a reason.
     if !inputs.served && inputs.store.state == StoreState::InUse {
         let (who, wait) = match &inputs.store.holder {
@@ -256,6 +301,36 @@ pub fn decide(inputs: &Inputs<'_>) -> Headline {
     }
 }
 
+/// The headline of a daemon that differs: why, and the one step.
+fn daemon_differs(differs: &DaemonDiffers) -> Headline {
+    let who = match differs.pid {
+        Some(pid) => format!("the daemon (pid {pid}) that serves this data directory"),
+        None => "the daemon that serves this data directory".to_owned(),
+    };
+    let how = match &differs.difference {
+        Difference::Version { daemon, this } => {
+            format!("runs mimlys {daemon}, and this is {this}")
+        }
+        Difference::Configuration => "runs another configuration than this file".to_owned(),
+        Difference::Secret {
+            reference: Some(reference),
+        } => format!(
+            "was started with another value of `{}` than the one now set",
+            messages::bounded(reference)
+        ),
+        Difference::Secret { reference: None } => {
+            "was started with another value of a secret than the one now set".to_owned()
+        }
+    };
+    Headline {
+        reason: Some(Reason::DaemonDiffers),
+        why: Some(format!(
+            "{who} {how}, and would refuse what changes state"
+        )),
+        next: "run `mimlys daemon restart`: the daemon then reads this version, configuration and secrets, and the tasks it paused are resumed".to_owned(),
+    }
+}
+
 /// The headline of a configuration that does not load (decided before anything else): `path` is
 /// the file that was read, when one was named or found.
 pub fn invalid_configuration(path: Option<&Path>) -> Headline {
@@ -272,7 +347,7 @@ pub fn invalid_configuration(path: Option<&Path>) -> Headline {
     Headline {
         reason: Some(Reason::ConfigurationInvalid),
         why: Some(format!("{where_} does not load")),
-        next: format!("correct {file} as the error below says (`mimlys check` shows it again)"),
+        next: format!("correct {file} as the error says (`mimlys check` shows it again)"),
     }
 }
 

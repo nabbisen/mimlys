@@ -756,3 +756,46 @@ fn req_arch_004_a_repeat_of_a_conflict_is_a_conflict_through_the_client() {
         serde_json::json!(["a.txt"])
     );
 }
+
+/// A transport whose connection is always lost.
+struct Lost(Mutex<usize>);
+
+impl Transport for Lost {
+    fn send(
+        &self,
+        _envelope: Envelope,
+        _notice: &dyn Fn(Notice),
+    ) -> Result<Response, crate::client::ConnectionBroken> {
+        *self.0.lock().unwrap() += 1;
+        Err(crate::client::ConnectionBroken {
+            detail: "the connection was reset".into(),
+        })
+    }
+}
+
+/// External design §18 (handoff 018a-4): a connection lost and not made again is `unavailable`,
+/// `component: "daemon"`, never `internal`, and the message names the command that helps. The
+/// request is sent twice, under one id, and no more.
+/// (`mutation: the daemon's lost connection classed internal again`)
+#[test]
+fn req_cli_010_a_connection_lost_twice_is_unavailable_daemon() {
+    let lost = Arc::new(Lost(Mutex::new(0)));
+    let client = Client::over(lost.clone(), session());
+    let error = client.creation_forbidden(None, "default").unwrap_err();
+    assert_eq!(*lost.0.lock().unwrap(), 2, "made again once");
+    assert_eq!(error.kind(), "unavailable", "{error}");
+    assert_eq!(error.component().as_deref(), Some("daemon"), "{error}");
+    let app = crate::app::AppError::Runtime(error);
+    let json = app.to_json();
+    assert_eq!(json["error"]["kind"], "unavailable", "{json}");
+    assert_eq!(json["error"]["detail"]["component"], "daemon", "{json}");
+    let message = json["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("the connection was reset")
+            && message.contains("`mimlys daemon status`")
+            && message.contains("`mimlys daemon restart`"),
+        "{message}"
+    );
+    // One sentence, as the error shows it: no `unavailable: ` of the runtime's own Display.
+    assert!(!message.starts_with("unavailable"), "{message}");
+}

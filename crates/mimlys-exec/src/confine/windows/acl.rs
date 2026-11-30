@@ -54,6 +54,7 @@
 //!
 //! Every `unsafe` block is justified (REQ-CONF-010).
 
+use crate::confine::UntrustedPlace;
 use crate::confine::acl_rules::{
     self, Ace, FILE_ALL_ACCESS, READ_ATTEMPTS, READ_CONTROL, WRITE_DAC, lock_name,
     retry_insufficient_buffer, wanted_mask,
@@ -99,6 +100,10 @@ pub enum AclError {
     /// available from the system (REQ-CONF-008, THR-36). The commands turn
     /// it into the error kind `unavailable` (external design §18).
     Refused(Refusal),
+    /// The directory is owned by an account that is not the user's: a place mimlys refuses on
+    /// purpose, because the owner can change who may reach it (handoff 018a-4). The commands turn
+    /// it into the error kind `denied`, recognized by this type and never by its text.
+    Untrusted(UntrustedPlace),
     /// The system refused or failed the read or the write.
     Failed(String),
 }
@@ -107,6 +112,7 @@ impl std::fmt::Display for AclError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             AclError::Refused(r) => r.fmt(f),
+            AclError::Untrusted(place) => place.fmt(f),
             AclError::Failed(text) => f.write_str(text),
         }
     }
@@ -884,23 +890,26 @@ fn owner_of(dir: &Dir) -> Result<Vec<u8>, String> {
 /// the system gives the user's new objects). The owner of a directory can
 /// always change its permissions, so a directory owned by anyone else cannot
 /// be made private to the user (REQ-WS-001, A-23).
-fn check_owner(dir: &Dir) -> Result<(), String> {
+fn check_owner(dir: &Dir) -> Result<(), AclError> {
     let owner = owner_of(dir)?;
     let user = current_user_sid()?;
     let default_owner = token_sid(TokenOwner)?;
     if acl_rules::owner_is_acceptable(&owner, &user, &default_owner) {
         return Ok(());
     }
-    Err(format!(
-        "the data directory {} is owned by {}, not by the current user ({}); its owner can change who may reach it, so mimlys will not use it. Set runtime.data_dir to a directory you own, or take ownership of this one",
-        dir.shown(),
-        super::sid_string(&owner),
-        super::sid_string(&user)
-    ))
+    Err(AclError::Untrusted(UntrustedPlace {
+        path: dir.path.clone(),
+        detail: format!(
+            "the data directory {} is owned by {}, not by the current user ({}); its owner can change who may reach it, so mimlys will not use it. Set runtime.data_dir to a directory you own, or take ownership of this one",
+            dir.shown(),
+            super::sid_string(&owner),
+            super::sid_string(&user)
+        ),
+    }))
 }
 
-/// Whether the directory's owner is the current user; the refusal's text when not.
-pub fn check_owner_of(path: &Path) -> Result<(), String> {
+/// Whether the directory's owner is the current user; the refusal when not.
+pub fn check_owner_of(path: &Path) -> Result<(), AclError> {
     check_owner(&Dir::open(path)?)
 }
 

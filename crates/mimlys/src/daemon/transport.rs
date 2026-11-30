@@ -119,13 +119,16 @@ impl Socket {
         backend: &str,
         stop: &Arc<Stop>,
     ) -> Result<Ended, crate::app::AppError> {
+        // A daemon this client cannot use is `unavailable`, `component: "daemon"`; what the
+        // daemon says of the probe itself, in words, is its own failure (handoff 018a-4).
+        let unusable = crate::app::AppError::daemon_unusable::<String>;
         let io = |detail: String| crate::app::AppError::Io {
             detail,
             fault: crate::app::Fault::Internal,
         };
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
-            Attempt::Refused(message) | Attempt::Broken(message) => return Err(io(message)),
+            Attempt::Refused(message) | Attempt::Broken(message) => return Err(unusable(message)),
         };
         wire::write(
             &mut daemon.stream,
@@ -133,8 +136,11 @@ impl Socket {
                 backend: backend.to_owned(),
             },
         )
-        .map_err(|e| io(e.to_string()))?;
-        let mut writer = daemon.stream.try_clone().map_err(|e| io(e.to_string()))?;
+        .map_err(|e| unusable(e.to_string()))?;
+        let mut writer = daemon
+            .stream
+            .try_clone()
+            .map_err(|e| unusable(e.to_string()))?;
         let over = Arc::new(AtomicBool::new(false));
         let forwarding = {
             let (over, stop) = (Arc::clone(&over), Arc::clone(stop));
@@ -152,14 +158,18 @@ impl Socket {
         let reply = wire::read::<Reply>(&mut daemon.stream);
         over.store(true, Ordering::SeqCst);
         let _ = forwarding.join();
-        match reply.map_err(|e| io(crate::messages::daemon_connection_lost(&e.to_string())))? {
+        match reply
+            .map_err(|e| unusable(crate::messages::daemon_connection_lost(&e.to_string())))?
+        {
             Reply::Probed { ended } => Ok(*ended),
             Reply::ProbeFailed { failure } => Err(match failure {
                 ProbeFailure::Runtime { error } => crate::app::AppError::Runtime(error),
                 ProbeFailure::Other { message } => io(message),
             }),
-            Reply::Refused { refusal } => Err(io(refusal.shown())),
-            other => Err(io(format!("the daemon answered {other:?} to a probe"))),
+            Reply::Refused { refusal } => Err(unusable(refusal.shown())),
+            other => Err(unusable(format!(
+                "the daemon answered {other:?} to a probe"
+            ))),
         }
     }
 
@@ -175,10 +185,11 @@ impl Socket {
             detail,
             fault: crate::app::Fault::Internal,
         };
+        let unusable = crate::app::AppError::daemon_unusable::<String>;
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
             // A refusal is the daemon's answer, and no connection that broke.
-            Attempt::Refused(message) => return Ok(Err(io(message))),
+            Attempt::Refused(message) => return Ok(Err(unusable(message))),
             Attempt::Broken(message) => return Err(broken(message)),
         };
         wire::write(
@@ -204,10 +215,11 @@ impl Socket {
                             },
                         )
                     }
+                    ToolchainFailure::Unusable { detail } => unusable(detail),
                     ToolchainFailure::Other { detail } => io(detail),
                 }),
-                Reply::Refused { refusal } => Err(io(refusal.shown())),
-                other => Err(io(format!(
+                Reply::Refused { refusal } => Err(unusable(refusal.shown())),
+                other => Err(unusable(format!(
                     "the daemon answered {other:?} to a toolchain request"
                 ))),
             },
@@ -230,14 +242,11 @@ impl Socket {
                 Err(broken) => lost = broken.detail,
             }
         }
-        Err(crate::app::AppError::Io {
-            detail: if once_only {
-                crate::messages::toolchain_revoke_all_connection_lost(&lost)
-            } else {
-                crate::messages::daemon_connection_lost(&lost)
-            },
-            fault: crate::app::Fault::Internal,
-        })
+        Err(crate::app::AppError::daemon_unusable(if once_only {
+            crate::messages::toolchain_revoke_all_connection_lost(&lost)
+        } else {
+            crate::messages::daemon_connection_lost(&lost)
+        }))
     }
 
     /// Begins the subscription: a thread that holds a connection and notifies the follower of
@@ -307,7 +316,9 @@ impl Transport for Socket {
             Attempt::Refused(message) => {
                 return Ok(Response {
                     request_id,
-                    outcome: Outcome::Failed(RuntimeError::Denied { detail: message }),
+                    outcome: Outcome::Failed(RuntimeError::DaemonUnusable {
+                        detail: crate::messages::daemon_unusable(&message),
+                    }),
                 });
             }
             Attempt::Broken(message) => return Err(broken(message)),
@@ -326,8 +337,8 @@ impl Transport for Socket {
                 Reply::Refused { refusal } => {
                     return Ok(Response {
                         request_id,
-                        outcome: Outcome::Failed(RuntimeError::Denied {
-                            detail: refusal.shown(),
+                        outcome: Outcome::Failed(RuntimeError::DaemonUnusable {
+                            detail: crate::messages::daemon_unusable(&refusal.shown()),
                         }),
                     });
                 }
@@ -396,3 +407,6 @@ impl Drop for Socket {
         self.ended.store(true, Ordering::SeqCst);
     }
 }
+
+#[cfg(test)]
+mod tests;

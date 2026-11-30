@@ -34,13 +34,30 @@ fn engine<'a>(
 }
 
 fn decide_with(default: DefaultBackend<'_>, store: &StoreView, served: bool) -> Headline {
+    decide_differing(default, store, served, None)
+}
+
+fn decide_differing(
+    default: DefaultBackend<'_>,
+    store: &StoreView,
+    served: bool,
+    daemon_differs: Option<&DaemonDiffers>,
+) -> Headline {
     let place = ConfigPlace::NoFile(Some(PathBuf::from("/home/u/.config/mimlys/config.toml")));
     decide(&Inputs {
         place: &place,
         default,
         store,
+        daemon_differs,
         served,
     })
+}
+
+fn differs(difference: Difference) -> DaemonDiffers {
+    DaemonDiffers {
+        pid: Some(777),
+        difference,
+    }
 }
 
 /// REQ-CLI-010: a backend that answers with its model, and a free store, is ready, and says what
@@ -132,6 +149,89 @@ fn req_cli_010_each_reason_says_why_and_the_next_step() {
         "ready: no (the configuration at /x/mimlys.toml does not load)"
     );
     assert!(h.next.contains("mimlys check"), "{h:?}");
+    // One sentence, true in the text and in `--json`, where nothing is below it (handoff 018a-4).
+    assert!(!h.next.contains("below"), "{h:?}");
+    assert_eq!(
+        h.next,
+        "correct /x/mimlys.toml as the error says (`mimlys check` shows it again)"
+    );
+}
+
+/// REQ-CLI-010 (external design §19.2, handoff 018a-4): a daemon that serves this data directory
+/// and would refuse this client's requests that change state is the sixth reason, each way it
+/// differs said in words, with `mimlys daemon restart` as the step, and no value of a secret.
+#[test]
+fn req_cli_010_a_daemon_that_would_refuse_this_client_is_a_reason_with_its_step() {
+    let listed = ["small".to_owned()];
+    for (difference, says) in [
+        (
+            Difference::Version {
+                daemon: "0.14.0".into(),
+                this: "0.15.0".into(),
+            },
+            "runs mimlys 0.14.0, and this is 0.15.0",
+        ),
+        (
+            Difference::Configuration,
+            "runs another configuration than this file",
+        ),
+        (
+            Difference::Secret {
+                reference: Some("backends.default.api_key".into()),
+            },
+            "another value of `backends.default.api_key`",
+        ),
+    ] {
+        let found = differs(difference);
+        let h = decide_differing(
+            engine(true, Some(true), &listed),
+            &free(),
+            true,
+            Some(&found),
+        );
+        assert_eq!(h.reason, Some(Reason::DaemonDiffers), "{says}");
+        assert!(
+            h.ready_line().contains("pid 777") && h.ready_line().contains(says),
+            "{h:?}"
+        );
+        assert!(h.next.contains("`mimlys daemon restart`"), "{h:?}");
+        assert_eq!(h.fields()["reason"], "daemon_differs");
+        assert_eq!(h.fields()["ready"], false);
+    }
+}
+
+/// REQ-CLI-010 (external design §19.2, handoff 018a-4): `daemon_differs` comes after
+/// `model_not_listed` and before `store_in_use`, which the differing daemon holds.
+/// (`mutation: daemon_differs decided after store_in_use`)
+#[test]
+fn req_cli_010_daemon_differs_is_decided_after_the_model_and_before_the_store() {
+    let listed = ["other".to_owned()];
+    let found = differs(Difference::Configuration);
+    // The daemon of another version holds the store (the client is not served by it): the store
+    // is held, and the daemon is the reason.
+    let h = decide_differing(
+        engine(true, Some(true), &listed),
+        &held(),
+        false,
+        Some(&found),
+    );
+    assert_eq!(h.reason, Some(Reason::DaemonDiffers), "{h:?}");
+    // A model the engine does not list comes first.
+    let h = decide_differing(
+        engine(true, Some(false), &listed),
+        &held(),
+        false,
+        Some(&found),
+    );
+    assert_eq!(h.reason, Some(Reason::ModelNotListed), "{h:?}");
+    // And an engine that does not answer, and no model at all.
+    let h = decide_differing(engine(false, None, &listed), &held(), false, Some(&found));
+    assert_eq!(h.reason, Some(Reason::BackendUnavailable), "{h:?}");
+    let h = decide_differing(DefaultBackend::NoScript, &held(), false, Some(&found));
+    assert_eq!(h.reason, Some(Reason::NoBackend), "{h:?}");
+    // No daemon that differs: the store is the reason again.
+    let h = decide_differing(engine(true, Some(true), &listed), &held(), false, None);
+    assert_eq!(h.reason, Some(Reason::StoreInUse), "{h:?}");
 }
 
 /// REQ-CLI-010 (external design §19.2): the reasons are decided in the order the design gives:
@@ -182,6 +282,7 @@ fn req_cli_010_the_reasons_are_a_closed_set_of_words() {
         Reason::NoBackend,
         Reason::BackendUnavailable,
         Reason::ModelNotListed,
+        Reason::DaemonDiffers,
         Reason::StoreInUse,
     ]
     .iter()
@@ -194,6 +295,7 @@ fn req_cli_010_the_reasons_are_a_closed_set_of_words() {
             "no_backend",
             "backend_unavailable",
             "model_not_listed",
+            "daemon_differs",
             "store_in_use"
         ]
     );

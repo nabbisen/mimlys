@@ -803,6 +803,89 @@ fn req_sbx_001_a_failed_download_is_reported_as_unavailable_download() {
     );
 }
 
+/// REQ-SBX-001 (handoff 018a-4, item 6): a downloaded file whose SHA-256 is not the pinned one says
+/// plainly that it is not the build this release pins, with both hashes, that nothing was
+/// installed, and the next step. It stays `unavailable`/`download` (what was downloaded is not the
+/// build: a download that did not give it), and the file is not installed. The file given with
+/// `--from` is the person's to fix: `invalid_request`, in the same words.
+#[cfg(debug_assertions)]
+#[test]
+fn req_sbx_001_a_downloaded_file_that_is_not_the_pinned_build_says_so_and_installs_nothing() {
+    use std::io::{Read, Write};
+    let body = b"this is not the pinned build";
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/a.wasm", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+        }
+    });
+    let env = Env::new("");
+    let mut cmd = common::mimlys_in(&env.registry);
+    cmd.arg("--config")
+        .arg(&env.config)
+        .args(["--json", "interpreters", "install", "javascript"])
+        .env("MIMLYS_CONFIG", "")
+        .env("MIMLYS_DEBUG_INTERPRETER_URL", &url);
+    let out = run_bounded(&mut cmd, env.data.path());
+    assert_eq!(out.code(), 1, "{}\n{}", out.stdout, out.stderr);
+    let value: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(value["error"]["kind"], "unavailable", "{value}");
+    assert_eq!(value["error"]["detail"]["component"], "download", "{value}");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message
+            .starts_with("the file downloaded for javascript is not the build this release pins"),
+        "{message}"
+    );
+    let pinned = mimlys_exec::interpreters::pinned("javascript").unwrap();
+    let actual = mimlys_exec::interpreters::sha256_hex(body);
+    assert!(
+        message.contains("its SHA-256 is ")
+            && message.contains(&actual)
+            && message.contains(pinned.sha256),
+        "{message}"
+    );
+    assert!(message.contains("nothing was installed"), "{message}");
+    assert!(message.contains("--from FILE"), "{message}");
+    assert!(!message.contains("not loaded"), "{message}");
+    let dir = env.data.path().join("data").join("interpreters");
+    let installed: Vec<_> = std::fs::read_dir(&dir)
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    assert!(installed.is_empty(), "nothing was installed: {installed:?}");
+    // The file the person gave is theirs to fix, said the same way.
+    let given = env.data.path().join("given.wasm");
+    std::fs::write(&given, body).unwrap();
+    let (code, stdout, stderr) = env.run(
+        &[
+            "--json",
+            "interpreters",
+            "install",
+            "javascript",
+            "--from",
+            given.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert_eq!(code, 1, "{stdout}\n{stderr}");
+    let value: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(value["error"]["kind"], "invalid_request", "{value}");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("you gave for javascript is not the build this release pins")
+            && message.contains("nothing was installed"),
+        "{message}"
+    );
+}
+
 /// REQ-MAIN-002, REQ-PERS-012 (handoff 004b): a task records the decision, event and action
 /// schema versions in force at creation, and `task show` gives them back.
 #[test]

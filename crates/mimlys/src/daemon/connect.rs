@@ -12,6 +12,7 @@
 //! says so once. With the lock held the daemon is starting, or is another runtime, and nothing
 //! is removed.
 
+use crate::app::AppError;
 use crate::config::Loaded;
 use crate::daemon::plat::{self, Peer, SocketError, Stream};
 use crate::daemon::wire::{self, ClientHello, DaemonHello, HelloAnswer};
@@ -75,6 +76,25 @@ impl std::fmt::Display for ReachError {
 }
 
 impl std::error::Error for ReachError {}
+
+/// What a daemon that cannot be reached is to a command (handoff 018a-4): the registry's
+/// directory or the socket's file that fails the client's own check is a place that mimlys refuses
+/// on purpose (`denied`, `untrusted_place`, naming it), recognized by the type of the refusal;
+/// everything else (a peer of another user, a system failure at the socket, what answered did not
+/// greet as a daemon) is a daemon this client cannot use (`unavailable`, `daemon`).
+impl From<ReachError> for AppError {
+    fn from(error: ReachError) -> Self {
+        if let ReachError::Socket(socket) = &error
+            && let Some(path) = socket.refused_place()
+        {
+            return AppError::untrusted(&mimlys_exec::confine::UntrustedPlace {
+                path: path.to_owned(),
+                detail: error.to_string(),
+            });
+        }
+        AppError::daemon_unusable(error.to_string())
+    }
+}
 
 /// How a connect ended.
 enum Connected {
