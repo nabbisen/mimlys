@@ -1173,6 +1173,27 @@ pub struct Loaded {
     pub deprecations: Vec<Deprecation>,
 }
 
+impl Loaded {
+    /// Where the configuration is: the file in use, or, when there is none, the path the platform
+    /// would read one at (RFC 018: a command that finds no file names the path it looked at).
+    pub fn place(&self) -> ConfigPlace {
+        match &self.path {
+            Some(path) => ConfigPlace::File(path.clone()),
+            None => ConfigPlace::NoFile(Config::default_path()),
+        }
+    }
+}
+
+/// Where the configuration is, as a message says it (REQ-CLI-010).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfigPlace {
+    /// A file, named or found.
+    File(PathBuf),
+    /// No file: the built-in defaults, and the path that was looked at (`None` where the system
+    /// names no configuration directory).
+    NoFile(Option<PathBuf>),
+}
+
 /// Something the file uses that is read now and will not be (REQ-MAIN-001).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deprecation {
@@ -1258,9 +1279,15 @@ impl Config {
         if let Some(p) = std::env::var_os(CONFIG_ENV).filter(|v| !v.is_empty()) {
             return Some(PathBuf::from(p));
         }
-        directories::BaseDirs::new()
-            .map(|b| b.config_dir().join("mimlys").join(CONFIG_FILE))
-            .filter(|p| p.is_file())
+        Self::default_path().filter(|p| p.is_file())
+    }
+
+    /// Where the platform keeps the configuration when no file is named (RFC 018): `mimlys/config.toml`
+    /// under the user's configuration directory, which is `%APPDATA%` on Windows as the system
+    /// resolves it. Whether a file is there or not: it is the path a command that finds none says it
+    /// looked at.
+    pub fn default_path() -> Option<PathBuf> {
+        directories::BaseDirs::new().map(|b| b.config_dir().join("mimlys").join(CONFIG_FILE))
     }
 
     /// Reads and validates the file at `path`, or the defaults when there

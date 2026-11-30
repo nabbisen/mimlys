@@ -274,6 +274,10 @@ pub struct BackendProbe {
     pub reachable: bool,
     /// The configured model is listed, when the listing was readable.
     pub model_listed: Option<bool>,
+    /// The models the engine listed (not part of `--json`): what a message names when the
+    /// configured one is not among them.
+    #[serde(skip)]
+    pub listed_models: Vec<String>,
     /// The structured-output mode in force; none under the `tool_calls` transport, which does not use it.
     pub structured_output: Option<Resolved>,
     /// `auto` ended below `json_schema`.
@@ -343,6 +347,8 @@ pub struct Backend {
     pub adapter: Arc<dyn ModelBackend>,
     /// The adapter, when the backend is `openai_compatible`.
     pub openai: Option<Arc<OpenAiBackend>>,
+    /// Where the configuration is, for the message of a backend that cannot decide (RFC 018).
+    pub place: crate::config::ConfigPlace,
 }
 
 impl Backend {
@@ -405,6 +411,7 @@ impl Backend {
             section,
             adapter,
             openai,
+            place: loaded.place(),
         })
     }
 
@@ -423,6 +430,7 @@ impl Backend {
             section: BackendSection::default(),
             adapter: supplied.unwrap_or_else(|| Arc::new(Absent)),
             openai: None,
+            place: loaded.place(),
         })
     }
 
@@ -477,7 +485,7 @@ impl Backend {
             && self.section.script.is_none()
         {
             return Err(AppError::Io {
-                detail: crate::messages::fake_backend_no_script(&self.name),
+                detail: crate::messages::fake_backend_no_script(&self.name, &self.place),
                 fault: Fault::InvalidRequest,
             });
         }
@@ -495,6 +503,7 @@ impl Backend {
                 let Probe {
                     reachable,
                     model_listed,
+                    listed_models,
                     structured_output,
                     fell_back,
                     detail,
@@ -509,6 +518,7 @@ impl Backend {
                 BackendProbe {
                     reachable,
                     model_listed,
+                    listed_models,
                     structured_output,
                     fell_back,
                     detail,
@@ -531,6 +541,7 @@ impl Backend {
                 BackendProbe {
                     reachable: !no_script,
                     model_listed: None,
+                    listed_models: Vec::new(),
                     structured_output: Some(Resolved::None),
                     fell_back: false,
                     detail: no_script.then(|| "no_script".to_owned()),

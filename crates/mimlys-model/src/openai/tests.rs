@@ -115,6 +115,7 @@ fn req_mdl_004_auto_resolves_at_probe() {
         Probe {
             reachable: true,
             model_listed: Some(true),
+            listed_models: vec!["test-model".to_owned()],
             structured_output: Some(Resolved::JsonSchema),
             fell_back: false,
             detail: None,

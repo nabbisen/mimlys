@@ -4,11 +4,15 @@ use crate::app::{AppError, ReadApp, StoreView, probe_confinement};
 use crate::backends::Backend;
 use crate::messages;
 use crate::output::Output;
+use crate::readiness::{DefaultBackend, Inputs};
 use serde::Serialize;
 
 /// The status object: the runtime's status plus the process's view.
 #[derive(Serialize)]
 struct Status<'a> {
+    /// Whether a task can run now: `ready`, `reason` (absent when ready) and `next` (REQ-CLI-010).
+    #[serde(flatten)]
+    headline: serde_json::Value,
     #[serde(flatten)]
     runtime: &'a mimlys_core::runtime::RuntimeStatus,
     /// The backend a task runs on, the entry named `default`: what `backends` holds for it, as
@@ -211,6 +215,8 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     let mut views = Vec::new();
     let mut backend_lines = Vec::new();
     let mut warnings = Vec::new();
+    // What is said before the head lines, after the headline (which comes before every line).
+    let mut early = Vec::new();
     for (name, made) in &made {
         let last = |model: Option<&str>| messages::last_probe_text(&last_probes, name, model);
         // What the backend is: from the adapter, or from the configuration when it could not be
@@ -247,7 +253,7 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
         let (probe, error) = match outcome {
             Ok((probe, notice)) => {
                 if let Some(notice) = notice {
-                    out.line(if several {
+                    early.push(if several {
                         messages::for_backend(name, &notice)
                     } else {
                         notice
@@ -299,7 +305,7 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     // No backend named `default`: the line says so, as every command that needs one does.
     let no_default = config.default_backend().err();
     if let Some(error) = &no_default {
-        out.line(error.reason.clone());
+        early.push(error.reason.clone());
     }
     let default_view = views
         .iter()
@@ -333,11 +339,52 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
         created: activity.created,
     };
     let store = app.store_view()?;
+    // Which mode is in force, and, when served, what `daemon status` says first.
+    let (daemon, daemon_trouble) = daemon_mode(&app.loaded);
+    // Whether a task can run now comes before every other line (REQ-CLI-010). In served mode the
+    // daemon holds the store, which is how it is meant to be held: it is never the reason.
+    let headline = {
+        let default_backend = config.backends.get(crate::backends::DEFAULT);
+        let listed: &[String] = default_view
+            .as_ref()
+            .and_then(|v| v.probe.as_ref())
+            .map_or(&[], |p| p.listed_models.as_slice());
+        let default = match (&default_view, default_backend) {
+            (Some(view), Some(section)) => match (&view.error, &view.probe) {
+                (Some(reason), _) => DefaultBackend::Unusable(reason),
+                (None, Some(probe)) if probe.detail.as_deref() == Some("no_script") => {
+                    DefaultBackend::NoScript
+                }
+                (None, Some(probe)) => DefaultBackend::Probed {
+                    url: section
+                        .url
+                        .as_deref()
+                        .filter(|_| section.kind == crate::config::BackendKind::OpenaiCompatible),
+                    model: section.model.as_deref(),
+                    reachable: probe.reachable,
+                    model_listed: probe.model_listed,
+                    listed,
+                },
+                (None, None) => DefaultBackend::Absent,
+            },
+            _ => DefaultBackend::Absent,
+        };
+        crate::readiness::decide(&Inputs {
+            place: &app.loaded.place(),
+            default,
+            store: &store,
+            served: daemon.is_some(),
+        })
+    };
+    for line in headline.lines() {
+        out.line(line);
+    }
+    for line in early {
+        out.line(line);
+    }
     for line in messages::status_head_lines(&status.version, &app.data_dir.to_string_lossy()) {
         out.line(line);
     }
-    // Which mode is in force, and, when served, what `daemon status` says first.
-    let (daemon, daemon_trouble) = daemon_mode(&app.loaded);
     // A task that waits in a daemon's line is created and will start: `daemon status` lists it
     // there, and it is not one that was left.
     if let Some(d) = &daemon {
@@ -391,13 +438,7 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     if let Some(file) = &xcrun_missing {
         out.line(messages::xcrun_cache_missing_warning(file));
     }
-    out.line(messages::config_source(
-        app.loaded
-            .path
-            .as_deref()
-            .map(|p| p.to_string_lossy().into_owned())
-            .as_deref(),
-    ));
+    out.line(messages::config_source(&app.loaded.place()));
     out.line(messages::status_engine(
         mimlys_exec::sandbox::ENGINE_VERSION,
     ));
@@ -504,6 +545,7 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
         out.line(messages::status_created(&id.to_string()));
     }
     out.value(&Status {
+        headline: headline.fields(),
         runtime: &status,
         backend: backend_view,
         backends: views,

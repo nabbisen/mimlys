@@ -35,6 +35,7 @@ pub mod output;
 pub mod probe;
 pub mod probe_results;
 pub mod prompt;
+pub mod readiness;
 pub mod registry;
 pub mod storage;
 pub mod target;

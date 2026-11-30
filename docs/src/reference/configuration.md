@@ -4,7 +4,10 @@ One TOML file, found in this order: `--config FILE`, the `MIMLYS_CONFIG`
 environment variable, then `config.toml` in the platform's configuration
 directory (`~/.config/mimlys`, `%APPDATA%\mimlys`, `~/Library/Application
 Support/mimlys`). Without a file, mimlys runs with the built-in defaults:
-the fake backend and the `workspace` profile.
+the fake backend and the `workspace` profile. `check` and `status` then say
+`configuration: built-in defaults (no file at <path>)`, naming the path they looked
+at (on Windows the `%APPDATA%` path as the system resolves it), and a command that
+needs a model names it too, with the step that gives it one.
 
 Rules (REQ-CFG-001 … 005):
 

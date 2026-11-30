@@ -30,7 +30,9 @@ use std::process::ExitCode;
     about = "A local AI-agent execution and safety runtime: the model proposes, mimlys decides."
 )]
 struct Cli {
-    /// Configuration file (else MIMLYS_CONFIG, else the platform default).
+    /// Configuration file (else `MIMLYS_CONFIG`, else `mimlys/config.toml` in your configuration
+    /// directory when it exists: `~/.config` on Linux, `~/Library/Application Support` on macOS,
+    /// `%APPDATA%` on Windows).
     #[arg(long, global = true, value_name = "FILE")]
     config: Option<PathBuf>,
     /// Print one JSON value instead of text.
@@ -50,7 +52,7 @@ struct NewArgs {
     /// Profile from the policy (default: the policy's default profile).
     #[arg(long, value_name = "NAME")]
     profile: Option<String>,
-    /// Extra grant, e.g. `tool:write_file` or `host_read:/path`; repeatable.
+    /// Extra grant, e.g. `tool:write_file`, `host_tool:cargo_test` or `network:example.org:443`; repeatable.
     #[arg(long = "grant", value_name = "KIND:SCOPE")]
     grants: Vec<String>,
     /// Step budget within the ceiling.
@@ -208,7 +210,7 @@ enum Command {
         #[arg(long, value_name = "TASK")]
         task: Option<String>,
     },
-    /// Show the runtime's status; with --storage, what the data directory holds instead.
+    /// Show whether a task can run now (`ready:` and `next:`), then the runtime's status; with --storage, what the data directory holds instead.
     Status {
         /// Show the store's path, its filesystem, the bytes by kind and the tasks that hold the most.
         #[arg(long)]
@@ -220,7 +222,7 @@ enum Command {
     #[command(subcommand)]
     Runtime(RuntimeCommand),
     /// The local daemon: one process per user and data directory that serves its clients over a
-    /// socket (Linux and macOS).
+    /// Unix socket (Linux and macOS) or a named pipe (Windows).
     #[command(subcommand)]
     Daemon(DaemonCommand),
     /// The models: whether one acts on this machine.
@@ -253,7 +255,7 @@ enum DaemonCommand {
     Stop,
     /// Stop the daemon, start it again, and resume exactly the tasks the stop paused.
     Restart,
-    /// What the daemon is: its process, its socket, its clients and tasks.
+    /// What the daemon is: its process, its socket (a named pipe on Windows), its clients and tasks.
     Status {
         /// Also the last lines of its log.
         #[arg(long, value_name = "LINES", num_args = 0..=1, default_missing_value = "20")]
@@ -282,8 +284,8 @@ enum ModelCommand {
     /// engine that cannot be reached is said (`unreachable`), exits 1 and is not recorded. The
     /// probe's task and scope are deleted when it ends. Without a name, every local backend is
     /// probed, one after the other; a remote backend is probed only when you name it, and then
-    /// only a fixed mini-task is sent, nothing of yours. It writes, so it does not run beside
-    /// another runtime of this data directory.
+    /// only a fixed mini-task is sent, nothing of yours. It writes, so another runtime that holds
+    /// this data directory's store refuses it, naming the holder; a daemon that holds it runs it.
     Probe {
         /// The backend (a name in `[backends]`); every local backend by default.
         backend: Option<String>,
@@ -554,8 +556,47 @@ fn run_process() -> ExitCode {
     }
 }
 
+/// A configuration that does not load. `status` still opens with whether a task can run (REQ-CLI-010:
+/// `ready: no`, `configuration_invalid`), then ends with the error as every command does, exit
+/// code 1; in `--json` the one document is the error with the headline's three fields beside it.
+fn invalid_configuration(
+    command: &Command,
+    path: Option<&std::path::Path>,
+    error: mimlys::config::ConfigError,
+    out: &Output,
+) -> AppError {
+    let error = AppError::from(error);
+    if !matches!(command, Command::Status { storage: false }) {
+        return error;
+    }
+    let headline = mimlys::readiness::invalid_configuration(path);
+    for line in headline.lines() {
+        out.line(line);
+    }
+    let mut report = error.to_json();
+    if let (Some(report), Some(fields)) = (report.as_object_mut(), headline.fields().as_object()) {
+        report.extend(fields.clone());
+    }
+    AppError::Partial {
+        message: error.to_string(),
+        report,
+        fault: Fault::InvalidRequest,
+    }
+}
+
 async fn run(cli: Cli, out: &Output) -> Result<(), AppError> {
-    let loaded = Config::load(Config::locate(cli.config.as_deref()).as_deref())?;
+    let located = Config::locate(cli.config.as_deref());
+    let loaded = match Config::load(located.as_deref()) {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            return Err(invalid_configuration(
+                &cli.command,
+                located.as_deref(),
+                e,
+                out,
+            ));
+        }
+    };
     mimlys_exec::panic_hook::set_secrets(&loaded.secrets);
     // Debug builds only (REQ-SEC-011's test): a panic after the configuration
     // loaded, whose message is the variable's text.

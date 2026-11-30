@@ -118,6 +118,9 @@ pub struct OpenAiConfig {
     pub locality: Locality,
 }
 
+/// How many of the models an engine lists a probe keeps, to name them in a message.
+pub const LISTED_MODELS_KEPT: usize = 20;
+
 /// What the probe found (LIM-M4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Probe {
@@ -125,6 +128,10 @@ pub struct Probe {
     pub reachable: bool,
     /// Whether the configured model is listed, when the listing was readable.
     pub model_listed: Option<bool>,
+    /// The models the engine listed (at most [`LISTED_MODELS_KEPT`] of them, as it names them),
+    /// so that a message can say which to choose when the configured one is not among them.
+    #[serde(default)]
+    pub listed_models: Vec<String>,
     /// The resolved mode, when resolution ran to an end.
     pub structured_output: Option<Resolved>,
     /// `auto` ended below `json_schema`.
@@ -725,6 +732,7 @@ impl OpenAiBackend {
         let started = tokio::time::Instant::now();
         let cancel = Cancellation::new();
         let request = self.with_auth(self.client.get(self.endpoint("models")));
+        let mut listed_models: Vec<String> = Vec::new();
         let (reachable, model_listed, mut detail) = match self
             .exchange(request, deadline, ENVELOPE_BYTES, &cancel)
             .await
@@ -732,6 +740,12 @@ impl OpenAiBackend {
             Ok(Exchange::Response { status, body, .. }) if (200..300).contains(&status) => {
                 let listed = serde_json::from_slice::<Value>(&body).ok().and_then(|v| {
                     v.get("data").and_then(Value::as_array).map(|models| {
+                        listed_models = models
+                            .iter()
+                            .filter_map(|m| m.get("id").and_then(Value::as_str))
+                            .take(LISTED_MODELS_KEPT)
+                            .map(str::to_owned)
+                            .collect();
                         models.iter().any(|m| {
                             m.get("id")
                                 .and_then(Value::as_str)
@@ -756,6 +770,7 @@ impl OpenAiBackend {
         let mut probe = Probe {
             reachable,
             model_listed,
+            listed_models,
             structured_output: None,
             fell_back: false,
             detail: None,

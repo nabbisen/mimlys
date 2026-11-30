@@ -67,11 +67,21 @@ pub fn outside_sweep_unavailable(reason: &str) -> String {
         "sweep           the sweep from outside the sandbox is unavailable ({reason}): a tool that kills its worker's sweeper can leave its processes running; the tier is unchanged"
     )
 }
-/// The configuration file in use, or the defaults.
-pub fn config_source(path: Option<&str>) -> String {
-    match path {
-        Some(p) => format!("configuration: {p}"),
-        None => "configuration: built-in defaults (no file found)".to_owned(),
+/// The configuration file in use, or the defaults and the path that was looked at (REQ-CLI-010:
+/// a command that finds no file says where it looked; on Windows that is the `%APPDATA%` path as
+/// the system resolves it).
+pub fn config_source(place: &crate::config::ConfigPlace) -> String {
+    use crate::config::ConfigPlace;
+    match place {
+        ConfigPlace::File(path) => format!("configuration: {}", shown(&path.to_string_lossy())),
+        ConfigPlace::NoFile(Some(path)) => format!(
+            "configuration: built-in defaults (no file at {})",
+            shown(&path.to_string_lossy())
+        ),
+        ConfigPlace::NoFile(None) => {
+            "configuration: built-in defaults (no file: this user has no configuration directory)"
+                .to_owned()
+        }
     }
 }
 /// `debug_prompts` is on (REQ-OBS-004).
@@ -528,6 +538,9 @@ pub fn status_backend_line(
             })
             .unwrap_or_else(|| "unresolved".to_owned());
         let reach = match (p.reachable, p.model_listed) {
+            // A fake backend without its script has no address to reach (RFC 018): it is not
+            // `unreachable`, it has nothing to decide with.
+            (false, _) if p.detail.as_deref() == Some("no_script") => "no script".to_owned(),
             (false, _) => "unreachable".to_owned(),
             (true, Some(false)) => "reachable, model not listed".to_owned(),
             (true, Some(true)) => "reachable, model listed".to_owned(),
@@ -836,6 +849,15 @@ pub fn server_unavailable(tool: &str, reason: &str) -> String {
 }
 /// Text that came from a server, for the terminal: one line, without
 /// invisible or control characters, bounded.
+/// A path as a message shows it: bounded and printable.
+pub fn path_text(path: &std::path::Path) -> String {
+    shown(&path.to_string_lossy())
+}
+/// Text from outside (a model's name, an engine's word) as a message shows it: bounded and
+/// printable.
+pub fn bounded(text: &str) -> String {
+    shown(text)
+}
 fn shown(text: &str) -> String {
     mimlys_core::panic_text::bounded_message(text, None)
 }
@@ -870,10 +892,23 @@ pub fn host_tool_allow_paths_warning(name: &str) -> String {
     )
 }
 /// A command that runs steps was given the fake backend without a script.
-pub fn fake_backend_no_script(name: &str) -> String {
-    format!(
-        "no backend to decide with: the fake backend `{name}` needs `backends.{name}.script` (a file of decisions), or configure a model with `backends.{name}.kind = \"openai_compatible\"`, `url` and `model`"
-    )
+pub fn fake_backend_no_script(name: &str, place: &crate::config::ConfigPlace) -> String {
+    use crate::config::ConfigPlace;
+    match place {
+        ConfigPlace::File(path) => format!(
+            "no backend to decide with: the fake backend `{name}` in {} has no `script` (a file of decisions): set `backends.{name}.script`, or configure a model with `backends.{name}.kind = \"openai_compatible\"`, `url` and `model`",
+            shown(&path.to_string_lossy())
+        ),
+        ConfigPlace::NoFile(path) => {
+            let at = path
+                .as_ref()
+                .map(|p| format!(" at {}", shown(&p.to_string_lossy())))
+                .unwrap_or_default();
+            format!(
+                "no backend to decide with: there is no configuration file{at}, and the built-in defaults have no model: configure one there with `[backends.{name}]` (`kind = \"openai_compatible\"`, `url`, `model`; the book: Configuration, \"A local model\")"
+            )
+        }
+    }
 }
 /// A backend was asked for by a name the configuration does not have (REQ-CFG-007; RFC 015,
 /// Amendment 1). Nothing falls back to another: the user is told which there are. For `default`,
@@ -2615,7 +2650,10 @@ mod tests {
                     "transport",
                 ),
             ),
-            ("no backend", fake_backend_no_script("default")),
+            (
+                "no backend",
+                fake_backend_no_script("default", &crate::config::ConfigPlace::NoFile(None)),
+            ),
             ("a remote probe", probe_remote_not_allowed("remote")),
             ("an unreachable probe", probe_unreachable("default")),
             ("a gate wait", probe_not_measured_gate("default")),

@@ -4,112 +4,9 @@
 //! its own files. The exit code is 1 in each case, as it was.
 
 use serde_json::Value;
-use std::net::TcpListener;
-use std::path::{Path, PathBuf};
 
 mod common;
-use common::run_bounded;
-
-/// A scratch world: its own home for every directory the platform names (`HOME`, `XDG_*`,
-/// `APPDATA`, `LOCALAPPDATA`), its own registry, and a configuration file only when a test writes
-/// one.
-struct World {
-    registry: common::Registry,
-    dir: tempfile::TempDir,
-}
-
-impl World {
-    fn new() -> Self {
-        Self {
-            registry: common::Registry::new(),
-            dir: tempfile::tempdir().unwrap(),
-        }
-    }
-
-    fn data(&self) -> PathBuf {
-        self.dir.path().join("data")
-    }
-
-    /// A version-2 file with `extra` after the data directory, at `config.toml` of the world.
-    fn config(&self, extra: &str) -> PathBuf {
-        let path = self.dir.path().join("config.toml");
-        let data = self.data().to_string_lossy().replace('\\', "\\\\");
-        std::fs::write(
-            &path,
-            format!("config_version = 2\n[runtime]\ndata_dir = \"{data}\"\n{extra}"),
-        )
-        .unwrap();
-        path
-    }
-
-    /// A configuration whose `default` backend is the fake one with an empty script.
-    fn with_script(&self) -> PathBuf {
-        let script = self.dir.path().join("script.json");
-        std::fs::write(&script, "[]").unwrap();
-        self.config(&format!(
-            "[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
-            script.to_string_lossy()
-        ))
-    }
-
-    fn command(&self, config: Option<&Path>, args: &[&str]) -> std::process::Command {
-        let mut cmd = common::mimlys_in(&self.registry);
-        let home = self.dir.path().join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        for key in [
-            "HOME",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            "XDG_CACHE_HOME",
-            "XDG_STATE_HOME",
-            "APPDATA",
-            "LOCALAPPDATA",
-        ] {
-            cmd.env(key, &home);
-        }
-        cmd.env("MIMLYS_WORKER_BIN", env!("CARGO_BIN_EXE_mimlys-worker"));
-        match config {
-            Some(config) => {
-                cmd.arg("--config").arg(config);
-                cmd.env("MIMLYS_CONFIG", "");
-            }
-            None => {
-                cmd.env_remove("MIMLYS_CONFIG");
-            }
-        }
-        cmd.args(args);
-        cmd
-    }
-
-    fn run(&self, config: Option<&Path>, args: &[&str]) -> (i32, String, String) {
-        let out = run_bounded(&mut self.command(config, args), self.dir.path());
-        (out.code(), out.stdout, out.stderr)
-    }
-
-    /// `--json`: the exit code and the document on standard output.
-    fn json(&self, config: Option<&Path>, args: &[&str]) -> (i32, Value) {
-        let mut all = vec!["--json"];
-        all.extend_from_slice(args);
-        let (code, stdout, stderr) = self.run(config, &all);
-        let value = serde_json::from_str(stdout.trim())
-            .unwrap_or_else(|e| panic!("not JSON ({e}): {stdout}\n{stderr}"));
-        (code, value)
-    }
-
-    fn scope(&self) -> String {
-        let scope = self.dir.path().join("scope");
-        std::fs::create_dir_all(&scope).unwrap();
-        scope.to_string_lossy().into_owned()
-    }
-}
-
-/// A loopback address nothing listens on: bound, then released.
-fn closed_url() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    format!("http://127.0.0.1:{port}/v1")
-}
+use common::world::{World, closed_url};
 
 fn assert_kind(code: i32, value: &Value, kind: &str, context: &str) {
     assert_eq!(code, 1, "{context}: {value}");
@@ -135,6 +32,9 @@ fn req_cli_010_a_run_with_no_backend_to_decide_with_is_invalid_request() {
             "no backend is the person's to give: {stderr}"
         );
         assert!(stderr.contains("no backend to decide with"), "{stderr}");
+        // REQ-CLI-010: it names the path it looked at.
+        let looked_at = world.default_config_path().display().to_string();
+        assert!(stderr.contains(&looked_at), "{looked_at}: {stderr}");
         let (code, value) = world.json(None, &["run", "x", "--scope", &scope]);
         assert_kind(code, &value, "invalid_request", "no configuration");
         assert!(value["error"]["detail"].get("component").is_none());
@@ -147,6 +47,12 @@ fn req_cli_010_a_run_with_no_backend_to_decide_with_is_invalid_request() {
         &value,
         "invalid_request",
         "a fake backend without a script",
+    );
+    // REQ-CLI-010: the message names the file the backend is in.
+    let (_, _, stderr) = world.run(Some(&config), &["run", "x", "--scope", &scope]);
+    assert!(
+        stderr.contains(&config.display().to_string()),
+        "the file is named: {stderr}"
     );
 }
 

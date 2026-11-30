@@ -8,13 +8,7 @@ use crate::output::Output;
 
 /// Prints the resolved configuration; the load already validated it.
 pub fn run(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
-    out.line(messages::config_source(
-        loaded
-            .path
-            .as_deref()
-            .map(|p| p.to_string_lossy().into_owned())
-            .as_deref(),
-    ));
+    out.line(messages::config_source(&loaded.place()));
     out.line(messages::data_dir(
         &loaded.config.data_dir()?.to_string_lossy(),
     ));

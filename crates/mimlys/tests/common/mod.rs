@@ -12,6 +12,7 @@ pub mod printer;
 #[cfg(unix)]
 pub mod pty;
 pub mod served;
+pub mod world;
 
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
