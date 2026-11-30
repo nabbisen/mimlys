@@ -136,3 +136,27 @@ The review of 2026-11-30 (`.git-exclude/reviewed/release-0.14.0/README.md`) appr
 **Then the candidate is the head of `main`.** Say whether anything of the CHANGELOG or the notes changes (nothing should: the defect was never released). The notes beside the request are corrected by the architect in two sentences (Unix's "about five seconds"; Windows's check of the server).
 
 **Return:** `.git-exclude/review-requests/014e-5-before-the-tag/README.md`.
+
+## After review: 014e-6 (before the tag)
+
+The review of 2026-11-30 (`.git-exclude/reviewed/release-0.14.0/README.md`, "014e-5") approved #247 and landed it by fast-forward (`main` = `4ae60f1`).
+- **The stop signals now come before the request,** with the seam's tests failing 30 of 30 under the mutation.
+- **`m1_demonstration_asserted` decides by state.**
+- **The Windows flake of the own-tree test is fixed.**
+
+External design §19.2 now says what a signal does before its task exists, the sentence you proposed. Two things remain before the tag.
+
+1. **LIM-O1 holds while the starting request is in flight** (your open point).
+   - **What is wrong:** `run` and `task new` listen before `create_task`, which copies the scope. A signal during a long copy is held until creation returns, so the command does not leave within LIM-O1 (REQ-CLI-005). A second signal is held too, so a user has no way out.
+   - **Change** (§19.2):
+     - **the first signal while the request is in flight** is said at once, with what it waits for (`the task is being created; it pauses as soon as it exists`), and taken when the task exists;
+     - **a second signal while the request is still in flight** ends the command at once, as a second signal always does. Say what is left of a creation ended so (the next command's recovery, or a workspace with no task), and that it is what a killed command always left;
+     - the same for the other verbs' requests, which are short.
+   - **Test:** with the seam extended to hold the request itself, a first signal says its line and the task pauses when made; a second ends the command within LIM-O1.
+2. **`grant` and `revoke` listening early are tested** (the lead's mutation, which survived: `listen_unless_running` always `None`).
+   - **The test:** a grant or a revoke of a task that is not running, held by the seam after its request; the signal there; the task ends `paused`, not `running`.
+   - **Mutation:** `listen_unless_running` always `None`. Say which test kills it.
+
+**Carried to the release that prepares 1.0, not done here** (your observation): `task.state_changed` is a second write after `step.finished` and the task's state. A crash between them leaves a `completed` task without its event. It is older than 0.14 (since M1), so it is no regression of this release.
+
+**Return:** `.git-exclude/review-requests/014e-6-before-the-tag/README.md`.
