@@ -129,7 +129,7 @@ fn where_to_write(place: &ConfigPlace) -> String {
     match place {
         ConfigPlace::File(path) => messages::path_text(path),
         ConfigPlace::NoFile(Some(path)) => {
-            format!("{} (there is no file there yet)", messages::path_text(path))
+            format!("{}, which does not exist yet", messages::path_text(path))
         }
         ConfigPlace::NoFile(None) => "your configuration file".to_owned(),
     }
