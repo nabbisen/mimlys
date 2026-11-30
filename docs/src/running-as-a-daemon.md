@@ -130,8 +130,8 @@ it says what, and what it waits behind.
 |---|---|---|
 | **Another of your tasks, in a daemon** (one task runs at a time in a runtime) | the command that follows it, `daemon status` | `queued behind task <id>, running since <time>`; it starts when that task leaves `running` |
 | **Another task, embedded** | the command that tried | There is no line: a second `running` task is refused (`conflict`), naming the one that runs |
-| **A slot, across your runtimes** (`admission_slots`, two by default) | `task show`, `status` | `waiting: admission (… slots taken by runtimes …)`; the task stays `running` |
-| **The model server** (`max_in_flight`, one request at a time by default) | `task show`, `status` | `waiting: engine (max_in_flight = …, … in flight, held by runtimes …)`; the task stays `running` |
+| **A slot, across your runtimes** (`admission_slots`, two by default) | `task show`, `status` | `waiting for a free slot: … of … (admission_slots) taken by runtimes …`; the task stays `running` |
+| **The model server** (`max_in_flight`, one request at a time by default) | `task show`, `status` | `waiting for the engine at <url>: … of … (max_in_flight) in flight, held by runtimes …`; the task stays `running` |
 | **The store, held by another process** | the command that tried | Refused, naming the holder: `the store is in use by runtime <pid> since <time>` (a daemon is called one) |
 | **You** (an approval, an answer) | `task show`, `status` | `waiting for your approval` or `waiting for your answer`; it does not expire |
 

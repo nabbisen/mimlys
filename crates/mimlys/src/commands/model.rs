@@ -29,7 +29,10 @@ pub async fn probe(app: &App, named: Option<&str>, out: &Output) -> Result<(), A
     // A record this release cannot read is not replaced (the probe would run, and its result
     // could not be written): said before anything is made or sent.
     probe_results::read_for_update(&app.data_dir).map_err(|e| AppError::Io {
-        detail: e.to_string(),
+        detail: format!(
+            "{e} (the file is {})",
+            app.data_dir.join(probe_results::FILE).display()
+        ),
         fault: Fault::Internal,
     })?;
     let mut report = Report {

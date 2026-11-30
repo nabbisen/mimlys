@@ -936,7 +936,7 @@ Exit codes: 0 success, 1 runtime or configuration error, 2 usage error. `--json`
 
 **Admission (decision 5).** An execution takes a slot before its action is recorded `running`, and returns it when the execution ends, so an idle runtime, a `follow` or a pending approval costs nothing.
 - **At most LIM-X5 slots are taken at once per user** (`[runtime] admission_slots`, within LIM-X5's range).
-- **A task whose execution waits for a slot stays `running`.** Its view (`task show`, `status`) says `waiting: admission (LIM-X5 = 2 slots taken by runtimes <pids>)`, and the event `task.admission_changed{state: waiting | admitted, slots_taken}` is recorded at each change.
+- **A task whose execution waits for a slot stays `running`.** Its view (`task show`, `status`) says `waiting for a free slot: 2 of 2 (admission_slots) taken by runtimes <pids>`, and the event `task.admission_changed{state: waiting | admitted, slots_taken}` is recorded at each change.
 - **The wait is a wait before the send** (Amendment 1): the first stop request ends it, with the action not begun (`stopped_before_start`) and the task paused. Nothing but the task's own deadline bounds it, and the deadline keeps counting.
 
 **The engine gate (decision 7).** A model request takes the gate of its backend's URL for the user before it is sent (`max_in_flight` of the backend, default LIM-O12, within its range; from 0.13 every `[backends.<name>]` entry on one URL carries the same value, REQ-CFG-007), and returns it when the answer is read.

@@ -1124,7 +1124,7 @@ impl Runtime {
         if running.len() >= LIM_X1_RUNNING_TASKS && !running.contains(&task_id) {
             return Err(RuntimeError::Conflict {
                 detail: format!(
-                    "{} task(s) already running; LIM-X1 allows {}",
+                    "{} task(s) already running, and mimlys runs {} at a time (LIM-X1): pause or cancel the running one (mimlys task pause <task>), then resume this one",
                     running.len(),
                     LIM_X1_RUNNING_TASKS
                 ),

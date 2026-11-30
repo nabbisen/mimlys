@@ -192,8 +192,8 @@ see [Storage](./reference/storage.md): `mimlys status --storage` and
   included, can write to it.
 - **What `waiting` means.** When every slot is taken, the next execution
   waits for one. The task stays `running`, and `mimlys task show <id>` says why,
-  for example `waiting: admission (LIM-X5 = 2 slots taken by runtimes 4242,
-  4343)`; `mimlys status` lists every runtime that is running or waiting, with
+  for example `waiting for a free slot: 2 of 2 (admission_slots) taken by
+  runtimes 4242, 4343`; `mimlys status` lists every runtime that is running or waiting, with
   its process, data directory and task, the slots taken against the limit and
   the engine gates held. Ctrl-C once ends the wait: the action never starts and the
   task pauses, as for any action that has not begun. The wait is bounded by
@@ -208,8 +208,8 @@ see [Storage](./reference/storage.md): `mimlys status --storage` and
   several slots serves several requests in parallel by design, and `max_in_flight`
   is how you tell mimlys so; an engine that swaps models, or queues, by its own
   rules gets one request at a time. A second runtime's request waits for the
-  gate (the task stays `running`; `task show` says `waiting: engine
-  (max_in_flight = 1; 1 request in flight to <url>, held by runtime <pid>)`,
+  gate (the task stays `running`; `task show` says `waiting for the engine
+  at <url>: 1 of 1 (max_in_flight) in flight, held by runtime <pid>`,
   and `mimlys metrics` counts the wait as `engine_wait_ms`), and Ctrl-C once
   ends the wait with nothing sent. `mimlys status` asks the engine without
   taking the gate, so it answers whatever is in flight. The request's own

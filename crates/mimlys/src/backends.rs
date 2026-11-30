@@ -232,7 +232,7 @@ impl Config {
                     return Err(ConfigError {
                         key: format!("backends.{name}.max_in_flight"),
                         reason: format!(
-                            "backends `{first}` and `{name}` are on one endpoint, {shown}, with max_in_flight {limit} and {}; the engine gate counts requests per endpoint (LIM-O12), so entries on one endpoint must agree",
+                            "backends `{first}` and `{name}` are on one endpoint, {shown}, with max_in_flight {limit} and {}; the engine gate counts requests per endpoint (LIM-O12), so entries on one endpoint must agree: give them the same max_in_flight",
                             b.max_in_flight
                         ),
                     });
@@ -362,9 +362,8 @@ impl Backend {
                     Some(path) => {
                         Arc::new(FakeBackend::from_script(path).map_err(|e| AppError::Io {
                             detail: format!(
-                                "cannot read the script of backend `{name}`, {}: {}",
-                                path.display(),
-                                e.kind()
+                                "cannot read the script of backend `{name}`, {}: {e}; fix `script` in [backends.{name}]",
+                                path.display()
                             ),
                             fault: Fault::InvalidRequest,
                         })?)

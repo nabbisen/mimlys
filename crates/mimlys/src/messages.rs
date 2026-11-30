@@ -1147,19 +1147,64 @@ pub fn effort_state(
     text
 }
 
+/// An address as a message may show it (CLR-13: a message names the URL it concerns): the scheme,
+/// host, port and path, never a user name, a password, a query or a fragment, which may carry a
+/// secret. Text that is not an address is shown as it is, bounded.
+pub fn url_shown(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut parsed) if parsed.host_str().is_some() => {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            parsed.set_query(None);
+            parsed.set_fragment(None);
+            shown(parsed.as_str())
+        }
+        _ => shown(url),
+    }
+}
+
+/// What a backend's probe detail (`transport`, `timeout`, `status:503`, `redirect:host`; the
+/// recorded vocabulary, which does not change) says in words.
+pub fn engine_reason(detail: &str) -> String {
+    match detail {
+        "transport" => "no connection could be made".to_owned(),
+        "timeout" => "no reply came in time".to_owned(),
+        "response_shape" => "its reply to the model listing was not one mimlys can read".to_owned(),
+        "no_script" => "no script".to_owned(),
+        other => match other.split_once(':') {
+            Some(("status", code)) => format!("it replied with HTTP status {code}"),
+            Some(("redirect", host)) => {
+                format!("it redirected to {host}, which mimlys does not follow")
+            }
+            _ if other == "redirect" => "it redirected, which mimlys does not follow".to_owned(),
+            _ => shown(other),
+        },
+    }
+}
+
 /// A task is not created when its backend does not answer (REQ-MDL-010; external design §20), at
-/// any level and with or without `--effort`: the backend's name and why. Nothing was created. The
-/// line names `[backends.<name>]` to fix, and `[effort.<level>]` only when `chosen_by` is the
-/// level whose `backend` key chose the backend (never a section that does not exist).
-pub fn level_backend_unreachable(chosen_by: Option<&str>, backend: &str, reason: &str) -> String {
+/// any level and with or without `--effort`: the backend's name, the address it tried, and why.
+/// Nothing was created. The line names `[backends.<name>]` to fix, and `[effort.<level>]` only
+/// when `chosen_by` is the level whose `backend` key chose the backend (never a section that does
+/// not exist).
+pub fn level_backend_unreachable(
+    chosen_by: Option<&str>,
+    backend: &str,
+    url: Option<&str>,
+    reason: &str,
+) -> String {
     let fix = match chosen_by {
         Some(level) => format!(
-            "fix `[backends.{backend}]` (or `backend` in `[effort.{level}]`, which chose it)"
+            "fix `[backends.{backend}]` (its `url`), or `backend` in `[effort.{level}]`, which chose it"
         ),
-        None => format!("fix `[backends.{backend}]`"),
+        None => format!("fix `[backends.{backend}]` (its `url`)"),
     };
+    let at = url
+        .map(|u| format!(" at {}", url_shown(u)))
+        .unwrap_or_default();
     format!(
-        "backend `{backend}` does not answer ({reason}); no task was created. Start its engine, or {fix}"
+        "backend `{backend}` does not answer{at} ({}); no task was created. Start its engine, or {fix}",
+        engine_reason(reason)
     )
 }
 /// A task found `running` whose backend is no longer configured was halted `backend_unavailable`
@@ -1505,9 +1550,6 @@ pub fn left_by_recovery(
         word.field, word.word
     )
 }
-fn plural(count: u32, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
-}
 
 fn pids(items: &[u32]) -> String {
     items
@@ -1522,32 +1564,27 @@ fn runtimes_word(count: usize) -> &'static str {
 }
 
 /// What a `running` task waits for among the user's runtimes (external design §19.3): the words of
-/// `task show`, which `status` uses for the same wait.
+/// `task show`, which `status` uses for the same wait (CLR-13: the setting the person can change
+/// comes first, in words; the recorded `reason` and `limit` are unchanged).
 pub fn waiting_text(reason: &str, limit: u32, holders: &[u32], url: Option<&str>) -> String {
     let by = format!("{} {}", runtimes_word(holders.len()), pids(holders));
     match reason {
         "engine" => format!(
-            "engine (max_in_flight = {limit}; {} in flight{}, held by {by})",
-            plural(holders.len() as u32, "request", "requests"),
-            url.map(|u| format!(" to {}", shown(u))).unwrap_or_default(),
+            "waiting for the engine{}: {} of {limit} (max_in_flight) in flight, held by {by}",
+            url.map(|u| format!(" at {}", shown(u))).unwrap_or_default(),
+            holders.len(),
         ),
-        _ => format!(
-            "admission (LIM-X5 = {} taken by {by})",
-            plural(limit, "slot", "slots"),
-        ),
+        _ => format!("waiting for a free slot: {limit} of {limit} (admission_slots) taken by {by}"),
     }
 }
 
 /// `task show`: the task is `running` and its execution waits.
 pub fn waiting_line(waiting: &mimlys_core::runtime::Waiting) -> String {
-    format!(
-        "waiting: {}",
-        waiting_text(
-            &waiting.reason,
-            waiting.limit,
-            &waiting.holders,
-            waiting.url.as_deref()
-        )
+    waiting_text(
+        &waiting.reason,
+        waiting.limit,
+        &waiting.holders,
+        waiting.url.as_deref(),
     )
 }
 
@@ -1577,14 +1614,11 @@ pub fn machine_lines(machine: &crate::machine::Machine) -> Vec<String> {
                 "running, holds an engine gate".to_owned()
             }
             (RowState::Running, _, _) => "running, holds a slot".to_owned(),
-            (RowState::Waiting, _, Some(waiting_for)) => format!(
-                "waiting: {}",
-                waiting_text(
-                    waiting_for.name(),
-                    row.limit.unwrap_or(0),
-                    &row.behind,
-                    None
-                )
+            (RowState::Waiting, _, Some(waiting_for)) => waiting_text(
+                waiting_for.name(),
+                row.limit.unwrap_or(0),
+                &row.behind,
+                None,
             ),
             (RowState::Waiting, _, None) => "waiting".to_owned(),
         };
@@ -1676,7 +1710,13 @@ pub fn interpreter_line(
 }
 /// `interpreters install` of a language that is not configured.
 pub fn unknown_language(language: &str, known: &[&str]) -> String {
-    format!("no interpreter named {language}; configured: {known:?}")
+    if known.is_empty() {
+        return format!("no interpreter named {language}, and none is configured");
+    }
+    format!(
+        "no interpreter named {language}; configured: {}; name one of them",
+        known.join(", ")
+    )
 }
 /// A language without a shipped artifact needs `--from`.
 pub fn no_artifact(language: &str) -> String {
@@ -1766,7 +1806,7 @@ pub fn promote_change(kind: &str, path: &str, bytes: u64) -> String {
 /// `promote`: excluded paths.
 pub fn promote_excluded(paths: &[String]) -> String {
     format!(
-        "  excluded  {} (never promoted: LIM-W4, LIM-W5)",
+        "  excluded  {} (never promoted: they match `materialize` or `secrets` under [policy.exclusions]; LIM-W4, LIM-W5)",
         paths.join(", ")
     )
 }
@@ -2278,7 +2318,7 @@ pub fn show_lines(
 /// (REQ-MDL-011, REQ-SEC-010): nothing is sent.
 pub fn probe_remote_not_allowed(name: &str) -> String {
     format!(
-        "backend `{name}` is remote and `policy.remote_backend_allowed` is not set: it is not probed, and nothing was sent to it"
+        "backend `{name}` is remote and `remote_backend_allowed` under [policy] is not set: it is not probed, and nothing was sent to it; set it to true in the configuration if you want this backend probed"
     )
 }
 /// `model probe <name>` of a remote backend, said first (REQ-MDL-011, THR-40): what the probe
@@ -2523,5 +2563,130 @@ mod tests {
         }
         assert!(lines[0].contains("not configured") && lines[0].contains("configured: `default`"));
         assert!(lines[1].contains("cannot be used") && lines[1].contains("DEEP_KEY"));
+    }
+
+    /// The position of the first register id in `text` (`LIM-X5`, `REQ-CLI-010`, `THR-39`,
+    /// `CLR-13`, `RFC 018`), if there is one.
+    fn first_id(text: &str) -> Option<usize> {
+        let bytes = text.as_bytes();
+        (0..bytes.len()).find(|&i| {
+            let rest = &text[i..];
+            let starts = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            starts
+                && (rest.starts_with("RFC ") && rest[4..].starts_with(|c: char| c.is_ascii_digit())
+                    || ["LIM-", "REQ-", "THR-", "CLR-"].iter().any(|prefix| {
+                        rest.starts_with(prefix)
+                            && rest[prefix.len()..]
+                                .trim_start_matches(|c: char| c.is_ascii_uppercase() || c == '-')
+                                .starts_with(|c: char| c.is_ascii_digit())
+                    }))
+        })
+    }
+
+    /// CLR-13: a message to a person speaks plainly first. A register id may come only after
+    /// words (at least three of them), never in their place and never first. The messages are the
+    /// ones a person reads, with typical arguments: a unit test over the functions, not a scan of
+    /// the source.
+    #[test]
+    fn clr_13_no_message_carries_a_register_id_before_its_words() {
+        let waiting =
+            |reason: &str| waiting_text(reason, 2, &[4242, 4343], Some("http://127.0.0.1:8080/v1"));
+        let texts: Vec<(&str, String)> = vec![
+            ("waiting for a slot", waiting("admission")),
+            ("waiting for the engine", waiting("engine")),
+            (
+                "a runtime waiting in the machine view",
+                waiting_text("admission", 2, &[4242], None),
+            ),
+            (
+                "excluded paths",
+                promote_excluded(&[".env".to_owned(), "target/".to_owned()]),
+            ),
+            (
+                "a probe refused for the task running in the daemon",
+                daemon_probe_refused_for_task("t-1"),
+            ),
+            (
+                "the engine does not answer",
+                level_backend_unreachable(
+                    Some("deep"),
+                    "deep",
+                    Some("http://127.0.0.1:8080/v1"),
+                    "transport",
+                ),
+            ),
+            ("no backend", fake_backend_no_script("default")),
+            ("a remote probe", probe_remote_not_allowed("remote")),
+            ("an unreachable probe", probe_unreachable("default")),
+            ("a gate wait", probe_not_measured_gate("default")),
+            ("a fault", probe_fault("default", "failed")),
+            (
+                "revoking mimlys's own path",
+                toolchain_revoke_runtime_path("C:\\x"),
+            ),
+            ("revoke --all", TOOLCHAIN_REVOKE_ALL_NEEDS_YES.to_owned()),
+            (
+                "a host tool grant",
+                host_tool_unavailable_grant("cargo", "acl_not_applied"),
+            ),
+            ("an interpreter", unknown_language("ruby", &["javascript"])),
+            ("a daemon", daemon_version_refused("0.15.0", "0.14.0")),
+            ("--detach", DETACH_NEEDS_A_DAEMON.to_owned()),
+            ("the note", note_too_long()),
+            (
+                "a halt",
+                halt_text(HaltReason::BackendUnavailable).to_owned(),
+            ),
+            (
+                "the store",
+                store_in_use_by_daemon(7, "2026-11-30T10:00:00Z"),
+            ),
+            ("an error", error_line("invalid_request", "words first")),
+        ];
+        for (what, text) in &texts {
+            if let Some(at) = first_id(text) {
+                let words = text[..at]
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .filter(|w| w.len() >= 3)
+                    .count();
+                assert!(
+                    words >= 3,
+                    "{what}: a register id stands before its words ({at}): {text}"
+                );
+            }
+        }
+        // The settings a person can change are named, in the place of the ids they were.
+        assert!(waiting("admission").contains("admission_slots"));
+        assert!(!waiting("admission").contains("LIM-X5"));
+        assert!(waiting("engine").contains("max_in_flight"));
+        // The scanner itself sees an id where one stands first.
+        assert_eq!(first_id("LIM-X5 = 2 slots"), Some(0));
+        assert_eq!(first_id("admission (LIM-X5 = 2)"), Some(11));
+        assert_eq!(first_id("waiting for a free slot (admission_slots)"), None);
+    }
+
+    /// CLR-13 (RFC 018): the message of an engine that does not answer names the address it tried
+    /// and says why in words (never the bare `transport` of the recorded detail), and gives the
+    /// next step; the address never carries a password or a token.
+    #[test]
+    fn clr_13_the_engine_down_message_names_the_url_and_the_next_step() {
+        let text = level_backend_unreachable(
+            None,
+            "default",
+            Some("http://user:secret@127.0.0.1:8080/v1?key=abc#x"),
+            "transport",
+        );
+        assert!(text.contains("at http://127.0.0.1:8080/v1 "), "{text}");
+        assert!(!text.contains("secret") && !text.contains("abc"), "{text}");
+        assert!(!text.contains("(transport)"), "{text}");
+        assert!(text.contains("no connection could be made"), "{text}");
+        assert!(
+            text.contains("Start its engine") && text.contains("`[backends.default]` (its `url`)"),
+            "{text}"
+        );
+        assert!(text.contains("no task was created"), "{text}");
+        assert!(engine_reason("status:503").contains("503"));
+        assert!(engine_reason("redirect:example.org").contains("example.org"));
+        assert!(engine_reason("timeout").contains("in time"));
     }
 }

@@ -167,6 +167,13 @@ fn req_cli_010_an_engine_that_does_not_answer_at_creation_is_unavailable() {
         let (code, _, stderr) = world.run(Some(&config), &args);
         assert_eq!(code, 1, "{args:?}: {stderr}");
         assert!(stderr.starts_with("error (unavailable): "), "{stderr}");
+        // CLR-13: the message names the address it tried, says why in words, and gives the step.
+        assert!(
+            stderr.contains(&format!("does not answer at {url} (")),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("(transport)"), "{stderr}");
+        assert!(stderr.contains("Start its engine, or fix"), "{stderr}");
         let (code, value) = world.json(Some(&config), &args);
         assert_kind(code, &value, "unavailable", &format!("{args:?}"));
         assert_eq!(value["error"]["detail"]["component"], "model_backend");

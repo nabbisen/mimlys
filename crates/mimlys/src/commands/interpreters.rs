@@ -1,6 +1,6 @@
 //! `mimlys interpreters list|install` (RFC 005 §6; REQ-SBX-001, REQ-SBX-007).
 
-use crate::app::{App, AppError, Fault};
+use crate::app::{App, AppError, Component, Fault};
 use crate::messages;
 use crate::output::Output;
 use mimlys_exec::interpreters::{install, pinned, sha256_hex};
@@ -92,18 +92,34 @@ pub fn install_cmd(
         }
     };
     let path = install(&app.data_dir, language, &configured.sha256, &bytes).map_err(|e| {
+        use mimlys_exec::interpreters::InterpreterError;
+        let (fault, next) = match (&e, from) {
+            // The file the person gave (--from) is not the module pinned for the language, or is
+            // too large: theirs to fix.
+            (InterpreterError::HashMismatch { .. } | InterpreterError::TooLarge { .. }, Some(_)) => (
+                Fault::InvalidRequest,
+                format!(
+                    "give the module this release pins for {language} with --from FILE, or leave --from out to download it"
+                ),
+            ),
+            // What was downloaded is not it: a download that failed, and may be fetched again.
+            (InterpreterError::HashMismatch { .. } | InterpreterError::TooLarge { .. }, None) => (
+                Fault::Unavailable(Component::Download),
+                "try again later, or download the module yourself and give it with --from FILE"
+                    .to_owned(),
+            ),
+            // A directory that cannot be written is mimlys's or the machine's own.
+            (InterpreterError::Missing { .. } | InterpreterError::Unreadable { .. }, _) => (
+                Fault::Internal,
+                format!(
+                    "check that {} may be written",
+                    app.data_dir.join("interpreters").display()
+                ),
+            ),
+        };
         AppError::Io {
-            detail: e.to_string(),
-            // A module that is not the pinned one, or too large, is the file the person gave
-            // (`--from`); a directory that cannot be written is mimlys's or the machine's.
-            fault: match e {
-                mimlys_exec::interpreters::InterpreterError::HashMismatch { .. }
-                | mimlys_exec::interpreters::InterpreterError::TooLarge { .. } => {
-                    Fault::InvalidRequest
-                }
-                mimlys_exec::interpreters::InterpreterError::Missing { .. }
-                | mimlys_exec::interpreters::InterpreterError::Unreadable { .. } => Fault::Internal,
-            },
+            detail: format!("{e}; {next}"),
+            fault,
         }
     })?;
     out.line(messages::interpreter_installed(

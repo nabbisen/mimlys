@@ -509,7 +509,7 @@ fn data_dir_error(data_dir: &Path, e: std::io::Error) -> AppError {
         Some(refusal) => AppError::Permissions(refusal.clone()),
         None => AppError::Io {
             detail: format!(
-                "cannot create the data directory {}: {e}",
+                "cannot create the data directory {}: {e}; make it writable for you, or set `data_dir` under [runtime] in the configuration to a directory that is",
                 data_dir.display()
             ),
             fault: Fault::Internal,

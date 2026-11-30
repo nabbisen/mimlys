@@ -319,7 +319,7 @@ fn req_sched_006_a_second_runtime_waits_for_the_slot_and_is_admitted_when_the_fi
     assert!(shown.contains("state     running"), "{shown}");
     assert!(
         shown.contains(&format!(
-            "waiting: admission (LIM-X5 = 1 slot taken by runtime {holder_pid})"
+            "waiting for a free slot: 1 of 1 (admission_slots) taken by runtime {holder_pid}"
         )),
         "{shown}"
     );
@@ -334,7 +334,7 @@ fn req_sched_006_a_second_runtime_waits_for_the_slot_and_is_admitted_when_the_fi
         "admission: ready (1 of 1 slots taken)".to_owned(),
         format!("runtime {holder_pid}: running, holds a slot;"),
         format!(
-            "runtime {}: waiting: admission (LIM-X5 = 1 slot taken by runtime {holder_pid});",
+            "runtime {}: waiting for a free slot: 1 of 1 (admission_slots) taken by runtime {holder_pid};",
             waiting.pid()
         ),
     ] {

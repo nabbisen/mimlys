@@ -672,6 +672,11 @@ async fn run(cli: Cli, out: &Output) -> Result<(), AppError> {
                     .backend_chosen_by_level
                     .then(|| creation.level.name()),
                 backend,
+                app.loaded
+                    .config
+                    .backend(backend)
+                    .ok()
+                    .and_then(|section| section.url.as_deref()),
                 probe.detail.as_deref().unwrap_or("no answer"),
             ),
             fault: Fault::Unavailable(Component::ModelBackend),

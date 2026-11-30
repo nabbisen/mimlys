@@ -243,7 +243,10 @@ fn orphans(app: &App) -> Result<Vec<Orphan>, AppError> {
         referenced.extend(pending.into_iter().map(|(task_id, _)| task_id.to_string()));
     }
     orphans::find(&app.data_dir, &referenced).map_err(|e| AppError::Io {
-        detail: format!("<data>/workspaces could not be read: {e}"),
+        detail: format!(
+            "{} could not be read: {e}; check that you may read it, then run the command again",
+            app.data_dir.join("workspaces").display()
+        ),
         fault: Fault::Internal,
     })
 }

@@ -85,7 +85,10 @@ pub fn create_under(
         _ => args.scope.clone(),
     };
     let root = std::fs::canonicalize(&scope).map_err(|_| AppError::Io {
-        detail: format!("scope {} is not an existing directory", scope.display()),
+        detail: format!(
+            "scope {} is not an existing directory: give --scope the project directory, or run mimlys from it",
+            scope.display()
+        ),
         fault: Fault::InvalidRequest,
     })?;
     let mut grants = Vec::new();

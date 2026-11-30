@@ -277,7 +277,7 @@ fn req_sched_007_a_second_request_waits_for_the_gate_and_the_metric_counts_it() 
     let (_, shown, _) = second.text(&["task", "show", &id]);
     assert!(
         shown.contains(&format!(
-            "waiting: engine (max_in_flight = 1; 1 request in flight to {url}, held by runtime {holder_pid})"
+            "waiting for the engine at {url}: 1 of 1 (max_in_flight) in flight, held by runtime {holder_pid}"
         )),
         "{shown}"
     );
