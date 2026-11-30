@@ -1,6 +1,6 @@
 # Handoff 018a — Words that are true (release 0.15, phase 1)
 
-**Status (2026-11-30): ready.**
+**Status (2026-12-01): items 1 to 6 landed at `e972904`** (`.git-exclude/reviewed/handoff-018a/README.md`); **018a-4 ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 1 to 4. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
@@ -95,3 +95,39 @@ Run each, and report what fails:
   - the mutations' results;
   - CI's run with every skip counted against its baseline.
 - **Open PRs and branches** named, with why each is open (the common rules).
+
+## After review: 018a-4
+
+**Status (2026-12-01): ready.** The review answered the request's seven questions; the answers are in the specification (external design §18 and §19.2, CLR-13, amended with this section). Each item is small, and each makes a word true that 018a left untrue for want of a decision.
+
+1. **A daemon a client cannot use is `unavailable`, `component: "daemon"`** (§18's fifth word). This covers a daemon that does not answer, a connection lost and not made again, a refused request, and a daemon of another version, configuration or secret. The sites are the rows of question 2 in the kinds table: `daemon/command.rs`'s `io`, `daemon/transport.rs:122, 174, 233`, `main.rs:809`. Each message names `mimlys daemon restart` or `mimlys daemon status`. **What the daemon process itself fails at** (a socket that cannot be bound, a registry that cannot be written) **stays `internal`.**
+2. **A place mimlys refuses on purpose is `denied`,** with `detail.reason: "untrusted_place"` and `detail.path` (§18).
+   - **The sites:**
+     - Windows's ownership check (`mimlys-exec` `confine/windows/acl.rs`, `check_owner`);
+     - the link where mimlys's own directory must be (`app.rs:611`);
+     - the daemon's own checks of its registry directory and its socket (`daemon/server.rs:1113`, `:1150`).
+   - **Recognized by its type, never by its text,** as `dacl_wait::Refusal` is in `data_dir_error`: a typed refusal carried through the `io::Error`.
+   - **Any other deliberate refusal of a place** that you find goes in the same class; list it in the request.
+3. **Every `internal` error's text ends, once, with what to do** (§18's sentence). The renderer adds it, not each message, so a new `internal` cannot forget it. **Text only:** `--json`'s `message` is unchanged, and `kind` already says it.
+4. **A report of its own carries the error object** (§18's new paragraph): `model probe`, `task prune`, `toolchain revoke --all` and `status` of a configuration that does not load. Each exits 1 with `error: {kind, message, detail}` beside its report. This is additive: no field of a report changes.
+5. **`status`'s sixth reason, `daemon_differs`** (§19.2), between `model_not_listed` and `store_in_use`: a daemon serves this data directory and would refuse this client's state-changing requests (version, configuration or secret). `next` is `mimlys daemon restart`. Find it the way `daemon status` finds "your configuration file differs" and the hello finds a version; **no new reply.**
+6. **Words:**
+   - **The `next` of `configuration_invalid`** says "as the error below says" in `--json` too, where nothing is below. Write one sentence true in both: "correct `<path>` as the error says".
+   - **A downloaded interpreter whose hash differs** says plainly that the file downloaded is not the build this release pins (its SHA-256 differs), that **nothing was installed**, and the next step. It stays `unavailable`/`download`: the answer to question 7.
+   - **`TooLarge`** says its bound in bytes in words, with LIM-S5 only after them, if at all.
+
+**Answers to the other questions:**
+- **1 (`configuration_invalid`):** right as done, apart from item 6's wording.
+- **6 (`Component::ToolProvider`):** right; it is §18's word, kept.
+
+**Tests:** one per item, with each kind and `detail` pinned in `--json`. Item 2 needs a test per platform that it runs on. Item 5 needs:
+- a served test with a daemon started on another configuration, which is `daemon_differs`;
+- the same with the file restored, which is not `daemon_differs`.
+
+**Mutations:**
+1. the daemon's lost connection classed `internal` again;
+2. the ownership refusal recognized by its text (change the text and see the test fail);
+3. the internal tail written twice, or not at all;
+4. `daemon_differs` decided after `store_in_use`.
+
+**Book and CHANGELOG:** the kinds that changed again (`daemon`, `denied`), the error object on reports, the sixth reason; the CLI page's headline section.

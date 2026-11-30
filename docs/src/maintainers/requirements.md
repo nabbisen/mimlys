@@ -63,7 +63,7 @@ Out of scope, as non-goals: implementing or training a model; a search engine or
 | CLR-10 | External text is marked in the structure, never inside a string, and never written by the runtime into an instruction |
 | CLR-11 | What the runtime changes in external text, it reports through a notice |
 | CLR-12 | Clarity is measured: rejections are counted per code, and a rising count is a defect of the interface |
-| CLR-13 | A message to a person speaks plainly first: where the person can change something it names the setting (`admission_slots`), not a register id; an id (`LIM-…`, `RFC …`) comes only after the words, if at all; it names the path or URL it concerns, and gives one next step. Its error kind is true: `internal` only for a defect of mimlys (RFC 018, from 0.15) |
+| CLR-13 | A message to a person speaks plainly first: where the person can change something it names the setting (`admission_slots`), not a register id; an id (`LIM-…`, `RFC …`) comes only after the words, if at all; it names the path or URL it concerns, and gives one next step. Its error kind is true: `internal` only for a defect of mimlys or a failure of the machine it did not expect, whose next step is to report it (RFC 018, from 0.15) |
 
 ---
 
