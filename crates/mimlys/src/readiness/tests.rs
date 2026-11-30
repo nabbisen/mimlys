@@ -73,11 +73,7 @@ fn req_cli_010_a_backend_that_answers_with_a_free_store_is_ready() {
 fn req_cli_010_each_reason_says_why_and_the_next_step() {
     let none: [String; 0] = [];
     // no_backend: names the configuration's path and the book's page.
-    for default in [
-        DefaultBackend::NoScript,
-        DefaultBackend::Absent,
-        DefaultBackend::Unusable("cannot read the script"),
-    ] {
+    for default in [DefaultBackend::NoScript, DefaultBackend::Absent] {
         let h = decide_with(default, &free(), false);
         assert_eq!(h.reason, Some(Reason::NoBackend));
         assert!(h.ready_line().starts_with("ready: no ("), "{h:?}");
@@ -89,6 +85,19 @@ fn req_cli_010_each_reason_says_why_and_the_next_step() {
         );
         assert_eq!(h.fields()["reason"], "no_backend");
     }
+    // A default backend that cannot be used as configured: the step is to fix it, not to add one.
+    let h = decide_with(
+        DefaultBackend::Unusable("cannot read the script"),
+        &free(),
+        false,
+    );
+    assert_eq!(h.reason, Some(Reason::NoBackend));
+    assert!(
+        h.why.as_deref().unwrap().contains("cannot read the script")
+            && h.next.contains("fix `[backends.default]`")
+            && h.next.contains("/home/u/.config/mimlys/config.toml"),
+        "{h:?}"
+    );
     // backend_unavailable: the URL it tried.
     let h = decide_with(engine(false, None, &none), &free(), false);
     assert_eq!(h.reason, Some(Reason::BackendUnavailable));

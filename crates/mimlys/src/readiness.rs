@@ -163,7 +163,10 @@ pub fn decide(inputs: &Inputs<'_>) -> Headline {
                     "the default backend cannot be used: {}",
                     messages::bounded(reason)
                 )),
-                next: configure_a_model(inputs.place),
+                next: format!(
+                    "fix `[backends.default]` in {} as the backend line below says (`mimlys check` shows the file)",
+                    where_to_write(inputs.place)
+                ),
             };
         }
         DefaultBackend::NoScript => {
