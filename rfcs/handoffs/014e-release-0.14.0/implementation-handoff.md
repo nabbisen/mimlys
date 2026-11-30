@@ -1,5 +1,7 @@
 # Handoff 014e — Release candidate 0.14.0
 
+**Status (2026-11-30): done.** The candidate landed at `45f03d0`, 014e-5 at `4ae60f1`, 014e-6 at `d748411`; 0.14.0 released from the architect's commit after them (`.git-exclude/reviewed/release-0.14.0/README.md`).
+
 **Scope.** `ROADMAP.md`, "Release 0.14". Its three phases are landed on `main`:
 - **phase 1:** 014a with 014a-5 (a long-lived process), and 014b to 014b-7 (the control API, request ids);
 - **phase 2:** 014c to 014c-6 (the daemon on Linux and macOS);

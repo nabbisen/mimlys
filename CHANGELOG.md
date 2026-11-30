@@ -9,7 +9,7 @@ announced here under "Changed".
 
 ## [Unreleased]
 
-## [0.14.0] - 2026-11-29
+## [0.14.0] - 2026-11-30
 
 0.14.0 is 0.13.0 plus the local daemon (RFC 014, milestone M9). **The daemon is opt-in:** nothing changes until you start one, with `mimlys daemon start` or `[runtime] serve = "on_demand"`. With one running, a task is followed, approved, answered or cancelled from any terminal, `--detach` leaves it running, and one queue holds your tasks. It is the same on Linux, macOS and Windows (a Unix socket, a named pipe). **Read Security and what an upgrading user meets first, under Changed.** The store's schema does not change (`SCHEMA_VERSION` stays 4); see Changed for what a 0.13.0 binary can still read of a 0.14.0 store, and which configuration keys to remove before going back.
 
