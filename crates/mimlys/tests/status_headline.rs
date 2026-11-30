@@ -170,7 +170,7 @@ fn req_cli_010_a_model_the_engine_does_not_list_names_the_models_it_lists() {
         vec![],
     );
     let config = world.with_engine(engine.url(), "gamma");
-    let _daemon = serve(&world, &config);
+    let daemon = serve(&world, &config);
     let (code, stdout, stderr) = world.run(Some(&config), &["status"]);
     assert_eq!(code, 0, "{stdout}\n{stderr}");
     assert_mode(&stdout);
@@ -185,7 +185,11 @@ fn req_cli_010_a_model_the_engine_does_not_list_names_the_models_it_lists() {
     assert_eq!(status["reason"], "model_not_listed", "{status}");
     assert!(status["next"].as_str().unwrap().contains("alpha, beta:7b"));
     // The engine lists the model that is configured: ready.
+    // (The file is written again, so a daemon started on the first one would run another
+    // configuration, which is its own reason, `daemon_differs`: the new file gets its own daemon.)
+    drop(daemon);
     let listed = world.with_engine(engine.url(), "alpha");
+    let _daemon = serve(&world, &listed);
     let (code, status) = world.json(Some(&listed), &["status"]);
     assert_eq!(code, 0, "{status}");
     assert_eq!(status["ready"], true, "{status}");
