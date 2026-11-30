@@ -19,6 +19,8 @@ pub async fn run(
     let id = app.resolve_task(task)?;
     // The stop signals first: the request starts the task (handoff 014e-5).
     let signals = follow::listen(app, interaction);
-    app.client.approve_action(id, note)?;
+    signals.requesting(follow::InRequest::other(app), || {
+        app.client.approve_action(id, note)
+    })?;
     finish(app, id, &signals, interaction, out).await
 }

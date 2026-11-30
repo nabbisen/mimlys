@@ -42,6 +42,17 @@ pub struct NewTask {
 
 /// Builds the request (REQ-TASK-001) and creates the task.
 pub fn create(app: &App, args: &NewTask) -> Result<mimlys_core::task::Task, AppError> {
+    create_under(app, args, &crate::follow::Signals::deaf())
+}
+
+/// As [`create`], with the stop signals the command listens for: while the request that creates
+/// the task is in flight (it copies the scope, which can take long) a first signal is said at
+/// once and taken when the task exists, and a second ends the command (handoff 014e-6).
+pub fn create_under(
+    app: &App,
+    args: &NewTask,
+    signals: &crate::follow::Signals,
+) -> Result<mimlys_core::task::Task, AppError> {
     let from_task = match &args.from_task {
         Some(t) => Some(app.resolve_task(t)?),
         None => None,
@@ -108,7 +119,7 @@ pub fn create(app: &App, args: &NewTask) -> Result<mimlys_core::task::Task, AppE
         })?),
         None => None,
     };
-    let task = app.client.create_task(CreateTask {
+    let request = CreateTask {
         goal: args.goal.clone(),
         scope: ScopeSpec {
             root: path_text(&root),
@@ -124,6 +135,9 @@ pub fn create(app: &App, args: &NewTask) -> Result<mimlys_core::task::Task, AppE
         from_snapshot,
         plan_first: args.plan_first,
         effort: args.effort,
+    };
+    let task = signals.requesting(crate::follow::InRequest::creation(app), || {
+        app.client.create_task(request)
     })?;
     Ok(task)
 }
@@ -142,7 +156,7 @@ pub async fn run(
     } else {
         crate::follow::listen(app, interaction)
     };
-    let task = create(app, args)?;
+    let task = create_under(app, args, &signals)?;
     // The level, who chose it and what the task runs with, first (REQ-TASK-013).
     if let Some(effort) = &task.effort {
         out.line(messages::effort_line(

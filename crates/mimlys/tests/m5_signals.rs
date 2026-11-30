@@ -1184,3 +1184,307 @@ fn req_cli_005_a_stop_signal_before_the_follower_listens_pauses_the_task_of_appr
         "one pause was requested"
     );
 }
+
+/// What the first signal says while the request that creates the task is in flight.
+const BEING_CREATED: &str = "the task is being created; it pauses as soon as it exists";
+
+/// The command `args` with the seam variables `vars` set, its streams in files.
+fn spawn_seamed(env: &Env, args: &[&str], vars: &[(&str, &Path)]) -> Followed {
+    let out_path = env.data.path().join("follow.stdout");
+    let err_path = env.data.path().join("follow.stderr");
+    let mut command = env.command(args);
+    for (name, value) in vars {
+        command.env(name, value);
+    }
+    let run = command
+        .stdout(std::fs::File::create(&out_path).unwrap())
+        .stderr(std::fs::File::create(&err_path).unwrap())
+        .spawn()
+        .unwrap();
+    Followed {
+        run,
+        out_path,
+        err_path,
+    }
+}
+
+/// REQ-CLI-005, LIM-O1 (handoff 014e-6; external design §19.2): **a first stop signal while the
+/// request that creates the task is in flight** is said at once, with what it waits for, and taken
+/// when the task exists. The seam holds the request itself, after the scope is copied and before
+/// the task is recorded (a long copy takes its time there); the signal is sent there; the request
+/// then goes on. Judged by state: the line, the process's own end (not the signal's), the task
+/// `paused` with one `task.pause_requested`, and no second line (the command did not leave).
+///
+/// (`mutation: the signals held to the end of the request, as in 014e-5`: no line is said.)
+#[test]
+fn req_cli_005_a_first_signal_while_the_task_is_being_created_is_taken_when_it_exists() {
+    use std::os::unix::process::ExitStatusExt;
+    // A step that outlasts the grace, an external read that can be interrupted: the pause is
+    // taken at the grace, and the task ends `paused`.
+    let env = Env::new(20_000, "external_read");
+    let scope = env.scope();
+    let held = env.data.path().join("held");
+    let mut run = spawn_seamed(
+        &env,
+        &["--json", "run", "go", "--scope", scope.to_str().unwrap()],
+        &[("MIMLYS_HOLD_IN_REQUEST", &held)],
+    );
+    run.await_state(&env, "the request was never held", || held.exists());
+    run.interrupt();
+    let status = run.exit(&env);
+    let stderr = run.stderr();
+    assert_eq!(
+        status.signal(),
+        None,
+        "the signal was taken as a stop signal, and did not end the process: {status:?}\n{stderr}"
+    );
+    assert!(stderr.contains(BEING_CREATED), "{stderr}");
+    assert_eq!(
+        stderr.matches(BEING_CREATED).count(),
+        1,
+        "said once: {stderr}"
+    );
+    assert!(
+        !stderr.contains("leaving now"),
+        "one signal does not leave: {stderr}"
+    );
+    let id = run.stdout()["task"]["task_id"].as_str().unwrap().to_owned();
+    assert_eq!(env.task(&id)["task"]["state"], "paused", "{stderr}");
+    assert_eq!(
+        env.events(&id)
+            .iter()
+            .filter(|e| e["event"] == "task.pause_requested")
+            .count(),
+        1,
+        "one pause was requested"
+    );
+}
+
+/// REQ-CLI-005, LIM-O1 (handoff 014e-6; external design §19.2): **a second stop signal while the
+/// request that creates the task is still in flight ends the command at once**, whatever the copy
+/// of the scope takes. The seam holds the request as a long copy would; the first signal is sent
+/// and its line awaited; the second is sent, and the command ends within LIM-O1 (a bounded wait
+/// for its exit, not a chosen sleep), by itself (the process's own exit code, not the signal's).
+///
+/// And **what is left is what a killed command always left**, read from the state: no task (the
+/// store lists none and has no `task.created`), the copy of the scope that no task claims in the
+/// data directory, which `task prune` lists as `no task: left by a refused creation` and removes;
+/// the next commands find nothing broken, and a task can be made in the same scope.
+///
+/// (`mutation: the signals held to the end of the request, as in 014e-5`: no line is said, the
+/// second signal is held too, and the command does not leave within LIM-O1.)
+#[test]
+fn req_cli_005_a_second_signal_while_the_task_is_being_created_ends_the_command() {
+    use std::os::unix::process::ExitStatusExt;
+    let env = Env::new(20_000, "external_read");
+    let scope = env.scope();
+    let held = env.data.path().join("held");
+    let mut run = spawn_seamed(
+        &env,
+        &["--json", "run", "go", "--scope", scope.to_str().unwrap()],
+        &[
+            ("MIMLYS_HOLD_IN_REQUEST", &held),
+            // Held for both signals: the request does not end after the first.
+            ("MIMLYS_HOLD_IN_REQUEST_SIGNALS", Path::new("2")),
+        ],
+    );
+    run.await_state(&env, "the request was never held", || held.exists());
+    run.interrupt();
+    let err_path = run.err_path.clone();
+    run.await_state(&env, "the first signal was not said", || {
+        std::fs::read_to_string(&err_path).is_ok_and(|t| t.contains(BEING_CREATED))
+    });
+    assert!(
+        run.run.try_wait().unwrap().is_none(),
+        "one signal does not end the command"
+    );
+    run.interrupt();
+    // LIM-O1: within it of the second signal, by a bounded wait on the exit.
+    let limit = Duration::from_millis(u64::try_from(mimlys_core::limits::LIM_O1_STOP_MS).unwrap());
+    let mut status = None;
+    wait_for(limit, || {
+        status = run.run.try_wait().unwrap();
+        status.is_some()
+    });
+    let Some(status) = status else {
+        run.give_up(
+            &env,
+            "the command did not leave within LIM-O1 of the second signal",
+        );
+    };
+    let stderr = run.stderr();
+    assert_eq!(
+        status.signal(),
+        None,
+        "it left by itself, not by the signal: {status:?}\n{stderr}"
+    );
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("leaving now, before the task was created"),
+        "{stderr}"
+    );
+
+    // What is left.
+    assert_eq!(count_events(env.data.path(), "task.created"), 0);
+    let (code, list) = env.json(&["task", "list"]);
+    assert_eq!(code, 0, "the next command is not refused: {list}");
+    assert_eq!(list.as_array().unwrap().len(), 0, "no task: {list}");
+    let (code, plan) = env.json(&["task", "prune"]);
+    assert_eq!(code, 0, "{plan}");
+    let left = plan["no_task"].as_array().unwrap();
+    assert_eq!(left.len(), 1, "the copy no task claims is listed: {plan}");
+    assert_eq!(left[0]["reason"], "no task: left by a refused creation");
+    let name = left[0]["name"].as_str().unwrap().to_owned();
+    assert!(env.data.path().join("data/workspaces").join(&name).exists());
+    let (code, pruned) = env.json(&["task", "prune", "--yes"]);
+    assert_eq!(code, 0, "{pruned}");
+    assert!(
+        !env.data.path().join("data/workspaces").join(&name).exists(),
+        "removed by the command that lists it"
+    );
+    // The scope is free: a task is made in it.
+    let (code, made) = env.json(&[
+        "task",
+        "new",
+        "again",
+        "--hold",
+        "--scope",
+        scope.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{made}");
+    assert_eq!(made["task"]["state"], "created", "{made}");
+}
+
+/// The fixture of a revoke that starts the task: the model asks for `rypsok.slow` (an external
+/// write, which waits for approval), and then for `helper.slow` for twenty seconds (an external
+/// read that can be interrupted, which needs no approval): a revoke of the grant of the first
+/// rejects the action, and the task then runs the second.
+fn revoking_env() -> Env {
+    let data = tempfile::tempdir().unwrap();
+    let config = data.path().join("config.toml");
+    let script = [
+        json!({"decision": "act", "tool": "rypsok.slow", "arguments": {"ms": 100}}),
+        json!({"decision": "act", "tool": "helper.slow", "arguments": {"ms": 20_000}}),
+        json!({"decision": "complete", "summary": "done"}),
+    ];
+    let script_path = data.path().join("script.json");
+    std::fs::write(&script_path, serde_json::to_string(&script).unwrap()).unwrap();
+    let text = format!(
+        r#"config_version = 1
+[runtime]
+data_dir = {data:?}
+[backend]
+kind = "fake"
+script = {script:?}
+[policy.profiles.workspace]
+tools = [{builtin}, "rypsok.slow", "helper.slow"]
+[servers.rypsok]
+command = {server:?}
+env_allow = ["PATH"]
+[servers.rypsok.tools.slow]
+effect = "external_write"
+idempotent = false
+timeout_ms = 60000
+[servers.helper]
+command = {server:?}
+env_allow = ["PATH"]
+[servers.helper.tools.slow]
+effect = "external_read"
+idempotent = true
+timeout_ms = 60000
+"#,
+        data = data.path().join("data").to_string_lossy(),
+        script = script_path.to_string_lossy(),
+        builtin = BUILTIN,
+        server = testserver().to_string_lossy(),
+    );
+    std::fs::write(&config, text).unwrap();
+    Env {
+        registry: common::Registry::new(),
+        data,
+        config,
+    }
+}
+
+/// REQ-CLI-005 (handoff 014e-6; the lead's mutation of 014e-5, which survived): **`revoke` of a
+/// task that is not running listens for the stop signals before its request**, as every command
+/// that follows does. The task waits for the approval of `rypsok.slow`; revoking its grant rejects
+/// the action and the task runs again (a step of twenty seconds of an external read); the seam
+/// holds the command right after the request, and the signal is sent there. Judged by state: the
+/// process ends by itself, not by the signal, and the task ends `paused`, not `running`.
+///
+/// (`mutation: listen_unless_running always None`: the signal finds no handler there and ends the
+/// process by itself, the task left `running`.)
+#[test]
+fn req_cli_005_a_stop_signal_after_the_request_of_revoke_pauses_the_task() {
+    use std::os::unix::process::ExitStatusExt;
+    let env = revoking_env();
+    let id = env.create();
+    let shown = env.task(&id);
+    assert_eq!(shown["task"]["state"], "waiting_user", "{shown}");
+    let grant = shown["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["kind"].to_string().contains("rypsok.slow"))
+        .unwrap_or_else(|| panic!("no grant of rypsok.slow: {shown}"))["grant_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let held = env.data.path().join("held");
+    let mut run = spawn_seamed(
+        &env,
+        &["revoke", &id, &grant],
+        &[("MIMLYS_HOLD_BEFORE_FOLLOW", &held)],
+    );
+    run.await_state(&env, "the command never reached the follower", || {
+        held.exists()
+    });
+    run.interrupt();
+    let status = run.exit(&env);
+    assert_eq!(
+        status.signal(),
+        None,
+        "the signal was taken as a stop signal, and did not end the process: {status:?}\n{}",
+        run.stderr()
+    );
+    assert_eq!(env.task(&id)["task"]["state"], "paused", "{}", run.stderr());
+}
+
+/// REQ-CLI-005 (handoff 014e-6): **`grant` of a task that is not running listens early too.** A
+/// grant never starts a task (it asks a pending approval again, and the task keeps waiting), so
+/// the state it can be judged by is the process's: the signal sent right after the request is a
+/// stop signal and does not end the process, and the task is as the grant left it, waiting.
+///
+/// (`mutation: listen_unless_running always None`: the signal ends the process.)
+#[test]
+fn req_cli_005_a_stop_signal_after_the_request_of_grant_does_not_end_the_process() {
+    use std::os::unix::process::ExitStatusExt;
+    let env = Env::new(5000, "external_write");
+    let id = env.create();
+    assert_eq!(env.task(&id)["task"]["state"], "waiting_user");
+    let held = env.data.path().join("held");
+    let mut run = spawn_seamed(
+        &env,
+        &["grant", &id, "tool", "list_dir"],
+        &[("MIMLYS_HOLD_BEFORE_FOLLOW", &held)],
+    );
+    run.await_state(&env, "the command never reached the follower", || {
+        held.exists()
+    });
+    run.interrupt();
+    let status = run.exit(&env);
+    assert_eq!(
+        status.signal(),
+        None,
+        "the signal was taken as a stop signal, and did not end the process: {status:?}\n{}",
+        run.stderr()
+    );
+    // The grant was recorded (the request had been answered), and the task waits as before.
+    let shown = env.task(&id);
+    assert_eq!(shown["task"]["state"], "waiting_user", "{}", run.stderr());
+    assert!(
+        env.events(&id).iter().any(|e| e["event"] == "grant.issued"),
+        "the request was applied"
+    );
+}

@@ -50,7 +50,7 @@ pub async fn finish(
     let in_line = app.client.queued(task_id).is_some();
     let follows = matches!(state, TaskState::Running | TaskState::WaitingUser { .. }) || in_line;
     let view = if follows && !app.detach {
-        follow::hold_before_follow(signals).await;
+        follow::hold_before_follow().await;
         follow::drive_with(app, task_id, signals, interaction, out).await?
     } else {
         app.reader.get_task(task_id)?

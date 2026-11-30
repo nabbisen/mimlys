@@ -650,6 +650,9 @@ impl WorkspaceProvider for LocalWorkspaces {
         let (found, measured) = self.measure(&src, &matcher)?;
         let mut omitted = 0;
         Self::copy_found(&src, &dst, &found, &mut omitted)?;
+        // The test seam of handoff 014e-6 (debug builds only): the copy is done and no task is
+        // recorded, where a long copy takes its time.
+        crate::follow::hold_in_request();
         let info = WorkspaceInfo {
             root: task_dir.join("tree").to_string_lossy().into_owned(),
             case_mode,

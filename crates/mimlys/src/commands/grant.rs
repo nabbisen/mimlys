@@ -26,7 +26,14 @@ pub async fn run(
     let early = listen_unless_running(app, id, interaction)?;
     // Sent once, but a repeat after a broken connection may find it recorded and its task deleted
     // since: it took effect, and the task is gone.
-    let Applied::Done(grant) = app.client.grant_capability(id, kind)? else {
+    let granted = match &early {
+        Some(signals) => signals.requesting(follow::InRequest::other(app), || {
+            app.client.grant_capability(id, kind)
+        }),
+        None => app.client.grant_capability(id, kind),
+    };
+    follow::hold_before_follow().await;
+    let Applied::Done(grant) = granted? else {
         crate::commands::applied_earlier_gone(out, "grant_capability", id);
         return Ok(());
     };

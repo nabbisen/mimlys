@@ -224,6 +224,25 @@ A second signal interrupts that action anyway (`stop signal: interrupting
 <tool> although it cannot be undone`). With no such action in flight it cancels
 the task.
 
+**A signal while the task is being created** (the request that starts a task can
+take long when the scope is large: it copies it). There is no task to pause yet,
+so the first signal is said at once, and taken when the task exists: it pauses
+at its first boundary, never running on unasked.
+
+```text
+stop signal: the task is being created; it pauses as soon as it exists (press Ctrl-C again to leave now)
+```
+
+(The commands that continue a task say `the request is being handled; the task
+pauses as soon as it is started`.) A second signal while the request is still in
+flight ends the command at once, within LIM-O1, with exit code 1, and says so. It
+is what a killed command always left: with no daemon, the copy of the scope that
+no task claims stays in the data directory (`mimlys task prune` lists it as `no
+task: left by a refused creation` and removes it), or, when the task had been
+recorded, the task is there (`created`, or `running` and recovered by the next
+command that writes, as is any task a process left running). With a daemon, the daemon goes on with the request,
+and `mimlys task list` shows the task once it exists.
+
 ### When an outcome is unknown
 
 An action that cannot be undone, and whose end mimlys decided rather than the

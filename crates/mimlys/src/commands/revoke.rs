@@ -21,7 +21,14 @@ pub async fn run(
     let grant_id = resolve_grant(app, id, grant)?;
     // See `grant`.
     let early = listen_unless_running(app, id, interaction)?;
-    let Applied::Done(grant) = app.client.revoke_capability(id, grant_id)? else {
+    let revoked = match &early {
+        Some(signals) => signals.requesting(follow::InRequest::other(app), || {
+            app.client.revoke_capability(id, grant_id)
+        }),
+        None => app.client.revoke_capability(id, grant_id),
+    };
+    follow::hold_before_follow().await;
+    let Applied::Done(grant) = revoked? else {
         crate::commands::applied_earlier_gone(out, "revoke_capability", id);
         return Ok(());
     };

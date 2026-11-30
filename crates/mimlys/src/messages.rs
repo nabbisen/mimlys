@@ -354,6 +354,32 @@ pub fn signal_at_prompt(task_id: &str, kind: WaitKind) -> String {
 /// A stop signal arrived twice and nothing in flight cannot be undone.
 pub const SIGNAL_CANCELLING: &str =
     "stop signal: cancelling the task, and stopping the step in flight";
+/// The first stop signal came while the request that creates the task was in flight (REQ-CLI-005,
+/// external design §19.2; handoff 014e-6): there is no task to pause yet, so the signal waits for
+/// it, and the line says what it waits for and how to leave without waiting.
+pub const SIGNAL_TASK_BEING_CREATED: &str = "stop signal: the task is being created; it pauses as soon as it exists (press Ctrl-C again to leave now)";
+/// The first stop signal came while the request of another verb that starts the task was in
+/// flight (`task resume`, `approve`, `reject`, `answer`, `grant`, `revoke`): as above.
+pub const SIGNAL_REQUEST_BEING_HANDLED: &str = "stop signal: the request is being handled; the task pauses as soon as it is started (press Ctrl-C again to leave now)";
+/// The second stop signal came while the request that creates the task was still in flight: the
+/// command leaves at once (LIM-O1), and says what it leaves, in the words of where the creation
+/// goes on or ends. Embedded, the process is the creation, and ends with it: what is left is what
+/// a killed command always left. Served, the daemon goes on with the request.
+pub fn signal_leaving_creation(served: bool) -> String {
+    if served {
+        "stop signal: leaving now; the daemon goes on creating the task, and `mimlys task list` shows it once it exists".to_owned()
+    } else {
+        "stop signal: leaving now, before the task was created; if it was recorded, `mimlys task list` shows it, and a copy of the scope that no task claims is listed by `mimlys task prune`".to_owned()
+    }
+}
+/// The second stop signal came while the request of another verb was still in flight: as above.
+pub fn signal_leaving_request(served: bool) -> String {
+    if served {
+        "stop signal: leaving now; the daemon goes on with the request, and `mimlys task show` says what became of the task".to_owned()
+    } else {
+        "stop signal: leaving now, before the request was answered; `mimlys task show` says whether it was applied".to_owned()
+    }
+}
 /// The step was still running `seconds` after the stop signal (the grace, LIM-O1 less one
 /// second), so it was interrupted. Said once the step has ended `cancelled` and the pause is
 /// taken, never before; `rolled_back` only when the step wrote `workspace.rollback`.

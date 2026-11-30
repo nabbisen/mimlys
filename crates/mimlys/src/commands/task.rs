@@ -191,7 +191,9 @@ pub async fn resume(
     };
     // The stop signals first: the request starts the task (handoff 014e-5).
     let signals = follow::listen(app, interaction);
-    app.client.resume_task(id, extend)?;
+    signals.requesting(follow::InRequest::other(app), || {
+        app.client.resume_task(id, extend)
+    })?;
     finish(app, id, &signals, interaction, out).await
 }
 
