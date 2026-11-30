@@ -29,6 +29,7 @@ Milestones are the unit of planning, release and acceptance. Every requirement i
 | M7b | Operation on one machine, part two | Admission per user (LIM-X5), the CPU part of clause C (LIM-H7), the engine gate, the machine view (RFC 013 decisions 5 to 8) | Two runtimes: the second waits and says why; a build stays within its CPU share | 0.12 |
 | M8 | Adaptive effort, part one | Effort levels, a backend per level, the fitness probe, plan-first (RFC 015) | The M4 task under each level, measured; the probe classifies the models measured so far | 0.13 |
 | M9 | The local daemon | Served mode over a local socket, one scheduler (RFC 014) | Approve from a second terminal; one queue for the user's tasks | 0.14 |
+| M10 | The first hour | True error kinds and messages, `status`'s headline, `mimlys demo` and `mimlys init`, ready-made binaries, the book published and rewritten for a newcomer, the project's face (RFC 018) | From the README alone on a clean account, per platform: install, the demo, a model connected and probed, a first task, leaving cleanly | 0.15 |
 
 **0.7.1** is a hardening patch between M6b and M6c (RFC 011 Amendment 1, handoff 011d): the Linux backend's clause N and read set, found in the intake review after 0.7.0. It adds no milestone. 0.7.0 is tagged but not published to crates.io; 0.7.1 (2026-11-04) is the first release published there.
 
@@ -126,6 +127,17 @@ Milestones are the unit of planning, release and acceptance. Every requirement i
 | Cut point | If phase 3 runs long, on-demand start moves to the release that prepares 1.0. Windows does not: a daemon on two platforms of three would not be the same product |
 | Done when | each handoff's acceptance; the CLI's integration tests pass embedded and served on the three platforms; approve, answer and cancel from a second terminal; every CI job green with skips counted; the threat register's review for 0.14; the CHANGELOG |
 | Next | The release that prepares 1.0: conditions 1, 3 and 4, the removal of `config_version` 1 and of `status --json`'s `backend`, the dependency refresh. Carried from 0.14's reviews, by name: `task.state_changed` written after `step.finished` and the state in a second write (a crash between them; since M1), and a creation killed between the task's row and its base snapshot; the exit code and the `--json` form of a command that a second stop signal ends during its request; a test of a stop signal during `approve`'s, `reject`'s, `answer`'s and `task resume`'s own request; the first signal's line at a task that waits with no step ("pauses when the step in flight has finished"). Then 1.0.0 |
+
+## Release 0.15 (scoped 2026-11-30: the first hour)
+
+| | |
+|---|---|
+| Objective | A person who has never used mimlys can, from the README alone, on Linux, macOS or Windows: install it, see it work without a model, connect their own model and learn whether it acts, understand what mimlys may do to their machine, get out of trouble, and leave cleanly; nothing they read misleads them (RFC 018) |
+| Scope | `.git-exclude/reviewed/scope-0.15/README.md`, from the review of a new user's first hour (`.git-exclude/reviewed/newcomer-guides-2026-11-30/README.md`), with the owner's decisions and answers of 2026-11-30 |
+| Phases | **018a** words that are true (error kinds, messages, `status`'s headline, `--help`); **018b** `mimlys demo` and `mimlys init`; **018c** ready-made binaries (the owner's signed tag checked by the workflow, attestations, checksums); **018d** the book published (the latest release at the root, `main` under `/dev/`) and rewritten for a newcomer; **018e** `SECURITY.md`, `CONTRIBUTING.md` (DCO), templates; **018f** the release candidate and the owner's walk-through |
+| Before the freeze | 018a and 018b change the command-line contract, which the release that prepares 1.0 freezes: that is why 0.15 comes first |
+| Done when | each handoff's acceptance; the newcomer's blocks run in CI on the three platforms; the binaries built, attested and verified from a dry run; the walk-through's entries fixed or stated; every CI job green with skips counted; the CHANGELOG |
+| Next | The release that prepares 1.0, with the items ROADMAP's 0.14 Next names |
 
 ## After 0.11 (the themes; their releases set in the scope of 0.12, 2026-11-18)
 

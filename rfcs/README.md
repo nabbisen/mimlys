@@ -22,6 +22,7 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 | ID | Title | Accepted on |
 |----|-------|-------------|
 | 015 | [Adaptive effort, part one](./accepted/015-adaptive-effort.md) | 2026-11-10 (M8, after 0.10) |
+| 018 | [The first hour](./accepted/018-the-first-hour.md) | 2026-11-30 (M10, 0.15) |
 
 ## Implemented
 

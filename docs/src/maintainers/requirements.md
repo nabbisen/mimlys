@@ -63,6 +63,7 @@ Out of scope, as non-goals: implementing or training a model; a search engine or
 | CLR-10 | External text is marked in the structure, never inside a string, and never written by the runtime into an instruction |
 | CLR-11 | What the runtime changes in external text, it reports through a notice |
 | CLR-12 | Clarity is measured: rejections are counted per code, and a rising count is a defect of the interface |
+| CLR-13 | A message to a person speaks plainly first: where the person can change something it names the setting (`admission_slots`), not a register id; an id (`LIM-…`, `RFC …`) comes only after the words, if at all; it names the path or URL it concerns, and gives one next step. Its error kind is true: `internal` only for a defect of mimlys (RFC 018, from 0.15) |
 
 ---
 
@@ -784,6 +785,15 @@ The book shall have a page on storage (what lives where, reflinks per filesystem
 
 ### REQ-CLI-009 Output to a closed pipe — M8 · T
 A command whose standard output is closed by its reader (`mimlys events <task> | head`) shall end quietly with the exit code its work earned, never a panic or a broken-pipe message. (Scope of 0.13)
+
+### REQ-CLI-010 Readiness and the first run — M10 · T
+`mimlys status` shall open with whether a task can run now (`ready: yes`, or `ready: no (<why>)`) and one next step, in text and in `--json` (`ready`, `reason`, `next`; external design §19.2). A command that finds no configuration file shall name the path it looked at. Every error a person can fix shall carry the kind `invalid_request` or `unavailable`, never `internal` (external design §18; CLR-13). `--help` shall be true on every platform. (RFC 018)
+
+### REQ-CLI-011 The demonstration — M10 · T
+`mimlys demo` shall show a task end to end (a plan, a read, an approval of a write, completion, a patch and a promotion) without a model, an interpreter or the network, in a store and a sample project of its own under the data directory, never touching the user's project, tasks or configuration, and shall remove what it made unless asked to keep it. (RFC 018)
+
+### REQ-CLI-012 The first configuration — M10 · T
+`mimlys init` shall write a commented configuration at the platform's path, or the one given, and shall never overwrite or edit an existing file. It looks for a model engine only on loopback and only when the person agrees, never downloads a model, and ends with the fitness probe's honest result. (RFC 018)
 
 ---
 
