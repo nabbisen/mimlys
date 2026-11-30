@@ -13,7 +13,7 @@
 //! On Linux and macOS nothing is applied: the kernel takes the paths from
 //! the specification.
 
-use crate::app::AppError;
+use crate::app::{AppError, Fault};
 use std::path::{Path, PathBuf};
 
 /// A directory's name as the record keeps it and the commands show it:
@@ -120,6 +120,7 @@ impl Record {
         let text = serde_json::to_string_pretty(self).expect("serializes");
         write_replacing(&data_dir.join(RECORD_FILE), text.as_bytes()).map_err(|e| AppError::Io {
             detail: format!("cannot write {}: {}", RECORD_FILE, e.kind()),
+            fault: Fault::Internal,
         })
     }
 }
@@ -169,6 +170,7 @@ impl std::error::Error for RecordError {}
 fn load_record(data_dir: &Path) -> Result<Record, AppError> {
     Record::load(data_dir).map_err(|e| AppError::Io {
         detail: e.to_string(),
+        fault: Fault::Internal,
     })
 }
 
@@ -230,7 +232,10 @@ fn acl_error(e: mimlys_exec::confine::windows::acl::AclError) -> AppError {
     use mimlys_exec::confine::windows::acl::AclError;
     match e {
         AclError::Refused(refusal) => AppError::Permissions(refusal),
-        AclError::Failed(detail) => AppError::Io { detail },
+        AclError::Failed(detail) => AppError::Io {
+            detail,
+            fault: Fault::Internal,
+        },
     }
 }
 
@@ -245,6 +250,7 @@ pub fn prepare(data_dir: &Path, paths: &RuntimePaths<'_>) -> Result<Option<Conta
     let profile = profile_name(data_dir);
     let sid = ensure_profile(&profile).map_err(|e| AppError::Io {
         detail: format!("cannot prepare the AppContainer {profile}: {e}"),
+        fault: Fault::Internal,
     })?;
     // D1 (handoff 011o): an installation of 0.10 or earlier has its container
     // under the name of the configured spelling. The entries move to the
@@ -366,8 +372,10 @@ fn migrate_to_task_entries(
 ) -> Result<(), AppError> {
     use mimlys_exec::confine::windows::acl;
     if paths.workspaces.exists()
-        && acl::has_any_entry(paths.workspaces, container)
-            .map_err(|detail| AppError::Io { detail })?
+        && acl::has_any_entry(paths.workspaces, container).map_err(|detail| AppError::Io {
+            detail,
+            fault: Fault::Internal,
+        })?
     {
         tracing::info!(
             "removing the container's permission from {} (every task's tool could reach every other task); this changes every file beneath it and may take a while",
@@ -389,6 +397,7 @@ fn migrate_to_task_entries(
             if dir.is_dir() {
                 give_task_entry(&task.name, dir).map_err(|detail| AppError::Io {
                     detail: format!("task {}: {detail}", task.name),
+                    fault: Fault::Internal,
                 })?;
             }
         }
@@ -537,6 +546,7 @@ fn move_container(
     }
     let old_sid = derive_sid(&old).map_err(|e| AppError::Io {
         detail: format!("cannot derive the earlier container {old}: {e}"),
+        fault: Fault::Internal,
     })?;
     tracing::info!(
         "moving the container's permissions from {old} (named after the spelling of the data directory) to {new_profile} (named after the directory itself); this happens once"
@@ -551,7 +561,10 @@ fn move_container(
             continue;
         }
         done.push(key.clone());
-        if !acl::has_any_entry(&place, &old_sid).map_err(|detail| AppError::Io { detail })? {
+        if !acl::has_any_entry(&place, &old_sid).map_err(|detail| AppError::Io {
+            detail,
+            fault: Fault::Internal,
+        })? {
             continue;
         }
         if let Some(granted) = record

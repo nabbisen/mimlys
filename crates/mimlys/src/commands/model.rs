@@ -3,7 +3,7 @@
 //! are in [`crate::probe`]; this is the command around it: which backends, what is said, what is
 //! recorded.
 
-use crate::app::{App, AppError};
+use crate::app::{App, AppError, Component, Fault};
 use crate::backends::Backend;
 use crate::messages;
 use crate::output::Output;
@@ -30,6 +30,7 @@ pub async fn probe(app: &App, named: Option<&str>, out: &Output) -> Result<(), A
     // could not be written): said before anything is made or sent.
     probe_results::read_for_update(&app.data_dir).map_err(|e| AppError::Io {
         detail: e.to_string(),
+        fault: Fault::Internal,
     })?;
     let mut report = Report {
         left_out: plan.left_out.clone(),
@@ -96,6 +97,7 @@ pub async fn probe(app: &App, named: Option<&str>, out: &Output) -> Result<(), A
                 probe_results::record(&app.data_dir, &backend.name, last.clone()).map_err(|e| {
                     AppError::Io {
                         detail: e.to_string(),
+                        fault: Fault::Internal,
                     }
                 })?;
                 out.line(messages::probe_result(&backend.name, &last));
@@ -150,6 +152,9 @@ pub async fn probe(app: &App, named: Option<&str>, out: &Output) -> Result<(), A
     Err(AppError::Partial {
         message: format!("not measured: {}", names.join(", ")),
         report: serde_json::to_value(&report).unwrap_or_default(),
+        // An engine that did not answer, or whose gate did not free in time: `unavailable`, not a
+        // defect of mimlys (RFC 018).
+        fault: Fault::Unavailable(Component::ModelBackend),
     })
 }
 

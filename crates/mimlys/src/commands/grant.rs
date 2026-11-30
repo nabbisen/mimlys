@@ -1,6 +1,6 @@
 //! `mimlys grant <task> <kind> <scope>` (REQ-CAP-004).
 
-use crate::app::{App, AppError};
+use crate::app::{App, AppError, Fault};
 use crate::client::Applied;
 use crate::commands::{finish, listen_unless_running};
 use crate::follow;
@@ -20,6 +20,7 @@ pub async fn run(
     let id = app.resolve_task(task)?;
     let kind = parse_grant(&words.join(" ")).map_err(|e| AppError::Io {
         detail: e.to_owned(),
+        fault: Fault::InvalidRequest,
     })?;
     app.check_host_tool_grant(&kind)?;
     // The stop signals before the request, when it cannot wait for a step (handoff 014e-5).

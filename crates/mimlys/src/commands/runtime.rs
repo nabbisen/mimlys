@@ -3,7 +3,7 @@
 //! ones it cannot use, and lists what it removed. Every start that takes a slot does the same;
 //! this is the way to see it, or to do it when no runtime is about to start. It opens no store.
 
-use crate::app::AppError;
+use crate::app::{AppError, Fault};
 use crate::messages;
 use crate::output::Output;
 use crate::registry::{Bounds, Registry};
@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub fn reap(out: &Output) -> Result<(), AppError> {
     let dir = crate::registry::default_dir().map_err(|reason| AppError::Io {
         detail: format!("the registry of the user's runtimes cannot be found: {reason}"),
+        fault: Fault::Internal,
     })?;
     let registry = Registry::new(
         dir.clone(),
@@ -22,6 +23,7 @@ pub fn reap(out: &Output) -> Result<(), AppError> {
     );
     let reaped = registry.reap().map_err(|reason| AppError::Io {
         detail: format!("the registry of the user's runtimes cannot be used: {reason}"),
+        fault: Fault::Internal,
     })?;
     if reaped.is_empty() {
         out.line(messages::NOTHING_TO_REAP);

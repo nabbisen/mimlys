@@ -13,7 +13,7 @@
 )]
 
 use clap::{Args, Parser, Subcommand};
-use mimlys::app::{App, AppError, ReadApp};
+use mimlys::app::{App, AppError, Component, Fault, ReadApp};
 use mimlys::commands::run::NewTask;
 use mimlys::config::Config;
 use mimlys::output::Output;
@@ -506,6 +506,7 @@ fn main() -> ExitCode {
         Err(e) => {
             Output::new(false).error(&AppError::Io {
                 detail: format!("cannot start the main thread: {e}"),
+                fault: Fault::Internal,
             });
             ExitCode::from(1)
         }
@@ -526,6 +527,7 @@ fn run_process() -> ExitCode {
         Err(e) => {
             out.error(&AppError::Io {
                 detail: format!("cannot start the async runtime: {e}"),
+                fault: Fault::Internal,
             });
             return ExitCode::from(1);
         }
@@ -605,6 +607,7 @@ async fn run(cli: Cli, out: &Output) -> Result<(), AppError> {
     if detach && served.is_none() {
         return Err(AppError::Io {
             detail: mimlys::messages::DETACH_NEEDS_A_DAEMON.to_owned(),
+            fault: Fault::InvalidRequest,
         });
     }
     // Every writer is refused while another process holds the store, naming it (LIM-O3): the
@@ -671,6 +674,7 @@ async fn run(cli: Cli, out: &Output) -> Result<(), AppError> {
                 backend,
                 probe.detail.as_deref().unwrap_or("no answer"),
             ),
+            fault: Fault::Unavailable(Component::ModelBackend),
         });
     }
     // A context below the need is a warning on standard error, never an error:
@@ -756,7 +760,10 @@ fn route(
                 &daemon.hello.runtime_version,
             ),
         };
-        return Err(AppError::Io { detail });
+        return Err(AppError::Io {
+            detail,
+            fault: Fault::Internal,
+        });
     }
     drop(daemon);
     let (run_dir, data_dir) = lifecycle::places(loaded)?;

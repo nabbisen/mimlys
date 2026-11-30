@@ -4,7 +4,7 @@
 //! On Linux and macOS the kernel takes the paths from the specification, so
 //! `grant` and `revoke` have nothing to apply and say so.
 
-use crate::app::{App, AppError, ReadApp};
+use crate::app::{App, AppError, Fault, ReadApp};
 use crate::daemon::wire::{DaemonStopped, ToolchainAnswer, ToolchainRequest};
 use crate::messages;
 use crate::output::Output;
@@ -117,7 +117,10 @@ fn profile_of(app: &App) -> Option<String> {
 /// covers the whole directory.
 fn check_grant(dir: &str, data_dir: &Path) -> Result<(), AppError> {
     match crate::toolchain::read_path_refusal(dir, Some(data_dir)) {
-        Some(detail) => Err(AppError::Io { detail }),
+        Some(detail) => Err(AppError::Io {
+            detail,
+            fault: Fault::InvalidRequest,
+        }),
         None => Ok(()),
     }
 }
@@ -135,11 +138,13 @@ fn check_revoke(
     }) {
         return Err(AppError::Io {
             detail: messages::toolchain_revoke_runtime_path(dir),
+            fault: Fault::InvalidRequest,
         });
     }
     if !Path::new(dir).is_dir() {
         return Err(AppError::Io {
             detail: format!("{path} is not a directory"),
+            fault: Fault::InvalidRequest,
         });
     }
     Ok(())
@@ -274,6 +279,7 @@ pub fn revoke_all(
         if !interaction.interactive() || out.json() {
             return Err(AppError::Io {
                 detail: messages::TOOLCHAIN_REVOKE_ALL_NEEDS_YES.to_owned(),
+                fault: Fault::InvalidRequest,
             });
         }
         out.line(messages::TOOLCHAIN_NOT_CONFIRMED);
@@ -324,6 +330,7 @@ pub fn revoke_all(
                 outcome.failed.len() + outcome.tasks.failed.len()
             ),
             report,
+            fault: Fault::Internal,
         })
     }
 }
@@ -388,6 +395,7 @@ fn existing_path(path: &str) -> Result<String, AppError> {
     let expanded = crate::config::expand_home(path);
     let found = std::fs::canonicalize(&expanded).map_err(|_| AppError::Io {
         detail: format!("{path} does not exist"),
+        fault: Fault::InvalidRequest,
     })?;
     Ok(crate::toolchain::normalized(&found))
 }
@@ -396,10 +404,12 @@ fn existing_dir(path: &str) -> Result<String, AppError> {
     let expanded = crate::config::expand_home(path);
     let dir = std::fs::canonicalize(&expanded).map_err(|_| AppError::Io {
         detail: format!("{path} is not an existing directory"),
+        fault: Fault::InvalidRequest,
     })?;
     if !dir.is_dir() {
         return Err(AppError::Io {
             detail: format!("{path} is not a directory"),
+            fault: Fault::InvalidRequest,
         });
     }
     Ok(crate::toolchain::normalized(&dir))

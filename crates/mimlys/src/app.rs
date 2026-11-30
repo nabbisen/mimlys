@@ -38,11 +38,15 @@ pub enum AppError {
     /// The workspace refused or failed.
     #[error("{0}")]
     Workspace(#[from] mimlys_core::spi::WorkspaceError),
-    /// A local failure outside the runtime.
+    /// A local failure outside the runtime, with the kind it has (RFC 018): there is no default,
+    /// so a construction says whether the person must fix something, a component does not
+    /// answer, or mimlys itself failed.
     #[error("{detail}")]
     Io {
         /// What failed.
         detail: String,
+        /// Which of external design §18's kinds it is.
+        fault: Fault,
     },
     /// The permissions of a directory could not be written because their
     /// lock was held by another runtime past LIM-O7 or could not be taken
@@ -64,6 +68,8 @@ pub enum AppError {
         message: String,
         /// The command's report, printed as the JSON value.
         report: serde_json::Value,
+        /// Which of external design §18's kinds it is (RFC 018): no default.
+        fault: Fault,
     },
     /// `task output` could not show what was asked (handoff 004d): an action that is not the
     /// task's (`not_found`), one that never ran or an external tool's stream (`state`), a
@@ -95,6 +101,65 @@ pub enum AppError {
     },
 }
 
+/// The component an `unavailable` error names (external design §18): these four words are the
+/// whole set (handoff 004d).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Component {
+    /// The model backend: an engine that does not answer.
+    ModelBackend,
+    /// The tools' provider.
+    ToolProvider,
+    /// The permissions of a directory (Windows).
+    Permissions,
+    /// An interpreter download.
+    Download,
+}
+
+impl Component {
+    /// The word `detail.component` carries.
+    pub fn word(self) -> &'static str {
+        match self {
+            Component::ModelBackend => "model_backend",
+            Component::ToolProvider => "tool_provider",
+            Component::Permissions => "permissions",
+            Component::Download => "download",
+        }
+    }
+}
+
+/// Which kind of external design §18 a local failure is (RFC 018). A construction of
+/// [`AppError::Io`] or [`AppError::Partial`] must choose one: `internal` is a defect of mimlys
+/// and of nothing the person can fix, so it is never what an omission becomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// A setting or an argument the person must give or fix: `invalid_request`.
+    InvalidRequest,
+    /// A backend, engine or download that does not answer: `unavailable`, with its component.
+    Unavailable(Component),
+    /// A real fault of mimlys or of this machine's own files (a failed write, a store that cannot
+    /// be read): `internal`.
+    Internal,
+}
+
+impl Fault {
+    /// The kind's word.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Fault::InvalidRequest => "invalid_request",
+            Fault::Unavailable(_) => "unavailable",
+            Fault::Internal => "internal",
+        }
+    }
+
+    /// The `detail.component` of an `unavailable` error, and of no other.
+    pub fn component(self) -> Option<String> {
+        match self {
+            Fault::Unavailable(component) => Some(component.word().to_owned()),
+            Fault::InvalidRequest | Fault::Internal => None,
+        }
+    }
+}
+
 impl AppError {
     /// The error kind of external design §18.
     pub fn kind(&self) -> &'static str {
@@ -107,7 +172,8 @@ impl AppError {
                 ..
             }) => "unavailable",
             AppError::Persistence(PersistenceError::NewerRecord { .. }) => "state",
-            AppError::Persistence(_) | AppError::Io { .. } | AppError::Partial { .. } => "internal",
+            AppError::Io { fault, .. } | AppError::Partial { fault, .. } => fault.kind(),
+            AppError::Persistence(_) => "internal",
             AppError::Workspace(
                 mimlys_core::spi::WorkspaceError::Conflict { .. }
                 | mimlys_core::spi::WorkspaceError::Unlisted { .. }
@@ -141,10 +207,9 @@ impl AppError {
             AppError::Workspace(e) => workspace_component(e),
             AppError::Permissions(_) => Some("permissions".into()),
             AppError::Download(_) => Some("download".into()),
+            AppError::Io { fault, .. } | AppError::Partial { fault, .. } => fault.component(),
             AppError::Config(_)
             | AppError::Persistence(_)
-            | AppError::Io { .. }
-            | AppError::Partial { .. }
             | AppError::Output { .. }
             | AppError::StoreInUse { .. }
             | AppError::TaskRef { .. } => None,
@@ -447,6 +512,7 @@ fn data_dir_error(data_dir: &Path, e: std::io::Error) -> AppError {
                 "cannot create the data directory {}: {e}",
                 data_dir.display()
             ),
+            fault: Fault::Internal,
         },
     }
 }
@@ -541,8 +607,12 @@ impl App {
             // writes land on these directories, so none of them is a link (a
             // junction would carry them to another place); at every start.
             if cfg!(windows) {
-                mimlys_exec::confine::task_paths::refuse_link(&data_dir.join(dir))
-                    .map_err(|detail| AppError::Io { detail })?;
+                mimlys_exec::confine::task_paths::refuse_link(&data_dir.join(dir)).map_err(
+                    |detail| AppError::Io {
+                        detail,
+                        fault: Fault::Internal,
+                    },
+                )?;
             }
             mimlys_exec::confine::create_private_subdir(&data_dir.join(dir)).map_err(|e| {
                 AppError::Io {
@@ -551,6 +621,7 @@ impl App {
                         data_dir.join(dir).display(),
                         e.kind()
                     ),
+                    fault: Fault::Internal,
                 }
             })?;
         }
@@ -894,6 +965,7 @@ impl App {
         {
             return Err(AppError::Io {
                 detail: crate::messages::host_tool_unavailable_grant(name, reason),
+                fault: Fault::InvalidRequest,
             });
         }
         Ok(())
@@ -1029,6 +1101,7 @@ impl App {
     pub fn runtime(&self) -> Result<&Arc<Runtime>, AppError> {
         self.runtime.as_ref().ok_or_else(|| AppError::Io {
             detail: crate::messages::NEEDS_THE_STORE_ITSELF.to_owned(),
+            fault: Fault::Internal,
         })
     }
 

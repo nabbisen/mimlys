@@ -11,7 +11,7 @@
 //! **Locality is checked against the URL** (REQ-SEC-010): `local` is allowed only for a loopback
 //! host, read from the URL as the HTTP client reads it and never resolved ([`host_of`]).
 
-use crate::app::AppError;
+use crate::app::{AppError, Fault};
 use crate::config::{
     BackendKind, BackendSection, Config, ConfigError, DecisionTransport, Loaded, StructuredOutput,
     range,
@@ -366,6 +366,7 @@ impl Backend {
                                 path.display(),
                                 e.kind()
                             ),
+                            fault: Fault::InvalidRequest,
                         })?)
                     }
                     None => Arc::new(FakeBackend::with_decisions(vec![])),
@@ -478,6 +479,7 @@ impl Backend {
         {
             return Err(AppError::Io {
                 detail: crate::messages::fake_backend_no_script(&self.name),
+                fault: Fault::InvalidRequest,
             });
         }
         Ok(())
@@ -553,6 +555,7 @@ impl Backend {
                     "backend `{}` unusable: the server refuses json_schema; set structured_output = \"none\" or \"auto\" in [backends.{}]",
                     self.name, self.name
                 ),
+                fault: Fault::InvalidRequest,
             });
         }
         let notice = if probe.detail.as_deref() == Some("tool_calls_refused") {
@@ -702,6 +705,7 @@ pub async fn probe_all(backends: &[Backend]) -> Vec<Probed> {
             probed.unwrap_or_else(|| {
                 Err(AppError::Io {
                     detail: "the probe of a backend ended without an answer".to_owned(),
+                    fault: Fault::Internal,
                 })
             })
         })

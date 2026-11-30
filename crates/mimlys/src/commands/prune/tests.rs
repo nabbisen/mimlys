@@ -148,6 +148,7 @@ fn req_ws_014_a_failure_midway_leaves_the_rest_untouched_and_named() {
             if c.task_id == fail_at {
                 Err(AppError::Io {
                     detail: "disk on fire".into(),
+                    fault: crate::app::Fault::Internal,
                 })
             } else {
                 Ok(c.footprint.clone())
@@ -216,6 +217,7 @@ fn req_ws_014_a_deletion_that_left_files_says_the_task_is_deleted() {
     );
     let other = AppError::Io {
         detail: "disk on fire".into(),
+        fault: crate::app::Fault::Internal,
     };
     assert!(
         failure_line(&task.to_string(), &other).starts_with(&format!("failed  {task}: ")),
@@ -279,6 +281,7 @@ fn req_ws_014_a_task_deleted_with_files_left_does_not_stop_the_run() {
             } else if c.task_id == found[1].task_id {
                 Err(AppError::Io {
                     detail: "disk on fire".into(),
+                    fault: crate::app::Fault::Internal,
                 })
             } else {
                 Ok(c.footprint.clone())

@@ -122,10 +122,11 @@ fn req_conf_008_the_locks_refusals_keep_their_kind_on_the_wire() {
     );
     assert_eq!(
         toolchain_failure(&AppError::Io {
-            detail: "words".into()
+            detail: "words".into(),
+            fault: crate::app::Fault::Internal,
         }),
         ToolchainFailure::Other {
-            detail: "words".into()
+            detail: "words".into(),
         }
     );
 }

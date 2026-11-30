@@ -1,6 +1,6 @@
 //! `mimlys task show|list|resume|pause|cancel` (REQ-TASK-005, REQ-TASK-006).
 
-use crate::app::{App, AppError, ReadApp};
+use crate::app::{App, AppError, Fault, ReadApp};
 use crate::client::Deleted;
 use crate::commands::{finish, parse_duration_ms, print_view};
 use crate::follow;
@@ -178,6 +178,7 @@ pub async fn resume(
                     .plus_millis(parse_duration_ms(d)?)
                     .map_err(|e| AppError::Io {
                         detail: e.to_string(),
+                        fault: Fault::InvalidRequest,
                     })?,
             ),
             None => None,

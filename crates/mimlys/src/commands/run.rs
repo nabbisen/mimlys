@@ -1,6 +1,6 @@
 //! `mimlys run` and `mimlys task new` (REQ-TASK-001, REQ-CLI-003).
 
-use crate::app::{App, AppError};
+use crate::app::{App, AppError, Fault};
 use crate::commands::{finish, parse_duration_ms, print_view};
 use crate::messages;
 use crate::output::Output;
@@ -71,6 +71,7 @@ pub fn create_under(
         (Some(_), None) => {
             return Err(AppError::Io {
                 detail: "--from-snapshot needs --from-task".into(),
+                fault: Fault::InvalidRequest,
             });
         }
         _ => None,
@@ -85,11 +86,13 @@ pub fn create_under(
     };
     let root = std::fs::canonicalize(&scope).map_err(|_| AppError::Io {
         detail: format!("scope {} is not an existing directory", scope.display()),
+        fault: Fault::InvalidRequest,
     })?;
     let mut grants = Vec::new();
     for g in &args.grants {
         let kind = parse_grant(g).map_err(|e| AppError::Io {
             detail: e.to_owned(),
+            fault: Fault::InvalidRequest,
         })?;
         app.check_host_tool_grant(&kind)?;
         grants.push(kind);
@@ -115,7 +118,7 @@ pub fn create_under(
     };
     let completion_check = match &args.completion_check {
         Some(text) => Some(serde_json::from_str::<CompletionCheck>(text).map_err(|e| AppError::Io {
-            detail: format!("--completion-check must be JSON {{\"tool\": NAME, \"arguments\": {{...}}}}: {e}"),
+            detail: format!("--completion-check must be JSON {{\"tool\": NAME, \"arguments\": {{...}}}}: {e}"), fault: Fault::InvalidRequest,
         })?),
         None => None,
     };

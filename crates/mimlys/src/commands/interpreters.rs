@@ -1,6 +1,6 @@
 //! `mimlys interpreters list|install` (RFC 005 §6; REQ-SBX-001, REQ-SBX-007).
 
-use crate::app::{App, AppError};
+use crate::app::{App, AppError, Fault};
 use crate::messages;
 use crate::output::Output;
 use mimlys_exec::interpreters::{install, pinned, sha256_hex};
@@ -68,14 +68,17 @@ pub fn install_cmd(
                     .map(|i| i.language.as_str())
                     .collect::<Vec<_>>(),
             ),
+            fault: Fault::InvalidRequest,
         })?;
     let bytes = match from {
         Some(path) => std::fs::read(path).map_err(|e| AppError::Io {
             detail: format!("cannot read {}: {}", path.display(), e.kind()),
+            fault: Fault::InvalidRequest,
         })?,
         None => {
             let p = pinned(language).ok_or_else(|| AppError::Io {
                 detail: messages::no_artifact(language),
+                fault: Fault::InvalidRequest,
             })?;
             // Debug builds only (the download tests): another address for the
             // pinned artifact. A release binary has no such variable.
@@ -88,10 +91,21 @@ pub fn install_cmd(
             download(language, &url)?
         }
     };
-    let path =
-        install(&app.data_dir, language, &configured.sha256, &bytes).map_err(|e| AppError::Io {
+    let path = install(&app.data_dir, language, &configured.sha256, &bytes).map_err(|e| {
+        AppError::Io {
             detail: e.to_string(),
-        })?;
+            // A module that is not the pinned one, or too large, is the file the person gave
+            // (`--from`); a directory that cannot be written is mimlys's or the machine's.
+            fault: match e {
+                mimlys_exec::interpreters::InterpreterError::HashMismatch { .. }
+                | mimlys_exec::interpreters::InterpreterError::TooLarge { .. } => {
+                    Fault::InvalidRequest
+                }
+                mimlys_exec::interpreters::InterpreterError::Missing { .. }
+                | mimlys_exec::interpreters::InterpreterError::Unreadable { .. } => Fault::Internal,
+            },
+        }
+    })?;
     out.line(messages::interpreter_installed(
         language,
         &path.to_string_lossy(),

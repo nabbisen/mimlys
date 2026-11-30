@@ -6,7 +6,7 @@
 //! report of the task's records. Used by the M1 demonstration tests.
 
 use clap::Parser;
-use mimlys::app::{App, AppError};
+use mimlys::app::{App, AppError, Fault};
 use mimlys::commands::run::{NewTask, create};
 use mimlys::config::{Config, Loaded};
 use mimlys::follow;
@@ -179,16 +179,19 @@ async fn run(cli: Cli) -> Result<Report, AppError> {
     if let Some(module) = &cli.interpreter_module {
         let bytes = std::fs::read(module).map_err(|e| AppError::Io {
             detail: format!("interpreter module: {e}"),
+            fault: Fault::InvalidRequest,
         })?;
         let pinned = mimlys_exec::interpreters::pinned("javascript").expect("javascript is pinned");
         mimlys_exec::interpreters::install(&cli.data_dir, "javascript", pinned.sha256, &bytes)
             .map_err(|e| AppError::Io {
                 detail: e.to_string(),
+                fault: Fault::Internal,
             })?;
     }
     let backend = Arc::new(
         FakeBackend::from_script(&cli.script).map_err(|e| AppError::Io {
             detail: format!("script: {e}"),
+            fault: Fault::InvalidRequest,
         })?,
     );
     let app = App::open_with(
@@ -255,6 +258,7 @@ async fn run(cli: Cli) -> Result<Report, AppError> {
         other => {
             return Err(AppError::Io {
                 detail: format!("--decide {other}: use approve, reject or halt"),
+                fault: Fault::InvalidRequest,
             });
         }
     };

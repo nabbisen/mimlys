@@ -46,3 +46,21 @@ fn req_conf_008_the_revoke_all_report_names_the_daemon_that_stopped_to_run_it() 
         assert!(served.get(key).is_some(), "{key} in {served}");
     }
 }
+
+/// REQ-CLI-010 (RFC 018): a path the person gave that is not there, or is not a directory, is
+/// theirs to fix: `invalid_request`. The commands that check it run where the container exists
+/// (Windows), but the check itself is plain.
+#[test]
+fn req_cli_010_a_path_that_is_not_a_directory_is_invalid_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "x").unwrap();
+    let missing = dir.path().join("missing");
+    for error in [
+        super::existing_dir(&missing.to_string_lossy()).unwrap_err(),
+        super::existing_dir(&file.to_string_lossy()).unwrap_err(),
+        super::existing_path(&missing.to_string_lossy()).unwrap_err(),
+    ] {
+        assert_eq!(error.kind(), "invalid_request", "{error}");
+    }
+}

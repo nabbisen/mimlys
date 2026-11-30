@@ -24,7 +24,7 @@ pub mod task;
 pub mod task_output;
 pub mod toolchain;
 
-use crate::app::{App, AppError};
+use crate::app::{App, AppError, Fault};
 use crate::follow;
 use crate::messages;
 use crate::output::Output;
@@ -144,7 +144,10 @@ pub fn print_view(view: &TaskView, out: &Output) {
 
 /// Parses `30s`, `15m`, `2h` or `1d` into milliseconds.
 pub fn parse_duration_ms(text: &str) -> Result<i64, AppError> {
-    crate::config::parse_duration_ms(text).map_err(|detail| AppError::Io { detail })
+    crate::config::parse_duration_ms(text).map_err(|detail| AppError::Io {
+        detail,
+        fault: Fault::InvalidRequest,
+    })
 }
 
 #[cfg(test)]

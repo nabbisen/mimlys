@@ -26,7 +26,7 @@ pub mod drive;
 pub mod leftovers;
 pub mod run;
 
-use crate::app::AppError;
+use crate::app::{AppError, Fault};
 use crate::config::Config;
 use mimlys_core::limits::{LIM_E2_PROBE_STEPS, LIM_E3_PROBE_MS};
 use mimlys_core::policy::{OnCancel, OnReject, Policy, Profile};
@@ -148,6 +148,7 @@ pub fn plan(config: &Config, named: Option<&str>) -> Result<Plan, AppError> {
             if !config.policy.remote_backend_allowed {
                 return Err(AppError::Io {
                     detail: crate::messages::probe_remote_not_allowed(name),
+                    fault: Fault::InvalidRequest,
                 });
             }
             return Ok(Plan {

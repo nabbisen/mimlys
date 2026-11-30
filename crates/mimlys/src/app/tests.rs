@@ -88,6 +88,7 @@ fn req_sbx_001_a_failed_download_is_unavailable_download() {
     assert!(message.contains("--from FILE"), "{message}");
     let lookalike = AppError::Io {
         detail: error.to_string(),
+        fault: Fault::Internal,
     };
     assert_eq!(lookalike.kind(), "internal");
 }
@@ -125,6 +126,14 @@ fn unavailable_sources() -> Vec<(&'static str, AppError, &'static str)> {
                 component: TOOL_PROVIDER.into(),
             }),
             "tool_provider",
+        ),
+        (
+            "an engine that does not answer at a task's creation or a probe (RFC 018)",
+            AppError::Io {
+                detail: "x".into(),
+                fault: Fault::Unavailable(Component::ModelBackend),
+            },
+            "model_backend",
         ),
         (
             "the backend, unreachable",
@@ -185,7 +194,19 @@ fn other_errors() -> Vec<AppError> {
                 .expect_err("an unknown key is refused"),
         ),
         AppError::Persistence(PersistenceError::Storage { detail: "x".into() }),
-        AppError::Io { detail: "x".into() },
+        AppError::Io {
+            detail: "x".into(),
+            fault: Fault::Internal,
+        },
+        AppError::Io {
+            detail: "x".into(),
+            fault: Fault::InvalidRequest,
+        },
+        AppError::Partial {
+            message: "x".into(),
+            report: serde_json::json!({}),
+            fault: Fault::Internal,
+        },
         AppError::Output {
             detail: "x".into(),
             kind: "state",
@@ -262,4 +283,35 @@ fn req_cli_004_the_component_does_not_replace_the_rest_of_the_detail() {
     assert_eq!(detail["component"], "download");
     assert_eq!(detail["last_status"], 504);
     assert_eq!(detail["url"], "https://example.invalid/qjs.wasm");
+}
+
+/// REQ-CLI-010 (RFC 018): the kind of a local failure is the one its construction chose, and the
+/// words are §18's. `internal` is not what a construction falls into: it is one of three choices,
+/// and only `unavailable` carries a component.
+#[test]
+fn req_cli_010_a_local_failure_has_the_kind_its_construction_chose() {
+    for (fault, kind) in [
+        (Fault::InvalidRequest, "invalid_request"),
+        (Fault::Unavailable(Component::ModelBackend), "unavailable"),
+        (Fault::Internal, "internal"),
+    ] {
+        let io = AppError::Io {
+            detail: "x".into(),
+            fault,
+        };
+        let partial = AppError::Partial {
+            message: "x".into(),
+            report: serde_json::json!({}),
+            fault,
+        };
+        assert_eq!(io.kind(), kind);
+        assert_eq!(partial.kind(), kind);
+        let json = io.to_json();
+        assert_eq!(json["error"]["kind"], kind, "{json}");
+        assert_eq!(
+            json["error"]["detail"].get("component").is_some(),
+            kind == "unavailable",
+            "{json}"
+        );
+    }
 }

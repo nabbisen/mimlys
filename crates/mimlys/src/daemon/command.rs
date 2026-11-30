@@ -10,7 +10,7 @@
 //! - **`restart`** is a stop, a start, and the resumption of exactly the tasks the stop paused.
 //! - **`status`** says what the daemon is, and, on request, the tail of its log.
 
-use crate::app::{App, AppError};
+use crate::app::{App, AppError, Fault};
 use crate::config::Loaded;
 use crate::daemon::connect::{self, Daemon, Reach};
 use crate::daemon::plat;
@@ -31,6 +31,7 @@ const POLL: Duration = Duration::from_millis(50);
 fn io(detail: impl Into<String>) -> AppError {
     AppError::Io {
         detail: detail.into(),
+        fault: Fault::Internal,
     }
 }
 

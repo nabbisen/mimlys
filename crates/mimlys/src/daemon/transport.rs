@@ -119,7 +119,10 @@ impl Socket {
         backend: &str,
         stop: &Arc<Stop>,
     ) -> Result<Ended, crate::app::AppError> {
-        let io = |detail: String| crate::app::AppError::Io { detail };
+        let io = |detail: String| crate::app::AppError::Io {
+            detail,
+            fault: crate::app::Fault::Internal,
+        };
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
             Attempt::Refused(message) | Attempt::Broken(message) => return Err(io(message)),
@@ -168,7 +171,10 @@ impl Socket {
         request: &ToolchainRequest,
     ) -> Result<Result<ToolchainAnswer, crate::app::AppError>, ConnectionBroken> {
         let broken = |detail: String| ConnectionBroken { detail };
-        let io = |detail: String| crate::app::AppError::Io { detail };
+        let io = |detail: String| crate::app::AppError::Io {
+            detail,
+            fault: crate::app::Fault::Internal,
+        };
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
             // A refusal is the daemon's answer, and no connection that broke.
@@ -230,6 +236,7 @@ impl Socket {
             } else {
                 crate::messages::daemon_connection_lost(&lost)
             },
+            fault: crate::app::Fault::Internal,
         })
     }
 

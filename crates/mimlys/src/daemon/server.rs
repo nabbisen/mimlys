@@ -12,7 +12,7 @@
 //! in-process transport does. A request never waits behind another's, so that a stop signal's
 //! request is not held by a request that waits for the step in flight.
 
-use crate::app::{App, AppError, os_user};
+use crate::app::{App, AppError, Fault, os_user};
 use crate::backends::Backend;
 use crate::client::Transport as _;
 use crate::daemon::plat::{self, Peer};
@@ -964,16 +964,17 @@ impl Served {
 /// time, or by a stop signal, each of which pauses what runs first.
 pub async fn serve(app: App, options: Options, ready: impl FnOnce()) -> Result<(), AppError> {
     let data_dir = app.data_dir.clone();
-    let run_dir = app
-        .registry_dir
-        .clone()
-        .map_err(|detail| AppError::Io { detail })?;
+    let run_dir = app.registry_dir.clone().map_err(|detail| AppError::Io {
+        detail,
+        fault: Fault::Internal,
+    })?;
     mimlys_exec::confine::create_private_dir(&run_dir).map_err(|e| AppError::Io {
         detail: format!(
             "cannot make the registry's directory {}: {}",
             run_dir.display(),
             e.kind()
         ),
+        fault: Fault::Internal,
     })?;
     let (listener, path) = bind(&run_dir, &data_dir)?;
     let registry = Registry::new(run_dir, Bounds::default(), Arc::new(SystemClock));
@@ -989,6 +990,7 @@ pub async fn serve(app: App, options: Options, ready: impl FnOnce()) -> Result<(
         })
         .map_err(|detail| AppError::Io {
             detail: format!("the daemon cannot be recorded in the registry: {detail}"),
+            fault: Fault::Internal,
         })?;
     let runtime = Arc::clone(app.runtime()?);
     let transport = InProcess::with_line(Arc::clone(&runtime));
@@ -1110,13 +1112,16 @@ fn bind(
 ) -> Result<(tokio::net::UnixListener, PathBuf), AppError> {
     plat::check_directory(run_dir).map_err(|e| AppError::Io {
         detail: e.to_string(),
+        fault: Fault::Internal,
     })?;
     let path = plat::socket_path(run_dir, data_dir)
         .map_err(|e| AppError::Io {
             detail: e.to_string(),
+            fault: Fault::Internal,
         })?
         .ok_or_else(|| AppError::Io {
             detail: "the data directory is not there".to_owned(),
+            fault: Fault::Internal,
         })?;
     // The store's lock is ours: no daemon of this store lives, and what is at the socket's path
     // is what a daemon that was killed left.
@@ -1127,20 +1132,24 @@ fn bind(
                 path.display(),
                 e.kind()
             ),
+            fault: Fault::Internal,
         })?;
     }
     let listener = tokio::net::UnixListener::bind(&path).map_err(|e| AppError::Io {
         detail: format!("cannot bind the socket {}: {}", path.display(), e.kind()),
+        fault: Fault::Internal,
     })?;
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(plat::SOCKET_MODE))
             .map_err(|e| AppError::Io {
                 detail: format!("cannot set the mode of {}: {}", path.display(), e.kind()),
+                fault: Fault::Internal,
             })?;
     }
     plat::check_socket_file(&path).map_err(|e| AppError::Io {
         detail: e.to_string(),
+        fault: Fault::Internal,
     })?;
     Ok((listener, path))
 }
@@ -1155,18 +1164,20 @@ fn bind(
 ) -> Result<(mimlys_exec::daemon_pipe::PipeListener, PathBuf), AppError> {
     let io = |e: &dyn std::fmt::Display| AppError::Io {
         detail: e.to_string(),
+        fault: Fault::Internal,
     };
     let name = plat::pipe_name(data_dir)
         .map_err(|e| io(&e))?
         .ok_or_else(|| AppError::Io {
             detail: "the data directory is not there".to_owned(),
+            fault: Fault::Internal,
         })?;
     let sid = plat::own_sid().map_err(|e| io(&e))?;
     let listener = mimlys_exec::daemon_pipe::PipeListener::bind(&name, &sid).map_err(|e| {
         AppError::Io {
             detail: format!(
                 "cannot create the pipe {name}: {e} (the name is held by a process that is not this daemon, or the system refused)"
-            ),
+            ), fault: Fault::Internal,
         }
     })?;
     Ok((listener, PathBuf::from(name)))

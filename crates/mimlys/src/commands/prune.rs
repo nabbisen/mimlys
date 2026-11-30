@@ -19,7 +19,7 @@
 //! The selection, the plan and the run are plain functions over data, so that
 //! the rules are tested without a store; `run` joins them to the runtime.
 
-use crate::app::{App, AppError};
+use crate::app::{App, AppError, Fault};
 use crate::client::Deleted;
 use crate::commands::parse_duration_ms;
 use crate::messages;
@@ -57,6 +57,7 @@ impl Filter {
                         "`{state}` is not a state `task prune` takes: it deletes terminal tasks only ({})",
                         TERMINAL_STATES.join(", ")
                     ),
+                    fault: Fault::InvalidRequest,
                 });
             }
         }
@@ -243,6 +244,7 @@ fn orphans(app: &App) -> Result<Vec<Orphan>, AppError> {
     }
     orphans::find(&app.data_dir, &referenced).map_err(|e| AppError::Io {
         detail: format!("<data>/workspaces could not be read: {e}"),
+        fault: Fault::Internal,
     })
 }
 
@@ -403,6 +405,7 @@ pub fn run(
         |c| {
             let id = TaskId::from_uuid(c.task_id.parse().map_err(|_| AppError::Io {
                 detail: format!("`{}` is not a task id", c.task_id),
+                fault: Fault::Internal,
             })?);
             Ok(match app.client.delete_task(id, audit)? {
                 Deleted::Footprint(footprint) => footprint,
@@ -461,7 +464,11 @@ pub fn run(
         // Every task was deleted, and files of some are left.
         (None, Some(message)) => {
             out.line(done);
-            Err(AppError::Partial { message, report })
+            Err(AppError::Partial {
+                message,
+                report,
+                fault: Fault::Internal,
+            })
         }
         (Some((id, why)), left) => {
             let mut message =
@@ -470,7 +477,11 @@ pub fn run(
                 message.push_str("; ");
                 message.push_str(&left);
             }
-            Err(AppError::Partial { message, report })
+            Err(AppError::Partial {
+                message,
+                report,
+                fault: Fault::Internal,
+            })
         }
     }
 }
