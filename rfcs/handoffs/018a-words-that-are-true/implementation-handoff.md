@@ -1,6 +1,6 @@
 # Handoff 018a — Words that are true (release 0.15, phase 1)
 
-**Status (2026-12-01): items 1 to 6 landed at `e972904`** (`.git-exclude/reviewed/handoff-018a/README.md`); **018a-4 landed at `60b9de9`** (`.git-exclude/reviewed/handoff-018a-4/README.md`); **018a-5 ready** (below).
+**Status (2026-12-01): items 1 to 6 landed at `e972904`** (`.git-exclude/reviewed/handoff-018a/README.md`); **018a-4 landed at `60b9de9`** (`.git-exclude/reviewed/handoff-018a-4/README.md`); **018a-5 landed at `a7e363b`** (`.git-exclude/reviewed/handoff-018a-5/README.md`). **018a is done.**
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 1 to 4. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
@@ -134,7 +134,7 @@ Run each, and report what fails:
 
 ## After review: 018a-5
 
-**Status (2026-12-01): ready.** These are the answers to 018a-4's six questions, written into external design §18 (the rows `denied` and `unavailable`), plus one test that the review's mutation found missing.
+**Status (2026-12-02): done** (landed at `a7e363b`). These are the answers to 018a-4's six questions, written into external design §18 (the rows `denied` and `unavailable`), plus one test that the review's mutation found missing.
 
 **The rule behind the answers:**
 - **A refusal that mimlys makes on purpose, for safety, is `denied`,** and a restart does not change it.

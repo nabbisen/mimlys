@@ -51,7 +51,7 @@ The review ran 0.14.0 in an empty home and read the README and the book as a new
      - no model, interpreter or network;
      - only the built-in file tools.
    - **What it shows:** a plan, a read, the real approval card for a write, completion, `promote --patch`, and a promotion into its own sample. Then it says what happened, and removes its directory (`--keep` keeps it, and says where).
-   - **Without a terminal** it stops at the approval and says so. `--yes` approves for the user and says that it did.
+   - **Without a terminal** it stops at the approval and says so. `--yes` approves for the user and says that it did. *[2026-12-02, handoff 018b]* It stops **before anything is made**, not at the approval: a demo left waiting in a store of its own could not be continued, so it would only leave a directory behind (external design §19.6).
    - **Its surface:** `mimlys demo [--yes] [--keep]`, kept this small because 1.0 freezes it.
 6. **`mimlys init` (REQ-CLI-012, new).**
    - **It writes a commented `config_version = 2` file** at the platform's path (or `--config FILE`), creating the folder with the user's permissions only.
