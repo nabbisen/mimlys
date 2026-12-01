@@ -1,6 +1,6 @@
 # Handoff 009j — One wait whatever the order, and a redaction test that matched an id (between 018a-5 and 018b)
 
-**Status (2026-12-01): ready.**
+**Status (2026-12-01): done.** Landed at `914398d` (`.git-exclude/reviewed/handoff-009j/README.md`).
 
 **RFC.** [RFC 009](../../done/009-mcp-client-and-tool-pinning.md), the pinning rules; handoff 009h item 7, which this one makes whole. **From.** Two first-time failures on `main`, after 018a-4 landed; neither is in code that 018a touched.
 
