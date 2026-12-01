@@ -6,6 +6,7 @@
 pub mod answer;
 pub mod approve;
 pub mod check;
+pub mod demo;
 pub mod events;
 pub mod grant;
 pub mod interpreters;
@@ -45,13 +46,25 @@ pub async fn finish(
     interaction: &mut dyn Interaction,
     out: &Output,
 ) -> Result<(), AppError> {
+    finish_from(app, task_id, signals, None, interaction, out).await
+}
+
+/// As [`finish`], printing the events after the position `from` ([`follow::drive_with`]).
+pub async fn finish_from(
+    app: &App,
+    task_id: TaskId,
+    signals: &std::sync::Arc<follow::Signals>,
+    from: Option<u64>,
+    interaction: &mut dyn Interaction,
+    out: &Output,
+) -> Result<(), AppError> {
     let state = app.reader.get_task(task_id)?.task.state;
     // A task that waits in the daemon's line is followed too (external design §19.5).
     let in_line = app.client.queued(task_id).is_some();
     let follows = matches!(state, TaskState::Running | TaskState::WaitingUser { .. }) || in_line;
     let view = if follows && !app.detach {
         follow::hold_before_follow().await;
-        follow::drive_with(app, task_id, signals, interaction, out).await?
+        follow::drive_with(app, task_id, signals, from, interaction, out).await?
     } else {
         app.reader.get_task(task_id)?
     };

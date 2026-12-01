@@ -128,12 +128,25 @@ fn reader_gone_by_poll() -> bool {
 #[derive(Clone, Copy, Debug)]
 pub struct Output {
     json: bool,
+    /// Nothing is written: a command that runs the ordinary commands' code and prints one
+    /// document of its own (`mimlys demo --json`).
+    muted: bool,
 }
 
 impl Output {
     /// Human text, or JSON when `json`.
     pub fn new(json: bool) -> Self {
-        Self { json }
+        Self { json, muted: false }
+    }
+
+    /// An output that writes nothing, lines and values alike, and says it is JSON (so that no
+    /// question is put through it): what a command that prints one document of its own gives the
+    /// code it calls (`mimlys demo --json`).
+    pub fn muted() -> Self {
+        Self {
+            json: true,
+            muted: true,
+        }
     }
 
     /// Whether JSON mode is on.
@@ -177,7 +190,7 @@ impl Output {
 
     /// The command's JSON value (nothing in human mode).
     pub fn value<T: Serialize>(&self, value: &T) {
-        if self.json {
+        if self.json && !self.muted {
             let mut text = serde_json::to_string(value).unwrap_or_default();
             text.push('\n');
             put(text.as_bytes(), false);

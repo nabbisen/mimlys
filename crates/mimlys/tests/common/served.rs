@@ -88,6 +88,17 @@ const NOT_SERVED: &[(&str, &str)] = &[
         "req_cli_010_detach_without_a_daemon_is_invalid_request",
         "its subject is a command that finds no daemon: a served suite starts one before it",
     ),
+    // The subject is what the person's data directory holds, or does not hold, after a command that
+    // is always embedded (handoff 018b): a served suite starts a daemon first, which makes the
+    // directory's own files (its log, its run files) before the command is run.
+    (
+        "req_cli_011_without_a_terminal_or_yes_it_refuses_and_makes_nothing",
+        "its subject is that nothing is made in a data directory no one has opened: a served suite starts a daemon on it first",
+    ),
+    (
+        "req_cli_011_the_demo_does_not_touch_the_persons_store_or_configuration",
+        "its subject is the files of the person's data directory before and after: a served suite's daemon writes its own there",
+    ),
     // The subject is a data directory that mimlys refuses to use (Windows, handoff 018a-4): no
     // daemon can start on it either, and what is said is what the command that opens it says.
     (

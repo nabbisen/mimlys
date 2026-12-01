@@ -218,6 +218,26 @@ enum Command {
     },
     /// Validate the configuration and print it.
     Check,
+    /// See mimlys work in a minute, with no model: a task from start to finish in a directory of its own.
+    ///
+    /// The demo makes a sample project of one file with a spelling mistake, and a store of its own,
+    /// under `demo/` in your data directory. A script stands in for the model: it makes a plan,
+    /// reads the file, and proposes the corrected file, which stops at the approval card, as any
+    /// write does under the default profile. Then `promote --patch` shows the change and `promote`
+    /// writes it into the demo's own project. It reads nothing of your configuration but the data
+    /// directory it names, and never your store, your project or your tasks, and it needs no model,
+    /// interpreter or network. It removes its directory at the end and says so; `--keep` keeps it
+    /// and prints the commands that look at it. It asks you twice (the approval and the promotion):
+    /// without a terminal, or with `--json`, add `--yes`, which approves for you and says so.
+    #[command(after_help = "Example:\n  mimlys demo\n  mimlys demo --yes --keep")]
+    Demo {
+        /// Approve the write and the promotion without asking (each says `(approved by --yes)`).
+        #[arg(long)]
+        yes: bool,
+        /// Keep the demo's directory, and print the commands that look at it.
+        #[arg(long)]
+        keep: bool,
+    },
     /// The user's runtimes.
     #[command(subcommand)]
     Runtime(RuntimeCommand),
@@ -584,7 +604,37 @@ fn invalid_configuration(
     }
 }
 
+/// Whether the person can be asked a question: a terminal on standard input and output, and no
+/// `--json` (which has no one to ask).
+fn can_ask(json: bool) -> bool {
+    !json && std::io::stdin().is_terminal() && mimlys::output::stdout_is_terminal()
+}
+
+/// The two commands that come before the configuration is read: `init` writes the file that does
+/// not exist yet, or refuses the one that does, whether it loads or not; `demo` reads of the
+/// configuration only the data directory it names, and works whatever else is wrong with it.
+async fn first_hour(cli: &Cli) -> Option<Result<(), AppError>> {
+    match &cli.command {
+        Command::Demo { yes, keep } => Some(
+            commands::demo::run(
+                cli.config.as_deref(),
+                commands::demo::Options {
+                    yes: *yes,
+                    keep: *keep,
+                    interactive: can_ask(cli.json),
+                },
+                cli.json,
+            )
+            .await,
+        ),
+        _ => None,
+    }
+}
+
 async fn run(cli: Cli, out: &Output) -> Result<(), AppError> {
+    if let Some(result) = first_hour(&cli).await {
+        return result;
+    }
     let located = Config::locate(cli.config.as_deref());
     let loaded = match Config::load(located.as_deref()) {
         Ok(loaded) => loaded,
@@ -842,6 +892,7 @@ fn changes_task(command: &Command) -> Option<&str> {
         | Command::Metrics { .. }
         | Command::Status { .. }
         | Command::Check
+        | Command::Demo { .. }
         | Command::Runtime(_)
         | Command::Daemon(_)
         | Command::Model(_)
@@ -902,6 +953,7 @@ impl Steps {
             | Command::Metrics { .. }
             | Command::Status { .. }
             | Command::Check
+            | Command::Demo { .. }
             | Command::Runtime(_)
             | Command::Daemon(_)
             | Command::Model(_)
@@ -1216,7 +1268,7 @@ async fn dispatch(
         Command::Model(ModelCommand::Probe { backend }) => {
             commands::model::probe(app, backend.as_deref(), out).await
         }
-        Command::Check | Command::Runtime(_) | Command::Daemon(_) => {
+        Command::Check | Command::Demo { .. } | Command::Runtime(_) | Command::Daemon(_) => {
             unreachable!("handled before the app opens")
         }
     }

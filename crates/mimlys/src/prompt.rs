@@ -73,6 +73,9 @@ pub trait Interaction {
     fn answer(&mut self, question: &Question) -> Option<String>;
     /// Asks a yes-or-no question (promotion, deletion); `false` on anything but `y`.
     fn confirm(&mut self, question: &str) -> bool;
+    /// Called before the follower prints each event of the task, with the event's name. Nothing
+    /// by default; `mimlys demo` says one plain sentence before the event that begins a step.
+    fn before_event(&mut self, _name: &str, _out: &crate::output::Output) {}
 }
 
 /// The fixed template around the rendered request (REQ-CLI-002).
@@ -370,6 +373,12 @@ impl<L: Lines, W: Write> Terminal<L, W> {
             interactive,
             stopped: false,
         }
+    }
+
+    /// Writes `prompt` and waits for one line; `None` when the input ended or a stop came. The
+    /// question of `mimlys init`, which has no yes-or-no answer.
+    pub fn ask(&mut self, prompt: &str) -> Option<String> {
+        self.read_line(prompt)
     }
 
     fn read_line(&mut self, prompt: &str) -> Option<String> {

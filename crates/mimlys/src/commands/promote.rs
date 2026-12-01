@@ -7,6 +7,7 @@ use crate::client::Applied;
 use crate::messages;
 use crate::output::Output;
 use crate::prompt::Interaction;
+use mimlys_core::runtime::Reader;
 use mimlys_core::snapshot::ChangeKind;
 
 /// `promote --patch`: prints the unified patch and writes nothing. It only
@@ -14,7 +15,18 @@ use mimlys_core::snapshot::ChangeKind;
 /// the project, and records nothing, so it runs on the reader's handle.
 pub fn patch(app: &ReadApp, task: &str, out: &Output) -> Result<(), AppError> {
     let id = app.resolve_task(task)?;
-    let plan = app.reader.promotion_plan(id)?;
+    print_patch(&app.reader, id, out)?;
+    Ok(())
+}
+
+/// What `promote --patch` prints for the task `id`, from the reader's handle, and the plan it
+/// printed: `mimlys demo` shows the same lines, by this function, and keeps the text.
+pub fn print_patch(
+    reader: &Reader,
+    id: mimlys_core::ids::TaskId,
+    out: &Output,
+) -> Result<mimlys_core::snapshot::PromotionPlan, AppError> {
+    let plan = reader.promotion_plan(id)?;
     if plan.changes.is_empty() {
         out.line(messages::PROMOTE_NOTHING);
     }
@@ -22,7 +34,7 @@ pub fn patch(app: &ReadApp, task: &str, out: &Output) -> Result<(), AppError> {
         out.line(diff.trim_end_matches('\n'));
     }
     out.value(&plan);
-    Ok(())
+    Ok(plan)
 }
 
 /// Plans and, when confirmed, applies a promotion.

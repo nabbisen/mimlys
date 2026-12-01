@@ -668,7 +668,7 @@ pub fn worker_binary() -> PathBuf {
 /// §13.5, §18). So is a directory that mimlys refuses on purpose (owned by
 /// another account, Windows): `denied`, `untrusted_place` (handoff 018a-4).
 /// Any other failure carries its text.
-fn data_dir_error(data_dir: &Path, e: std::io::Error) -> AppError {
+pub(crate) fn data_dir_error(data_dir: &Path, e: std::io::Error) -> AppError {
     if let Some(place) = mimlys_exec::confine::UntrustedPlace::of(&e) {
         return AppError::untrusted(place);
     }

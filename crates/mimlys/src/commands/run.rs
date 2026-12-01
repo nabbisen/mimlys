@@ -1,7 +1,7 @@
 //! `mimlys run` and `mimlys task new` (REQ-TASK-001, REQ-CLI-003).
 
 use crate::app::{App, AppError, Fault};
-use crate::commands::{finish, parse_duration_ms, print_view};
+use crate::commands::{parse_duration_ms, print_view};
 use crate::messages;
 use crate::output::Output;
 use crate::prompt::{Interaction, parse_grant};
@@ -155,6 +155,30 @@ pub async fn run(
     interaction: &mut dyn Interaction,
     out: &Output,
 ) -> Result<(), AppError> {
+    run_task(app, args, interaction, out).await.map(|_| ())
+}
+
+/// As [`run`], and the id of the task it made: `mimlys demo` runs the task by this function, so
+/// that what it shows is what `run` prints.
+pub async fn run_task(
+    app: &App,
+    args: &NewTask,
+    interaction: &mut dyn Interaction,
+    out: &Output,
+) -> Result<mimlys_core::ids::TaskId, AppError> {
+    run_task_from(app, args, None, interaction, out).await
+}
+
+/// As [`run_task`], printing every event of the task after the position `from`
+/// ([`crate::follow::position_now`], taken before the request): a command that makes its own task
+/// shows the events its creation made as well, whatever the time the request took.
+pub async fn run_task_from(
+    app: &App,
+    args: &NewTask,
+    from: Option<u64>,
+    interaction: &mut dyn Interaction,
+    out: &Output,
+) -> Result<mimlys_core::ids::TaskId, AppError> {
     // The stop signals first: the request that creates the task starts it, and the driver runs
     // it at once (handoff 014e-5). A task that is held is not followed, and no signal is taken.
     let signals = if args.hold {
@@ -180,9 +204,10 @@ pub async fn run(
     ));
     if args.hold {
         print_view(&app.reader.get_task(task.task_id)?, out);
-        return Ok(());
+        return Ok(task.task_id);
     }
-    finish(app, task.task_id, &signals, interaction, out).await
+    crate::commands::finish_from(app, task.task_id, &signals, from, interaction, out).await?;
+    Ok(task.task_id)
 }
 
 /// What sets the level of a task that is below `standard` without having been asked for: the
