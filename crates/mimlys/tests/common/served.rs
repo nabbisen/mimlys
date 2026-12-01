@@ -272,7 +272,9 @@ pub fn before(cmd: &Command) {
     let Some(config) = config else { return };
     let (word, second) = subcommand(cmd);
     let word = word.unwrap_or_default();
-    if matches!(word.as_str(), "daemon" | "check" | "runtime" | "") {
+    // `init` writes a file that is not there: no configuration exists for a daemon to start on
+    // (handoff 018b).
+    if matches!(word.as_str(), "daemon" | "check" | "runtime" | "init" | "") {
         return;
     }
     // A command that only reads opens the store as a reader, daemon or none (REQ-PERS-013), and

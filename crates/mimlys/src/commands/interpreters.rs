@@ -32,6 +32,14 @@ fn rows(app: &App) -> Vec<Row> {
         .collect()
 }
 
+/// Whether the module of `language` is installed, and is the build this release pins.
+pub fn is_installed(app: &App, language: &str) -> bool {
+    rows(app)
+        .iter()
+        .find(|r| r.language == language)
+        .is_some_and(|r| r.installed)
+}
+
 /// `interpreters list`.
 pub fn list(app: &App, out: &Output) -> Result<(), AppError> {
     let rows = rows(app);

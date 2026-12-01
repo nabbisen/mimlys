@@ -195,7 +195,7 @@ enum Exchange {
 /// `mymodel:latest`, while `mymodel` is accepted in a request). A name with a
 /// tag matches only exactly. The tag is what follows a colon in the last path
 /// segment, so a registry host with a port (`localhost:5000/ns/model`) is not one.
-fn model_matches(listed: &str, configured: &str) -> bool {
+pub fn model_matches(listed: &str, configured: &str) -> bool {
     if listed == configured {
         return true;
     }

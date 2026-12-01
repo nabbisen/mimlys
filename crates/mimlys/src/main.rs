@@ -238,6 +238,35 @@ enum Command {
         #[arg(long)]
         keep: bool,
     },
+    /// Write a first configuration for a model on this machine.
+    ///
+    /// With a terminal it asks which engine you run (llama-server, Ollama or another server on
+    /// this machine, or none yet), whether to look for it at its address, which model it lists,
+    /// whether to install the JavaScript interpreter, and whether to check that the model acts
+    /// (`mimlys model probe`). It looks only at loopback addresses, never downloads a model and
+    /// never changes a file: one that exists where it would write is named and left alone. The file
+    /// is commented, with `config_version = 2`, at the path `check` reads (`--config FILE`, else
+    /// `MIMLYS_CONFIG`, else your configuration directory), and mode 0600 on Linux and macOS.
+    /// Without a terminal the flags answer: `--engine` (with `--url` for another server or
+    /// another port), `--model`, and `--yes` for the rest (looking at the engine, the interpreter,
+    /// the probe). With no flags it writes the commented template and says what to fill in.
+    #[command(
+        after_help = "Examples:\n  mimlys init\n  mimlys init --engine ollama --model qwen2.5:7b --yes"
+    )]
+    Init {
+        /// The engine that runs your model.
+        #[arg(long, value_name = "ENGINE", value_parser = ["llama-server", "ollama", "other"])]
+        engine: Option<String>,
+        /// The engine's address on this machine; the usual one of `--engine llama-server` (port 8080) or `ollama` (port 11434) by default.
+        #[arg(long, value_name = "URL")]
+        url: Option<String>,
+        /// The model's name, as the engine names it (else the one the engine lists).
+        #[arg(long, value_name = "NAME")]
+        model: Option<String>,
+        /// Answer yes to the questions the flags do not answer: looking at the engine, installing the interpreter, checking the model.
+        #[arg(long)]
+        yes: bool,
+    },
     /// The user's runtimes.
     #[command(subcommand)]
     Runtime(RuntimeCommand),
@@ -627,6 +656,32 @@ async fn first_hour(cli: &Cli) -> Option<Result<(), AppError>> {
             )
             .await,
         ),
+        Command::Init {
+            engine,
+            url,
+            model,
+            yes,
+        } => {
+            let engine = engine.as_deref().map(|word| match word {
+                "llama-server" => commands::init::Engine::LlamaServer,
+                "ollama" => commands::init::Engine::Ollama,
+                _ => commands::init::Engine::Other,
+            });
+            Some(
+                commands::init::run(
+                    cli.config.as_deref(),
+                    commands::init::Options {
+                        engine,
+                        url: url.clone(),
+                        model: model.clone(),
+                        yes: *yes,
+                        interactive: can_ask(cli.json),
+                    },
+                    cli.json,
+                )
+                .await,
+            )
+        }
         _ => None,
     }
 }
@@ -893,6 +948,7 @@ fn changes_task(command: &Command) -> Option<&str> {
         | Command::Status { .. }
         | Command::Check
         | Command::Demo { .. }
+        | Command::Init { .. }
         | Command::Runtime(_)
         | Command::Daemon(_)
         | Command::Model(_)
@@ -954,6 +1010,7 @@ impl Steps {
             | Command::Status { .. }
             | Command::Check
             | Command::Demo { .. }
+            | Command::Init { .. }
             | Command::Runtime(_)
             | Command::Daemon(_)
             | Command::Model(_)
@@ -1268,7 +1325,11 @@ async fn dispatch(
         Command::Model(ModelCommand::Probe { backend }) => {
             commands::model::probe(app, backend.as_deref(), out).await
         }
-        Command::Check | Command::Demo { .. } | Command::Runtime(_) | Command::Daemon(_) => {
+        Command::Check
+        | Command::Demo { .. }
+        | Command::Init { .. }
+        | Command::Runtime(_)
+        | Command::Daemon(_) => {
             unreachable!("handled before the app opens")
         }
     }
