@@ -86,6 +86,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | Order | Handoff | RFC | Depends on |
 |---|---|---|---|
 | 1 | [018a Words that are true: error kinds, messages, `status`'s headline, `--help`](./018a-words-that-are-true/implementation-handoff.md) | RFC 018 | — |
+| 2 | [009j One wait for an unanswering server whatever the order of its notice; a redaction test that matched an id](./009j-one-wait-whatever-the-order/implementation-handoff.md) | RFC 009 (handoff 009h item 7) | — |
 
 ## Release 0.14
 
