@@ -1,6 +1,6 @@
 # Handoff 018a — Words that are true (release 0.15, phase 1)
 
-**Status (2026-12-01): items 1 to 6 landed at `e972904`** (`.git-exclude/reviewed/handoff-018a/README.md`); **018a-4 ready** (below).
+**Status (2026-12-01): items 1 to 6 landed at `e972904`** (`.git-exclude/reviewed/handoff-018a/README.md`); **018a-4 landed at `60b9de9`** (`.git-exclude/reviewed/handoff-018a-4/README.md`); **018a-5 ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 1 to 4. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
@@ -98,7 +98,7 @@ Run each, and report what fails:
 
 ## After review: 018a-4
 
-**Status (2026-12-01): ready.** The review answered the request's seven questions; the answers are in the specification (external design §18 and §19.2, CLR-13, amended with this section). Each item is small, and each makes a word true that 018a left untrue for want of a decision.
+**Status (2026-12-01): done** (landed at `60b9de9`). The review answered the request's seven questions; the answers are in the specification (external design §18 and §19.2, CLR-13, amended with this section). Each item is small, and each makes a word true that 018a left untrue for want of a decision.
 
 1. **A daemon a client cannot use is `unavailable`, `component: "daemon"`** (§18's fifth word). This covers a daemon that does not answer, a connection lost and not made again, a refused request, and a daemon of another version, configuration or secret. The sites are the rows of question 2 in the kinds table: `daemon/command.rs`'s `io`, `daemon/transport.rs:122, 174, 233`, `main.rs:809`. Each message names `mimlys daemon restart` or `mimlys daemon status`. **What the daemon process itself fails at** (a socket that cannot be bound, a registry that cannot be written) **stays `internal`.**
 2. **A place mimlys refuses on purpose is `denied`,** with `detail.reason: "untrusted_place"` and `detail.path` (§18).
@@ -131,3 +131,34 @@ Run each, and report what fails:
 4. `daemon_differs` decided after `store_in_use`.
 
 **Book and CHANGELOG:** the kinds that changed again (`daemon`, `denied`), the error object on reports, the sixth reason; the CLI page's headline section.
+
+## After review: 018a-5
+
+**Status (2026-12-01): ready.** These are the answers to 018a-4's six questions, written into external design §18 (the rows `denied` and `unavailable`), plus one test that the review's mutation found missing.
+
+**The rule behind the answers:**
+- **A refusal that mimlys makes on purpose, for safety, is `denied`,** and a restart does not change it.
+- **`unavailable`/`daemon` is what a restart or a wait can help.**
+
+1. **A peer of another account** (`SocketError::Peer`: another account's daemon, or a server that took the pipe's name) is **`denied`, `reason: "untrusted_peer"`**, not `unavailable`. Its message says that a process of another account is at this daemon's address and that mimlys will not talk to it, names the account where the system gives it, and **does not offer `mimlys daemon restart`**, which cannot help. (Question 1.)
+2. **A daemon's refusals of its own tree and of a peer without a process id** (`own_tree`, `no_peer_pid`) **stay `denied`,** as they were before 018a-4. Their `reason` is the one `daemon.refused` records, and they carry no `daemon restart` / `daemon status` pair. Take them out of item 1's sites. (Question 2.)
+3. **`PathTooLong`** is **`invalid_request`**: its remedy is the person's (a shorter runtime directory), so it takes no internal tail. (Question 3.)
+4. **The kind crosses the connection.**
+   - **What:** a daemon's error answer to a request (`ProbeFailure::Other`, `ToolchainFailure::Other`, and any other answer that carries an `AppError` as words) carries `kind` and `component` beside its words. The client rebuilds the error with that kind; it never reads the kind from the words.
+   - **It is additive within frame version 1:** a client and a daemon of different releases already refuse each other. Add a field with a default for the words-only case, and say what the default is.
+   - (Question 4.)
+5. **A daemon that did not start** (`daemon start`, or an on-demand start) **says the kind its own process gave.** For example, `invalid_request` for a configuration it could not load, or `denied` for an untrusted place. The kind is carried as a field through the channel the start already reads, never parsed from the child's text. It is `unavailable`/`daemon` only when the process ended without saying one. **If the channel carries only text today, say so in the request with what a field would take, before you build it.** (Question 5.)
+6. **`status` in served mode leaving out "this file differs"** is right: the headline says it. (Question 6; no change.)
+7. **The test the review's mutation found missing.** With `status` blind to a changed secret (the `Secret` arm of `daemon::command::difference` returning `None`), every test passed. Add a served test through the binary:
+   - **a daemon started with a secret's variable set to one value, and `status` run with another:** `daemon_differs`, naming the reference and never either value, in text and `--json`;
+   - **the same variable restored:** ready.
+
+**Tests:** one per item, each kind and `reason` pinned in `--json`. Items 1 and 5 on each platform where they can run (item 1 on Windows: a pipe held by another account is not easy to make on a runner. If it cannot be made, a unit test of the classification, with the reason in the request).
+
+**Mutations:**
+1. `untrusted_peer` offered `daemon restart`;
+2. the kind read from the words on the client;
+3. a daemon start's kind replaced by `unavailable`;
+4. the `Secret` arm returning `None`: the review's own mutation, which must now be killed.
+
+**Book and CHANGELOG:** the kinds that changed (`untrusted_peer`; `own_tree` and `no_peer_pid` back to `denied`; `PathTooLong`); the start's kind.
