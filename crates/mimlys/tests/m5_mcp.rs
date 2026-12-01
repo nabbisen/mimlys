@@ -498,7 +498,9 @@ fn req_ctx_007_a_secret_a_server_echoes_is_redacted_in_the_cause_the_keys_and_th
          [servers.rypsok.tools.leak_long]\neffect = \"external_read\"\nidempotent = true\n",
         &["rypsok.leak", "rypsok.leak_long"],
     )
-    .env("MIMLYS_TEST_TOKEN", "tok-9f8e7d6c5b4a")
+    // The tail is not hexadecimal (`-zq`): a fragment of it cannot be part of an id
+    // (a UUID, a hash), which a record holds as well as the text of the server.
+    .env("MIMLYS_TEST_TOKEN", "tok-9f8e7d6c-zq")
     .env("MIMLYS_TESTSERVER_LEAK", "TOKEN");
     let_the_server_see(&env, "MIMLYS_TESTSERVER_LEAK");
     let scope = env.scope();
@@ -508,16 +510,34 @@ fn req_ctx_007_a_secret_a_server_echoes_is_redacted_in_the_cause_the_keys_and_th
         .unwrap_or_else(|e| panic!("not JSON ({e}): {stdout}\n{stderr}"));
     assert_eq!(code, 0, "{value}");
     let id = value["task"]["task_id"].as_str().unwrap().to_owned();
-    let secret = "tok-9f8e7d6c5b4a";
+    let secret = "tok-9f8e7d6c-zq";
     assert!(!stdout.contains(secret) && !stderr.contains(secret));
     let events = serde_json::to_string(&env.events(&id)).unwrap();
     assert!(!events.contains(secret), "the event log");
+    // The cut answer holds the secret across its cut: its head ends with `tok-`
+    // and its tail begins with the rest. Fragments of both are looked for (handoff
+    // 009j, item 3) in two ways, so that a leak into any field fails and an id never
+    // does (an id is hexadecimal and random: a hexadecimal fragment of the secret
+    // occurs in one now and then):
+    //  - in a whole record, only fragments that hold a character no id holds;
+    //  - in the fields that carry what the server said (the payload, the whole copy
+    //    of it, the cause, with their keys), every fragment, hexadecimal too.
+    let anywhere = ["tok-", "k-9f", "d6c-zq", "-zq", "zq"];
+    let server_text = ["9f8e7d6c", "9f8e", "7d6c", "8e7d", "f8e7d6", "d6c"];
     for table in ["observations", "actions"] {
         for record in records(&env, table) {
             assert!(!record.contains(secret), "{table}: {record}");
-            for part in ["tok-", "5b4a"] {
-                // The cut answer is the only text with the secret near its end.
+            for part in anywhere {
                 assert!(!record.contains(part), "{table} holds {part}: {record}");
+            }
+            if table == "observations" {
+                let record: Value = serde_json::from_str(&record).unwrap();
+                for field in ["payload", "full_payload", "cause"] {
+                    let text = record[field].to_string();
+                    for part in server_text {
+                        assert!(!text.contains(part), "{field} holds {part}: {record}");
+                    }
+                }
             }
         }
     }
@@ -3602,11 +3622,12 @@ fn req_mcp_001_a_server_runs_in_a_session_of_its_own() {
 
 /// REQ-MCP-007 (handoff 009h, item 7), end to end: an unanswering server costs one
 /// wait (LIM-O6) in a step, not two. The server announces a changed list and then
-/// never answers the listing; its deadline is 1 s. The step boundary waits it out
-/// once and remembers; the call's pin check does not ask again, so the action ends
-/// at once, `tool_unavailable` with the boundary's reason, and so does its retry
-/// (LIM-T3): each attempt takes a fraction of the wait, not the wait. (Before, each
-/// attempt waited the full second.)
+/// never answers the listing; its deadline is 1 s. Whichever of the boundary and
+/// the call's pin check meets the server first waits it out once and remembers; the
+/// other attempts (the action, its retry, LIM-T3) do not ask again: they end at
+/// once, `tool_unavailable` with the same reason. At most one action of the step
+/// waits about the deadline; every other takes a fraction of it. (Before, each
+/// attempt could wait the full second.)
 #[test]
 fn req_mcp_007_an_unanswering_server_costs_one_wait_in_a_step() {
     let env = Env::new(
@@ -3635,15 +3656,210 @@ fn req_mcp_007_an_unanswering_server_costs_one_wait_in_a_step() {
         .collect();
     assert!(observations.len() >= 2, "{observations:?}");
     let searches = &observations[1..];
+    let mut walls = Vec::new();
     for search in searches {
         assert_eq!(search["cause"]["cause"], "tool_unavailable", "{search}");
         assert_eq!(search["payload"]["reason"], "list:timeout", "{search}");
-        let wall = search["metrics"]["wall_ms"].as_i64().unwrap();
-        assert!(
-            wall < 500,
-            "the action waited {wall} ms for a server the boundary found unanswering: {search}"
-        );
+        walls.push(search["metrics"]["wall_ms"].as_i64().unwrap());
     }
+    // The rule, not the order (handoff 009j): the transport does not fix whether
+    // the notice of `change_definition` is recorded before the next boundary looks.
+    // If it is, the boundary waits the deadline once and every action ends at once;
+    // if it is not, the first action's own check waits it once, and every other
+    // action, the retries, ends at once. So at most one action of the step waits
+    // about the deadline (1 s), and every other ends well under it. The two orders
+    // are forced at the provider, by the tests above.
+    let waiting = walls.iter().filter(|ms| **ms >= 800).count();
+    assert!(
+        waiting <= 1,
+        "more than one action of the step waited for a server found unanswering: {walls:?}"
+    );
+    assert!(
+        walls.iter().filter(|ms| **ms < 800).all(|ms| *ms < 500),
+        "an action neither waited the deadline nor ended at once: {walls:?}"
+    );
+}
+
+/// REQ-MCP-007 (handoff 009j, items 1 and 2), at the provider, with the order
+/// forced in which the transport leaves the server's `list_changed` and the step's
+/// boundary (the client's handler runs on a task of its own): the notice has been
+/// recorded when the boundary looks, so the boundary waits out the deadline once
+/// and remembers it, and the action and its retry end at once. The rule is the
+/// same in the other order: at most one wait of about the deadline in a step.
+#[test]
+fn req_mcp_007_the_notice_before_the_boundary_the_boundary_waits_once_and_the_action_and_its_retry_end_at_once()
+ {
+    one_wait_in_a_step(None);
+}
+
+/// REQ-MCP-007 (handoff 009j, item 1), the other order, forced: the step's
+/// boundary looks BEFORE the notice is recorded, so it relists nothing; then the
+/// notice arrives, and the call's own pin check meets a server that does not
+/// answer its listing. That check waits out the server's deadline once, and its
+/// failure is remembered as a boundary's is: the retry of the action in the same
+/// step (LIM-T3) answers at once, `tool_unavailable` with the same reason, and the
+/// server is not asked again. (Before, the pin check left the list stale and the
+/// retry waited the whole deadline again: two waits in a step.)
+#[test]
+fn req_mcp_007_a_calls_own_failed_pin_check_is_remembered_whatever_the_order() {
+    one_wait_in_a_step(Some(600));
+}
+
+/// The step of the two tests above. `notice_after_ms`: the stand-in sends its
+/// `list_changed` that long after it answers `change_definition` (the notice
+/// comes after the boundary); `None`: before the answer (the boundary sees it).
+fn one_wait_in_a_step(notice_after_ms: Option<u64>) {
+    use mimlys_core::path::PlatformRules;
+    use mimlys_core::spi::{ExecutionContext, ExecutionOutcome, ToolProvider};
+    use mimlys_core::validate::permissive::PermissiveHooks;
+    use mimlys_core::validate::{Outcome, ValidationContext, validate};
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("lists.log");
+    let rt = multi_thread_runtime();
+    rt.block_on(async {
+        let mut knobs = vec![
+            ("MIMLYS_TESTSERVER_HANG_LIST_AFTER", "1".to_owned()),
+            list_log_knob(&log),
+        ];
+        if let Some(ms) = notice_after_ms {
+            // The notice comes this long after the answer of `change_definition`:
+            // far longer than the boundary takes.
+            knobs.push(("MIMLYS_TESTSERVER_NOTIFY_AFTER_CHANGE_MS", ms.to_string()));
+        }
+        let server = knob_server(1000, &knobs);
+        let servers = std::sync::Arc::new(mimlys_mcp::tools::Servers::new(vec![server]));
+        let server = std::sync::Arc::clone(&servers.all()[0]);
+        let provider = std::sync::Arc::new(
+            mimlys_mcp::tools::McpTools::open(a_task(), std::sync::Arc::clone(&servers)).await,
+        );
+        let pinned = provider.imports();
+        let definitions = provider.definitions();
+        let hooks = PermissiveHooks;
+        let context = ValidationContext {
+            task_running: true,
+            pending_user_item: false,
+            tools: &definitions,
+            rules: PlatformRules::current(),
+            grants: &hooks,
+            effects: &hooks,
+            budgets: &hooks,
+            plan_required: false,
+        };
+        let authorize = |tool: &str, arguments: Value| {
+            let raw = serde_json::to_vec(
+                &json!({"decision": "act", "tool": tool, "arguments": arguments}),
+            )
+            .unwrap();
+            match validate(&context, &raw) {
+                Outcome::Authorized(action) => action,
+                _ => panic!("{tool}: not authorized"),
+            }
+        };
+        let run = |tool: &'static str, arguments: Value| {
+            let provider = std::sync::Arc::clone(&provider);
+            let action = authorize(tool, arguments);
+            async move {
+                let started = std::time::Instant::now();
+                let outcome: ExecutionOutcome = provider
+                    .execute(
+                        &action,
+                        ExecutionContext {
+                            deadline_ms: 30_000,
+                            cancel: Cancellation::new(),
+                            start_gate: Cancellation::new(),
+                            redactor: Default::default(),
+                        },
+                    )
+                    .await;
+                (outcome, started.elapsed().as_millis())
+            }
+        };
+        // Step 1: the definition changes.
+        let (changed, _) = run("t.change_definition", json!({})).await;
+        assert_eq!(changed.failure, None, "{changed:?}");
+        let notice_first = notice_after_ms.is_none();
+        let boundary = || {
+            let provider = std::sync::Arc::clone(&provider);
+            let pinned = pinned.clone();
+            async move {
+                let began = std::time::Instant::now();
+                let unpinned = tokio::task::spawn_blocking(move || {
+                    provider.refresh_pins(&pinned, &Cancellation::new())
+                })
+                .await
+                .unwrap();
+                (unpinned, began.elapsed().as_millis())
+            }
+        };
+        let notice_arrived = || async {
+            for _ in 0..2000 {
+                if server.is_dirty() {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            panic!("the notice never arrived");
+        };
+        if notice_first {
+            // Step 2's boundary after the notice: it relists, waits the deadline
+            // once, and remembers.
+            notice_arrived().await;
+            let (unpinned, ms) = boundary().await;
+            assert!(unpinned.is_empty(), "{unpinned:?}");
+            assert!(ms >= 800, "the boundary waited for the listing: {ms} ms");
+            assert_eq!(list_requests_seen(&log), 2, "the boundary asked once");
+        } else {
+            // Step 2's boundary before the notice: nothing is stale, nothing is asked.
+            let (unpinned, ms) = boundary().await;
+            assert!(unpinned.is_empty(), "{unpinned:?}");
+            assert!(
+                !server.is_dirty() && ms < 300,
+                "the order is not the forced one: the boundary came after the notice"
+            );
+            assert_eq!(list_requests_seen(&log), 1, "the boundary asked nothing");
+            // The notice arrives after the boundary.
+            notice_arrived().await;
+        }
+        // The action and its retry, in the same step.
+        let mut waits = Vec::new();
+        for attempt in ["the action", "its retry"] {
+            let (outcome, ms) = run("t.web_search", json!({"query": "after the change"})).await;
+            assert_eq!(
+                outcome.failure,
+                Some(mimlys_core::action::FailureCause::ToolUnavailable),
+                "{attempt}: {outcome:?}"
+            );
+            assert_eq!(outcome.payload["reason"], "list:timeout", "{attempt}");
+            waits.push(ms);
+        }
+        // The rule: in a step at most one action waits about the deadline, and
+        // every other ends at once. After the boundary waited (the notice came
+        // first) neither does; after the boundary that did not (the notice came
+        // later) the action's own check waits once, and the retry ends at once.
+        let waiting = waits.iter().filter(|ms| **ms >= 800).count();
+        assert!(waiting <= 1, "more than one wait in a step: {waits:?}");
+        assert!(
+            waits.iter().filter(|ms| **ms < 800).all(|ms| *ms < 500),
+            "an action neither waited the deadline nor ended at once: {waits:?}"
+        );
+        if notice_first {
+            assert_eq!(waiting, 0, "the boundary's wait was the step's: {waits:?}");
+        } else {
+            assert_eq!(waiting, 1, "the order was forced: {waits:?}");
+            assert!(
+                waits[1] < 500,
+                "the retry waited {} ms for a server that was found unanswering: {waits:?}",
+                waits[1]
+            );
+        }
+        // One listing waited for at the boundary or at the call, never a second.
+        assert_eq!(
+            list_requests_seen(&log),
+            2,
+            "the server was asked once after its first listing: {waits:?}"
+        );
+        server.shutdown().await;
+    });
 }
 
 // Handoff 010f-4, item 2: the wait for a server to be started again, made by

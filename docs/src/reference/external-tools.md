@@ -277,10 +277,12 @@ unavailable, with the reason in `status`, rather than half imported.
   `structuredContent`, only its first text block is the result; any other
   content block (an image, a second text) is not passed on, and the
   observation carries a `content_omitted` notice with the number of blocks.
-- **A server that does not answer costs one wait in a step.** When the
-  listing at a step boundary does not finish within `startup_ms`, a call to that
-  server in the same step is `tool_unavailable` with the same reason at once,
-  without waiting again; the next boundary asks again.
+- **A server that does not answer costs one wait in a step.** When a listing,
+  at a step boundary or at a call's own check of the tool's definition, does not
+  finish within `startup_ms`, every later call to that server in the same step
+  (a retry included) is `tool_unavailable` with the same reason at once,
+  without waiting again, whichever of the two met the server first; the next
+  boundary asks again.
 - **A server's start counts, for its task.** A task's first need of a server is
   free (whether the server must be started then or is already running); every
   start made for that task after it counts against the restart limit of 3 per

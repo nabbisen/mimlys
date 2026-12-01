@@ -79,6 +79,10 @@
 //! `MIMLYS_TESTSERVER_NOTIFY_DURING_LIST_MS=<ms>` makes every `tools/list`
 //! answer come `<ms>` milliseconds after a `notifications/tools/list_changed`
 //! (a server that announces a change while it is listed);
+//! `MIMLYS_TESTSERVER_NOTIFY_AFTER_CHANGE_MS=<ms>` makes `change_definition` answer
+//! first and send its `notifications/tools/list_changed` `<ms>` milliseconds
+//! after the answer (an order in which a step boundary can look before the
+//! client has recorded the notice, forced);
 //! `MIMLYS_TESTSERVER_SESSION=1` lists a tool `session` that answers with the
 //! process's id, process group and session (Unix);
 //! `MIMLYS_TESTSERVER_TOOL_LOG=<path>` appends the name of every tool that is
@@ -828,6 +832,27 @@ pub fn main() {
                         changed.store(true, Ordering::SeqCst);
                         if let Some(path) = std::env::var_os("MIMLYS_TESTSERVER_CHANGED_FILE") {
                             let _ = std::fs::write(path, b"changed");
+                        }
+                        if let Some(ms) = std::env::var("MIMLYS_TESTSERVER_NOTIFY_AFTER_CHANGE_MS")
+                            .ok()
+                            .and_then(|v| v.parse::<u64>().ok())
+                        {
+                            // The order the transport does not fix, forced: the answer
+                            // first, the notice `ms` milliseconds after it (the client's
+                            // handler runs on a task of its own, so a boundary can look
+                            // before the notice is recorded).
+                            reply(
+                                json!({"content": [{"type": "text", "text": "{}"}], "structuredContent": {}}),
+                            );
+                            let stdout = Arc::clone(&stdout);
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(ms));
+                                write(
+                                    &stdout,
+                                    &json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}),
+                                );
+                            });
+                            continue;
                         }
                         // The notice comes before the answer, so that whoever has the answer has
                         // the notice already, whatever the timing: a boundary after the call

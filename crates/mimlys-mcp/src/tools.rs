@@ -235,8 +235,9 @@ pub struct McpTools {
     imported: BTreeMap<String, Imported>,
     /// Tools unpinned for this task (RFC 009 §7).
     unpinned: Mutex<BTreeSet<String>>,
-    /// The servers whose relisting failed at the step's boundary, with the
-    /// reason, until the next boundary: a call to one of them is
+    /// The servers whose listing failed at the step's boundary or at a call's
+    /// own pin check (the order is not fixed: the notice that a list changed is
+    /// read on a task of its own), with the reason, until the next boundary: a call to one of them is
     /// `tool_unavailable` with that reason without asking the server again, so
     /// that a server that does not answer costs one wait (LIM-O6) in a step.
     boundary_failures: Mutex<BTreeMap<String, String>>,
@@ -637,7 +638,18 @@ impl ToolProvider for McpTools {
                     // The server cannot serve (it could not start, or its restart
                     // limit is reached for this task): the call is not made, and
                     // the tool is not unpinned for a definition that did not change.
+                    //
+                    // The failure is remembered as the boundary's is, whichever of
+                    // the two met the server first (the notice that its list changed
+                    // is read on a task of its own, so the boundary may look before
+                    // it is recorded): the retry of this action, and any other call to
+                    // the server, in this step is refused at once, without the server
+                    // being waited for again. The next boundary clears it.
                     Err(error) => {
+                        self.boundary_failures
+                            .lock()
+                            .expect("boundary failures lock")
+                            .insert(server.name().to_owned(), error.reason());
                         return map_server_error(error, started.elapsed().as_millis() as i64);
                     }
                 };
