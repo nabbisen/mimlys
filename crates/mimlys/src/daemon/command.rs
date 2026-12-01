@@ -89,7 +89,7 @@ pub fn control_once(
         match wire::read::<Reply>(&mut daemon.stream).map_err(|e| unusable(e.to_string()))? {
             Reply::Notice { notice: n } => notice(n),
             Reply::Control { answer } => return Ok(*answer),
-            Reply::Refused { refusal } => return Err(unusable(refusal.shown())),
+            Reply::Refused { refusal } => return Err(refusal.error()),
             other => {
                 return Err(unusable(format!(
                     "the daemon answered {other:?}, not a response"
@@ -114,7 +114,24 @@ pub async fn serve_here(loaded: Loaded, detached: bool) -> Result<(), AppError> 
     if cfg!(debug_assertions)
         && let Ok(why) = std::env::var(START_FAILS_ENV)
     {
-        return Err(io(why));
+        // With the kind the process is to say (`MIMLYS_DAEMON_START_FAILS_AS`); none: `internal`;
+        // `silent`: it ends without saying anything.
+        return Err(match std::env::var(START_FAILS_AS_ENV).as_deref() {
+            Ok("silent") => std::process::exit(3),
+            Ok("invalid_request") => AppError::Io {
+                detail: why,
+                fault: Fault::InvalidRequest,
+            },
+            Ok("denied") => AppError::untrusted(&mimlys_exec::confine::UntrustedPlace {
+                path: PathBuf::from("a-place-the-daemon-refuses"),
+                detail: why,
+            }),
+            Ok("unavailable") => AppError::Io {
+                detail: why,
+                fault: Fault::Unavailable(crate::app::Component::ModelBackend),
+            },
+            _ => io(why),
+        });
     }
     // The tool servers this daemon starts are marked as its own tree (Windows).
     #[cfg(windows)]
@@ -173,14 +190,33 @@ pub fn start(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
     start_with(loaded, out, true)
 }
 
-/// The process `start` made, and the thread that reads what it says on its standard error until
-/// it listens (so that a start that fails says why).
+/// The process `start` made, and the threads that read what it says until it listens (so that a
+/// start that fails says why): **its standard output, where it writes its error as a JSON
+/// document** (`--json`: `{"error": {kind, message, detail}}`, the one document every command's
+/// error is, so that its kind is a field and never read from its words; handoff 018a-5), and its
+/// standard error, whose words are all there is of a process that ended without saying a kind.
 struct Spawned {
     child: std::process::Child,
+    /// Its standard error.
     reader: std::thread::JoinHandle<String>,
+    /// Its standard output.
+    document: std::thread::JoinHandle<String>,
 }
 
-/// Starts the process that will be the daemon: this program with `daemon start --foreground
+/// Reads a stream to its end, on a thread of its own.
+fn read_to_end<R: std::io::Read + Send + 'static>(
+    stream: Option<R>,
+) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut stream) = stream {
+            let _ = std::io::Read::read_to_string(&mut stream, &mut text);
+        }
+        text
+    })
+}
+
+/// Starts the process that will be the daemon: this program with `--json daemon start --foreground
 /// --detached`, in this process's environment (a daemon started by a client has that client's, and
 /// so its secrets, external design §19.5), detached from the terminal.
 fn spawn_daemon(loaded: &Loaded) -> Result<Spawned, AppError> {
@@ -191,36 +227,75 @@ fn spawn_daemon(loaded: &Loaded) -> Result<Spawned, AppError> {
     // The daemon is given its three standard streams and nothing else of this process's.
     #[cfg(windows)]
     mimlys_exec::daemon_pipe::keep_standard_handles_from_children();
-    command.args(["daemon", "start", "--foreground", "--detached"]);
+    command.args(["--json", "daemon", "start", "--foreground", "--detached"]);
     if let Some(path) = &loaded.path {
         command.arg("--config").arg(path);
     }
     detach(&mut command);
     command
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut child = command
         .spawn()
         .map_err(|e| io(format!("cannot start the daemon: {}", e.kind())))?;
-    let mut stderr = child.stderr.take();
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(stderr) = stderr.as_mut() {
-            let _ = std::io::Read::read_to_string(stderr, &mut text);
-        }
-        text
-    });
-    Ok(Spawned { child, reader })
+    let reader = read_to_end(child.stderr.take());
+    let document = read_to_end(child.stdout.take());
+    Ok(Spawned {
+        child,
+        reader,
+        document,
+    })
+}
+
+/// The error a process said as its document (`{"error": {kind, message, detail}}`, the last line
+/// of its standard output that is one): its words, and the kind it gave with the component and the
+/// keys of its detail. `None` when it said none, or a kind this release does not know.
+fn said_by_process(document: &str) -> Option<(String, crate::app::Said)> {
+    let value = document
+        .lines()
+        .rev()
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())?;
+    let error = value.get("error")?;
+    let kind = error.get("kind")?.as_str()?;
+    mimlys_core::runtime::known_error_kind(kind)?;
+    let message = error.get("message")?.as_str()?.to_owned();
+    let mut keys = error
+        .get("detail")
+        .and_then(serde_json::Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let component = keys
+        .remove("component")
+        .and_then(|c| c.as_str().map(str::to_owned));
+    Some((
+        message,
+        crate::app::Said {
+            kind: Some(kind.to_owned()),
+            component,
+            keys: (!keys.is_empty()).then_some(keys),
+        },
+    ))
 }
 
 impl Spawned {
-    /// Why the process ended, as the user is told: what it said (the reason, without the
-    /// `error (kind): ` a command puts before it), or its exit code.
-    fn failure(self, status: std::process::ExitStatus, data_dir: &std::path::Path) -> String {
+    /// Why the process ended, as the error the user is told: **the kind its own process gave**,
+    /// from the error document it wrote (`invalid_request` for a configuration it could not
+    /// load, `denied` for a place it refuses, `internal` for a defect), with its words and its
+    /// exit code; `unavailable`, `component: "daemon"`, only when the process ended without
+    /// saying one (it was killed, or it crashed), with whatever it said on its standard error.
+    fn failure(self, status: std::process::ExitStatus, data_dir: &std::path::Path) -> AppError {
         let said = self.reader.join().unwrap_or_default();
-        // What the process said as an error of its own ends with its own next step when it is an
-        // `internal` one; this message has its own, and says it once.
+        let document = self.document.join().unwrap_or_default();
+        let log = crate::daemon::log::log_path(data_dir);
+        if let Some((words, kind)) = said_by_process(&document) {
+            return AppError::reported(
+                kind,
+                messages::daemon_did_not_start(status.code(), &words, &log),
+            );
+        }
+        // What the process said as a line of an error of its own, which ends with its own next
+        // step when it is an `internal` one; this message has its own, and says it once.
         let said = messages::without_internal_next(
             said.trim()
                 .split_once("): ")
@@ -228,11 +303,7 @@ impl Spawned {
                 .map_or(said.trim(), |(_, reason)| reason),
         )
         .to_owned();
-        messages::daemon_did_not_start(
-            status.code(),
-            &said,
-            &crate::daemon::log::log_path(data_dir),
-        )
+        AppError::daemon_unusable(messages::daemon_did_not_start(status.code(), &said, &log))
     }
 }
 
@@ -241,10 +312,7 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool) -> Result<(), AppError
     let (run_dir, data_dir) = places(loaded)?;
     if let Some(daemon) = find(loaded, false)? {
         if !daemon.usable() {
-            return Err(unusable(messages::daemon_version_refused(
-                crate::daemon::wire::runtime_version(),
-                &daemon.hello.runtime_version,
-            )));
+            return Err(daemon.refusal().error());
         }
         say_started(
             out,
@@ -261,7 +329,7 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool) -> Result<(), AppError
     let limit = Duration::from_millis(LIM_O23_DAEMON_START_MS);
     loop {
         if let Ok(Some(status)) = spawned.child.try_wait() {
-            return Err(unusable(spawned.failure(status, &data_dir)));
+            return Err(spawned.failure(status, &data_dir));
         }
         if let Ok(Reach::Daemon(daemon)) = connect::reach(&run_dir, &data_dir, loaded, false)
             && daemon.hello.runtime_version == crate::daemon::wire::runtime_version()
@@ -299,6 +367,12 @@ pub const SPAWN_AT_ENV: &str = "MIMLYS_ON_DEMAND_SPAWN_AT_MS";
 /// process (in a debug build only) end at once with that reason, as a daemon that cannot start does.
 pub const START_FAILS_ENV: &str = "MIMLYS_DAEMON_START_FAILS";
 
+/// With [`START_FAILS_ENV`] (a debug build only), the kind the failing process says it has:
+/// `invalid_request`, `denied` (an untrusted place) or `unavailable` (the model backend); another
+/// word, or none, is `internal`. Lets a test see the kind of a start that failed, on every
+/// platform, with no real cause to arrange. `silent` ends the process, with code 3, saying nothing.
+pub const START_FAILS_AS_ENV: &str = "MIMLYS_DAEMON_START_FAILS_AS";
+
 /// Whether nobody holds the store: its lock is free, or there is no store yet.
 fn store_is_free(data_dir: &std::path::Path) -> bool {
     mimlys_persist::open_read_only(data_dir)
@@ -324,7 +398,7 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
     let begun = Instant::now();
     let limit = Duration::from_millis(LIM_O23_DAEMON_START_MS);
     let mut spawned: Option<Spawned> = None;
-    let mut failure: Option<String> = None;
+    let mut failure: Option<AppError> = None;
     let mut said_waiting = false;
     loop {
         // A daemon that answers: the one this client started, or the one another client did.
@@ -334,10 +408,7 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
                     if let Some(mut s) = spawned.take() {
                         let _ = s.child.kill();
                     }
-                    return Err(unusable(messages::daemon_version_refused(
-                        crate::daemon::wire::runtime_version(),
-                        &daemon.hello.runtime_version,
-                    )));
+                    return Err(daemon.refusal().error());
                 }
                 if let Some(s) = spawned.take() {
                     if daemon.peer.pid == Some(s.child.id()) {
@@ -369,7 +440,7 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
             let s = spawned.take().expect("just seen");
             let why = s.failure(status, &data_dir);
             if store_is_free(&data_dir) {
-                return Err(unusable(why));
+                return Err(why);
             }
             failure = Some(why);
         }
@@ -394,8 +465,8 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
                 let _ = s.child.kill();
                 let _ = s.child.wait();
             }
-            return Err(unusable(failure.unwrap_or_else(|| {
-                if store_is_free(&data_dir) {
+            return Err(failure.unwrap_or_else(|| {
+                unusable(if store_is_free(&data_dir) {
                     messages::daemon_start_timed_out(
                         LIM_O23_DAEMON_START_MS,
                         &crate::daemon::log::log_path(&data_dir),
@@ -404,8 +475,8 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
                     messages::daemon_on_demand_store_held(
                         &crate::app::store_in_use(&data_dir).to_string(),
                     )
-                }
-            })));
+                })
+            }));
         }
         if !said_waiting
             && spawned.is_none()
@@ -755,10 +826,7 @@ pub fn status(loaded: &Loaded, log: Option<usize>, out: &Output) -> Result<(), A
         return Ok(());
     };
     if !daemon.usable() {
-        return Err(unusable(messages::daemon_version_refused(
-            wire::runtime_version(),
-            &daemon.hello.runtime_version,
-        )));
+        return Err(daemon.refusal().error());
     }
     wire::write(&mut daemon.stream, &Request::Status).map_err(|e| unusable(e.to_string()))?;
     let Reply::Status { status } =
@@ -871,10 +939,7 @@ pub fn mode(loaded: &Loaded) -> Mode {
     let differs = difference(&daemon);
     if !daemon.usable() {
         return Mode {
-            trouble: Some(messages::daemon_version_refused(
-                crate::daemon::wire::runtime_version(),
-                &daemon.hello.runtime_version,
-            )),
+            trouble: Some(daemon.refusal().shown()),
             differs,
             ..Mode::default()
         };

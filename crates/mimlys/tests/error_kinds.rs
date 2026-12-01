@@ -379,6 +379,56 @@ fn req_cli_010_a_registry_directory_that_is_a_link_is_denied_untrusted_place_for
     );
 }
 
+/// External design §18 (handoff 018a-5), **Linux and macOS**, a real cause and no seam: `mimlys
+/// daemon start` (the detached one, whose process fails at its own check of a registry directory
+/// that is a link) says the kind **its own process gave**: `denied`, `untrusted_place`, naming the
+/// directory, and not `unavailable`/`daemon`, which is what a process that said none would be.
+/// (`mutation: a daemon start's kind replaced by unavailable`)
+#[cfg(unix)]
+#[test]
+fn req_cli_010_a_daemon_that_did_not_start_for_a_place_it_refuses_is_denied_untrusted_place() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let config = world.with_script();
+    let base = tempfile::Builder::new()
+        .prefix("mly-")
+        .tempdir_in(std::env::temp_dir())
+        .unwrap();
+    let real = base.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = world.command(Some(&config), args);
+        cmd.env("MIMLYS_RUN_DIR", &link);
+        let out = common::run_bounded(&mut cmd, world.dir.path());
+        (out.code(), out.stdout, out.stderr)
+    };
+    let (code, stdout, stderr) = run(&["--json", "daemon", "start"]);
+    let value: Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("not JSON ({e}): {stdout}\n{stderr}"));
+    assert_untrusted_place(code, &value, &link, "the daemon's registry directory");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("the daemon did not start: "),
+        "{value}"
+    );
+    let (code, _, stderr) = run(&["daemon", "start"]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.starts_with("error (denied): the daemon did not start: ")
+            && !stderr.contains("report it at"),
+        "{stderr}"
+    );
+    assert!(
+        std::fs::read_dir(&real).unwrap().next().is_none(),
+        "no socket was made"
+    );
+}
+
 /// External design §18 (handoff 018a-4), **Linux and macOS**: a client that finds the registry's
 /// directory not the user's own (a mode other than 0700) where a daemon's socket is refuses it as
 /// a place, before it sends a word: `denied`, `untrusted_place`.

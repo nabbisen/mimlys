@@ -99,8 +99,15 @@ fn req_sec_016_what_a_client_refuses_of_a_socket_is_a_place_or_a_daemon_it_canno
         place.to_json()["error"]["detail"]["path"],
         file.to_string_lossy().as_ref()
     );
+    // A process of another account is refused on purpose too, but it is a process and no place
+    // (handoff 018a-5): `denied`, `untrusted_peer`, with no path.
+    let peer = AppError::from(ReachError::Socket(SocketError::Peer { uid: 4242 }));
+    assert_eq!(peer.kind(), "denied", "{peer}");
+    assert_eq!(
+        peer.to_json()["error"]["detail"],
+        serde_json::json!({ "reason": "untrusted_peer" })
+    );
     for other in [
-        ReachError::Socket(SocketError::Peer { uid: 4242 }),
         ReachError::Socket(SocketError::Io {
             what: "connecting to the daemon",
             kind: std::io::ErrorKind::PermissionDenied,

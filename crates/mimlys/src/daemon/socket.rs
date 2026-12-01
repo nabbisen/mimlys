@@ -103,6 +103,15 @@ impl SocketError {
             _ => None,
         }
     }
+
+    /// The account of the process at the other end, when that process is another account's: the
+    /// refusal of a peer, which mimlys makes on purpose and no restart changes (handoff 018a-5).
+    pub fn refused_peer(&self) -> Option<String> {
+        match self {
+            SocketError::Peer { uid } => Some(format!("uid {uid}")),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for SocketError {

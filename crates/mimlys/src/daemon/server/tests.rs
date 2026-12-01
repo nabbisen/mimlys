@@ -127,8 +127,52 @@ fn req_conf_008_the_locks_refusals_keep_their_kind_on_the_wire() {
         }),
         ToolchainFailure::Other {
             detail: "words".into(),
+            said: crate::app::Said {
+                kind: Some("internal".into()),
+                ..crate::app::Said::default()
+            },
         }
     );
+}
+
+/// External design §18 (handoff 018a-5): a failure of a request that the daemon answers in words
+/// carries its kind, its component and the keys of its detail beside them, for a probe and for a
+/// toolchain request alike, and the client's error is the daemon's own.
+/// (`mutation: the kind read from the words on the client`)
+#[test]
+fn req_cli_010_a_failure_in_words_carries_its_kind_beside_them() {
+    let errors = [
+        AppError::Io {
+            detail: "a setting to fix".into(),
+            fault: crate::app::Fault::InvalidRequest,
+        },
+        AppError::Io {
+            detail: "the engine does not answer".into(),
+            fault: crate::app::Fault::Unavailable(crate::app::Component::ModelBackend),
+        },
+        AppError::UntrustedPlace {
+            detail: "a place".into(),
+            path: "/the/place".into(),
+        },
+        AppError::StoreInUse {
+            detail: "held".into(),
+            pid: Some(5),
+        },
+    ];
+    for error in errors {
+        let ToolchainFailure::Other { detail, said } = toolchain_failure(&error) else {
+            panic!("not in words: {error:?}");
+        };
+        let back = AppError::reported(said, detail);
+        assert_eq!(back.kind(), error.kind(), "{error:?}");
+        assert_eq!(back.component(), error.component(), "{error:?}");
+        assert_eq!(
+            back.to_json()["error"]["detail"],
+            error.to_json()["error"]["detail"],
+            "{error:?}"
+        );
+        assert_eq!(back.to_string(), error.to_string());
+    }
 }
 
 /// External design §18 (handoff 018a-4), Linux and macOS: the daemon's own check of its registry
@@ -172,12 +216,24 @@ fn req_sec_016_the_daemons_own_check_of_its_directory_is_a_place_it_refuses() {
         std::fs::read_dir(&real).unwrap().next().is_none(),
         "no socket was made"
     );
-    // The daemon's own failures stay `internal`.
+    // A path past the system's limit is `invalid_request` (the remedy is the person's: a shorter
+    // runtime directory), and its words do not end with an `internal` error's "report it"
+    // (handoff 018a-5); the daemon's own failures stay `internal`.
     let long = plat::SocketError::PathTooLong {
         path: base.path().join("x"),
         len: 200,
     };
-    assert_eq!(socket_fault(long).kind(), "internal");
+    let too_long = socket_fault(long);
+    assert_eq!(too_long.kind(), "invalid_request", "{too_long}");
+    assert_eq!(too_long.component(), None);
+    assert!(
+        too_long.to_string().contains("shorter runtime directory"),
+        "{too_long}"
+    );
+    assert!(
+        !crate::messages::error_line(too_long.kind(), &too_long.to_string()).contains("report it"),
+        "no tail of an internal error"
+    );
     let system = plat::SocketError::Io {
         what: "looking at the socket",
         kind: std::io::ErrorKind::PermissionDenied,

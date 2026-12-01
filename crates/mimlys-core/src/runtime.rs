@@ -136,6 +136,17 @@ pub enum RuntimeError {
         /// Why, and the next step.
         detail: String,
     },
+    /// A daemon's refusal of a client that mimlys makes on purpose, for safety, and that a restart
+    /// does not change: a request of the daemon's own tree (`own_tree`), or of a peer whose process
+    /// id the system did not give (`no_peer_pid`). `denied`, with `detail.reason` the word the
+    /// daemon's `daemon.refused` event records (handoff 018a-5; REQ-SEC-016).
+    #[error("{detail}")]
+    DaemonRefused {
+        /// The reason, as `daemon.refused` records it.
+        reason: String,
+        /// The words, which name no command that would help.
+        detail: String,
+    },
     /// The store failed.
     #[error("{0}")]
     Persistence(#[from] PersistenceError),
@@ -226,6 +237,13 @@ const ERROR_KINDS: [&str; 7] = [
     "internal",
 ];
 
+/// The kind of external design §18 that `word` is, or `None` for a word this release does not
+/// know (a newer release's, or a corrupt one): what a client does with a kind that crossed the
+/// daemon's connection (handoff 018a-5), so that it never invents one.
+pub fn known_error_kind(word: &str) -> Option<&'static str> {
+    ERROR_KINDS.iter().find(|known| **known == word).copied()
+}
+
 impl RuntimeError {
     /// The error kind of external design §18.
     pub fn kind(&self) -> &'static str {
@@ -233,7 +251,7 @@ impl RuntimeError {
             RuntimeError::InvalidRequest { .. } => "invalid_request",
             RuntimeError::NotFound { .. } => "not_found",
             RuntimeError::State(_) => "state",
-            RuntimeError::Denied { .. } => "denied",
+            RuntimeError::Denied { .. } | RuntimeError::DaemonRefused { .. } => "denied",
             RuntimeError::Conflict { .. } => "conflict",
             RuntimeError::Unavailable { .. }
             | RuntimeError::DaemonUnusable { .. }
@@ -291,6 +309,7 @@ impl RuntimeError {
             | RuntimeError::NotFound { .. }
             | RuntimeError::State(_)
             | RuntimeError::Denied { .. }
+            | RuntimeError::DaemonRefused { .. }
             | RuntimeError::Conflict { .. }
             | RuntimeError::Persistence(_)
             | RuntimeError::PromotionFailed { .. }
@@ -319,6 +338,9 @@ impl RuntimeError {
                 Some(serde_json::json!({ "paths": paths, "kept": kept }))
             }
             RuntimeError::Recorded { error_detail, .. } => error_detail.clone(),
+            RuntimeError::DaemonRefused { reason, .. } => {
+                Some(serde_json::json!({ "reason": reason }))
+            }
             _ => None,
         };
         if let Some(component) = self.component() {

@@ -188,6 +188,18 @@ fn unavailable_sources() -> Vec<(&'static str, AppError, &'static str)> {
             "permissions",
         ),
         (
+            "an `unavailable` that a daemon said, with its component (handoff 018a-5)",
+            AppError::reported(
+                Said {
+                    kind: Some("unavailable".into()),
+                    component: Some("model_backend".into()),
+                    keys: None,
+                },
+                "x".into(),
+            ),
+            "model_backend",
+        ),
+        (
             "an interpreter download that failed",
             AppError::Download(download),
             "download",
@@ -225,6 +237,14 @@ fn other_errors() -> Vec<AppError> {
             detail: "x".into(),
             path: "/x".into(),
         },
+        AppError::UntrustedPeer { detail: "x".into() },
+        AppError::reported(
+            Said {
+                kind: Some("denied".into()),
+                ..Said::default()
+            },
+            "x".into(),
+        ),
         AppError::TaskRef {
             detail: "x".into(),
             not_found: true,
@@ -470,4 +490,207 @@ fn req_cli_010_a_daemon_that_cannot_be_used_names_the_command_that_helps() {
     // A message that names its own step is not given another.
     let own = "this mimlys is 0.15.0 and the daemon runs 0.14.0: run `mimlys daemon restart` to restart it";
     assert_eq!(AppError::daemon_unusable(own).to_string(), own);
+}
+
+/// The words of a peer refusal, for every platform: what a client says of a process of another
+/// account at the daemon's address.
+fn untrusted_peer_error() -> AppError {
+    AppError::UntrustedPeer {
+        detail: crate::messages::daemon_peer_refused("uid 4242"),
+    }
+}
+
+/// External design §18 (handoff 018a-5): a process of another account at the daemon's address is
+/// `denied`, `detail.reason: "untrusted_peer"`, no component; its words say that mimlys will not
+/// talk to it, name the account, and **do not offer `mimlys daemon restart`** (nor `status`), which
+/// cannot help. (`mutation: untrusted_peer offered daemon restart`)
+#[test]
+fn req_cli_010_a_peer_of_another_account_is_denied_untrusted_peer_and_offers_no_restart() {
+    let error = untrusted_peer_error();
+    assert_eq!(error.kind(), "denied");
+    assert_eq!(error.component(), None);
+    let json = error.to_json();
+    assert_eq!(json["error"]["kind"], "denied", "{json}");
+    assert_eq!(
+        json["error"]["detail"],
+        serde_json::json!({ "reason": "untrusted_peer" }),
+        "{json}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("another account")
+            && message.contains("uid 4242")
+            && message.contains("will not talk to it")
+            && message.contains("nothing was sent"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("daemon restart") && !message.contains("daemon status"),
+        "no command of the daemon can change who answers: {message}"
+    );
+}
+
+/// Handoff 018a-5: an error that crossed the daemon's connection is rebuilt from the kind the
+/// daemon gave, with its component and the keys of its detail: nothing is read from the words.
+/// An answer with no kind, or a kind this release does not know, is `internal`; an `unavailable`
+/// that names no component names `daemon`.
+/// (`mutation: the kind read from the words on the client`)
+#[test]
+fn req_cli_010_an_error_that_crossed_keeps_the_kind_it_was_sent_with() {
+    let words = "error (internal): words that name another kind, invalid_request, and a component";
+    let said =
+        |kind: Option<&str>, component: Option<&str>, keys: Option<serde_json::Value>| Said {
+            kind: kind.map(str::to_owned),
+            component: component.map(str::to_owned),
+            keys: keys.and_then(|k| k.as_object().cloned()),
+        };
+    for (said, kind, component, detail) in [
+        (
+            said(Some("invalid_request"), None, None),
+            "invalid_request",
+            None,
+            serde_json::json!({}),
+        ),
+        (
+            said(
+                Some("denied"),
+                None,
+                Some(serde_json::json!({ "reason": "untrusted_place", "path": "/p" })),
+            ),
+            "denied",
+            None,
+            serde_json::json!({ "reason": "untrusted_place", "path": "/p" }),
+        ),
+        (
+            said(Some("unavailable"), Some("model_backend"), None),
+            "unavailable",
+            Some("model_backend"),
+            serde_json::json!({ "component": "model_backend" }),
+        ),
+        (
+            said(Some("unavailable"), None, None),
+            "unavailable",
+            Some("daemon"),
+            serde_json::json!({ "component": "daemon" }),
+        ),
+        // No kind said, and a kind of a newer release: `internal`, as every one was.
+        (
+            said(None, None, None),
+            "internal",
+            None,
+            serde_json::json!({}),
+        ),
+        (
+            said(Some("a_kind_of_a_later_release"), Some("x"), None),
+            "internal",
+            None,
+            serde_json::json!({}),
+        ),
+    ] {
+        let error = AppError::reported(said.clone(), words.to_owned());
+        assert_eq!(error.kind(), kind, "{said:?}");
+        assert_eq!(error.component().as_deref(), component, "{said:?}");
+        assert_eq!(error.to_string(), words, "{said:?}");
+        let json = error.to_json();
+        assert_eq!(json["error"]["kind"], kind, "{json}");
+        assert_eq!(json["error"]["detail"], detail, "{json}");
+    }
+}
+
+/// Handoff 018a-5: what an error says of itself (`said`) and what the other end makes of it
+/// (`reported`) agree for every kind of error that a daemon's request can fail with: the kind, the
+/// component and the detail survive the trip, through the JSON the frame carries.
+#[test]
+fn req_cli_010_the_kind_component_and_detail_of_an_error_survive_the_trip() {
+    let errors = [
+        AppError::Io {
+            detail: "x".into(),
+            fault: Fault::InvalidRequest,
+        },
+        AppError::Io {
+            detail: "x".into(),
+            fault: Fault::Internal,
+        },
+        AppError::Io {
+            detail: "x".into(),
+            fault: Fault::Unavailable(Component::Download),
+        },
+        AppError::daemon_unusable("x"),
+        AppError::UntrustedPlace {
+            detail: "x".into(),
+            path: "/the/place".into(),
+        },
+        untrusted_peer_error(),
+        AppError::StoreInUse {
+            detail: "x".into(),
+            pid: Some(77),
+        },
+        AppError::Runtime(RuntimeError::DaemonRefused {
+            reason: "own_tree".into(),
+            detail: "x".into(),
+        }),
+    ];
+    for error in errors {
+        let sent = serde_json::to_value(error.said()).unwrap();
+        let said: Said = serde_json::from_value(sent).unwrap();
+        let back = AppError::reported(said, error.to_string());
+        assert_eq!(back.kind(), error.kind(), "{error:?}");
+        assert_eq!(back.component(), error.component(), "{error:?}");
+        assert_eq!(
+            back.to_json()["error"]["detail"],
+            error.to_json()["error"]["detail"],
+            "{error:?}"
+        );
+        assert_eq!(back.to_string(), error.to_string());
+    }
+}
+
+/// Handoff 018a-5: a daemon's refusal of its own tree, or of a client with no process id, is
+/// `denied` with the reason `daemon.refused` records, and its words carry no `mimlys daemon
+/// restart` or `status`; every other refusal is a daemon this client cannot use. Decided by the
+/// refusal's kind, never by its words.
+#[test]
+fn req_sec_016_a_refusal_made_on_purpose_is_denied_with_its_reason_and_the_others_are_unavailable()
+{
+    use crate::daemon::wire::{Refusal, RefusalKind};
+    let refusal = |kind: RefusalKind, message: &str| Refusal {
+        kind,
+        message: message.to_owned(),
+        reference: None,
+    };
+    for (kind, reason) in [
+        (RefusalKind::OwnTree, "own_tree"),
+        (RefusalKind::NoPeerPid, "no_peer_pid"),
+    ] {
+        // The words say that a restart helps; the kind decides.
+        let error = refusal(kind, "refused: run `mimlys daemon restart`").error();
+        assert_eq!(error.kind(), "denied", "{error}");
+        assert_eq!(error.component(), None);
+        assert_eq!(
+            error.to_json()["error"]["detail"],
+            serde_json::json!({ "reason": reason })
+        );
+    }
+    for kind in [
+        RefusalKind::Version,
+        RefusalKind::Configuration,
+        RefusalKind::Secret,
+        RefusalKind::Stopping,
+        RefusalKind::Unknown("a_word_of_a_later_release".into()),
+    ] {
+        // The words say that it is denied; the kind decides.
+        let error = refusal(kind, "denied: own_tree").error();
+        assert_eq!(error.kind(), "unavailable", "{error}");
+        assert_eq!(error.component().as_deref(), Some("daemon"));
+    }
+    // The words of the daemon's own refusals name no command of the daemon.
+    for words in [
+        crate::messages::daemon_own_tree_refused(4242),
+        crate::messages::daemon_no_peer_pid_refused(),
+    ] {
+        assert!(
+            !words.contains("daemon restart") && !words.contains("daemon status"),
+            "{words}"
+        );
+    }
 }

@@ -152,8 +152,11 @@ fn toolchain_failure(error: &AppError) -> ToolchainFailure {
                 system_error: system_error.clone(),
             }
         }
+        // The kind (and the component, and the keys of the detail) cross beside the words, so
+        // that the client's error is the daemon's own (handoff 018a-5).
         other => ToolchainFailure::Other {
             detail: other.to_string(),
+            said: other.said(),
         },
     }
 }
@@ -791,8 +794,10 @@ impl Served {
         let failed = |e: AppError| Reply::ProbeFailed {
             failure: match e {
                 AppError::Runtime(error) => ProbeFailure::Runtime { error },
+                // The kind crosses beside the words (handoff 018a-5).
                 other => ProbeFailure::Other {
                     message: other.to_string(),
+                    said: other.said(),
                 },
             },
         };
@@ -1152,19 +1157,24 @@ fn bind(
 
 /// What the daemon's own check of its registry directory or its socket's file says when it
 /// fails: a place that mimlys refuses on purpose is `denied`, `untrusted_place` (recognized by the
-/// type of the refusal); a path too long or a failure of the system is the daemon process's own
-/// failure, `internal` (handoff 018a-4).
+/// type of the refusal); a path past the system's limit is `invalid_request`, whose remedy is the
+/// person's (a shorter runtime directory: no tail of an `internal` error, handoff 018a-5); a
+/// failure of the system is the daemon process's own failure, `internal` (handoff 018a-4).
 #[cfg(unix)]
 fn socket_fault(error: plat::SocketError) -> AppError {
-    match error.refused_place() {
-        Some(path) => AppError::untrusted(&mimlys_exec::confine::UntrustedPlace {
+    if let Some(path) = error.refused_place() {
+        return AppError::untrusted(&mimlys_exec::confine::UntrustedPlace {
             path: path.to_owned(),
             detail: error.to_string(),
-        }),
-        None => AppError::Io {
-            detail: error.to_string(),
-            fault: Fault::Internal,
-        },
+        });
+    }
+    let fault = match error {
+        plat::SocketError::PathTooLong { .. } => Fault::InvalidRequest,
+        _ => Fault::Internal,
+    };
+    AppError::Io {
+        detail: error.to_string(),
+        fault,
     }
 }
 

@@ -795,20 +795,11 @@ fn route(
         None => return Ok(None),
     };
     if !daemon.usable() {
-        let detail = match &daemon.answer.refusal {
-            Some(refusal)
-                if daemon.hello.runtime_version == mimlys::daemon::wire::runtime_version() =>
-            {
-                refusal.shown()
-            }
-            _ => mimlys::messages::daemon_version_refused(
-                mimlys::daemon::wire::runtime_version(),
-                &daemon.hello.runtime_version,
-            ),
-        };
         // A daemon that is there and that this client cannot use (another version, or a request
-        // it refuses): `unavailable`, `component: "daemon"` (handoff 018a-4).
-        return Err(AppError::daemon_unusable(detail));
+        // it refuses): `unavailable`, `component: "daemon"` (handoff 018a-4); a refusal that the
+        // daemon makes on purpose, for safety (its own tree, a peer with no process id), is
+        // `denied` (handoff 018a-5).
+        return Err(daemon.refusal().error());
     }
     drop(daemon);
     let (run_dir, data_dir) = lifecycle::places(loaded)?;

@@ -159,6 +159,29 @@ pub struct Refusal {
 }
 
 impl Refusal {
+    /// What a client makes of this refusal as an error. A refusal that the daemon makes on purpose,
+    /// for safety, and that a restart does not change (a request of its own tree, a peer whose
+    /// process id the system did not give) is `denied`, with `detail.reason` the word that
+    /// `daemon.refused` records and no command to run (handoff 018a-5, REQ-SEC-016). Every other
+    /// refusal is a daemon this client cannot use: `unavailable`, `daemon`, naming the command that
+    /// helps (handoff 018a-4). Decided by the refusal's typed kind, never by its words.
+    pub fn error(&self) -> crate::app::AppError {
+        crate::app::AppError::Runtime(self.runtime_error())
+    }
+
+    /// [`Refusal::error`] as the runtime's error, for the answer to a request.
+    pub fn runtime_error(&self) -> RuntimeError {
+        match self.kind {
+            RefusalKind::OwnTree | RefusalKind::NoPeerPid => RuntimeError::DaemonRefused {
+                reason: self.kind.word().to_owned(),
+                detail: self.message.clone(),
+            },
+            _ => RuntimeError::DaemonUnusable {
+                detail: crate::messages::daemon_unusable(&self.shown()),
+            },
+        }
+    }
+
     /// What a client shows: the daemon's message, and, when the kind is a word this client does
     /// not know, the word beside it. The refusal is refused as any is.
     pub fn shown(&self) -> String {
@@ -331,10 +354,15 @@ pub enum ToolchainFailure {
         /// Why, and the next step.
         detail: String,
     },
-    /// Any other failure, in words.
+    /// Any other failure, in words, with the kind it has (handoff 018a-5).
     Other {
         /// What failed.
         detail: String,
+        /// The error's kind, component and detail keys, beside its words. **Absent** (a daemon that
+        /// said none): the client reads the failure as `internal`, as it read every one before the
+        /// kind crossed.
+        #[serde(flatten)]
+        said: crate::app::Said,
     },
 }
 
@@ -422,10 +450,15 @@ pub enum ProbeFailure {
         /// The runtime's error.
         error: RuntimeError,
     },
-    /// Any other failure of the probe, in words.
+    /// Any other failure of the probe, in words, with the kind it has (handoff 018a-5).
     Other {
         /// What failed.
         message: String,
+        /// The error's kind, component and detail keys, beside its words. **Absent** (a daemon
+        /// that said none): the client reads the failure as `internal`, as it read every one
+        /// before the kind crossed.
+        #[serde(flatten)]
+        said: crate::app::Said,
     },
 }
 

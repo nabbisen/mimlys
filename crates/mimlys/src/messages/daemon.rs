@@ -63,6 +63,16 @@ pub fn daemon_socket_refused(error: &crate::daemon::pipe::SocketError) -> String
     }
 }
 
+/// What a client says of a process of another account at the daemon's address (§20: "a peer of another user"; handoff
+/// 018a-5): mimlys refuses to talk to it, on purpose, and says who it is where the system says. It
+/// names no command that would help: restarting the user's own daemon does not change who answers
+/// at this address.
+pub fn daemon_peer_refused(account: &str) -> String {
+    format!(
+        "a process of another account ({account}) is at this daemon's address, and mimlys will not talk to it; nothing was sent or read. It is not your own daemon, so nothing you start or stop changes it: ask whoever runs this machine which account that is"
+    )
+}
+
 /// A client and a daemon of different runtime versions refuse each other at the hello (§20).
 pub fn daemon_version_refused(client: &str, daemon: &str) -> String {
     format!(

@@ -41,6 +41,27 @@ impl Daemon {
     pub fn usable(&self) -> bool {
         self.answer.accepted && self.hello.runtime_version == crate::daemon::wire::runtime_version()
     }
+
+    /// Why this client cannot use the daemon, when [`Daemon::usable`] is false: the daemon's own
+    /// refusal, or, for a daemon of another version (which refuses everything but `stop`), the
+    /// refusal of the versions, whatever else it said.
+    pub fn refusal(&self) -> wire::Refusal {
+        match &self.answer.refusal {
+            Some(refusal)
+                if self.hello.runtime_version == crate::daemon::wire::runtime_version() =>
+            {
+                refusal.clone()
+            }
+            _ => wire::Refusal {
+                kind: wire::RefusalKind::Version,
+                message: crate::messages::daemon_version_refused(
+                    crate::daemon::wire::runtime_version(),
+                    &self.hello.runtime_version,
+                ),
+                reference: None,
+            },
+        }
+    }
 }
 
 /// What looking for a daemon found.
@@ -80,8 +101,10 @@ impl std::error::Error for ReachError {}
 /// What a daemon that cannot be reached is to a command (handoff 018a-4): the registry's
 /// directory or the socket's file that fails the client's own check is a place that mimlys refuses
 /// on purpose (`denied`, `untrusted_place`, naming it), recognized by the type of the refusal;
-/// everything else (a peer of another user, a system failure at the socket, what answered did not
-/// greet as a daemon) is a daemon this client cannot use (`unavailable`, `daemon`).
+/// a process of another account at the daemon's address is refused on purpose too (`denied`,
+/// `untrusted_peer`; a restart does not change it; handoff 018a-5); everything else (a system
+/// failure at the socket, what answered did not greet as a daemon) is a daemon this client cannot
+/// use (`unavailable`, `daemon`).
 impl From<ReachError> for AppError {
     fn from(error: ReachError) -> Self {
         if let ReachError::Socket(socket) = &error
@@ -91,6 +114,13 @@ impl From<ReachError> for AppError {
                 path: path.to_owned(),
                 detail: error.to_string(),
             });
+        }
+        if let ReachError::Socket(socket) = &error
+            && let Some(account) = socket.refused_peer()
+        {
+            return AppError::UntrustedPeer {
+                detail: crate::messages::daemon_peer_refused(&account),
+            };
         }
         AppError::daemon_unusable(error.to_string())
     }
@@ -325,3 +355,49 @@ pub fn reach(
 
 #[cfg(all(test, unix))]
 mod tests;
+
+/// What a refused peer is to a command, on every platform: a pipe held by another account is not
+/// easy to make on a runner, so the classification of the refusal the system's check makes is held
+/// here, with the binary-level test beside it (`daemon_lifecycle`, through the seam that makes the
+/// client take itself for another user).
+#[cfg(test)]
+mod classification {
+    use super::*;
+
+    fn peer() -> SocketError {
+        #[cfg(unix)]
+        return SocketError::Peer { uid: 4242 };
+        #[cfg(windows)]
+        return SocketError::Peer {
+            user: "S-1-5-21-1-2-3-4".to_owned(),
+        };
+    }
+
+    /// External design §18 (handoff 018a-5): a process of another account at the daemon's address
+    /// is `denied`, `untrusted_peer`, names the account the system gave, and offers no `mimlys
+    /// daemon restart`; a failure of the system at the socket is still a daemon this client cannot
+    /// use. (`mutation: untrusted_peer offered daemon restart`)
+    #[test]
+    fn req_cli_010_a_refused_peer_is_denied_untrusted_peer_on_every_platform() {
+        let error = AppError::from(ReachError::Socket(peer()));
+        assert_eq!(error.kind(), "denied", "{error}");
+        assert_eq!(error.component(), None);
+        assert_eq!(
+            error.to_json()["error"]["detail"],
+            serde_json::json!({ "reason": "untrusted_peer" })
+        );
+        let message = error.to_string();
+        let account = peer().refused_peer().expect("the account");
+        assert!(message.contains(&account), "{message}");
+        assert!(
+            !message.contains("daemon restart") && !message.contains("daemon status"),
+            "{message}"
+        );
+        let system = AppError::from(ReachError::Socket(SocketError::Io {
+            what: "connecting to the daemon",
+            kind: std::io::ErrorKind::PermissionDenied,
+        }));
+        assert_eq!(system.kind(), "unavailable", "{system}");
+        assert_eq!(system.component().as_deref(), Some("daemon"));
+    }
+}

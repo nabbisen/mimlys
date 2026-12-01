@@ -424,9 +424,51 @@ fn req_sec_016_the_client_refuses_a_daemon_of_another_user() {
     let refused = env.run_with(&["daemon", "status"], &[(other_user().0, &other_user().1)]);
     assert_eq!(refused.code(), 1, "{}\n{}", refused.stdout, refused.stderr);
     assert!(
-        refused.stderr.contains("another user") && refused.stderr.contains("nothing was sent"),
+        refused.stderr.contains("another account") && refused.stderr.contains("nothing was sent"),
         "{}",
         refused.stderr
+    );
+    // Handoff 018a-5: a refusal that mimlys makes on purpose, for safety, is `denied`
+    // (`untrusted_peer`), and a restart does not change it: no `mimlys daemon restart` or `status`
+    // in its words, in the text and in `--json`, on every platform.
+    assert!(
+        refused.stderr.starts_with("error (denied): ")
+            && !refused.stderr.contains("daemon restart")
+            && !refused.stderr.contains("daemon status"),
+        "{}",
+        refused.stderr
+    );
+    let json = env.run_with(
+        &["--json", "daemon", "status"],
+        &[(other_user().0, &other_user().1)],
+    );
+    assert_eq!(json.code(), 1, "{}\n{}", json.stdout, json.stderr);
+    let document: Value = serde_json::from_str(json.stdout.trim()).unwrap();
+    assert_eq!(document["error"]["kind"], "denied", "{document}");
+    assert_eq!(
+        document["error"]["detail"],
+        serde_json::json!({ "reason": "untrusted_peer" }),
+        "{document}"
+    );
+    let message = document["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("another account")
+            && !message.contains("daemon restart")
+            && !message.contains("daemon status"),
+        "{message}"
+    );
+    // The same through a command that goes to the daemon for a request of its own: a daemon of
+    // another account is no more used for a task than for its status.
+    let task = env.run_with(
+        &["--json", "task", "new", "--hold", "goal", "--scope", "."],
+        &[(other_user().0, &other_user().1)],
+    );
+    assert_eq!(task.code(), 1, "{}\n{}", task.stdout, task.stderr);
+    let document: Value = serde_json::from_str(task.stdout.trim()).unwrap();
+    assert_eq!(document["error"]["kind"], "denied", "{document}");
+    assert_eq!(
+        document["error"]["detail"]["reason"], "untrusted_peer",
+        "{document}"
     );
     // The daemon saw no hello from it: its log has no accepted client from that attempt.
     assert_eq!(env.status()["running"], true);
@@ -446,6 +488,27 @@ fn req_sec_016_a_socket_path_past_the_limit_is_refused() {
         refused.stderr.contains("past the") && refused.stderr.contains("never shortened"),
         "{}",
         refused.stderr
+    );
+    // Handoff 018a-5: the remedy is the person's (a shorter runtime directory), so it is
+    // `invalid_request`, the kind its own process gave, and not `internal`: no "report it" tail.
+    assert!(
+        refused
+            .stderr
+            .starts_with("error (invalid_request): the daemon did not start: ")
+            && !refused.stderr.contains("report it"),
+        "{}",
+        refused.stderr
+    );
+    let mut cmd = env.command(&["--json", "daemon", "start"]);
+    cmd.env("MIMLYS_RUN_DIR", &long);
+    let json = run_bounded(&mut cmd, env.data.path());
+    assert_eq!(json.code(), 1, "{}\n{}", json.stdout, json.stderr);
+    let document: Value = serde_json::from_str(json.stdout.trim()).unwrap();
+    assert_eq!(document["error"]["kind"], "invalid_request", "{document}");
+    assert_eq!(
+        document["error"]["detail"],
+        serde_json::json!({}),
+        "{document}"
     );
 }
 

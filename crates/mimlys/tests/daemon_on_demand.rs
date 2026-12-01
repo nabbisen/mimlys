@@ -330,6 +330,132 @@ fn req_cli_008_a_start_that_fails_is_said_and_runs_nothing_embedded() {
     assert_eq!(env.status()["running"], false);
 }
 
+/// What a start that failed says, as `--json` for `daemon start` and for the on-demand start of a
+/// command that runs a task: the kind of the error, its component and its detail.
+fn start_fails_as(env: &Env, how: &str) -> [Value; 2] {
+    let seam = [
+        (
+            "MIMLYS_DAEMON_START_FAILS",
+            "the daemon says why it cannot start",
+        ),
+        ("MIMLYS_DAEMON_START_FAILS_AS", how),
+    ];
+    let scope = env.scope("work");
+    let started = env.run_with(&["--json", "daemon", "start"], &seam);
+    assert_eq!(started.code(), 1, "{}\n{}", started.stdout, started.stderr);
+    let on_demand = env.run_with(&["--json", "run", "goal", "--scope", &scope], &seam);
+    assert_eq!(
+        on_demand.code(),
+        1,
+        "{}\n{}",
+        on_demand.stdout,
+        on_demand.stderr
+    );
+    assert!(
+        env.tasks().is_empty(),
+        "nothing ran embedded: {:?}",
+        env.tasks()
+    );
+    [started, on_demand].map(|out| serde_json::from_str::<Value>(out.stdout.trim()).unwrap())
+}
+
+/// REQ-CLI-010, external design §18 (handoff 018a-5): **a daemon that did not start says the kind
+/// its own process gave**, carried as a field of the error document the process writes, and never
+/// read from its words: a daemon that cannot start for a setting it cannot use is
+/// `invalid_request`, one that refuses a place is `denied` with its reason and path, one that said
+/// `unavailable` keeps its component, and a defect is `internal`, in `daemon start` and in the
+/// on-demand start alike, on every platform. (`mutation: a daemon start's kind replaced by
+/// unavailable`)
+#[test]
+fn req_cli_010_a_daemon_that_did_not_start_says_the_kind_its_process_gave() {
+    let env = Env::new(Some("on_demand"));
+    for how in ["invalid_request", "denied", "unavailable", "internal"] {
+        for document in start_fails_as(&env, how) {
+            let error = &document["error"];
+            assert_eq!(error["kind"], how, "{document}");
+            let message = error["message"].as_str().unwrap();
+            assert!(
+                message
+                    .starts_with("the daemon did not start: the daemon says why it cannot start"),
+                "{document}"
+            );
+            match how {
+                "denied" => assert_eq!(
+                    error["detail"],
+                    serde_json::json!({
+                        "reason": "untrusted_place",
+                        "path": "a-place-the-daemon-refuses",
+                    }),
+                    "{document}"
+                ),
+                // The component its own process named, not `daemon`.
+                "unavailable" => assert_eq!(
+                    error["detail"],
+                    serde_json::json!({ "component": "model_backend" }),
+                    "{document}"
+                ),
+                _ => assert_eq!(error["detail"], serde_json::json!({}), "{document}"),
+            }
+        }
+    }
+    // In words: the kind is the first thing said, and a daemon that is not a defect does not say
+    // "report it" (the tail of an `internal` error, once, and only there).
+    let tail = "report it at";
+    for (how, internal) in [
+        ("invalid_request", false),
+        ("denied", false),
+        ("internal", true),
+    ] {
+        let out = env.run_with(
+            &["daemon", "start"],
+            &[
+                (
+                    "MIMLYS_DAEMON_START_FAILS",
+                    "the daemon says why it cannot start",
+                ),
+                ("MIMLYS_DAEMON_START_FAILS_AS", how),
+            ],
+        );
+        assert_eq!(out.code(), 1, "{}\n{}", out.stdout, out.stderr);
+        assert!(
+            out.stderr
+                .starts_with(&format!("error ({how}): the daemon did not start: ")),
+            "{}",
+            out.stderr
+        );
+        assert_eq!(
+            out.stderr.matches(tail).count(),
+            usize::from(internal),
+            "{}",
+            out.stderr
+        );
+    }
+}
+
+/// REQ-CLI-010, external design §18 (handoff 018a-5): a daemon whose process **ended without saying
+/// a kind** (it was killed, or it crashed: here, it exits with code 3 and says nothing) is
+/// `unavailable`, `component: "daemon"`, with its exit code in the words and the command that
+/// helps, in `daemon start` and in the on-demand start.
+#[test]
+fn req_cli_010_a_daemon_that_ended_without_saying_a_kind_is_unavailable_daemon() {
+    let env = Env::new(Some("on_demand"));
+    for document in start_fails_as(&env, "silent") {
+        let error = &document["error"];
+        assert_eq!(error["kind"], "unavailable", "{document}");
+        assert_eq!(
+            error["detail"],
+            serde_json::json!({ "component": "daemon" }),
+            "{document}"
+        );
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains("its process ended with code 3")
+                && message.contains("`mimlys daemon status`"),
+            "{document}"
+        );
+    }
+}
+
 /// REQ-CLI-008: **`manual` (the default) never starts a daemon**: without one, `--detach` is refused
 /// (it needs a daemon), and a command that runs tasks runs embedded; none is started by either.
 #[test]

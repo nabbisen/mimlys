@@ -345,6 +345,7 @@ fn req_mdl_011_the_probes_frames_have_their_shapes() {
         &Reply::ProbeFailed {
             failure: ProbeFailure::Other {
                 message: "no scope".into(),
+                said: crate::app::Said::default(),
             },
         },
         json!({
@@ -352,6 +353,76 @@ fn req_mdl_011_the_probes_frames_have_their_shapes() {
             "response": "probe_failed",
             "failure": {"failure": "other", "message": "no scope"},
         }),
+    );
+}
+
+/// External design §18 (handoff 018a-5): **the kind crosses the connection, additively within
+/// frame version 1.** An error answer that carries an `AppError` as words (`ProbeFailure::Other`,
+/// `ToolchainFailure::Other`) has `kind`, `component` and `keys` beside its words, each only when
+/// there is one; an answer without them (a daemon that said none) is read, whole, as the default,
+/// which the client makes `internal`; fields this release does not know are ignored.
+#[test]
+fn req_cli_010_an_error_answer_carries_its_kind_beside_its_words() {
+    let said = crate::app::Said {
+        kind: Some("unavailable".into()),
+        component: Some("model_backend".into()),
+        keys: json!({"url": "http://127.0.0.1:1/v1"}).as_object().cloned(),
+    };
+    same_on_the_wire(
+        &Reply::ProbeFailed {
+            failure: ProbeFailure::Other {
+                message: "the engine does not answer".into(),
+                said: said.clone(),
+            },
+        },
+        json!({
+            "version": 1,
+            "response": "probe_failed",
+            "failure": {
+                "failure": "other",
+                "message": "the engine does not answer",
+                "kind": "unavailable",
+                "component": "model_backend",
+                "keys": {"url": "http://127.0.0.1:1/v1"},
+            },
+        }),
+    );
+    same_on_the_wire(
+        &Reply::ToolchainFailed {
+            failure: ToolchainFailure::Other {
+                detail: "not a directory".into(),
+                said: crate::app::Said {
+                    kind: Some("invalid_request".into()),
+                    ..crate::app::Said::default()
+                },
+            },
+        },
+        json!({
+            "version": 1,
+            "response": "toolchain_failed",
+            "failure": {"failure": "other", "detail": "not a directory", "kind": "invalid_request"},
+        }),
+    );
+    // An answer that says no kind is read whole, and the client makes it `internal`; and a field
+    // of a later release is ignored.
+    let bytes = serde_json::to_vec(&json!({
+        "version": 1,
+        "response": "toolchain_failed",
+        "failure": {"failure": "other", "detail": "words only", "a_field_of_a_later_release": 1},
+    }))
+    .unwrap();
+    let mut framed = (bytes.len() as u32).to_be_bytes().to_vec();
+    framed.extend_from_slice(&bytes);
+    let Reply::ToolchainFailed {
+        failure: ToolchainFailure::Other { detail, said },
+    } = read::<Reply>(&mut std::io::Cursor::new(framed)).unwrap()
+    else {
+        panic!("not the failure that was written");
+    };
+    assert_eq!(said, crate::app::Said::default());
+    assert_eq!(
+        crate::app::AppError::reported(said, detail).kind(),
+        "internal"
     );
 }
 

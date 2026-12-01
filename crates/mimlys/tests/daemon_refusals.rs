@@ -653,3 +653,127 @@ fn req_cli_010_a_daemon_that_refuses_this_client_is_unavailable_daemon() {
     );
     assert!(!out.stdout.contains("secret-value"), "{}", out.stdout);
 }
+
+/// External design §18 (handoff 018a-5), **Linux and macOS** (a daemon made at the real socket): **the
+/// kind crosses the connection.** A daemon answers a probe with a failure
+/// in words and the kind it has beside them; the client's error is that kind, with its component and
+/// the keys of its detail, and not `internal`; an answer that says none is `internal`, as every one
+/// was. (`mutation: the kind read from the words on the client`: the words here name `internal`.)
+#[test]
+#[cfg(unix)]
+fn req_cli_010_a_failure_the_daemon_answers_in_words_keeps_the_kind_it_gave() {
+    use mimlys::app::Said;
+    use mimlys::daemon::wire::{ProbeFailure, ToolchainFailure};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+    let env = Env::new();
+    let data = env.data.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let run = env.registry.path();
+    std::fs::create_dir_all(&run).unwrap();
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = mimlys::daemon::socket::socket_path(&run, &data)
+        .unwrap()
+        .unwrap();
+    let listener = UnixListener::bind(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // A daemon whose hello is as ever and that takes every client; it answers what is asked of it
+    // with the failure of the test, kind beside the words. The thread ends with the process.
+    let words = "error (internal): words that say internal, and name no kind that is the kind";
+    let answers = std::sync::Arc::new(std::sync::Mutex::new(Said::default()));
+    let said = std::sync::Arc::clone(&answers);
+    let _daemon = std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let said = std::sync::Arc::clone(&said);
+            std::thread::spawn(move || {
+                let hello = DaemonHello {
+                    protocol: wire::PROTOCOL.to_owned(),
+                    hello_version: wire::HELLO_VERSION,
+                    runtime_version: wire::runtime_version().to_owned(),
+                    config_hash: "x".into(),
+                    salt: "ab".repeat(16),
+                };
+                let _ = wire::write(&mut stream, &hello);
+                let Ok(_) = wire::read::<ClientHello>(&mut stream) else {
+                    return;
+                };
+                let _ = wire::write(
+                    &mut stream,
+                    &HelloAnswer {
+                        accepted: true,
+                        refusal: None,
+                        writes_refused: None,
+                    },
+                );
+                let said = said.lock().unwrap().clone();
+                while let Ok(request) = wire::read::<Request>(&mut stream) {
+                    let reply = match request {
+                        Request::Toolchain { .. } => Reply::ToolchainFailed {
+                            failure: ToolchainFailure::Other {
+                                detail: words.to_owned(),
+                                said: said.clone(),
+                            },
+                        },
+                        Request::Probe { .. } => Reply::ProbeFailed {
+                            failure: ProbeFailure::Other {
+                                message: words.to_owned(),
+                                said: said.clone(),
+                            },
+                        },
+                        _ => return,
+                    };
+                    let _ = wire::write(&mut stream, &reply);
+                }
+            });
+        }
+    });
+    let ask = |args: &[&str]| error_of(&env.run(args));
+    for (said, kind, component, detail) in [
+        (
+            Said {
+                kind: Some("invalid_request".into()),
+                ..Said::default()
+            },
+            "invalid_request",
+            None,
+            serde_json::json!({}),
+        ),
+        (
+            Said {
+                kind: Some("unavailable".into()),
+                component: Some("model_backend".into()),
+                ..Said::default()
+            },
+            "unavailable",
+            Some("model_backend"),
+            serde_json::json!({ "component": "model_backend" }),
+        ),
+        (
+            Said {
+                kind: Some("denied".into()),
+                keys: serde_json::json!({ "reason": "untrusted_place", "path": "/a/place" })
+                    .as_object()
+                    .cloned(),
+                ..Said::default()
+            },
+            "denied",
+            None,
+            serde_json::json!({ "reason": "untrusted_place", "path": "/a/place" }),
+        ),
+        // A daemon that said none: `internal`, as every answer in words was.
+        (Said::default(), "internal", None, serde_json::json!({})),
+    ] {
+        *answers.lock().unwrap() = said;
+        // (`toolchain grant` and `revoke` go to a daemon on Windows alone: elsewhere nothing is
+        // applied, so a probe is the request to ask here; the toolchain failure's own conversion
+        // is held by `transport` and `wire`'s unit tests.)
+        let error = ask(&["--json", "model", "probe"]);
+        assert_eq!(error["kind"], kind, "{error}");
+        assert_eq!(error["detail"], detail, "{error}");
+        assert_eq!(
+            error["detail"].get("component").and_then(Value::as_str),
+            component
+        );
+        assert_eq!(error["message"], words, "the words are the daemon's own");
+    }
+}

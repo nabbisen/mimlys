@@ -72,6 +72,30 @@ pub enum AppError {
         /// The place.
         path: PathBuf,
     },
+    /// A process of another account is at the daemon's address (a daemon of another account, or a
+    /// server that took the pipe's name): mimlys refuses to talk to it, on purpose, for safety, and
+    /// a restart does not change it: `denied`, `detail.reason: "untrusted_peer"` (external design
+    /// §18; handoff 018a-5). Made only from the typed refusal of the connection
+    /// ([`crate::daemon::connect::ReachError`]), never from text.
+    #[error("{detail}")]
+    UntrustedPeer {
+        /// Why the peer is refused, and that nothing was sent.
+        detail: String,
+    },
+    /// An error that a daemon, or a daemon's process, said with its kind (external design §18;
+    /// handoff 018a-5): the answer of a request that failed in the daemon, or the process that did
+    /// not start. The kind (and the component of an `unavailable` one, and the keys of its detail)
+    /// is what the other end sent as fields, never read from its words ([`AppError::reported`]).
+    #[error("{message}")]
+    Reported {
+        /// The words, as the other end said them.
+        message: String,
+        /// Which of external design §18's kinds, one of this release's words.
+        kind: &'static str,
+        /// The error's `detail` as the other end sent it, the component of an `unavailable` one
+        /// included.
+        detail: serde_json::Map<String, serde_json::Value>,
+    },
     /// A command finished only in part: the message names what did not
     /// happen and the report (the command's own JSON shape) says what did.
     #[error("{message}")]
@@ -203,7 +227,8 @@ impl AppError {
             ) => "state",
             AppError::Workspace(_) => "internal",
             AppError::Output { kind, .. } => kind,
-            AppError::UntrustedPlace { .. } => "denied",
+            AppError::UntrustedPlace { .. } | AppError::UntrustedPeer { .. } => "denied",
+            AppError::Reported { kind, .. } => kind,
             AppError::StoreInUse { .. } => "conflict",
             AppError::TaskRef {
                 not_found: true, ..
@@ -225,10 +250,16 @@ impl AppError {
             AppError::Permissions(_) => Some("permissions".into()),
             AppError::Download(_) => Some("download".into()),
             AppError::Io { fault, .. } | AppError::Partial { fault, .. } => fault.component(),
+            AppError::Reported { kind, detail, .. } if *kind == "unavailable" => detail
+                .get("component")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            AppError::Reported { .. } => None,
             AppError::Config(_)
             | AppError::Persistence(_)
             | AppError::Output { .. }
             | AppError::UntrustedPlace { .. }
+            | AppError::UntrustedPeer { .. }
             | AppError::StoreInUse { .. }
             | AppError::TaskRef { .. } => None,
         }
@@ -273,6 +304,8 @@ impl AppError {
                 "reason": UNTRUSTED_PLACE,
                 "path": path.to_string_lossy(),
             }),
+            AppError::UntrustedPeer { .. } => serde_json::json!({ "reason": UNTRUSTED_PEER }),
+            AppError::Reported { detail, .. } => serde_json::Value::Object(detail.clone()),
             _ => serde_json::json!({}),
         };
         // Every `unavailable` names the component that was not reachable.
@@ -299,10 +332,83 @@ impl AppError {
             fault: Fault::Unavailable(Component::Daemon),
         }
     }
+
+    /// What an error says of itself beside its words, to send across the daemon's connection
+    /// (handoff 018a-5): its kind, the component of an `unavailable` one, and the other keys of
+    /// its `detail` (`reason`, `path`, `parameter`, `holder_pid`), when it has any.
+    pub fn said(&self) -> Said {
+        let mut keys = match self.error_object()["detail"].clone() {
+            serde_json::Value::Object(keys) => keys,
+            _ => serde_json::Map::new(),
+        };
+        let component = keys
+            .remove("component")
+            .and_then(|c| c.as_str().map(str::to_owned));
+        Said {
+            kind: Some(self.kind().to_owned()),
+            component,
+            keys: (!keys.is_empty()).then_some(keys),
+        }
+    }
+
+    /// The error that another process said with its kind: `said` (what [`AppError::said`] made of
+    /// it, as it crossed) and its words `message`. **The kind is the field, never read from the
+    /// words.** Where the other end said no kind, or one that this release does not know (a newer
+    /// release's), the error is `internal`, as every error from the other end was before the kind
+    /// crossed; an `unavailable` that names no component names `daemon`, the component that failed
+    /// to say it.
+    pub fn reported(said: Said, message: String) -> Self {
+        let Some(kind) = said
+            .kind
+            .as_deref()
+            .and_then(mimlys_core::runtime::known_error_kind)
+        else {
+            return AppError::Io {
+                detail: message,
+                fault: Fault::Internal,
+            };
+        };
+        let mut detail = said.keys.unwrap_or_default();
+        if kind == "unavailable" {
+            detail.insert(
+                "component".to_owned(),
+                serde_json::json!(
+                    said.component
+                        .unwrap_or_else(|| Component::Daemon.word().to_owned())
+                ),
+            );
+        }
+        AppError::Reported {
+            message,
+            kind,
+            detail,
+        }
+    }
+}
+
+/// An error's kind and what goes with it, as it crosses between a daemon and its client (handoff
+/// 018a-5): the fields of an answer that carries an error as words, and of a process's error
+/// document. Every field is optional: an end that says none is read as `internal` by
+/// [`AppError::reported`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Said {
+    /// The kind's word (external design §18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The component of an `unavailable` error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+    /// The other keys of the error's `detail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// `detail.reason` of a place that mimlys refuses on purpose (external design §18).
 pub const UNTRUSTED_PLACE: &str = "untrusted_place";
+
+/// `detail.reason` of a process of another account at the daemon's address (external design §18;
+/// handoff 018a-5).
+pub const UNTRUSTED_PEER: &str = "untrusted_peer";
 
 /// The component of a workspace error of the kind `unavailable`: the permissions of a directory
 /// that could not be written (Windows).

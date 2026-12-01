@@ -46,8 +46,9 @@ const FORWARD_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 /// What a connection attempt came to.
 enum Attempt {
     Usable(Box<Daemon>),
-    /// The daemon refuses this client for good (another version).
-    Refused(String),
+    /// The daemon refuses this client for good (another version, or a refusal it makes on
+    /// purpose), with the refusal's own kind.
+    Refused(wire::Refusal),
     /// No daemon answered.
     Broken(String),
 }
@@ -82,17 +83,7 @@ impl Socket {
     fn attempt(&self) -> Attempt {
         match connect::reach(&self.run_dir, &self.data_dir, &self.loaded, false) {
             Ok(Reach::Daemon(daemon)) if daemon.usable() => Attempt::Usable(daemon),
-            Ok(Reach::Daemon(daemon)) => match daemon.answer.refusal {
-                Some(refusal)
-                    if daemon.hello.runtime_version == crate::daemon::wire::runtime_version() =>
-                {
-                    Attempt::Refused(refusal.shown())
-                }
-                _ => Attempt::Refused(crate::messages::daemon_version_refused(
-                    crate::daemon::wire::runtime_version(),
-                    &daemon.hello.runtime_version,
-                )),
-            },
+            Ok(Reach::Daemon(daemon)) => Attempt::Refused(daemon.refusal()),
             Ok(_) => Attempt::Broken("no daemon answers".to_owned()),
             Err(e) => Attempt::Broken(e.to_string()),
         }
@@ -103,7 +94,8 @@ impl Socket {
         let broken = |detail: String| ConnectionBroken { detail };
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
-            Attempt::Refused(message) | Attempt::Broken(message) => return Err(broken(message)),
+            Attempt::Refused(refusal) => return Err(broken(refusal.shown())),
+            Attempt::Broken(message) => return Err(broken(message)),
         };
         wire::write(&mut daemon.stream, &request).map_err(|e| broken(e.to_string()))?;
         wire::read(&mut daemon.stream).map_err(|e| broken(e.to_string()))
@@ -122,13 +114,10 @@ impl Socket {
         // A daemon this client cannot use is `unavailable`, `component: "daemon"`; what the
         // daemon says of the probe itself, in words, is its own failure (handoff 018a-4).
         let unusable = crate::app::AppError::daemon_unusable::<String>;
-        let io = |detail: String| crate::app::AppError::Io {
-            detail,
-            fault: crate::app::Fault::Internal,
-        };
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
-            Attempt::Refused(message) | Attempt::Broken(message) => return Err(unusable(message)),
+            Attempt::Refused(refusal) => return Err(refusal.error()),
+            Attempt::Broken(message) => return Err(unusable(message)),
         };
         wire::write(
             &mut daemon.stream,
@@ -164,9 +153,12 @@ impl Socket {
             Reply::Probed { ended } => Ok(*ended),
             Reply::ProbeFailed { failure } => Err(match failure {
                 ProbeFailure::Runtime { error } => crate::app::AppError::Runtime(error),
-                ProbeFailure::Other { message } => io(message),
+                // The daemon's failure of the probe, with the kind it said (handoff 018a-5).
+                ProbeFailure::Other { message, said } => {
+                    crate::app::AppError::reported(said, message)
+                }
             }),
-            Reply::Refused { refusal } => Err(unusable(refusal.shown())),
+            Reply::Refused { refusal } => Err(refusal.error()),
             other => Err(unusable(format!(
                 "the daemon answered {other:?} to a probe"
             ))),
@@ -181,15 +173,11 @@ impl Socket {
         request: &ToolchainRequest,
     ) -> Result<Result<ToolchainAnswer, crate::app::AppError>, ConnectionBroken> {
         let broken = |detail: String| ConnectionBroken { detail };
-        let io = |detail: String| crate::app::AppError::Io {
-            detail,
-            fault: crate::app::Fault::Internal,
-        };
         let unusable = crate::app::AppError::daemon_unusable::<String>;
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
             // A refusal is the daemon's answer, and no connection that broke.
-            Attempt::Refused(message) => return Ok(Err(unusable(message))),
+            Attempt::Refused(refusal) => return Ok(Err(refusal.error())),
             Attempt::Broken(message) => return Err(broken(message)),
         };
         wire::write(
@@ -216,9 +204,12 @@ impl Socket {
                         )
                     }
                     ToolchainFailure::Unusable { detail } => unusable(detail),
-                    ToolchainFailure::Other { detail } => io(detail),
+                    // The daemon's failure, with the kind it said (handoff 018a-5).
+                    ToolchainFailure::Other { detail, said } => {
+                        crate::app::AppError::reported(said, detail)
+                    }
                 }),
-                Reply::Refused { refusal } => Err(unusable(refusal.shown())),
+                Reply::Refused { refusal } => Err(refusal.error()),
                 other => Err(unusable(format!(
                     "the daemon answered {other:?} to a toolchain request"
                 ))),
@@ -313,12 +304,10 @@ impl Transport for Socket {
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
             // A refusal is the daemon's answer, and no connection that broke: it is not repeated.
-            Attempt::Refused(message) => {
+            Attempt::Refused(refusal) => {
                 return Ok(Response {
                     request_id,
-                    outcome: Outcome::Failed(RuntimeError::DaemonUnusable {
-                        detail: crate::messages::daemon_unusable(&message),
-                    }),
+                    outcome: Outcome::Failed(refusal.runtime_error()),
                 });
             }
             Attempt::Broken(message) => return Err(broken(message)),
@@ -337,9 +326,7 @@ impl Transport for Socket {
                 Reply::Refused { refusal } => {
                     return Ok(Response {
                         request_id,
-                        outcome: Outcome::Failed(RuntimeError::DaemonUnusable {
-                            detail: crate::messages::daemon_unusable(&refusal.shown()),
-                        }),
+                        outcome: Outcome::Failed(refusal.runtime_error()),
                     });
                 }
                 other => {

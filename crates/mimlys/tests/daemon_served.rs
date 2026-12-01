@@ -707,6 +707,8 @@ fn req_sec_016_a_request_from_the_daemons_own_tree_is_refused_and_recorded() {
     let probe_dir = tempfile::tempdir().unwrap();
     let marker = probe_dir.path().join("task-id");
     let (code_file, err_file) = (probe_dir.path().join("code"), probe_dir.path().join("err"));
+    // The same command again with `--json`: its document, where the refusal's kind is a field.
+    let out_file = probe_dir.path().join("out");
     let script = probe_dir.path().join(if cfg!(windows) {
         "try-approve.cmd"
     } else {
@@ -717,22 +719,24 @@ fn req_sec_016_a_request_from_the_daemons_own_tree_is_refused_and_recorded() {
     let run_dir = env.registry.path();
     #[cfg(unix)]
     let text = format!(
-        "#!/bin/sh\nwhile [ ! -s {marker:?} ]; do sleep 0.1; done\nMIMLYS_RUN_DIR={run:?} MIMLYS_CONFIG= {bin:?} --config {config:?} approve \"$(cat {marker:?})\" > /dev/null 2> {err:?}\necho $? > {code:?}\n",
+        "#!/bin/sh\nwhile [ ! -s {marker:?} ]; do sleep 0.1; done\nMIMLYS_RUN_DIR={run:?} MIMLYS_CONFIG= {bin:?} --config {config:?} approve \"$(cat {marker:?})\" > /dev/null 2> {err:?}\nMIMLYS_RUN_DIR={run:?} MIMLYS_CONFIG= {bin:?} --config {config:?} --json approve \"$(cat {marker:?})\" > {out:?} 2> /dev/null\necho $? > {code:?}\n",
         run = run_dir,
         bin = env!("CARGO_BIN_EXE_mimlys"),
         config = env.config,
         err = err_file,
+        out = out_file,
         code = code_file,
     );
     // The same, as a batch file: wait for the marker, ask the daemon to approve, say how it ended.
     #[cfg(windows)]
     let text = format!(
-        "@echo off\r\n:wait\r\nif exist \"{marker}\" (for %%A in (\"{marker}\") do if %%~zA GTR 0 goto go)\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:go\r\nset /p TASK=<\"{marker}\"\r\nset MIMLYS_RUN_DIR={run}\r\nset MIMLYS_CONFIG=\r\n\"{bin}\" --config \"{config}\" approve %TASK% >nul 2>\"{err}\"\r\n(echo %ERRORLEVEL%) >\"{code}\"\r\n",
+        "@echo off\r\n:wait\r\nif exist \"{marker}\" (for %%A in (\"{marker}\") do if %%~zA GTR 0 goto go)\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:go\r\nset /p TASK=<\"{marker}\"\r\nset MIMLYS_RUN_DIR={run}\r\nset MIMLYS_CONFIG=\r\n\"{bin}\" --config \"{config}\" approve %TASK% >nul 2>\"{err}\"\r\n\"{bin}\" --config \"{config}\" --json approve %TASK% >\"{out}\" 2>nul\r\n(echo %ERRORLEVEL%) >\"{code}\"\r\n",
         marker = marker.display(),
         run = run_dir.display(),
         bin = env!("CARGO_BIN_EXE_mimlys"),
         config = env.config.display(),
         err = err_file.display(),
+        out = out_file.display(),
         code = code_file.display(),
     );
     std::fs::write(&script, text).unwrap();
@@ -753,6 +757,23 @@ fn req_sec_016_a_request_from_the_daemons_own_tree_is_refused_and_recorded() {
     let said = std::fs::read_to_string(&err_file).unwrap();
     assert_eq!(code.trim(), "1", "{said}");
     assert!(said.contains("daemon's own tree"), "{said}");
+    // Handoff 018a-5: a refusal that the daemon makes on purpose, for safety, is `denied`, with the
+    // reason `daemon.refused` records, and no `mimlys daemon restart` or `status` to run (a restart
+    // does not change it).
+    assert!(
+        said.starts_with("error (denied): ")
+            && !said.contains("daemon restart")
+            && !said.contains("daemon status"),
+        "{said}"
+    );
+    let document: Value =
+        serde_json::from_str(std::fs::read_to_string(&out_file).unwrap().trim()).unwrap();
+    assert_eq!(document["error"]["kind"], "denied", "{document}");
+    assert_eq!(
+        document["error"]["detail"],
+        serde_json::json!({ "reason": "own_tree" }),
+        "{document}"
+    );
     // Nothing was applied: the task still waits for the user.
     assert_eq!(env.state(&id), "waiting_user");
     assert!(event_named(&env.events(&id), "approval.decided").is_none());
@@ -1130,6 +1151,32 @@ fn req_sec_016_a_peer_with_no_pid_is_refused_saying_so_and_the_refusal_is_record
             && refused.stderr.contains("own tree"),
         "{}",
         refused.stderr
+    );
+    // Handoff 018a-5: a refusal that the daemon makes on purpose, for safety, is `denied` with the
+    // reason its audit records, and a restart does not change it: no `mimlys daemon restart` or
+    // `status` in its words, in the text and in `--json`.
+    assert!(
+        refused.stderr.starts_with("error (denied): ")
+            && !refused.stderr.contains("daemon restart")
+            && !refused.stderr.contains("daemon status"),
+        "{}",
+        refused.stderr
+    );
+    let json = env.run(&[
+        "--json",
+        "run",
+        "goal",
+        "--detach",
+        "--scope",
+        scope.to_str().unwrap(),
+    ]);
+    assert_eq!(json.code(), 1, "{}\n{}", json.stdout, json.stderr);
+    let document: Value = serde_json::from_str(json.stdout.trim()).unwrap();
+    assert_eq!(document["error"]["kind"], "denied", "{document}");
+    assert_eq!(
+        document["error"]["detail"],
+        serde_json::json!({ "reason": "no_peer_pid" }),
+        "{document}"
     );
     // Nothing was applied, and the audit holds the refusal, whose reason is its own.
     let (_, tasks) = env.json(&["task", "list"]);

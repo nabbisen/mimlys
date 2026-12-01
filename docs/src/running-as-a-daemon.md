@@ -173,9 +173,15 @@ reconnection, so you meet this only if you delete a task, with its audit, in tha
   0600 in a directory of mode 0700) or pipe (on Windows, which admits your account alone) is
   reachable by the user that started the daemon. Both ends check the other: the daemon refuses a
   process of another user, and a command refuses to send anything to a daemon that is not yours.
+  A command that finds a process of another account at the daemon's address says so (an error of
+  the kind `denied`, `detail.reason` `untrusted_peer`, naming the account where the system gives
+  it) and sends nothing. It does not tell you to restart the daemon: that is not your daemon, and
+  nothing you start or stop changes who answers there.
 - **Never the daemon's own tree.** The worker that runs a task, the tool servers it starts and
-  what they start can ask the daemon nothing. A request from them is refused, with the reason, and
-  recorded (`daemon.refused`). This is what stops a tool from approving its own action.
+  what they start can ask the daemon nothing. A request from them is refused, with the reason
+  (`own_tree`, or `no_peer_pid` for a client whose process id the system did not give; an error
+  of the kind `denied`), and recorded (`daemon.refused`). This is what stops a tool from approving
+  its own action.
 - **What is not covered.** A process of yours outside the daemon's tree has your authority
   already, as it has over your files. A process that the daemon's tree starts and that leaves it
   (on Linux and macOS, one that begins a session of its own; on Windows, one that the tool server
