@@ -313,7 +313,13 @@ fn req_sbx_001_over_http_an_artifact_over_lim_s5_is_refused_without_a_retry() {
     .unwrap_err();
     assert_eq!(*served.lock().unwrap(), 1, "not retried");
     assert_eq!(err.retries, 0);
-    assert!(err.last.contains("LIM-S5"), "{}", err.last);
+    // Handoff 018a-4: the bound is said in bytes, in words, and the register's id comes after.
+    assert!(
+        err.last.contains(&format!("{LIM_S5_MODULE_BYTES} bytes"))
+            && err.last.find(" bytes").unwrap() < err.last.find("LIM-S5").unwrap(),
+        "{}",
+        err.last
+    );
 }
 
 /// REQ-SBX-001: a redirect is followed (the pinned artifact is served from a

@@ -2794,6 +2794,33 @@ mod tests {
         assert!(engine_reason("timeout").contains("in time"));
     }
 
+    /// CLR-13 (handoff 018a-4, item 6): a file of an install that is not the pinned build says so
+    /// plainly, with both hashes and that nothing was installed; one above the bound says it in
+    /// bytes before the register's id. A file given and a file downloaded are told apart.
+    #[test]
+    fn clr_13_an_interpreter_file_that_is_refused_says_what_it_is_and_that_nothing_was_installed() {
+        let downloaded = interpreter_hash_differs("javascript", None, "abc123", "def456");
+        assert_eq!(
+            downloaded,
+            "the file downloaded for javascript is not the build this release pins: its SHA-256 is abc123, and the pin is def456; nothing was installed"
+        );
+        let given =
+            interpreter_hash_differs("javascript", Some(std::path::Path::new("m.wasm")), "a", "b");
+        assert!(
+            given.starts_with(
+                "the file m.wasm you gave for javascript is not the build this release pins"
+            ),
+            "{given}"
+        );
+        let big = interpreter_too_large("javascript", None, 70_000_000);
+        assert!(
+            big.contains(
+                "70000000 bytes, more than the 67108864 bytes mimlys accepts for a module (LIM-S5)"
+            ) && big.ends_with("nothing was installed"),
+            "{big}"
+        );
+    }
+
     /// External design §18, CLR-13 (handoff 018a-4): the text of an `internal` error ends, once,
     /// with what to do, added by the renderer; no other kind has it, and a message that carries
     /// it already is not given it twice. (`mutation: the tail written twice, or not at all`)

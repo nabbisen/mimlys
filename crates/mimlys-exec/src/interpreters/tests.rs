@@ -57,6 +57,24 @@ fn pinned_table_is_well_formed() {
     assert!(pinned("python").is_none());
 }
 
+/// REQ-SBX-001 (handoff 018a-4, CLR-13): a module above the bound says the bound in bytes, in
+/// words, and the register's id (LIM-S5) only after them.
+#[test]
+fn clr_13_a_module_above_the_bound_says_its_bound_in_bytes_before_the_id() {
+    let text = InterpreterError::TooLarge {
+        language: "javascript".into(),
+        bytes: mimlys_core::limits::LIM_S5_MODULE_BYTES + 1,
+    }
+    .to_string();
+    let bound = format!("{} bytes", mimlys_core::limits::LIM_S5_MODULE_BYTES);
+    assert!(text.contains(&bound), "{text}");
+    assert!(
+        text.find(&bound).unwrap() < text.find("LIM-S5").unwrap(),
+        "{text}"
+    );
+    assert!(!text.contains("above LIM-S5"), "{text}");
+}
+
 /// REQ-SBX-001, REQ-SEC-012 (handoff 008c): the digest that pins an interpreter is
 /// SHA-256 as 0.9.0 computed it, on a short and on a multi-block input.
 #[test]
