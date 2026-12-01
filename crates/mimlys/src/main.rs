@@ -231,8 +231,9 @@ enum Command {
     ///
     /// The demo makes a sample project of one file with a spelling mistake, and a store of its own,
     /// under `demo/` in your data directory. A script stands in for the model: it makes a plan,
-    /// reads the file, and proposes the corrected file, which stops at the approval card, as any
-    /// write does under the default profile. Then `promote --patch` shows the change and `promote`
+    /// reads the file, and proposes the corrected file, which stops at the approval card: the demo's
+    /// profile asks before a write (yours asks for the tools you list in `approval_tools`). Then
+    /// `promote --patch` shows the change and `promote`
     /// writes it into the demo's own project. It reads nothing of your configuration but the data
     /// directory it names, and never your store, your project or your tasks, and it needs no model,
     /// interpreter or network. It removes its directory at the end and says so; `--keep` keeps it
