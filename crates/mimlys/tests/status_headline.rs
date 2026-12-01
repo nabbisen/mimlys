@@ -72,11 +72,9 @@ fn req_cli_010_an_empty_home_is_not_ready_for_want_of_a_model_and_names_the_path
         all[0].starts_with("ready: no (") && all[0].contains("no model is configured"),
         "the first line says whether a task can run: {stdout}"
     );
-    assert!(
-        all[1].starts_with("next: configure a model")
-            && all[1].contains(&path)
-            && all[1].contains("A local model"),
-        "the second line is the step, naming the path and the book's page: {stdout}"
+    assert_eq!(
+        all[1], "next: run `mimlys init`: it writes a configuration for your model",
+        "with no file the step is `mimlys init`: {stdout}"
     );
     let want = format!("configuration: built-in defaults (no file at {path})");
     assert!(all.contains(&want.as_str()), "{want}\n{stdout}");
@@ -92,7 +90,10 @@ fn req_cli_010_an_empty_home_is_not_ready_for_want_of_a_model_and_names_the_path
     assert_eq!(code, 0, "{status}");
     assert_eq!(status["ready"], false, "{status}");
     assert_eq!(status["reason"], "no_backend", "{status}");
-    assert!(status["next"].as_str().unwrap().contains(&path), "{status}");
+    assert!(
+        status["next"].as_str().unwrap().contains("`mimlys init`"),
+        "{status}"
+    );
     // The recorded detail of the backend is as it was.
     assert_eq!(status["backends"][0]["detail"], "no_script", "{status}");
     // `check` says where it looked as well.

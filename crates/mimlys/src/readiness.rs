@@ -174,12 +174,22 @@ fn where_to_write(place: &ConfigPlace) -> String {
     }
 }
 
-/// The step that makes a model available, for `no_backend` (018b changes it to `mimlys init`).
+/// The step that makes a model available, for `no_backend` (external design §19.6, "What names
+/// them"): `mimlys init` when no configuration file exists, and the configuration's path
+/// otherwise, because `init` never edits a file, so a file that exists is the person's to edit.
 fn configure_a_model(place: &ConfigPlace) -> String {
-    format!(
-        "configure a model: put `[backends.default]` with `kind = \"openai_compatible\"`, `url` and `model` in {} (the book: Configuration, \"A local model\")",
-        where_to_write(place)
-    )
+    match place {
+        ConfigPlace::NoFile(Some(_)) => {
+            "run `mimlys init`: it writes a configuration for your model".to_owned()
+        }
+        ConfigPlace::NoFile(None) => {
+            "run `mimlys init --config FILE`: it writes a configuration for your model (this user has no configuration directory, so say where)".to_owned()
+        }
+        ConfigPlace::File(_) => format!(
+            "configure a model: put `[backends.default]` with `kind = \"openai_compatible\"`, `url` and `model` in {} (the book: Configuration, \"A local model\")",
+            where_to_write(place)
+        ),
+    }
 }
 
 /// Whether a task can run now, and if not, the first reason in §19.2's order and its next step.

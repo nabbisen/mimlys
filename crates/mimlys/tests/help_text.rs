@@ -78,6 +78,51 @@ fn req_cli_010_the_help_of_the_main_commands_says_what_they_do() {
     );
 }
 
+/// REQ-CLI-010 (external design §19.6, RFC 018 decision 5): `--help` opens with "Start here": the
+/// demo for the person with no model, `init` for the person with one, and `run` once there is a
+/// configuration; and the commands of the first hour carry an example each.
+#[test]
+fn req_cli_010_help_says_where_to_start_and_the_first_commands_have_examples() {
+    let top = help(&[]);
+    let start = top
+        .find("Start here:")
+        .unwrap_or_else(|| panic!("no \"Start here\": {top}"));
+    let block = flat(&top[start..]);
+    let demo = block
+        .find("mimlys demo")
+        .unwrap_or_else(|| panic!("{block}"));
+    let init = block
+        .find("mimlys init")
+        .unwrap_or_else(|| panic!("{block}"));
+    let run = block
+        .find("mimlys run")
+        .unwrap_or_else(|| panic!("{block}"));
+    assert!(
+        demo < init && init < run,
+        "the order is demo, init, run: {block}"
+    );
+    for (args, example) in [
+        (&["demo"][..], "mimlys demo --yes"),
+        (&["init"], "mimlys init --engine"),
+        (&["run"], "mimlys run \""),
+        (&["approve"], "mimlys approve"),
+        (&["promote"], "mimlys promote"),
+        (&["status"], "mimlys status"),
+    ] {
+        let text = flat(&help(args));
+        assert!(
+            text.contains("Example") && text.contains(example),
+            "{args:?}: {text}"
+        );
+    }
+    let init = flat(&help(&["init"]));
+    for flag in ["--engine", "--url", "--model", "--yes"] {
+        assert!(init.contains(flag), "{flag}: {init}");
+    }
+    let demo = flat(&help(&["demo"]));
+    assert!(demo.contains("--keep") && demo.contains("--yes"), "{demo}");
+}
+
 /// Every command's help is there and exits 0.
 #[test]
 fn req_cli_010_every_commands_help_is_printed() {

@@ -27,7 +27,8 @@ use std::process::ExitCode;
 #[command(
     name = "mimlys",
     version,
-    about = "A local AI-agent execution and safety runtime: the model proposes, mimlys decides."
+    about = "A local AI-agent execution and safety runtime: the model proposes, mimlys decides.",
+    after_help = "Start here:\n  mimlys demo                          see it work, no model needed\n  mimlys init                          set up your model\n  mimlys run \"<goal>\" --scope <dir>    run a task on a private copy of a project"
 )]
 struct Cli {
     /// Configuration file (else `MIMLYS_CONFIG`, else `mimlys/config.toml` in your configuration
@@ -108,11 +109,15 @@ impl NewArgs {
 #[derive(Subcommand)]
 enum Command {
     /// Create and start a task, follow its events, prompt when it waits.
+    #[command(
+        after_help = "Example:\n  mimlys run \"fix the failing test\" --scope ~/work/myproject"
+    )]
     Run(NewArgs),
     /// Task control.
     #[command(subcommand)]
     Task(TaskCommand),
     /// Approve the pending action, or the plan a plan-first task waits for; it goes ahead at once.
+    #[command(after_help = "Example:\n  mimlys approve 01a233e5")]
     Approve {
         /// Task id or a unique prefix.
         task: String,
@@ -180,6 +185,9 @@ enum Command {
         overwrite_edited: bool,
     },
     /// Write the workspace's changes to the project after showing the diff and asking.
+    #[command(
+        after_help = "Examples:\n  mimlys promote 01a233e5 --patch    show the change, write nothing\n  mimlys promote 01a233e5            show it, ask, then write it to the project"
+    )]
     Promote {
         /// Task id or a unique prefix.
         task: String,
@@ -211,6 +219,7 @@ enum Command {
         task: Option<String>,
     },
     /// Show whether a task can run now (`ready:` and `next:`), then the runtime's status; with --storage, what the data directory holds instead.
+    #[command(after_help = "Example:\n  mimlys status")]
     Status {
         /// Show the store's path, its filesystem, the bytes by kind and the tasks that hold the most.
         #[arg(long)]

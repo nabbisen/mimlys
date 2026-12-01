@@ -89,19 +89,48 @@ fn req_cli_010_a_backend_that_answers_with_a_free_store_is_ready() {
 #[test]
 fn req_cli_010_each_reason_says_why_and_the_next_step() {
     let none: [String; 0] = [];
-    // no_backend: names the configuration's path and the book's page.
+    // no_backend, with no configuration file: the step is `mimlys init` (external design §19.6,
+    // "What names them"), and only that: nothing to edit exists yet.
     for default in [DefaultBackend::NoScript, DefaultBackend::Absent] {
         let h = decide_with(default, &free(), false);
         assert_eq!(h.reason, Some(Reason::NoBackend));
         assert!(h.ready_line().starts_with("ready: no ("), "{h:?}");
-        assert!(
-            h.next.contains("/home/u/.config/mimlys/config.toml")
-                && h.next.contains("A local model")
-                && h.next.contains("configure a model"),
-            "{h:?}"
+        assert_eq!(
+            h.next_line(),
+            "next: run `mimlys init`: it writes a configuration for your model"
         );
         assert_eq!(h.fields()["reason"], "no_backend");
     }
+    // no_backend, with a file: `init` never edits one, so the step names the file's path and the
+    // book's page; `mimlys init` is not offered.
+    let place = ConfigPlace::File(PathBuf::from("/home/u/.config/mimlys/config.toml"));
+    for default in [DefaultBackend::NoScript, DefaultBackend::Absent] {
+        let h = decide(&Inputs {
+            place: &place,
+            default,
+            store: &free(),
+            daemon_differs: None,
+            served: false,
+        });
+        assert_eq!(h.reason, Some(Reason::NoBackend));
+        assert!(
+            h.next.contains("/home/u/.config/mimlys/config.toml")
+                && h.next.contains("A local model")
+                && h.next.contains("configure a model")
+                && !h.next.contains("mimlys init"),
+            "{h:?}"
+        );
+    }
+    // The system names no configuration directory: `init` needs the place said.
+    let place = ConfigPlace::NoFile(None);
+    let h = decide(&Inputs {
+        place: &place,
+        default: DefaultBackend::NoScript,
+        store: &free(),
+        daemon_differs: None,
+        served: false,
+    });
+    assert!(h.next.contains("mimlys init --config FILE"), "{h:?}");
     // A default backend that cannot be used as configured: the step is to fix it, not to add one.
     let h = decide_with(
         DefaultBackend::Unusable("cannot read the script"),

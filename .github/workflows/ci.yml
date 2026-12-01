@@ -146,6 +146,13 @@ jobs:
         run: |
           sh scripts/check-skip-tier.sh target/tmp/skips.log
           sh scripts/check-skip-tier.sh target/tmp/skips-served.log
+      # The first hour as this runner shows it (handoff 018b): what `mimlys demo` and `mimlys init`
+      # print, for the review of the release. It judges nothing (each verdict is a test of
+      # crates/mimlys/tests/first_hour.rs) and records no skip; the log of this step is the record.
+      - name: the first hour, as this runner shows it
+        if: always()
+        shell: bash
+        run: MIMLYS_TEST_TRANSCRIPT=1 cargo test -p mimlys --all-features --test first_hour a_transcript_of_the_first_hour -- --nocapture
 
   # REQ-PLAT-002 (macOS x86_64): the Intel build and tests under Rosetta on the
   # arm runner. A job of its own, so a Rosetta problem never hides the native

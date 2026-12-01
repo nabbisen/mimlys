@@ -35,6 +35,11 @@ fn req_cli_010_a_run_with_no_backend_to_decide_with_is_invalid_request() {
         // REQ-CLI-010: it names the path it looked at.
         let looked_at = world.default_config_path().display().to_string();
         assert!(stderr.contains(&looked_at), "{looked_at}: {stderr}");
+        // REQ-CLI-010 (external design §19.6): the first run names both commands.
+        assert!(
+            stderr.contains("`mimlys init`") && stderr.contains("`mimlys demo`"),
+            "{stderr}"
+        );
         let (code, value) = world.json(None, &["run", "x", "--scope", &scope]);
         assert_kind(code, &value, "invalid_request", "no configuration");
         assert!(value["error"]["detail"].get("component").is_none());
