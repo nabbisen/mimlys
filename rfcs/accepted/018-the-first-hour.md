@@ -124,7 +124,7 @@ The review ran 0.14.0 in an empty home and read the README and the book as a new
 | 018a | Decisions 1 to 4: words that are true |
 | 018b | Decisions 5 and 6: `demo` and `init` (the first run and `--help`'s "Start here" then name them) |
 | 018c | Decision 7: the binaries |
-| 018d | Decision 8: the book |
+| 018d | Decision 8: the book (and `init`'s template then cites the book's address, not the repository's) |
 | 018e | Decision 9: the project's face |
 | 018f | The release candidate, and the walk-through of decision 10 |
 

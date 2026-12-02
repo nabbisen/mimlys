@@ -433,8 +433,10 @@ Arguments    path = "build" (resolved: …/workspaces/018f…/tree/build) · rec
 Grants used  tool:delete_path
 Model's stated reason (untrusted): "remove stale build outputs"
 Expires      never
-[a]pprove   [r]eject   [h]alt (reject and halt)   [g]rant …
+[a]pprove   [r]eject (the model proposes again)   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
 ```
+
+**`[r]eject` leaves the halt to the profile's `on_reject`** (REQ-APR-007), and the card says which it does for this task: "(the model proposes again)" under `continue`, "(and halt: this profile's on_reject)" under `halt`. `[h]alt` always halts. The plan's card follows the same rule. (Before 0.15 the card's `r` always continued, so `on_reject = "halt"` never applied at the card.)
 
 Every external string is quoted; control, invisible and bidirectional characters are removed with a notice; paths are absolute and canonical; the whole request is at most LIM-I6 characters.
 
@@ -1077,7 +1079,7 @@ One daemon per operating-system user and data directory serves the control API (
   - `data/`, the demo's own store.
 
   `<data_dir>` is the one the person's configuration names when it loads, and otherwise the platform's. The demo reads nothing else of the person's configuration, and never opens the person's store: `task list` does not show its task. It is always embedded, whether a daemon runs or not.
-- **What it shows, in order.** Each step is said first in one plain sentence, then shown as mimlys prints it:
+- **What it shows, in order.** Each step is said first in one plain sentence, then shown as mimlys prints it. Before the first event line, one sentence says what those lines are: mimlys's own record of the task, as `mimlys run` prints it.
   1. the copy of the sample project into a private workspace;
   2. the plan (read the file, fix the spelling);
   3. the read;
@@ -1089,7 +1091,8 @@ One daemon per operating-system user and data directory serves the control API (
 
   Then one sentence says what this means for the person's own project: nothing reaches it until they run `mimlys promote`.
 - **Rejecting or halting at the card is a valid path.** The demo says what happened (nothing was written), and ends.
-- **The end.** The demo removes its directory and says so, naming it. With `--keep` it keeps the directory and prints the commands that look at it (`mimlys --config <dir>/config.toml task show <task>`, `events <task>`). A demo directory left by a process that was killed is removed by the next demo, which says so; `status --storage` lists one while it is there.
+- **The end.** The demo removes its directory and says so, naming it. With `--keep` it keeps the directory, marks it kept (a file `kept` in it), and prints the commands that look at it (`mimlys --config <dir>/config.toml task show <task>`, `events <task>`) and that the person removes it. A demo directory left by a process that was killed is removed by the next demo, which says so. A kept one is never removed by mimlys.
+- **`status --storage`** lists both, each with its path and size: `demos_left` (a killed demo's, which the next demo removes) and `demos_kept` (which the person removes). Each `--json` field is left out when empty.
 - **A stop signal** pauses the task as for any task. The demo then ends, removing its directory unless `--keep`.
 - **`--yes`** approves the write and the promotion. Each approval says `(approved by --yes)`.
 - **Without a terminal, or with `--json`, and without `--yes`,** the demo is refused before anything is made: `invalid_request`, "mimlys demo asks you twice: run it in a terminal, or add --yes".
@@ -1104,14 +1107,15 @@ One daemon per operating-system user and data directory serves the control API (
   - **How the file is made:** created whole (written beside it, then moved into place, refused if one appeared meanwhile). The folder, when init makes it, is private as the data directory is. On Unix the file is mode 0600.
 - **The questions, with a terminal and without flags:**
   1. **Which engine.** llama-server (llama.cpp), Ollama, another OpenAI-compatible server on this machine, or none yet.
-  2. **Whether to look for it.** At `http://127.0.0.1:8080/v1` for llama-server and `http://127.0.0.1:11434/v1` for Ollama; for another server, the person types its address. Looking is one listing of models within LIM-M4, at that address only.
+  2. **Whether to look for it.** At `http://127.0.0.1:8080/v1` for llama-server and `http://127.0.0.1:11434/v1` for Ollama; for another server, the person types its address. Looking is one listing of models within LIM-M4, at that address only, and the engine's own read-only reports of its context where it has them. **Looking sends no completion request:** one loads the model in Ollama, and the person agreed to a look. A completion is sent only by the probe, after question 5.
   3. **Which model,** from those the engine lists. One alone is confirmed; none, or an engine that does not answer, lets the person type the name, and says the engine was not reached.
   4. **Whether to install the JavaScript interpreter now.** The question names the address it downloads from, and says that the file is checked against the hash this release pins.
   5. **Whether to check that the model acts:** the fitness probe of `model probe`, at most LIM-E2 steps and LIM-E3. The question says so.
 - **The answer.**
   - The file is written, and init says where.
   - **The probe's class** is said as `model probe` says it: acts or not, never "will finish".
-  - **The engine's context,** when the engine reports it and it is below what a task needs: the gap is named, with how to raise it (`-c` for llama-server, `num_ctx` in an Ollama Modelfile; the book's page).
+  - **The engine's context,** when the engine reports it (from the look, or after the probe for an engine that says it only once the model is loaded) and it is below what a task needs: the gap is named, with how to raise it (`-c` for llama-server, `num_ctx` in an Ollama Modelfile; the book's page). Unknown without the probe, it is not guessed: `mimlys status` reads it later.
+  - **A store in use** (another runtime of the person's holds the store the written file names): the interpreter and the probe are skipped, and init says so. The file is written.
   - **The next step:** `mimlys run "<goal>" --scope <your project>`.
   - **"None yet"** writes the commented template with `[backends.default]` commented out, and says what to fill in and which page tells how.
 - **On this machine only.** An address whose host is not a loopback address is refused, with the book's section on a remote backend. init never writes `locality = "remote"` and never sets a policy, never downloads a model, and never edits a file.
@@ -1119,13 +1123,14 @@ One daemon per operating-system user and data directory serves the control API (
   - `config_version = 2`;
   - `[backends.default]` with `kind`, `url` and `model`, each with a line saying what it is;
   - `[runtime]`'s `serve` and `admission_slots` as commented examples;
-  - the book's address.
+  - the book's address (the repository's, https://github.com/nabbisen/mimlys, until the book is published at its own address in 018d).
 - **Without a terminal:**
   - **with `--engine`:** the flags answer the questions, and `--yes` answers yes to the rest (looking, the interpreter's download, the probe);
   - **with `--engine` alone:** no download and no probe;
+  - **with `--url` and no `--engine`:** the engine is `other`;
   - **an engine listing several models with no `--model`:** refused, naming them;
   - **with no flags:** the commented template is written, as "none yet".
-- **`--json`** prints one document: `path`, `engine`, `url`, `model`, `models_listed`, `interpreter` (`installed`, `present` or `skipped`), `probe` (the class, or `skipped`).
+- **`--json`** prints one document: `path`, `engine`, `url`, `model`, `look` (`not_asked`, `no_answer` or `answered`), `models_listed` (the list when `look` is `answered`, else `null`), `interpreter` (`installed`, `present` or `skipped`), `probe` (the class, or `skipped`).
 
 **What names them.**
 - **`status`'s headline:** `next` for `no_backend` is `mimlys init` when no configuration file exists, and the configuration's path otherwise. `init` never edits a file, so a file that exists is the person's to edit.

@@ -1,6 +1,6 @@
 # Handoff 018b — `mimlys demo` and `mimlys init` (release 0.15, phase 2)
 
-**Status (2026-12-02): ready.**
+**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 5 and 6, with the note of 2026-12-02 on decision 5. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
@@ -86,3 +86,41 @@ Run each, and report what fails:
 - **A design defect goes back as a question,** not a local redesign. Two questions are expected and welcome:
   - whether a step of §19.6 cannot be built from the existing paths;
   - whether a sentence of the demo would mislead.
+
+## After review: 018b-4
+
+**Status (2026-12-02): ready.** These are the answers to 018b's thirteen questions that change something, and two findings of the review. All are written into the specification first: external design §19.6 (the look, `look`, the kept demos, the sentence before the event lines, `--url` alone), §10.1 (the card's `[r]eject`) and REQ-APR-007. Build on `main` at or after the commit that carries this section.
+
+1. **`init`'s look sends no completion request.**
+   - **Today:** `init`'s look calls `OpenAiBackend::probe_within`, which settles the decision transport by `POST {url}/chat/completions` (`openai.rs`, `try_tools`). On Ollama that request loads the model: memory and time the person did not agree to, since they agreed to a look. `follow_up` then calls `backend.probe()` again for the context warning, a second set of completions.
+   - **Needed:** the look is the listing (`GET {url}/models`) and the engine's own read-only context reports, within LIM-M4, at that address only. Add the function to `mimlys-model` beside the probe (the probe does not change). A completion is sent only by the fitness probe, after the person agreed to it (question 5, or `--yes`).
+   - **The context warning** comes from the look's reading, or, for an engine that reports its context only once the model is loaded, from what the probe leaves; with neither, it is not said (`status` reads it later). (Question 5.)
+2. **`init --json` gains `look`:** `not_asked`, `no_answer` or `answered`. `models_listed` is the list when `answered`, else `null`. (Question 6.)
+3. **Kept demos are listed.** The `kept` marker is right (question 3). `status --storage` lists kept demos beside the left ones, each with its path and size: text, and `--json` `demos_kept`, left out when empty as `demos_left` is (question 4). Nothing else removes or touches a kept one.
+4. **The card's `[r]eject` follows the profile's `on_reject`** (REQ-APR-007; §10.1). This is the review's finding behind premise 2.
+   - **Today:** the card's `r` always sends `halt: Some(false)` (`follow.rs`, `Decision::Reject`), so `on_reject = "halt"` never applies at the card, the place most rejections happen. `mimlys reject` without `--halt` already sends `None`.
+   - **Needed:** `r` sends `None`, and the card says what it does for this task: `[r]eject (the model proposes again)` under `continue`, `[r]eject (and halt: this profile's on_reject)` under `halt`. `[h]alt` sends `Some(true)`. The plan's card follows the same rule.
+   - **The card must know the profile's choice.** If no view the follower has carries it, add it as an additive field (both ends of a connection are one release).
+   - **Then the demo's profile says `on_reject = "halt"` again,** and the demo's own turning of a rejection into a halt goes: the ordinary path does it. Its sentence after a rejection stays.
+5. **The sentence before the first event line** (question 2c): the lines with a time are mimlys's own record of the task, as `mimlys run` prints it. One sentence, once, before the first such line. The other three sentences of question 2 stay.
+6. **A stop signal at the demo's card** (question 11), on Unix: the demo ends, says that the task was stopped, removes its directory (and keeps it with `--keep`), and the person's store is untouched. Report the exit code it gives. It should be the one `run` gives when stopped at a card; say if not.
+
+**Answered with no change:** the shared-code additions (question 1, 12); the other demo sentences (2a, 2b, 2d); `--url` alone is `other` (7, now in §19.6); the template cites the repository until 018d publishes the book (8); the follow-up skipped when the store is held (9, now in §19.6); the CI step that prints the transcripts (10); Windows's untested interactive paths (11, a limit of the runners). Question 13: the stack landed as three linear commits made from each PR's tested tree. Next time, bring a lower branch's fix onto the upper branch by cherry-pick, not merge.
+
+**Tests,** on all three platforms unless said:
+- **item 1:** a stand-in engine that counts requests by method and path. The look (the function, and `init` on a terminal answering yes to looking and no to the probe, Unix) sends `GET` only, no `POST`; with `--yes`, the only `POST`s come from the probe, after the file is written;
+- **item 2:** `look` for each of its three values;
+- **item 3:** `--keep`, then `status --storage`: listed as kept, not as left, in text and `--json`; a killed demo beside it: one of each;
+- **item 4:** the card's words under each `on_reject` (a unit test of the card's text); on a terminal (Unix) `r` under `continue` lets the model propose again, `r` under `halt` halts, `h` halts under both; the plan's card the same; the demo's reject on a terminal still ends with nothing written;
+- **item 5:** the sentence is in the demo's transcript once, before the first event line;
+- **item 6:** as said, on Unix.
+
+**Mutations:**
+1. the look settling the transport (calling the probe again);
+2. the card's `r` sending `Some(false)`;
+3. `look` saying `not_asked` for an engine that did not answer;
+4. `status --storage` listing a kept demo as left.
+
+**Book and CHANGELOG:** `docs/src/reference/cli.md` (`init --json`'s `look`, `status --storage`'s kept demos), `docs/src/reference/configuration.md` (`on_reject`'s line says that it is what the card's `r` does), and a `### Changed` bullet for `on_reject` at the card. Nothing about the look in the CHANGELOG: `init` is new in this release.
+
+**Return:** `.git-exclude/review-requests/018b-4-after-review/README.md`, with the demo's and `init`'s transcripts again (the CI step), the mutations, and CI's skips against the new baseline: tests not run through the daemon **28, 28, 21 and 25**; the others as before. Report `m2_deadline_interrupts_the_interpreter_in_process` if it fails again on Windows (it failed once in PR #255's first run and passed after).

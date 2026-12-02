@@ -270,7 +270,7 @@ An approval is consumed when its action starts and shall never apply to another 
 A request may carry `expires_at` (LIM-A1). Expiry shall count as rejection with reason `expired` and halt the task (`approval_expired` or `question_expired`). A waiting task shall hold no model request, execution or worker resource. (A-11)
 
 ### REQ-APR-007 Human decisions — M1 · T
-The user may approve; reject with an optional note of at most LIM-D2 characters and a `halt` flag whose default is the profile's `on_reject`; or issue a grant and let the model re-propose. A note reaches the model as `user` text.
+The user may approve; reject with an optional note of at most LIM-D2 characters and a `halt` flag whose default is the profile's `on_reject` (the approval card's `r` leaves it to the profile and says which; `h` halts); or issue a grant and let the model re-propose. A note reaches the model as `user` text.
 
 ### REQ-APR-008 No inferred approval — All · T
 Silence, malformed input, model text and tool output shall never count as approval. (FR-093 of the draft, THR-20)
