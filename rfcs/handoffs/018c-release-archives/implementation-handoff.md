@@ -1,6 +1,6 @@
 # Handoff 018c — The release archives (release 0.15, phase 3)
 
-**Status (2026-12-02): items 1 to 6 landed at `f6d6a33`** (`.git-exclude/reviewed/handoff-018c/README.md`); **018c-2 is ready** (below).
+**Status (2026-12-02): items 1 to 6 landed at `f6d6a33`** (`.git-exclude/reviewed/handoff-018c/README.md`); **018c-2 landed at `f242daa`** (`.git-exclude/reviewed/handoff-018c-2/README.md`). **018c is done**; three small edges of the floors step are carried to 018f (RFC 018's 018f row).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 7, with its refinement of 2026-12-02. **From.** The scope of 0.15, authorized by the owner on 2026-11-30, whose answers fix the shape:
 - the owner's signed tag is the human approval, and CI automates the rest;
@@ -82,7 +82,7 @@ Run each against the script, locally or in the dry run, and report what refuses:
 
 ## After review: 018c-2
 
-**Status (2026-12-02): ready.** These are the answers to 018c's questions, written into external design §22.1 first. Build on `main` at or after the commit that carries this section.
+**Status (2026-12-03): done** (landed at `f242daa`). These are the answers to 018c's questions, written into external design §22.1 first. Build on `main` at or after the commit that carries this section.
 
 1. **An exact compiler** (question 4). `RELEASE_RUSTC` in `release.yml`'s `env` names one version, and the toolchain step installs exactly it.
    - **Set it now** to the `rustc` of `main`'s latest green CI run, and say which run. The release candidate (018f) sets it again.

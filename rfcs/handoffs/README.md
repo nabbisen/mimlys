@@ -93,6 +93,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 6 | [018b-6 After review: the card for a profile the configuration no longer has](./018b-demo-and-init/implementation-handoff.md#after-review-018b-6) | RFC 018 | 018b-5 |
 | 7 | [018c The release archives](./018c-release-archives/implementation-handoff.md) | RFC 018 | — |
 | 8 | [018c-2 After review: an exact compiler, a static C runtime on Windows, macOS 11, the glibc floor checked, one attestation, a tampered tag](./018c-release-archives/implementation-handoff.md#after-review-018c-2) | RFC 018 | 018c |
+| 9 | [018d The book, published and rewritten for a newcomer](./018d-the-book/implementation-handoff.md) | RFC 018 | 018c |
 
 ## Release 0.14
 

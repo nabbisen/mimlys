@@ -832,6 +832,12 @@ Documentation is an mdbook under `docs/`; the README follows the project rules; 
 ### REQ-ENG-007 Release archives — M10 · T
 Each release tag shall have ready-made archives for the platforms CI tests, built by a workflow from the tag that the owner signed, each archive smoke-tested on the runner that built it, attested, and listed in `SHA256SUMS`. The workflow shall refuse a tag not signed by the owner's pinned key, hold no secret but its token, and run without publishing on every pull request that changes it. (RFC 018 decision 7; external design §22.1)
 
+### REQ-ENG-008 The published book — M10 · T
+The book shall be published as one site: at its root the book of the latest release, at `/dev/` the book of `main` under a banner, every page naming its version, rebuilt on every push to `main` and at every published release. (RFC 018 decision 8; external design §22.2)
+
+### REQ-ENG-009 Tested blocks — M10 · T
+Every command block in the pages for new users shall be run in CI on the platforms it is written for, or carry a reason from a fixed set why it is not; a block with neither, or a Unix block without its PowerShell twin, shall fail CI. (RFC 018 decision 8; external design §22.3)
+
 ---
 
 ## 23. Testing

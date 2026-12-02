@@ -127,7 +127,7 @@ The review ran 0.14.0 in an empty home and read the README and the book as a new
 | 018c | Decision 7: the binaries |
 | 018d | Decision 8: the book (and `init`'s template then cites the book's address, not the repository's; the Install page names each archive's floor, glibc 2.34 and macOS 11, and "tidying up" names what mimlys writes outside its data directory, §22.1) |
 | 018e | Decision 9: the project's face |
-| 018f | The release candidate, and the walk-through of decision 10 (it sets `RELEASE_RUSTC` to its green CI run's compiler; the release workflow's tag path is first run on a pre-release tag the owner signs, e.g. `0.15.0-rc.1`, its draft deleted after: proposed, the owner decides then) |
+| 018f | The release candidate, and the walk-through of decision 10 (it sets `RELEASE_RUSTC` to its green CI run's compiler; the release workflow's tag path is first run on a pre-release tag the owner signs, e.g. `0.15.0-rc.1`, its draft deleted after: proposed, the owner decides then; and from the review of 018c-2: the floors step fails closed on an OS it does not know and on a Windows binary in which it finds no DLL name, e.g. no `kernel32.dll`, and its glibc limit equals the floor the book states, 2.34) |
 
 ## Not in this RFC
 

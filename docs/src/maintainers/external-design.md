@@ -1293,6 +1293,63 @@ Every task records the decision, event and action schema versions, the policy ha
   - on Windows, the worker's AppContainer profile, which the system makes (`%LOCALAPPDATA%\Packages\mimlys-<hash>`).
 - **Never:** an update by itself, an installer script, a `curl | sh`. `cargo install --locked mimlys` stays.
 
+### 22.2 The published book (REQ-ENG-008; RFC 018 decision 8, from 0.15)
+
+**One site, `https://nabbisen.github.io/mimlys/`, built by `.github/workflows/book.yml`.**
+
+- **What is where:**
+  - **the root** is the book of the latest release, the one GitHub marks latest (`releases/latest`). A pushed tag, or a draft release, does not move it; publishing the release does;
+  - **`/dev/`** is the book of `main`.
+- **When it is rebuilt:**
+  - on every push to `main`;
+  - on `release: published`;
+  - on demand (`workflow_dispatch`).
+  - A pull request that changes the workflow or its scripts gets a dry run: both books are built and decorated, and nothing is uploaded or deployed.
+  - Concurrency group `pages`, never cancelled in progress.
+- **The root's tag is checked** by `scripts/verify-release-tag.sh`, from `main`'s tree, before its book is built. A refused tag fails the run, and the site stays as it was.
+- **mdbook** is the version CI pins (0.5.4), installed from crates.io with `--locked`. That checks the crate's checksum against the index. It is never a download of a release binary.
+- **The decoration is the workflow's,** applied to the built HTML of either book. It does not come from the tree being built, so an older release's book gets it too. It is static HTML and needs no JavaScript:
+  - **every page names its version:** `mimlys <version>` at the root, and on `/dev/` "development version: `main` at `<short commit>`, `<date>`";
+  - **every `/dev/` page carries a banner:** "This describes the development version of mimlys, not a release. For mimlys <version>, read the book of the latest release." It links to the same page at the root when that page exists, and to the root otherwise;
+  - **every root page links to `/dev/`** once, in the version line.
+- **Paths:** each book is built with its own `site-url` (`/mimlys/` and `/mimlys/dev/`), so that its 404 page and search work.
+- **Permissions:**
+  - the build job has `contents: read`, and uploads with `actions/upload-pages-artifact`;
+  - the deploy job alone has `pages: write` and `id-token: write`, in the `github-pages` environment, with `actions/deploy-pages`;
+  - every action is pinned by hash.
+- **Until 0.15 is published,** the root is 0.14.0's book. That is true to what a user installs from that release.
+
+### 22.3 Tested blocks (REQ-ENG-009; RFC 018 decision 8, from 0.15)
+
+**The pages for new users are:**
+- `README.md`;
+- `docs/src/introduction.md`;
+- every page under the book's "For new users" part.
+
+**In them, a command block a user may copy is a fenced block whose language is `sh` or `powershell`.** Its info string carries exactly one mark:
+- **`tested`** (`sh,tested`, `powershell,tested`): CI runs it;
+- **`untested=<reason>`**, the reason one of:
+  - `install`: it downloads or installs mimlys itself;
+  - `model`: it needs a model engine;
+  - `machine`: it changes the person's system beyond mimlys's own folders (uninstalling, a grant on a user folder);
+  - `illustration`: it shows a shape to adapt, such as a placeholder path, and is not meant to be run as written.
+
+**Pairs.** A `sh` block is followed by its `powershell` twin, and the reverse, unless it carries `unix-only` or `windows-only` (`sh,tested,unix-only`). Output and configuration blocks (`text`, `toml`, `json`) are not command blocks.
+
+**The check,** `scripts/check-book-blocks.sh`, is a job of its own in `ci.yml`. It fails on:
+- a command block with no mark, or two marks;
+- a reason outside the set;
+- a missing twin;
+- a command block of another language (`bash`, `console`, `shell`, `ps1`, or none) in those pages.
+
+**The runner,** a test of `crates/mimlys` (`tests/book_blocks.rs`), runs the `tested` blocks:
+- **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows (`powershell -NoProfile`, `$ErrorActionPreference = 'Stop'`).
+- **In what world:** a page's blocks run in order, in one world of their own: a temporary home and data directory, with the built `mimlys` and `mimlys-worker` first on `PATH`, and nothing of the runner's.
+- **What passes:** a block passes when it exits 0.
+- **What fails:** a block that needs something the world lacks fails, and says which page and block failed.
+
+**The examples of output** on those pages (`text` blocks after a command) are copied from what the tested block prints. A block whose output differs on each run (ids, times) shows it with `…` where it differs.
+
 ---
 
 ## 23. Acceptance demonstrations
