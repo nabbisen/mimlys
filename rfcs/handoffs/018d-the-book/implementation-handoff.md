@@ -1,6 +1,6 @@
 # Handoff 018d — The book, published and rewritten for a newcomer (release 0.15, phase 4)
 
-**Status (2026-12-03): ready.**
+**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 8, and its 018d row. **From.** The scope of 0.15, authorized by the owner on 2026-11-30. The owner's answer on publishing: not only at release tags. The owner configured Pages to build from a workflow.
 
@@ -100,3 +100,41 @@ Each PR is based on the one below it. **When a lower PR changes after review, br
   - a block that cannot be tested and fits no reason;
   - a message the code prints that would mislead a reader of "When something goes wrong". That is a defect of the message, and goes back as a question.
 - **Never:** deploy the site from a branch, or run the deploy job by any means but its own trigger on `main`. Deploying happens only after the architect lands PR 1.
+
+## After review: 018d-4
+
+**Status (2026-12-03): ready.** These are the answers to 018d's questions that change something, and two findings of the review. §22.2 and §22.3 are amended first. Build on `main` at or after the commit that carries this section. One PR.
+
+1. **A published release rebuilds the book by dispatch** (question 2). The `github-pages` environment deploys from `main` only: one branch policy, `main`, read from the repository's settings. So a deploy on `release: published`, which runs on the tag's ref, would be refused at the first release.
+   - **Today:** `book.yml` builds and deploys on that event.
+   - **Needed:** on `release: published`, one job only, with `permissions: actions: write` and nothing else, runs `gh workflow run book.yml --ref main`. The build and deploy jobs gain `if: github.event_name != 'release'`.
+   - **The dispatched run** is an ordinary `workflow_dispatch` on `main`, which already builds the root from `releases/latest`.
+2. **mdbook installed in every run, never from a cache** (the lead's finding): `cargo install mdbook --version 0.5.4 --locked` in `book.yml`, with no `actions/cache` step. `ci.yml`'s rules job may keep its cache, since it publishes nothing.
+3. **A committed test of the block check's refusals** (the review's mutation survived).
+   - **The finding:** with `bash` removed from the refused languages in `check-book-blocks.sh`, the check still passed on the repository, because no page holds a `bash` block. Nothing in CI would see the rule go.
+   - **Needed:** commit the fixture pages the request showed on a scratch tree (no mark, two marks, a reason outside the set, a twin missing either way, each refused language, and a control that passes), and a test script the check's job runs after the check.
+   - **Each refusal** must be seen with its own reason.
+4. **Links and anchors inside `/dev/`'s book are checked** in every build and dry run (§22.2). The build fails on a broken one. Use the check you ran by hand.
+   - **First, fix the two broken anchors** (`reference/host-tools.html#what-a-tool-may-do-in-the-workspaces`) (question 10).
+
+**Answered with no change:**
+- **Question 1 (the audit):** the yanked crate was bumped by the architect, at `55a36ce`.
+- **Question 3:** the pin's agreement is already checked (`book.yml`, "the pin is release.yml's").
+- **Question 4:** the wider dry-run triggers are right.
+- **Question 5:** `CARGO_BIN_EXE_*` is built by the same `cargo test`.
+- **Question 6:** Windows's `init` blocks stay untested, as `model` or `machine`.
+- **Question 7:** the figures were checked against their evidence (9 of 10, `m4-report.md`; 16 384, `m8-report.md`; about 4.7 GB in two parts, as the publisher lists the file).
+- **Questions 8 and 9:** right.
+- **The Microsoft quotes** ("Windows protected your PC", "Run anyway") are SmartScreen's words.
+
+**Tests:**
+- **item 1:** the dry run can show only the jobs' conditions. Show `gh workflow run`'s line, and read the conditions back in the request;
+- **item 2:** the dry run's log, with no cache step;
+- **item 3:** the check's job, with each fixture's verdict;
+- **item 4:** the dry run's link check, with its count.
+
+**Mutations:**
+1. `bash` removed from the refused languages (the review's): the fixture test fails;
+2. one internal link broken on a scratch page of `/dev/`'s book, on a throwaway PR: the link check fails.
+
+**Return:** `.git-exclude/review-requests/018d-4-after-review/README.md`, with CI's skips against the baseline (28, 28, 21, 25; 0, 0, 0, 2; 0, 0, 0, 2).

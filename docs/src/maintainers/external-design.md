@@ -1302,12 +1302,13 @@ Every task records the decision, event and action schema versions, the policy ha
   - **`/dev/`** is the book of `main`.
 - **When it is rebuilt:**
   - on every push to `main`;
-  - on `release: published`;
-  - on demand (`workflow_dispatch`).
+  - on demand (`workflow_dispatch`, from `main`);
+  - on `release: published`, by dispatch. That event runs on the tag's ref, and the `github-pages` environment deploys from `main` only (its one branch policy). So on that event, a job of its own, with `actions: write` and nothing else, runs `gh workflow run book.yml --ref main`, and the build and deploy jobs do not run on the event itself.
   - A pull request that changes the workflow or its scripts gets a dry run: both books are built and decorated, and nothing is uploaded or deployed.
   - Concurrency group `pages`, never cancelled in progress.
 - **The root's tag is checked** by `scripts/verify-release-tag.sh`, from `main`'s tree, before its book is built. A refused tag fails the run, and the site stays as it was.
-- **mdbook** is the version CI pins (0.5.4), installed from crates.io with `--locked`. That checks the crate's checksum against the index. It is never a download of a release binary.
+- **mdbook** is the version CI pins (0.5.4), installed from crates.io with `--locked`. That checks the crate's checksum against the index. It is never a download of a release binary, and **never restored from a cache:** what is deployed is built by a tool installed in the same run, as in `release.yml`.
+- **The dry run, and every build, fail on a broken link or anchor inside `/dev/`'s book.** The root, an older release's book, is not checked, since it cannot be changed.
 - **The decoration is the workflow's,** applied to the built HTML of either book. It does not come from the tree being built, so an older release's book gets it too. It is static HTML and needs no JavaScript:
   - **every page names its version:** `mimlys <version>` at the root, and on `/dev/` "development version: `main` at `<short commit>`, `<date>`";
   - **every `/dev/` page carries a banner:** "This describes the development version of mimlys, not a release. For mimlys <version>, read the book of the latest release." It links to the same page at the root when that page exists, and to the root otherwise;
@@ -1336,7 +1337,7 @@ Every task records the decision, event and action schema versions, the policy ha
 
 **Pairs.** A `sh` block is followed by its `powershell` twin, and the reverse, unless it carries `unix-only` or `windows-only` (`sh,tested,unix-only`). Output and configuration blocks (`text`, `toml`, `json`) are not command blocks.
 
-**The check,** `scripts/check-book-blocks.sh`, is a job of its own in `ci.yml`. It fails on:
+**The check,** `scripts/check-book-blocks.sh`, is a job of its own in `ci.yml`. The same job runs its committed test: fixture pages for every refusal below and a control page that passes. It fails on:
 - a command block with no mark, or two marks;
 - a reason outside the set;
 - a missing twin;
