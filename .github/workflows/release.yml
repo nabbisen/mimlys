@@ -121,7 +121,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-pc-windows-msvc, os: windows-latest, ext: zip, exe: ".exe" }
           - { target: x86_64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "", rosetta: true }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -132,7 +131,6 @@ jobs:
       EXE: ${{ matrix.exe }}
       # macOS 11 and later, for both Apple targets: each Apple row names its minimum (`macos_min`);
       # the other rows leave it empty, and no other target reads the variable.
-      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_min }}
       # Windows links the C runtime statically, for that target only (so no Visual C++
       # Redistributable is needed). Cargo reads `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` for that triple
       # alone: the variable is in every job and no other target reads it. It is not in
