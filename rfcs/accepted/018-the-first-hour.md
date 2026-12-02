@@ -125,9 +125,9 @@ The review ran 0.14.0 in an empty home and read the README and the book as a new
 | 018a | Decisions 1 to 4: words that are true |
 | 018b | Decisions 5 and 6: `demo` and `init` (the first run and `--help`'s "Start here" then name them) |
 | 018c | Decision 7: the binaries |
-| 018d | Decision 8: the book (and `init`'s template then cites the book's address, not the repository's) |
+| 018d | Decision 8: the book (and `init`'s template then cites the book's address, not the repository's; the Install page names each archive's floor, glibc 2.34 and macOS 11, and "tidying up" names what mimlys writes outside its data directory, §22.1) |
 | 018e | Decision 9: the project's face |
-| 018f | The release candidate, and the walk-through of decision 10 |
+| 018f | The release candidate, and the walk-through of decision 10 (it sets `RELEASE_RUSTC` to its green CI run's compiler; the release workflow's tag path is first run on a pre-release tag the owner signs, e.g. `0.15.0-rc.1`, its draft deleted after: proposed, the owner decides then) |
 
 ## Not in this RFC
 

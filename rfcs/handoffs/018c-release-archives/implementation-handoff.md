@@ -1,6 +1,6 @@
 # Handoff 018c — The release archives (release 0.15, phase 3)
 
-**Status (2026-12-02): ready.**
+**Status (2026-12-02): items 1 to 6 landed at `f6d6a33`** (`.git-exclude/reviewed/handoff-018c/README.md`); **018c-2 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 7, with its refinement of 2026-12-02. **From.** The scope of 0.15, authorized by the owner on 2026-11-30, whose answers fix the shape:
 - the owner's signed tag is the human approval, and CI automates the rest;
@@ -79,3 +79,43 @@ Run each against the script, locally or in the dry run, and report what refuses:
   - **if `ubuntu-22.04` or `ubuntu-22.04-arm` is not offered,** say what is, and do not choose a newer floor yourself;
   - **if an archive's binary needs something** the target machine may not have (a runtime DLL on Windows, for example), report it.
 - **Never:** push a tag, publish a release, or run the publication job by any means.
+
+## After review: 018c-2
+
+**Status (2026-12-02): ready.** These are the answers to 018c's questions, written into external design §22.1 first. Build on `main` at or after the commit that carries this section.
+
+1. **An exact compiler** (question 4). `RELEASE_RUSTC` in `release.yml`'s `env` names one version, and the toolchain step installs exactly it.
+   - **Set it now** to the `rustc` of `main`'s latest green CI run, and say which run. The release candidate (018f) sets it again.
+   - **The build step prints `rustc -vV`** and fails if the version is not `RELEASE_RUSTC`.
+   - **`ci.yml` does not change.**
+2. **Windows links the C runtime statically** (question 2): `-C target-feature=+crt-static` for `x86_64-pc-windows-msvc` only, through that job's `RUSTFLAGS` or a target-scoped `[target.…]` setting in the workflow. Not in `.cargo/config.toml`, which every build would read.
+   - **The smoke test fails** if either `.exe` names `VCRUNTIME140.dll`, or any `vcruntime`/`msvcp` DLL.
+   - **The demo still passes** on the static build.
+3. **macOS 11 for both targets** (question 6): `MACOSX_DEPLOYMENT_TARGET=11.0` in both macOS jobs. The smoke test reads each binary's minimum (`vtool -show-build`, or `otool -l` for `LC_BUILD_VERSION` or `LC_VERSION_MIN_MACOSX`) and fails unless it is 11.0.
+4. **The glibc floor is checked** (question 1): the Linux smoke test fails if any `GLIBC_` symbol of either binary is above 2.35, and prints the highest.
+5. **One attestation for every archive** (question 5): one `attest-build-provenance` step whose `subject-path` names `dist/*.tar.gz` and `dist/*.zip` (check the action's syntax for several paths). The five named steps go.
+   - **The step is not run before a tag,** so say how the pattern was checked: by reading the pinned action's source, as you did, and by a `ls` of the same patterns in the dry run's `sums` job.
+6. **A tampered tag in the test** (the review's case). In the made-key tree:
+   - **the case:** a signed tag whose message was altered after signing (a new tag object from the signed one's text with a line added, made by `git mktag`);
+   - **the verdict:** refused, `the signature is bad`;
+   - **add it to `--mutants`** with the `BADSIG` refusal removed. The verdict must then still be a refusal, by the `VALIDSIG` count, with the other reason. Make the mutant's expected result say so: the layers are two, and the test shows both.
+
+**Answered with no change:**
+- **The floor's runner:** `ubuntu-22.04` and its arm runner, as used (question 1).
+- **The registry and the AppContainer profile** outside the data directory (question 3): the demo's promise is about the person's project, tasks and configuration, and stays true. §22.1 now lists what mimlys writes outside the data directory, for the book's "tidying up" (018d).
+- **The unsigned binaries** (question 7): as §22.1 says.
+- **The untested tag path:** it is first run in 018f. Proposed there: a pre-release tag the owner signs, whose draft is deleted after. The owner decides then.
+
+**Tests:** the dry run again, showing:
+- `rustc -vV` equal to `RELEASE_RUSTC` on each of the five jobs;
+- each new check passing, with what it read;
+- the tampered verdict, and its mutant.
+
+**Mutations,** each reported as the dry-run step or local run that fails:
+1. `RELEASE_RUSTC` set to a version different from the installed one;
+2. the Windows job without `+crt-static`;
+3. one macOS job without `MACOSX_DEPLOYMENT_TARGET`.
+
+If one of these can only be shown in a dry run, put the mutants on a throwaway branch with a draft PR of its own, never on the work's branch. Say which run showed each, then close that PR and delete the branch.
+
+**CHANGELOG:** the `### Added` line names the floors (glibc 2.34, macOS 11, and Windows needing nothing more). **Return:** `.git-exclude/review-requests/018c-2-after-review/README.md`.

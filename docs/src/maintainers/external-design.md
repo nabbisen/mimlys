@@ -1253,11 +1253,14 @@ Every task records the decision, event and action schema versions, the policy ha
   - a tag whose commit is not on `main`.
 
   On a pull request the script checks the latest release tag instead, and also checks that it refuses an unsigned tag and a tag signed by a key made in the job.
-- **2. The builds,** one job per target, `cargo build --release --locked` with the toolchain CI pins:
+- **2. The builds,** one job per target, `cargo build --release --locked -p mimlys --bin mimlys --bin mimlys-worker`:
+  - **the compiler is exact:** `RELEASE_RUSTC` in the workflow names one `rustc` version. The release candidate sets it to the version its own green CI run used, so the release is built by the compiler that tested it;
+  - **Windows links the C runtime statically** (`-C target-feature=+crt-static`, for that target only), so no Visual C++ Redistributable is needed;
+  - **macOS builds for macOS 11 and later** (`MACOSX_DEPLOYMENT_TARGET=11.0`, both targets).
 
   | Target | Runner | Note |
   |---|---|---|
-  | `x86_64-unknown-linux-gnu` | the oldest Ubuntu runner GitHub offers (`ubuntu-22.04` when written) | glibc floor: that runner's (2.35) |
+  | `x86_64-unknown-linux-gnu` | the oldest Ubuntu runner GitHub offers (`ubuntu-22.04` when written) | glibc floor: the binaries' highest `GLIBC_` symbol (2.34 at 0.15), never above the runner's (2.35) |
   | `aarch64-unknown-linux-gnu` | its arm runner (`ubuntu-22.04-arm`) | the same floor |
   | `x86_64-pc-windows-msvc` | `windows-latest` | |
   | `aarch64-apple-darwin` | `macos-latest` | |
@@ -1266,10 +1269,16 @@ Every task records the decision, event and action schema versions, the policy ha
   Each archive is `mimlys-<version>-<target>.tar.gz` (`.zip` for Windows), holding one folder of the same name with `mimlys`, `mimlys-worker`, `LICENSE`, `NOTICE` and `README.md`.
 - **3. The smoke test,** on the runner that built it, from the unpacked archive, in a temporary data directory and never the runner's own:
   - `mimlys --version` names the tag's version;
-  - `mimlys demo --yes --json` says `outcome: "completed"` and `promoted: true`: the binary, the worker, the store, the workspace and the card, with no model.
+  - `mimlys demo --yes --json` says `outcome: "completed"` and `promoted: true`: the binary, the worker, the store, the workspace and the card, with no model;
+  - **what the binaries ask of the machine,** checked:
+    - on Linux, no `GLIBC_` symbol above 2.35;
+    - on Windows, no import of `VCRUNTIME140.dll`;
+    - on macOS, a minimum of 11.0.
+
+    Each is printed with the binaries' other needs.
 - **4. The publication** (on a tag only, after every build and smoke test passed):
-  - **`SHA256SUMS`:** one line per archive, `<sha256>  <file name>`, sorted by name;
-  - **an attestation per archive** (`actions/attest-build-provenance`), binding it to this repository, this workflow and the tag's commit;
+  - **`SHA256SUMS`:** one line per archive, `<sha256>  <file name>`, sorted by name. It is written by a read-only job, which the pull request's dry run also runs, and checked again by the publication;
+  - **one attestation naming every archive by its digest** (`actions/attest-build-provenance` on `dist/*.tar.gz` and `dist/*.zip`), binding each to this repository, this workflow and the tag's commit. `gh attestation verify <archive>` checks one archive against it;
   - **a draft GitHub release** titled `<version>` on the tag, with the archives and `SHA256SUMS`.
 
   **The architect publishes the draft** with its notes (`gh release edit <version> --draft=false --latest --notes-file …`) after checking it. The workflow never publishes a release, a crate or the book.
@@ -1279,6 +1288,9 @@ Every task records the decision, event and action schema versions, the policy ha
   - `gh attestation verify <archive> --repo nabbisen/mimlys`.
 
   macOS and Windows show their warning for an unsigned program. The page says what each shows, and asks for the attestation first.
+- **Outside the data directory, mimlys writes** (the Install page's "tidying up" names them; the demo's promise is about the person's project, tasks and configuration, and stays true):
+  - the registry of running runtimes (`$XDG_RUNTIME_DIR/mimlys`, else `<platform data dir>/mimlys/run`; `%LOCALAPPDATA%\mimlys\run`);
+  - on Windows, the worker's AppContainer profile, which the system makes (`%LOCALAPPDATA%\Packages\mimlys-<hash>`).
 - **Never:** an update by itself, an installer script, a `curl | sh`. `cargo install --locked mimlys` stays.
 
 ---
