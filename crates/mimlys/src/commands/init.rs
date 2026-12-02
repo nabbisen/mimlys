@@ -350,10 +350,11 @@ pub async fn run(
     }
     let reached = answers.listing.as_ref().is_some_and(|l| l.reached);
     let (interpreter, probe) = follow_up(&path, &answers, reached, shown).await;
-    shown.line(if reached {
-        words::INIT_NEXT_RUN
-    } else {
-        words::INIT_NEXT_STATUS
+    // The engine is said not to run only when it was looked at and did not answer.
+    shown.line(match &answers.listing {
+        Some(listing) if listing.reached => words::INIT_NEXT_RUN,
+        Some(_) => words::INIT_NEXT_STATUS,
+        None => words::INIT_NEXT_NOT_LOOKED,
     });
     Output::new(json).value(&serde_json::json!({
         "path": path.to_string_lossy(),

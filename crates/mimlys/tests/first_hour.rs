@@ -858,6 +858,13 @@ fn req_cli_012_a_file_with_no_engine_yet_is_accepted_by_check() {
         ],
     );
     assert_eq!(code, 0, "{stdout}\n{stderr}");
+    // An engine that was not looked at is not said to be down: nothing is known of it.
+    assert!(
+        stdout.contains("the engine was not looked at")
+            && stdout.contains("next: `mimlys status` looks at the engine")
+            && !stdout.contains("start the engine"),
+        "{stdout}"
+    );
     let (code, checked, stderr) = world.run(Some(&named), &["check"]);
     assert_eq!(code, 0, "{checked}\n{stderr}");
     assert!(checked.contains("11434"), "{checked}");
