@@ -1,0 +1,551 @@
+//! The command blocks of the pages for new users, run (REQ-ENG-009; RFC 018 decision 8; external
+//! design §22.3; handoff 018d).
+//!
+//! The pages for new users are `README.md`, `docs/src/introduction.md` and every page that
+//! `docs/src/SUMMARY.md` links under its part "For new users". In them a command block is a fenced
+//! block whose language is `sh` or `powershell`, with one mark (`tested`, or `untested=<reason>`)
+//! and, optionally, `unix-only` or `windows-only`. `scripts/check-book-blocks.sh` refuses a block
+//! that is not marked, a twin that is missing and the rest; this runner **runs** the `tested`
+//! blocks:
+//!
+//! - **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows
+//!   (`powershell -NoProfile`, with `$ErrorActionPreference = 'Stop'` and, after each statement
+//!   that ends a line, the exit code of the last native command: PowerShell's `-File` does not
+//!   carry one command's failure to the end of a script).
+//! - **In what world:** the blocks of a page run in order, in one world of their own: a temporary
+//!   home, with the built `mimlys` and `mimlys-worker` first on `PATH`, and nothing of the
+//!   runner's environment. (On Windows the known folders are the system's and the variables do not
+//!   move them: a block meets the machine's own `%LOCALAPPDATA%` there, as `first_hour.rs` says.)
+//! - **What passes:** a block that exits 0. **What fails:** any other end, and the failure says
+//!   which page and which block, with its text and what it printed.
+//!
+//! The runner runs embedded: it starts `sh` or `powershell`, never `mimlys` itself through
+//! `run_bounded`, so a served run (`MIMLYS_TEST_SERVED=1`) does not serve it and it needs no entry
+//! in `NOT_SERVED`. A daemon a block starts ends with its world (`mimlys daemon stop`), and by itself
+//! after a minute if even that fails.
+//!
+//! What a run prints (visible with `--nocapture`, and with every failure): one line for each
+//! tested block, `ok  <page>  block <n> of <m>  (line <l>, <language>)`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+mod common;
+use common::run_bounded;
+
+/// The reasons a block may give for not being run (external design §22.3).
+const REASONS: [&str; 4] = ["install", "model", "machine", "illustration"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lang {
+    Sh,
+    PowerShell,
+}
+
+/// A command block of a page.
+#[derive(Debug)]
+struct Block {
+    lang: Lang,
+    tested: bool,
+    unix_only: bool,
+    windows_only: bool,
+    /// The line of its opening fence, from 1.
+    line: usize,
+    text: String,
+}
+
+impl Block {
+    /// Whether this platform runs it: `sh` on Unix, `powershell` on Windows, and not the other
+    /// platform's own.
+    fn runs_here(&self) -> bool {
+        self.tested
+            && if cfg!(windows) {
+                self.lang == Lang::PowerShell && !self.unix_only
+            } else {
+                self.lang == Lang::Sh && !self.windows_only
+            }
+    }
+}
+
+/// The fence a line opens, if it does: its character, its length and its info string.
+fn opens(line: &str) -> Option<(char, usize, String)> {
+    let t = line.trim_start();
+    let c = t.chars().next()?;
+    if c != '`' && c != '~' {
+        return None;
+    }
+    let n = t.chars().take_while(|x| *x == c).count();
+    (n >= 3).then(|| (c, n, t[n..].trim().to_owned()))
+}
+
+/// Whether `line` closes a fence of `c`, `n` long.
+fn closes(line: &str, c: char, n: usize) -> bool {
+    let t = line.trim();
+    t.chars().count() >= n && t.chars().all(|x| x == c)
+}
+
+/// The command blocks of a Markdown page, in order, read as `scripts/check-book-blocks.sh` reads
+/// them. An `Err` names the page and the line of a block whose info string is not one the check
+/// accepts (the check names it first; the runner does not run what it does not understand).
+fn command_blocks(page: &str, markdown: &str) -> Result<Vec<Block>, String> {
+    let lines: Vec<&str> = markdown.lines().collect();
+    let mut blocks = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some((c, n, info)) = opens(lines[i]) else {
+            i += 1;
+            continue;
+        };
+        let opener = i;
+        let indent = lines[i].len() - lines[i].trim_start().len();
+        let mut body = Vec::new();
+        i += 1;
+        while i < lines.len() && !closes(lines[i], c, n) {
+            let line = lines[i];
+            let strip = line.len() - line.trim_start().len();
+            body.push(&line[strip.min(indent)..]);
+            i += 1;
+        }
+        if i >= lines.len() {
+            return Err(format!(
+                "{page}:{}: a fenced block that is never closed",
+                opener + 1
+            ));
+        }
+        i += 1;
+        let mut words = info.split(',');
+        let lang = words
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .next()
+            .unwrap_or_default();
+        let lang = match lang {
+            "sh" => Lang::Sh,
+            "powershell" => Lang::PowerShell,
+            _ => continue,
+        };
+        let at = format!("{page}:{}", opener + 1);
+        let (mut marks, mut tested) = (0, false);
+        let (mut unix_only, mut windows_only) = (false, false);
+        for word in words.map(str::trim) {
+            match word {
+                "tested" => {
+                    marks += 1;
+                    tested = true;
+                }
+                "unix-only" => unix_only = true,
+                "windows-only" => windows_only = true,
+                w if w
+                    .strip_prefix("untested=")
+                    .is_some_and(|r| REASONS.contains(&r)) =>
+                {
+                    marks += 1;
+                }
+                w => return Err(format!("{at}: `{w}` in the info string is no mark")),
+            }
+        }
+        if marks != 1 {
+            return Err(format!("{at}: {marks} marks, not one"));
+        }
+        let mut text = body.join("\n");
+        text.push('\n');
+        blocks.push(Block {
+            lang,
+            tested,
+            unix_only,
+            windows_only,
+            line: opener + 1,
+            text,
+        });
+    }
+    Ok(blocks)
+}
+
+/// The pages `SUMMARY.md` links under its part "For new users", as paths relative to `docs/src`.
+fn new_user_pages(summary: &str) -> Vec<String> {
+    let mut pages = Vec::new();
+    let mut inside = false;
+    for line in summary.lines() {
+        if line.starts_with("# ") {
+            inside = line == "# For new users";
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(at) = rest.find("](") {
+            rest = &rest[at + 2..];
+            let Some(end) = rest.find(')') else { break };
+            let target = rest[..end].trim_start_matches("./");
+            rest = &rest[end + 1..];
+            if target.ends_with(".md") && !target.contains("://") {
+                pages.push(target.to_owned());
+            }
+        }
+    }
+    pages
+}
+
+/// The pages for new users of the repository at `root`: name and path.
+fn pages(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut pages = vec![
+        ("README.md".to_owned(), root.join("README.md")),
+        (
+            "docs/src/introduction.md".to_owned(),
+            root.join("docs/src/introduction.md"),
+        ),
+    ];
+    let summary = std::fs::read_to_string(root.join("docs/src/SUMMARY.md"))
+        .map_err(|e| format!("docs/src/SUMMARY.md: {e}"))?;
+    let listed = new_user_pages(&summary);
+    if listed.is_empty() {
+        return Err("the part \"For new users\" of SUMMARY.md links no page".into());
+    }
+    for page in listed {
+        pages.push((
+            format!("docs/src/{page}"),
+            root.join("docs/src").join(&page),
+        ));
+    }
+    Ok(pages)
+}
+
+/// The world of a page: a home of its own and the built binaries first on `PATH`.
+struct World {
+    dir: tempfile::TempDir,
+    bin: PathBuf,
+}
+
+impl World {
+    fn new() -> Self {
+        // A path to a Unix socket is limited to about 104 bytes (external design §19.5), and the
+        // daemon's socket lies under the home: on Unix the world is under `/tmp`, short on every
+        // platform, and not under the long per-user temporary directory of macOS.
+        let base = if cfg!(unix) && Path::new("/tmp").is_dir() {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        let dir = tempfile::Builder::new()
+            .prefix("mly-")
+            .rand_bytes(8)
+            .tempdir_in(base)
+            .expect("a directory for the world");
+        for sub in ["h", "t", "work", "r"] {
+            std::fs::create_dir_all(dir.path().join(sub)).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.path().join("r"), std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+        }
+        let bin = Path::new(env!("CARGO_BIN_EXE_mimlys"))
+            .parent()
+            .expect("the directory of the built mimlys")
+            .to_path_buf();
+        Self { dir, bin }
+    }
+
+    fn path(&self, sub: &str) -> PathBuf {
+        self.dir.path().join(sub)
+    }
+
+    /// `program` with the world's environment and nothing of the runner's: a home of its own and
+    /// the built binaries first on `PATH`; the working directory is the world's `work`.
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut cmd = Command::new(program);
+        cmd.env_clear().current_dir(self.path("work"));
+        let home = self.path("h");
+        let temp = self.path("t");
+        let bin = self.bin.to_string_lossy().into_owned();
+        if cfg!(windows) {
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            for key in [
+                "SystemRoot",
+                "windir",
+                "SystemDrive",
+                "ComSpec",
+                "PATHEXT",
+                "ProgramFiles",
+                "ProgramData",
+                "PROCESSOR_ARCHITECTURE",
+                "NUMBER_OF_PROCESSORS",
+                "OS",
+            ] {
+                if let Some(value) = std::env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
+            cmd.env(
+                "PATH",
+                format!(r"{bin};{root}\System32;{root};{root}\System32\WindowsPowerShell\v1.0"),
+            );
+            cmd.env("USERPROFILE", &home)
+                .env("APPDATA", home.join("AppData").join("Roaming"))
+                .env("LOCALAPPDATA", home.join("AppData").join("Local"))
+                .env("TEMP", &temp)
+                .env("TMP", &temp);
+        } else {
+            cmd.env("PATH", format!("{bin}:/usr/bin:/bin"))
+                .env("HOME", &home)
+                .env("XDG_RUNTIME_DIR", self.path("r"))
+                .env("TMPDIR", &temp)
+                .env("TERM", "dumb");
+        }
+        // A daemon that a block starts and a failure leaves ends by itself (the debug seam of
+        // LIM-O13), as in `book_examples.rs`.
+        cmd.env("MIMLYS_DAEMON_IDLE_MS", "60000");
+        cmd
+    }
+
+    /// The command that runs one block's script file.
+    fn block_command(&self, lang: Lang, script: &Path) -> Command {
+        match lang {
+            Lang::Sh => {
+                let mut cmd = self.command("sh");
+                cmd.arg("-e").arg(script);
+                cmd
+            }
+            Lang::PowerShell => {
+                let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+                let mut cmd = self.command(format!(
+                    r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe"
+                ));
+                cmd.args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
+                .arg(script);
+                cmd
+            }
+        }
+    }
+
+    /// Ends a daemon a block started, and says nothing if there is none. (Not through
+    /// `run_bounded`, which wants the registry's test variable of every `mimlys` it runs: this
+    /// world is the user's, not a test environment's.)
+    fn stop_daemon(&self) {
+        let mut cmd = self.command(self.bin.join(if cfg!(windows) {
+            "mimlys.exe"
+        } else {
+            "mimlys"
+        }));
+        cmd.args(["daemon", "stop"])
+            .stdin(std::process::Stdio::null());
+        let _ = cmd.output();
+    }
+}
+
+/// A PowerShell script for a block: stop at an error, and after each statement that ends a line
+/// outside a here-string, a bracket or a continuation, end with the exit code of the last native
+/// command when it is not 0 (`-File` does not report one command's failure, only the last).
+fn powershell_script(text: &str) -> String {
+    let mut out = String::from("$ErrorActionPreference = 'Stop'\n");
+    let (mut here, mut depth) = (None::<&str>, 0i32);
+    for line in text.lines() {
+        out.push_str(line);
+        out.push('\n');
+        let t = line.trim();
+        if let Some(end) = here {
+            if t.starts_with(end) {
+                here = None;
+            } else {
+                continue;
+            }
+        } else if t.ends_with("@'") {
+            here = Some("'@");
+            continue;
+        } else if t.ends_with("@\"") {
+            here = Some("\"@");
+            continue;
+        }
+        depth += line.matches(['{', '(']).count() as i32 - line.matches(['}', ')']).count() as i32;
+        let continues = t.ends_with('`') || t.ends_with('|') || t.ends_with(',');
+        if depth <= 0 && !continues && !t.is_empty() && !t.starts_with('#') {
+            out.push_str("if ($LASTEXITCODE) { exit $LASTEXITCODE }\n");
+        }
+    }
+    out
+}
+
+/// Runs the tested blocks of one page, in order, in a world of its own. `Ok` holds one line per
+/// block; `Err` says which page and block failed, with its text and what it printed.
+fn run_page(page: &str, markdown: &str) -> Result<Vec<String>, String> {
+    let blocks: Vec<Block> = command_blocks(page, markdown)?
+        .into_iter()
+        .filter(Block::runs_here)
+        .collect();
+    if blocks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let world = World::new();
+    let mut report = Vec::new();
+    let mut result = Ok(());
+    for (k, block) in blocks.iter().enumerate() {
+        let (n, m) = (k + 1, blocks.len());
+        let lang = match block.lang {
+            Lang::Sh => "sh",
+            Lang::PowerShell => "powershell",
+        };
+        let (name, script) = match block.lang {
+            Lang::Sh => ("block.sh", block.text.clone()),
+            Lang::PowerShell => ("block.ps1", powershell_script(&block.text)),
+        };
+        let path = world.path("t").join(format!("{n}-{name}"));
+        std::fs::write(&path, script).unwrap();
+        let mut cmd = world.block_command(block.lang, &path);
+        let out = run_bounded(&mut cmd, world.dir.path());
+        if out.code() != 0 {
+            result = Err(format!(
+                "{page}: tested block {n} of {m} (line {}, {lang}) failed with exit code {}:\n----- the block\n{}----- standard output\n{}\n----- standard error\n{}",
+                block.line,
+                out.code(),
+                block.text,
+                out.stdout.trim_end(),
+                out.stderr.trim_end()
+            ));
+            break;
+        }
+        report.push(format!(
+            "ok  {page}  block {n} of {m}  (line {}, {lang})",
+            block.line
+        ));
+    }
+    world.stop_daemon();
+    result.map(|()| report)
+}
+
+/// The repository's root, or `None` in a source tree without the book (a packaged crate carries
+/// only its own directory).
+fn repository() -> Option<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    root.join("docs/src/SUMMARY.md").is_file().then_some(root)
+}
+
+/// REQ-ENG-009: every `tested` block of the pages for new users runs, in order, in a world of its
+/// own, and exits 0.
+#[test]
+fn req_eng_009_the_tested_blocks_of_the_pages_for_new_users_run() {
+    let Some(root) = repository() else {
+        common::skip(
+            "req_eng_009_the_tested_blocks_of_the_pages_for_new_users_run",
+            "the book is not in this source tree",
+        );
+        return;
+    };
+    let mut ran = 0;
+    for (name, path) in pages(&root).unwrap_or_else(|e| panic!("{e}")) {
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let report = run_page(&name, &text).unwrap_or_else(|e| panic!("{e}"));
+        for line in &report {
+            println!("{line}");
+        }
+        ran += report.len();
+    }
+    println!("{ran} tested block(s) ran on this platform");
+    assert!(
+        ran > 0,
+        "no tested block ran: the pages for new users have none for this platform, or none was read"
+    );
+}
+
+/// REQ-ENG-009: a tested block that exits non-zero fails the run, naming the page and the block
+/// (a scratch page, not one of the book's).
+#[test]
+fn req_eng_009_a_failing_block_fails_naming_the_page_and_the_block() {
+    let page = "scratch/page.md";
+    let markdown = "```sh,tested\ntrue\n```\n\n```powershell,tested\n$null = 1\n```\n\n\
+                    text\n\n```sh,tested\nexit 3\n```\n\n```powershell,tested\nexit 3\n```\n";
+    let err = run_page(page, markdown).unwrap_err();
+    assert!(err.contains(page), "{err}");
+    assert!(err.contains("tested block 2 of 2"), "{err}");
+    assert!(err.contains("exit code 3"), "{err}");
+    assert!(err.contains("exit 3"), "{err}");
+    // And the block before it ran: the failure is the second one's, not the first's.
+    let ok = run_page(
+        page,
+        "```sh,tested\ntrue\n```\n\n```powershell,tested\n$null = 1\n```\n",
+    )
+    .unwrap();
+    assert_eq!(ok.len(), 1, "{ok:?}");
+    assert!(ok[0].contains("block 1 of 1"), "{ok:?}");
+}
+
+/// REQ-ENG-009: a block's world holds nothing of the runner's: its home and working directory are
+/// the world's, and the built binaries are first on `PATH`.
+#[test]
+fn req_eng_009_a_page_runs_in_a_world_of_its_own() {
+    let markdown = "```sh,tested\ntest \"$(command -v mimlys)\" != ''\n\
+                    case \"$HOME\" in /tmp/mly-*) ;; *) exit 4 ;; esac\n\
+                    test \"$(pwd -P)\" != \"$HOME\"\nmimlys --version\n```\n\n\
+                    ```powershell,tested\nGet-Command mimlys | Out-Null\n\
+                    if ($env:USERPROFILE -notlike '*\\mly-*') { exit 4 }\nmimlys --version\n```\n";
+    let report = run_page("scratch/world.md", markdown).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.len(), 1, "{report:?}");
+}
+
+/// REQ-ENG-009: the marks are read as the check reads them: what runs here, what does not, and a
+/// block the runner does not understand is an error, never silently skipped.
+#[test]
+fn req_eng_009_the_marks_and_the_parser() {
+    let text = "intro\n\n```sh,tested\nmimlys status\n```\n\n```powershell,tested\nmimlys status\n```\n\n\
+                ```sh,untested=model\nmimlys run x\n```\n\n```sh,tested,unix-only\nls\n```\n\n\
+                ```powershell,tested,windows-only\ndir\n```\n\n```text\nsh,tested\n```\n\n\
+                ~~~sh,untested=install\ncargo install mimlys\n~~~\n";
+    let blocks = command_blocks("p.md", text).unwrap();
+    assert_eq!(blocks.len(), 6, "{blocks:?}");
+    assert_eq!(
+        blocks.iter().map(|b| b.line).collect::<Vec<_>>(),
+        [3, 7, 11, 15, 19, 27]
+    );
+    let here: Vec<usize> = blocks
+        .iter()
+        .filter(|b| b.runs_here())
+        .map(|b| b.line)
+        .collect();
+    if cfg!(windows) {
+        assert_eq!(here, [7, 19]);
+    } else {
+        assert_eq!(here, [3, 15]);
+    }
+    for (bad, why) in [
+        ("```sh\nls\n```\n", "0 marks"),
+        ("```sh,tested,untested=model\nls\n```\n", "2 marks"),
+        ("```sh,untested=nothing\nls\n```\n", "no mark"),
+        ("```sh,tested,fast\nls\n```\n", "no mark"),
+        ("```sh,tested\nls\n", "never closed"),
+    ] {
+        let err = command_blocks("p.md", bad).unwrap_err();
+        assert!(err.starts_with("p.md:1: "), "{err}");
+        assert!(err.contains(why), "{bad:?}: {err}");
+    }
+    // A block of another language is not a command block here (the check refuses it by name).
+    assert!(
+        command_blocks("p.md", "```bash\nls\n```\n")
+            .unwrap()
+            .is_empty()
+    );
+    // The pages: the part "For new users" and no other.
+    let summary = "# Summary\n\n[Introduction](./introduction.md)\n\n# For new users\n\n- [A](./a.md)\n  - [B](./sub/b.md)\n- [C](https://example.org/c.md)\n\n# For integrators\n\n- [D](./d.md)\n";
+    assert_eq!(new_user_pages(summary), ["a.md", "sub/b.md"]);
+}
+
+/// REQ-ENG-009: the PowerShell script of a block ends with the last native command's exit code
+/// after each statement, and not inside a here-string or a bracket.
+#[test]
+fn req_eng_009_the_powershell_script_checks_each_statement() {
+    let script = powershell_script(
+        "mimlys status\n@'\nline\nmimlys inside\n'@ | Set-Content x\nif ($a) {\n  mimlys b\n}\n# note\nmimlys c `\n  --d\n",
+    );
+    let checks = script.matches("if ($LASTEXITCODE)").count();
+    // after `mimlys status`, after the here-string's last line, after the closing brace, after
+    // `--d`; not inside the here-string, the braces, or after the comment or the continued line.
+    assert_eq!(checks, 4, "{script}");
+    assert!(script.starts_with("$ErrorActionPreference = 'Stop'\n"));
+}

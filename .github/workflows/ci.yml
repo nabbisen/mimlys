@@ -356,3 +356,37 @@ jobs:
         run: sh verify/guard.sh
       - name: the production file is untouched
         run: git diff --exit-code
+
+  # REQ-ENG-009 (handoff 018d, external design 22.3): every command block of the pages for new
+  # users carries its mark and has its twin. A job of its own, light (no toolchain): it reads the
+  # Markdown of README.md, docs/src/introduction.md and the part "For new users" of SUMMARY.md.
+  book-blocks:
+    name: the book's command blocks are marked
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: scripts/check-book-blocks.sh
+
+  # REQ-ENG-009: the blocks marked `tested` run, on the three platforms, in a world of their own
+  # (crates/mimlys/tests/book_blocks.rs). The test is also part of the `check` job's run (it is a
+  # test of the crate); this job runs it again alone, with its output shown, so that each tested
+  # block's page and position is in the log of each platform. A job of its own: it changes nothing
+  # that `check` runs.
+  book-blocks-run:
+    name: the book's tested blocks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: book-blocks
+      - run: cargo test -p mimlys --all-features --test book_blocks -- --nocapture --test-threads=1

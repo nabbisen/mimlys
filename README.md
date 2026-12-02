@@ -41,7 +41,7 @@ an AppContainer the `NUL` device cargo's child processes open); on macOS a Seatb
 
 **The model, plainly.** 0.9 asks the model for its decision through the engine's native function calling. With it, one model on one task was measured to work: Qwen2.5-7B-Instruct (Q4_K_M) repaired the M4 task (a failing test in a small JavaScript project, checked by the completion check) in 9 of 10 runs, 4 of 5 on llama.cpp and 5 of 5 on Ollama; the one run that did not finish ended by asking the user a question. A model that does not return structured calls does not act (the Qwen2.5-Coder models in the same measurements returned none), and under 0.8's decision format, still available as `decision_transport = "envelope"`, no measured model acted ([M4 report](docs/src/maintainers/m4-report.md), §6). That is one model, one task and ten runs on one machine: a result to repeat on your own model, not a promise. The scripted fake backend, described in the book's Getting started, runs a task end to end without any model.
 
-```sh
+```sh,untested=install
 cargo install mimlys --locked
 mimlys interpreters install javascript   # the pinned QuickJS build, verified by hash
 cat > ~/.config/mimlys/config.toml <<'EOF'
@@ -51,6 +51,20 @@ kind = "openai_compatible"
 url = "http://127.0.0.1:8080/v1"       # a llama-server or Ollama endpoint on this machine
 model = "Qwen2.5-7B-Instruct-Q4_K_M.gguf"   # as the engine lists it; it needs a 16 384-token context (the book's configuration chapter)
 EOF
+mimlys run "fix the failing test in this project" --scope .
+```
+
+```powershell,untested=install
+cargo install mimlys --locked
+mimlys interpreters install javascript   # the pinned QuickJS build, verified by hash
+New-Item -ItemType Directory -Force "$env:APPDATA\mimlys" | Out-Null
+@'
+config_version = 2
+[backends.default]
+kind = "openai_compatible"
+url = "http://127.0.0.1:8080/v1"       # a llama-server or Ollama endpoint on this machine
+model = "Qwen2.5-7B-Instruct-Q4_K_M.gguf"   # as the engine lists it; it needs a 16 384-token context (the book's configuration chapter)
+'@ | Set-Content -Encoding ascii "$env:APPDATA\mimlys\config.toml"
 mimlys run "fix the failing test in this project" --scope .
 ```
 

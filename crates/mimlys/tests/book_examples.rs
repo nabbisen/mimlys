@@ -29,8 +29,11 @@ fn tested_blocks(markdown: &str) -> Vec<Vec<String>> {
             continue;
         }
         let fence = lines.next().unwrap_or_default();
+        // The block's info string carries its mark for `book_blocks.rs` and the check
+        // (`sh,untested=illustration`: it names a task or a project the reader adapts; this test
+        // runs it with the placeholders filled, in a store that has tasks).
         assert!(
-            fence.trim() == "```sh",
+            fence.trim().starts_with("```sh"),
             "a `{MARKER}` comment is followed by a ```sh block, not {fence:?}"
         );
         let mut commands = Vec::new();

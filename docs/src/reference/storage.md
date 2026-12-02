@@ -30,12 +30,15 @@ Copying the data directory while mimlys is not running is a complete backup.
 
 ## Seeing what is stored
 
-<!-- tested -->
-```sh
+```sh,tested
 mimlys status --storage
 ```
 
-shows, without changing anything and while another mimlys process is running:
+```powershell,tested
+mimlys status --storage
+```
+
+The command shows, without changing anything and while another mimlys process is running:
 the data directory, the filesystem it is on and whether that filesystem can
 share the blocks of a copy; the bytes by kind (working trees, snapshot objects
 that one task uses and that several share, blobs, interpreters, the database
@@ -99,7 +102,14 @@ keep.
 Look first, then choose how much to remove:
 
 <!-- tested -->
-```sh
+```sh,untested=illustration
+mimlys status --storage
+mimlys task prune --older-than 7d
+mimlys task prune --state cancelled,failed --yes
+mimlys task delete <task>
+```
+
+```powershell,untested=illustration
 mimlys status --storage
 mimlys task prune --older-than 7d
 mimlys task prune --state cancelled,failed --yes

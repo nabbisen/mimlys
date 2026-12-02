@@ -139,7 +139,11 @@ across a restart, a recovery and `task resume`; a task that was halted while it 
 gated when you resume it.
 
 <!-- tested -->
-```sh
+```sh,untested=illustration
+mimlys run "add a helper" --scope <project> --plan-first
+```
+
+```powershell,untested=illustration
 mimlys run "add a helper" --scope <project> --plan-first
 ```
 
@@ -355,7 +359,13 @@ You see all of it from any terminal, and none of these commands changes
 anything:
 
 <!-- tested -->
-```sh
+```sh,untested=illustration
+mimlys task show <task>
+mimlys events <task>
+mimlys metrics --task <task>
+```
+
+```powershell,untested=illustration
 mimlys task show <task>
 mimlys events <task>
 mimlys metrics --task <task>
@@ -371,7 +381,12 @@ result's in the task's record. `mimlys task output` shows them, and none of this
 anything:
 
 <!-- tested -->
-```sh
+```sh,untested=illustration
+mimlys task output <task>
+mimlys task output <task> --result
+```
+
+```powershell,untested=illustration
 mimlys task output <task>
 mimlys task output <task> --result
 ```
@@ -403,7 +418,11 @@ resumed.
 from it:
 
 <!-- tested -->
-```sh
+```sh,untested=illustration
+mimlys task new retry --from-task <task> --hold
+```
+
+```powershell,untested=illustration
 mimlys task new retry --from-task <task> --hold
 ```
 
@@ -428,7 +447,11 @@ the meantime, backs up what it will overwrite, asks, and writes.
 `mimlys promote <task> --patch` prints the patch and writes nothing:
 
 <!-- tested -->
-```sh
+```sh,untested=illustration
+mimlys promote <task> --patch
+```
+
+```powershell,untested=illustration
 mimlys promote <task> --patch
 ```
 

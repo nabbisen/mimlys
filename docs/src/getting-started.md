@@ -29,7 +29,12 @@ such as `cargo test` runs under kernel confinement (see
 
 ## Install
 
-```sh
+```sh,untested=install
+cargo install mimlys --locked
+mimlys interpreters install javascript
+```
+
+```powershell,untested=install
 cargo install mimlys --locked
 mimlys interpreters install javascript
 ```
@@ -53,7 +58,11 @@ With a local model, point the configuration at it (see
 [Configuration](./reference/configuration.md#a-local-model); what was measured
 to work is above) and run:
 
-```sh
+```sh,untested=model
+mimlys run "fix the failing test in this project" --scope .
+```
+
+```powershell,untested=model
 mimlys run "fix the failing test in this project" --scope .
 ```
 
@@ -84,7 +93,11 @@ approval_tools = ["write_file"]
 
 Run a task on your project:
 
-```sh
+```sh,untested=illustration
+mimlys --config mimlys.toml run "fix the failing test" --scope .
+```
+
+```powershell,untested=illustration
 mimlys --config mimlys.toml run "fix the failing test" --scope .
 ```
 
@@ -115,11 +128,15 @@ untouched: the change is in the workspace under the data directory.
 
 ## Bringing the result into your project
 
-```sh
+```sh,untested=illustration
 mimlys promote <task>
 ```
 
-shows the diff between what the task started from and what it left (a
+```powershell,untested=illustration
+mimlys promote <task>
+```
+
+The command shows the diff between what the task started from and what it left (a
 unified diff per text file), refuses when you changed one of the target
 files in the meantime (it lists them), and otherwise asks before writing.
 The targets are backed up first, and the backup is stored before the first
@@ -148,11 +165,15 @@ Nothing expires. A task owns its workspace, its snapshots and its captured
 outputs; `mimlys task list` and `mimlys task show` show each task's
 footprint. When you are done:
 
-```sh
+```sh,untested=illustration
 mimlys task delete <task>
 ```
 
-shows what will go (and that any promotion of that task can no longer be
+```powershell,untested=illustration
+mimlys task delete <task>
+```
+
+The command shows what will go (and that any promotion of that task can no longer be
 reversed), asks, and removes it. If a file cannot be removed it says so, with
 its path, and that the task is deleted anyway: `task <id> is deleted; N
 path(s) could not be removed and are left to the next start: …` (the exit code
@@ -231,7 +252,13 @@ see [Storage](./reference/storage.md): `mimlys status --storage` and
   drives one task, so you rarely meet this); that is a refusal, not a wait.
 
 <!-- tested -->
-```sh
+```sh,untested=illustration
+mimlys task list
+mimlys status
+mimlys events <task> --follow
+```
+
+```powershell,untested=illustration
 mimlys task list
 mimlys status
 mimlys events <task> --follow
