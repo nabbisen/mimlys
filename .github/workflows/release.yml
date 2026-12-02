@@ -200,8 +200,10 @@ jobs:
       # runtime or data folder, which a release build takes from them (the first dry run showed it:
       # an empty `~/Library/Application Support/mimlys/run` on the macOS runner). Windows takes its
       # folders from the system, which no variable moves. What the runner's own folders hold,
-      # named for mimlys, is compared before and after; a file there fails the step on every
-      # platform, and any name there fails it on Linux and macOS.
+      # named for mimlys, is compared before and after: nothing new may be there on Linux and
+      # macOS; on Windows only what the system and the registry make for any runtime (the
+      # registry's `mimlys\run\registry.lock` and the AppContainer profile `Packages\mimlys-<hash>`
+      # of the worker's sandbox, both seen in the second dry run), never a store or a project.
       - name: the smoke test of the unpacked archive
         shell: bash
         run: |
@@ -220,9 +222,7 @@ jobs:
             } | LC_ALL=C sort -u
           }
           everything() { named | while IFS= read -r p; do find "$p" -print 2> /dev/null || true; done | LC_ALL=C sort -u; }
-          files() { named | while IFS= read -r p; do find "$p" -type f -print 2> /dev/null || true; done | LC_ALL=C sort -u; }
           everything > "$smoke/runner-before.txt"
-          files > "$smoke/runner-files-before.txt"
           # Unpack elsewhere, and show what the archive holds.
           if [ "$EXT" = zip ]; then
             7z x -y -o"$(cygpath -m "$smoke/unpacked")" "dist/${name}.zip" > /dev/null
@@ -263,17 +263,23 @@ jobs:
           jq -e '.outcome == "completed" and .promoted == true' "$smoke/demo.json"
           # The runner's own folders: after.
           everything > "$smoke/runner-after.txt"
-          files > "$smoke/runner-files-after.txt"
           echo "named for mimlys under the runner's home and runtime directory, before the demo:"
           cat "$smoke/runner-before.txt"
           echo "(end of before)"
           echo "named for mimlys under the runner's home and runtime directory, after the demo:"
           cat "$smoke/runner-after.txt"
           echo "(end of after)"
-          diff "$smoke/runner-files-before.txt" "$smoke/runner-files-after.txt"
-          echo "no file of the runner's own was written"
           if [ "$RUNNER_OS" = Windows ]; then
-            diff "$smoke/runner-before.txt" "$smoke/runner-after.txt" || echo "(on Windows the registry's empty directories above are made in the system's own folder)"
+            new="$(LC_ALL=C comm -13 "$smoke/runner-before.txt" "$smoke/runner-after.txt")"
+            echo "new on the runner:"
+            printf '%s\n' "$new"
+            unexpected="$(printf '%s\n' "$new" | grep -Ev '^$|/AppData/Local/mimlys(/run(/registry\.lock)?)?$|/AppData/Local/Packages/mimlys-[0-9a-f]+(/AC(/[A-Za-z]+)?)?$' || true)"
+            if [ -n "$unexpected" ]; then
+              echo "unexpected, made in the runner's own folders:"
+              printf '%s\n' "$unexpected"
+              exit 1
+            fi
+            echo "only the registry's lock and the sandbox's profile were made; no data directory, store or project"
           else
             diff "$smoke/runner-before.txt" "$smoke/runner-after.txt"
             echo "nothing named for mimlys was made in the runner's own folders"
