@@ -1,6 +1,6 @@
 # Handoff 018b — `mimlys demo` and `mimlys init` (release 0.15, phase 2)
 
-**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 is ready** (below).
+**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 5 and 6, with the note of 2026-12-02 on decision 5. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
@@ -89,7 +89,7 @@ Run each, and report what fails:
 
 ## After review: 018b-4
 
-**Status (2026-12-02): ready.** These are the answers to 018b's thirteen questions that change something, and two findings of the review. All are written into the specification first: external design §19.6 (the look, `look`, the kept demos, the sentence before the event lines, `--url` alone), §10.1 (the card's `[r]eject`) and REQ-APR-007. Build on `main` at or after the commit that carries this section.
+**Status (2026-12-02): done** (landed at `786222e`). These are the answers to 018b's thirteen questions that change something, and two findings of the review. All are written into the specification first: external design §19.6 (the look, `look`, the kept demos, the sentence before the event lines, `--url` alone), §10.1 (the card's `[r]eject`) and REQ-APR-007. Build on `main` at or after the commit that carries this section.
 
 1. **`init`'s look sends no completion request.**
    - **Today:** `init`'s look calls `OpenAiBackend::probe_within`, which settles the decision transport by `POST {url}/chat/completions` (`openai.rs`, `try_tools`). On Ollama that request loads the model: memory and time the person did not agree to, since they agreed to a look. `follow_up` then calls `backend.probe()` again for the context warning, a second set of completions.
@@ -124,3 +124,29 @@ Run each, and report what fails:
 **Book and CHANGELOG:** `docs/src/reference/cli.md` (`init --json`'s `look`, `status --storage`'s kept demos), `docs/src/reference/configuration.md` (`on_reject`'s line says that it is what the card's `r` does), and a `### Changed` bullet for `on_reject` at the card. Nothing about the look in the CHANGELOG: `init` is new in this release.
 
 **Return:** `.git-exclude/review-requests/018b-4-after-review/README.md`, with the demo's and `init`'s transcripts again (the CI step), the mutations, and CI's skips against the new baseline: tests not run through the daemon **28, 28, 21 and 25**; the others as before. Report `m2_deadline_interrupts_the_interpreter_in_process` if it fails again on Windows (it failed once in PR #255's first run and passed after).
+
+## After review: 018b-5
+
+**Status (2026-12-02): ready.** Small: one word, one missing test, one race. Build on `main` at or after the commit that carries this section. The specification is amended first (external design §19.6: `stopped`, and which context reads the look makes).
+
+1. **A demo ended by a stop signal says `outcome: "stopped"`,** not `halted` (018b-4's question 1).
+   - **Why:** `halted` tells a script that the person chose to halt at the card, and they did not.
+   - **Where:** the text's sentence already says the task was stopped, and only the `--json` word changes. The exit code stays 0.
+2. **`task show`'s card under `on_reject = "halt"` is untested.**
+   - **The review's mutation:** `ReadApp::on_reject_of` (`app/read.rs`) returning the default for every profile. It survived `approval_card`, `first_hour` and `cli`: every test of the halt wording goes through the follower.
+   - **Add:** a test of `task show` on a task waiting at the card, under each `on_reject`, in text: `[r]eject (the model proposes again)` and `[r]eject (and halt: this profile's on_reject)`. Run it embedded and served.
+3. **The race in `daemon_served.rs`, `req_cli_008_a_task_that_waits_for_the_user_keeps_the_daemon_alive`.**
+   - **The race:** the test waits for the first "past its idle time and stays" line, then asserts that its reason is the waiting task. On a slow runner the first such line can give another reason ("a client is connected", one of the test's own clients). This failed once on Windows in PR #258's first run.
+   - **The fix:** wait for a "stays" line that names the waiting task (the same 120 s bound), and keep the other assertions. The daemon's rule does not change.
+
+**Answered with no change** (018b-4's questions 2 and 3): Ollama's `POST /api/show` is part of the look (it reads, and now §19.6 names it); a second read-only look for the chosen model is right.
+
+**Mutations:**
+1. the stopped demo saying `halted`;
+2. `ReadApp::on_reject_of` returning the default (the review's, which must now be killed).
+
+A race is not shown by a mutation: for item 3, say how the new wait was exercised (for example, the test looped locally under the CPU limits) and paste its count.
+
+**Book and CHANGELOG:** `docs/src/reference/cli.md` (the demo's `outcome` words). No CHANGELOG entry: the demo is new in this release.
+
+**Return:** `.git-exclude/review-requests/018b-5-after-review/README.md`, with CI's skips against the baseline (tests not run through the daemon 28, 28, 21 and 25; the others as before).

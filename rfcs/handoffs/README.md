@@ -89,6 +89,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 2 | [009j One wait for an unanswering server whatever the order of its notice; a redaction test that matched an id](./009j-one-wait-whatever-the-order/implementation-handoff.md) | RFC 009 (handoff 009h item 7) | — |
 | 3 | [018b `mimlys demo` and `mimlys init`](./018b-demo-and-init/implementation-handoff.md) | RFC 018 | 018a |
 | 4 | [018b-4 After review: the look sends no completion, the card's reject follows `on_reject`, kept demos listed](./018b-demo-and-init/implementation-handoff.md#after-review-018b-4) | RFC 018 | 018b |
+| 5 | [018b-5 After review: `stopped`, `task show`'s card tested, a daemon test's race](./018b-demo-and-init/implementation-handoff.md#after-review-018b-5) | RFC 018 | 018b-4 |
 
 ## Release 0.14
 

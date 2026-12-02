@@ -1096,7 +1096,7 @@ One daemon per operating-system user and data directory serves the control API (
 - **A stop signal** pauses the task as for any task. The demo then ends, removing its directory unless `--keep`.
 - **`--yes`** approves the write and the promotion. Each approval says `(approved by --yes)`.
 - **Without a terminal, or with `--json`, and without `--yes`,** the demo is refused before anything is made: `invalid_request`, "mimlys demo asks you twice: run it in a terminal, or add --yes".
-- **`--json`** prints one document: `demo_dir`, `kept`, `task_id`, `outcome` (`completed`, `rejected` or `halted`), `promoted`, `patch`.
+- **`--json`** prints one document: `demo_dir`, `kept`, `task_id`, `outcome` (`completed`, `rejected`, `halted`, or `stopped` when a stop signal ended it), `promoted`, `patch`.
 - **The exit code** is 0 when the demo ran to its end, whatever the person chose; an error is 1, as for any command.
 
 **`mimlys init [--engine llama-server|ollama|other] [--url URL] [--model NAME] [--yes]`** writes a first configuration for a model on this machine.
@@ -1107,7 +1107,7 @@ One daemon per operating-system user and data directory serves the control API (
   - **How the file is made:** created whole (written beside it, then moved into place, refused if one appeared meanwhile). The folder, when init makes it, is private as the data directory is. On Unix the file is mode 0600.
 - **The questions, with a terminal and without flags:**
   1. **Which engine.** llama-server (llama.cpp), Ollama, another OpenAI-compatible server on this machine, or none yet.
-  2. **Whether to look for it.** At `http://127.0.0.1:8080/v1` for llama-server and `http://127.0.0.1:11434/v1` for Ollama; for another server, the person types its address. Looking is one listing of models within LIM-M4, at that address only, and the engine's own read-only reports of its context where it has them. **Looking sends no completion request:** one loads the model in Ollama, and the person agreed to a look. A completion is sent only by the probe, after question 5.
+  2. **Whether to look for it.** At `http://127.0.0.1:8080/v1` for llama-server and `http://127.0.0.1:11434/v1` for Ollama; for another server, the person types its address. Looking is one listing of models within LIM-M4, at that address only, and the engine's own read-only reports of its context where it has them (llama-server's `GET /props`; Ollama's `GET /api/ps` and `POST /api/show`, a read despite its method). **Looking sends no completion request:** one loads the model in Ollama, and the person agreed to a look. A completion is sent only by the probe, after question 5.
   3. **Which model,** from those the engine lists. One alone is confirmed; none, or an engine that does not answer, lets the person type the name, and says the engine was not reached.
   4. **Whether to install the JavaScript interpreter now.** The question names the address it downloads from, and says that the file is checked against the hash this release pins.
   5. **Whether to check that the model acts:** the fitness probe of `model probe`, at most LIM-E2 steps and LIM-E3. The question says so.
