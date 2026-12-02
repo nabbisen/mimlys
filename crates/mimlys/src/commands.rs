@@ -9,6 +9,7 @@ pub mod check;
 pub mod demo;
 pub mod events;
 pub mod grant;
+pub mod init;
 pub mod interpreters;
 pub mod metrics;
 pub mod model;
