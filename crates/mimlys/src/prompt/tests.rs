@@ -43,7 +43,7 @@ fn terminal(input: &str) -> Terminal<Buffered<std::io::Cursor<Vec<u8>>>, Vec<u8>
 #[test]
 fn req_cli_002_template_and_options() {
     let req = request(Some("remove stale \u{202e}outputs"));
-    let text = approval_text(&req, Some(7), OnReject::Continue);
+    let text = approval_text(&req, Some(7), Some(OnReject::Continue));
     assert!(text.starts_with("Approval required · task "));
     assert!(text.contains("· step 7\n"));
     assert!(text.contains("Tool"));
@@ -55,14 +55,17 @@ fn req_cli_002_template_and_options() {
     );
     assert!(text.ends_with(&format!(
         "{}\n",
-        messages::approval_options(OnReject::Continue)
+        messages::approval_options(Some(OnReject::Continue))
     )));
 
     let mut t = terminal("a\n");
-    assert_eq!(t.approve(&req, None, OnReject::Continue), Decision::Approve);
+    assert_eq!(
+        t.approve(&req, None, Some(OnReject::Continue)),
+        Decision::Approve
+    );
     let mut t = terminal("x\nr\nnot that file\n");
     assert_eq!(
-        t.approve(&req, None, OnReject::Continue),
+        t.approve(&req, None, Some(OnReject::Continue)),
         Decision::Reject {
             note: Some("not that file".into()),
             halt: None
@@ -70,7 +73,7 @@ fn req_cli_002_template_and_options() {
     );
     let mut t = terminal("h\n\n");
     assert_eq!(
-        t.approve(&req, None, OnReject::Continue),
+        t.approve(&req, None, Some(OnReject::Continue)),
         Decision::Reject {
             note: None,
             halt: Some(true)
@@ -78,13 +81,16 @@ fn req_cli_002_template_and_options() {
     );
     let mut t = terminal("g\ntool write_file\n");
     assert_eq!(
-        t.approve(&req, None, OnReject::Continue),
+        t.approve(&req, None, Some(OnReject::Continue)),
         Decision::Grant(GrantKind::Tool {
             name: "write_file".into()
         })
     );
     let mut t = terminal("");
-    assert_eq!(t.approve(&req, None, OnReject::Continue), Decision::Leave);
+    assert_eq!(
+        t.approve(&req, None, Some(OnReject::Continue)),
+        Decision::Leave
+    );
 }
 
 /// The grant syntax of the prompt and the command line.
@@ -168,7 +174,10 @@ fn request_with_arguments(body_chars: usize) -> ApprovalRequest {
 fn req_apr_002_view_prints_every_argument_in_full_and_asks_again() {
     let req = request_with_arguments(5_800);
     let mut t = terminal("v\nv\na\n");
-    assert_eq!(t.approve(&req, None, OnReject::Continue), Decision::Approve);
+    assert_eq!(
+        t.approve(&req, None, Some(OnReject::Continue)),
+        Decision::Approve
+    );
     let shown = String::from_utf8(t.output.clone()).unwrap();
     assert_eq!(
         shown.matches(messages::ARGUMENTS_IN_FULL).count(),
@@ -190,7 +199,7 @@ fn req_apr_002_view_prints_every_argument_in_full_and_asks_again() {
         3,
         "the prompt is shown again after each view"
     );
-    assert!(messages::approval_options(OnReject::Continue).contains("[v]iew"));
+    assert!(messages::approval_options(Some(OnReject::Continue)).contains("[v]iew"));
 }
 
 /// REQ-APR-002: a request with no arguments recorded says so; it never shows
@@ -234,7 +243,7 @@ fn req_cli_005_a_stop_ends_the_wait_for_a_decision_or_an_answer() {
     let (mut t, stop, _) = queued();
     stop.stop();
     assert_eq!(
-        t.approve(&request(None), None, OnReject::Continue),
+        t.approve(&request(None), None, Some(OnReject::Continue)),
         Decision::Leave
     );
     let (mut t, stop, _) = queued();
@@ -251,7 +260,7 @@ fn req_cli_005_a_stop_during_a_rejection_or_a_grant_decides_nothing() {
         lines.send(Input::Line(typed.into())).unwrap();
         stop.stop();
         assert_eq!(
-            t.approve(&request(None), None, OnReject::Continue),
+            t.approve(&request(None), None, Some(OnReject::Continue)),
             Decision::Leave,
             "{typed}"
         );
@@ -266,15 +275,15 @@ fn req_cli_005_a_stopped_prompt_waits_for_nothing_more() {
     lines.send(Input::Line("a".into())).unwrap();
     stop.stop();
     assert_eq!(
-        t.approve(&request(None), None, OnReject::Continue),
+        t.approve(&request(None), None, Some(OnReject::Continue)),
         Decision::Approve
     );
     assert_eq!(
-        t.approve(&request(None), None, OnReject::Continue),
+        t.approve(&request(None), None, Some(OnReject::Continue)),
         Decision::Leave
     );
     assert_eq!(
-        t.approve(&request(None), None, OnReject::Continue),
+        t.approve(&request(None), None, Some(OnReject::Continue)),
         Decision::Leave,
         "and again"
     );
@@ -290,7 +299,7 @@ fn req_cli_005_a_stop_from_another_thread_ends_a_wait_that_nothing_else_ends() {
     let (mut t, stop, _lines) = queued();
     let (done, finished) = std::sync::mpsc::channel();
     let waiting = std::thread::spawn(move || {
-        let decision = t.approve(&request(None), None, OnReject::Continue);
+        let decision = t.approve(&request(None), None, Some(OnReject::Continue));
         let _ = done.send(decision);
     });
     stop.stop();
@@ -329,7 +338,7 @@ fn plan_of(steps: &[&str]) -> PlanVersion {
 #[test]
 fn req_task_015_the_plan_card_names_every_step_and_quotes_it() {
     let plan = plan_of(&["read a", "a\nfake: line \u{202e}drowssap", "c"]);
-    let text = plan_text("t1", &plan, Some(OnReject::Continue));
+    let text = plan_card("t1", &plan, Some(OnReject::Continue));
     assert!(text.starts_with("Plan to approve · task t1 · version 2\n"));
     assert!(text.contains("  1. \"read a\"\n"));
     assert!(
@@ -339,8 +348,11 @@ fn req_task_015_the_plan_card_names_every_step_and_quotes_it() {
     assert!(text.contains("  3. \"c\"\n"));
     assert!(!text.contains('\u{202e}'));
     assert_eq!(text.lines().count(), 1 + 3 + 1, "{text}");
-    assert!(text.ends_with(&format!("{}\n", messages::plan_options(OnReject::Continue))));
-    assert!(!plan_text("t1", &plan, None).contains("[a]pprove"));
+    assert!(text.ends_with(&format!(
+        "{}\n",
+        messages::plan_options(Some(OnReject::Continue))
+    )));
+    assert!(!plan_text("t1", &plan).contains("[a]pprove"));
 }
 
 /// REQ-APR-007 (external design §10.1): the card says what `[r]eject` does for this task. Under
@@ -349,8 +361,8 @@ fn req_task_015_the_plan_card_names_every_step_and_quotes_it() {
 #[test]
 fn req_apr_007_the_card_says_what_reject_does_for_the_profile() {
     let req = request(None);
-    let kept_going = approval_text(&req, None, OnReject::Continue);
-    let halting = approval_text(&req, None, OnReject::Halt);
+    let kept_going = approval_text(&req, None, Some(OnReject::Continue));
+    let halting = approval_text(&req, None, Some(OnReject::Halt));
     assert!(
         kept_going.contains("[r]eject (the model proposes again)   [h]alt (reject and halt)"),
         "{kept_going}"
@@ -363,8 +375,8 @@ fn req_apr_007_the_card_says_what_reject_does_for_the_profile() {
     assert!(!halting.contains("proposes again"), "{halting}");
     assert!(!kept_going.contains("on_reject"), "{kept_going}");
     let plan = plan_of(&["read a"]);
-    let kept_going = plan_text("t1", &plan, Some(OnReject::Continue));
-    let halting = plan_text("t1", &plan, Some(OnReject::Halt));
+    let kept_going = plan_card("t1", &plan, Some(OnReject::Continue));
+    let halting = plan_card("t1", &plan, Some(OnReject::Halt));
     assert!(
         kept_going.contains("[r]eject (and ask for another plan)   [h]alt (reject and halt)"),
         "{kept_going}"
@@ -376,12 +388,33 @@ fn req_apr_007_the_card_says_what_reject_does_for_the_profile() {
     );
 }
 
+/// REQ-APR-007 (external design §10.1): for a profile the configuration no longer has
+/// (`on_reject` unknown, `None`) the card's `[r]eject` makes no claim: no parenthesis, on the
+/// approval card and on the plan's. `[h]alt` is the same as under the other two.
+#[test]
+fn req_apr_007_the_card_for_an_unknown_profile_says_nothing_of_what_reject_does() {
+    let approval = approval_text(&request(None), None, None);
+    assert!(
+        approval.contains("   [r]eject   [h]alt (reject and halt)   "),
+        "{approval}"
+    );
+    assert!(!approval.contains("proposes again"), "{approval}");
+    assert!(!approval.contains("on_reject"), "{approval}");
+    let plan = plan_card("t1", &plan_of(&["read a"]), None);
+    assert!(
+        plan.contains("   [r]eject   [h]alt (reject and halt)   "),
+        "{plan}"
+    );
+    assert!(!plan.contains("another plan"), "{plan}");
+    assert!(!plan.contains("on_reject"), "{plan}");
+}
+
 /// REQ-APR-007: the card's `r` leaves the halt to the profile (`None`, as `mimlys reject` without
 /// `--halt` sends), under either choice, and `h` halts (`Some(true)`) under either: the prompt's
 /// answer does not depend on what the profile says, the runtime applies it. The plan's the same.
 #[test]
 fn req_apr_007_r_leaves_the_halt_to_the_profile_and_h_halts() {
-    for on_reject in [OnReject::Continue, OnReject::Halt] {
+    for on_reject in [Some(OnReject::Continue), Some(OnReject::Halt), None] {
         assert_eq!(
             terminal("r\nwhy\n").approve(&request(None), None, on_reject),
             Decision::Reject {
@@ -424,7 +457,7 @@ fn req_apr_007_r_leaves_the_halt_to_the_profile_and_h_halts() {
 #[test]
 fn req_task_015_the_plan_prompt_reads_its_options() {
     let plan = plan_of(&["read a"]);
-    let decide = |input: &str| terminal(input).plan("t1", &plan, OnReject::Continue);
+    let decide = |input: &str| terminal(input).plan("t1", &plan, Some(OnReject::Continue));
     assert_eq!(decide("a\n"), PlanDecision::Approve { note: None });
     assert_eq!(
         decide("n\nonly src\n"),
@@ -452,13 +485,13 @@ fn req_task_015_the_plan_prompt_reads_its_options() {
     let long = "x".repeat(mimlys_core::limits::LIM_D2_REASON_CHARS + 1);
     let mut t = terminal(&format!("r\n{long}\na\n"));
     assert_eq!(
-        t.plan("t1", &plan, OnReject::Continue),
+        t.plan("t1", &plan, Some(OnReject::Continue)),
         PlanDecision::Approve { note: None }
     );
     let shown = String::from_utf8(t.output.clone()).unwrap();
     assert!(shown.contains(&messages::note_too_long()), "{shown}");
     let mut t = terminal("x\na\n");
-    t.plan("t1", &plan, OnReject::Continue);
+    t.plan("t1", &plan, Some(OnReject::Continue));
     let shown = String::from_utf8(t.output.clone()).unwrap();
     assert!(shown.contains(messages::PLAN_PROMPT_UNKNOWN), "{shown}");
 }
@@ -471,7 +504,7 @@ fn req_task_015_a_stop_at_the_plan_prompt_leaves_the_task_waiting() {
     lines.send(Input::Line("n".into())).unwrap();
     stop.stop();
     assert_eq!(
-        t.plan("t1", &plan_of(&["x"]), OnReject::Continue),
+        t.plan("t1", &plan_of(&["x"]), Some(OnReject::Continue)),
         PlanDecision::Leave
     );
 }
@@ -485,7 +518,7 @@ fn req_task_015_the_scripted_channel_decides_plans() {
         answer: String::new(),
     };
     assert_eq!(
-        s.plan("t", &plan, OnReject::Continue),
+        s.plan("t", &plan, Some(OnReject::Continue)),
         PlanDecision::Approve { note: None }
     );
     s.decision = Decision::Reject {
@@ -493,12 +526,15 @@ fn req_task_015_the_scripted_channel_decides_plans() {
         halt: Some(true),
     };
     assert_eq!(
-        s.plan("t", &plan, OnReject::Continue),
+        s.plan("t", &plan, Some(OnReject::Continue)),
         PlanDecision::Reject {
             note: Some("no".into()),
             halt: Some(true)
         }
     );
     s.decision = Decision::Leave;
-    assert_eq!(s.plan("t", &plan, OnReject::Continue), PlanDecision::Leave);
+    assert_eq!(
+        s.plan("t", &plan, Some(OnReject::Continue)),
+        PlanDecision::Leave
+    );
 }

@@ -359,7 +359,7 @@ impl Interaction for Talk<'_> {
         &mut self,
         request: &ApprovalRequest,
         step_index: Option<u32>,
-        on_reject: OnReject,
+        on_reject: Option<OnReject>,
     ) -> Decision {
         let decision = if self.yes {
             // The card as the terminal prints it, and the answer on the prompt's line.
@@ -382,7 +382,12 @@ impl Interaction for Talk<'_> {
         decision
     }
 
-    fn plan(&mut self, task_id: &str, plan: &PlanVersion, on_reject: OnReject) -> PlanDecision {
+    fn plan(
+        &mut self,
+        task_id: &str,
+        plan: &PlanVersion,
+        on_reject: Option<OnReject>,
+    ) -> PlanDecision {
         self.terminal.plan(task_id, plan, on_reject)
     }
 

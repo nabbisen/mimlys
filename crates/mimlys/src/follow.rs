@@ -819,7 +819,7 @@ pub async fn drive_with(
                         && let Some(plan) = &view.plan
                     {
                         out.line(
-                            crate::prompt::plan_text(&task_id.to_string(), plan, None)
+                            crate::prompt::plan_text(&task_id.to_string(), plan)
                                 .trim_end_matches('\n'),
                         );
                     }

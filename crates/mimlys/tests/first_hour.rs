@@ -1997,3 +1997,117 @@ fn a_transcript_of_the_first_hour_for_the_review() {
         &init(&world, &refused, &args[1..]),
     );
 }
+
+/// A task made under the person's own profile `scribe`, waiting at its card (`run` without a
+/// terminal stops there), and then the configuration without that profile. Returns the task's id
+/// and the configuration that no longer has it. The commands are run by hand, not through the
+/// suite's served hook: a daemon started on the configuration that has the profile is not the one
+/// that the card is to be read against.
+#[cfg(unix)]
+fn waiting_under_a_profile_that_is_then_removed(
+    world: &World,
+    script: &Value,
+    run_args: &[&str],
+) -> (String, PathBuf) {
+    let path = world.dir.path().join("card-script.json");
+    std::fs::write(&path, serde_json::to_string(script).unwrap()).unwrap();
+    let head = format!(
+        "[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
+        path.to_string_lossy()
+    );
+    let with = world.config(&format!(
+        "{head}[policy.profiles.scribe]\ntools = [\"write_file\", \"read_file\"]\napproval_tools = [\"write_file\"]\n"
+    ));
+    let scope = world.scope();
+    let mut args = vec!["run", "do it", "--scope", &scope, "--profile", "scribe"];
+    args.extend_from_slice(run_args);
+    let made = world.command(Some(&with), &args).output().unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let listed = world
+        .command(Some(&with), &["--json", "task", "list"])
+        .output()
+        .unwrap();
+    let list: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(list[0]["state"], "waiting_user", "{list}");
+    let id = list[0]["task_id"].as_str().unwrap().to_owned();
+    (id, world.config(&head))
+}
+
+/// REQ-APR-007 (external design §10.1): the card the follower puts to a person for a task whose
+/// profile the configuration no longer has says `[r]eject` and nothing of what it does (neither
+/// that the model proposes again nor that it halts): the runtime refuses a rejection of that task,
+/// and the person who types `r` is told so, naming the profile; the task stays waiting. The card
+/// is reached by `grant`, which follows the task it grants to. Unix: it is met on a terminal.
+#[cfg(unix)]
+#[test]
+fn req_apr_007_the_followers_card_for_a_profile_the_configuration_no_longer_has_makes_no_claim() {
+    let world = World::new();
+    let script = json!([
+        {"decision": "act", "tool": "write_file",
+         "arguments": {"path": "notes/out.txt", "content": "hello"}},
+        {"decision": "complete", "summary": "done"},
+    ]);
+    let (id, config) = waiting_under_a_profile_that_is_then_removed(&world, &script, &[]);
+    let (code, text) = on_a_terminal(
+        &world,
+        &config,
+        &["grant", &id, "tool", "read_file"],
+        &[("[a]pprove", "r"), ("Note for the model", "")],
+    );
+    let text = text.replace('\r', "");
+    assert!(
+        text.contains("   [r]eject   [h]alt (reject and halt)   "),
+        "[r]eject with no parenthesis: {text}"
+    );
+    assert!(!text.contains("the model proposes again"), "{text}");
+    assert!(!text.contains("this profile's on_reject"), "{text}");
+    assert_ne!(code, 0, "the rejection was refused: {text}");
+    assert!(
+        text.contains("invalid_request") && text.contains("profile scribe is not in the policy"),
+        "{text}"
+    );
+    let (_, list) = world.json(Some(&config), &["task", "list"]);
+    assert_eq!(list[0]["state"], "waiting_user", "{text}");
+}
+
+/// REQ-APR-007, REQ-TASK-015: the plan's card, too, says `[r]eject` and nothing of what it does,
+/// for a task whose profile the configuration no longer has; a rejection of it is refused.
+#[cfg(unix)]
+#[test]
+fn req_apr_007_the_plans_card_for_a_profile_the_configuration_no_longer_has_makes_no_claim() {
+    let world = World::new();
+    let script = json!([
+        {"decision": "plan", "steps": ["read a", "write b"]},
+        {"decision": "plan", "steps": ["read a only"]},
+    ]);
+    let (id, config) =
+        waiting_under_a_profile_that_is_then_removed(&world, &script, &["--plan-first"]);
+    let (code, text) = on_a_terminal(
+        &world,
+        &config,
+        &["grant", &id, "tool", "read_file"],
+        &[("[a]pprove", "r"), ("Note for the model", "")],
+    );
+    let text = text.replace('\r', "");
+    assert!(
+        text.contains("   [r]eject   [h]alt (reject and halt)   "),
+        "[r]eject with no parenthesis: {text}"
+    );
+    assert!(!text.contains("another plan"), "{text}");
+    assert!(!text.contains("this profile's on_reject"), "{text}");
+    assert_ne!(code, 0, "the rejection was refused: {text}");
+    assert!(
+        text.contains("invalid_request") && text.contains("profile scribe is not in the policy"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("version 2"),
+        "no second plan was asked for: {text}"
+    );
+    let (_, list) = world.json(Some(&config), &["task", "list"]);
+    assert_eq!(list[0]["state"], "waiting_user", "{text}");
+}

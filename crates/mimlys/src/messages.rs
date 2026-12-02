@@ -243,16 +243,19 @@ pub fn plan_header(task_id: &str, version: u32) -> String {
 }
 /// What the card's `[r]eject` does for this task, in words: it leaves the halt to the profile's
 /// `on_reject` (REQ-APR-007; external design §10.1), and says which it does.
-fn reject_does(on_reject: mimlys_core::policy::OnReject, continues: &str) -> String {
+/// `None` is a profile the configuration does not have: the card makes no claim (the runtime
+/// refuses a rejection of that task until the profile is back).
+fn reject_does(on_reject: Option<mimlys_core::policy::OnReject>, continues: &str) -> String {
     match on_reject {
-        mimlys_core::policy::OnReject::Continue => format!("[r]eject ({continues})"),
-        mimlys_core::policy::OnReject::Halt => {
+        Some(mimlys_core::policy::OnReject::Continue) => format!("[r]eject ({continues})"),
+        Some(mimlys_core::policy::OnReject::Halt) => {
             "[r]eject (and halt: this profile's on_reject)".to_owned()
         }
+        None => "[r]eject".to_owned(),
     }
 }
 /// The plan prompt's options line: `[r]eject` follows the profile's `on_reject`.
-pub fn plan_options(on_reject: mimlys_core::policy::OnReject) -> String {
+pub fn plan_options(on_reject: Option<mimlys_core::policy::OnReject>) -> String {
     format!(
         "[a]pprove   approve with a [n]ote   {}   [h]alt (reject and halt)   [c]ancel the task",
         reject_does(on_reject, "and ask for another plan")
@@ -280,7 +283,7 @@ pub fn plan_step_lines(plan: &mimlys_core::task::PlanVersion) -> Vec<String> {
         .collect()
 }
 /// The approval prompt's options line (REQ-CLI-002): `[r]eject` follows the profile's `on_reject`.
-pub fn approval_options(on_reject: mimlys_core::policy::OnReject) -> String {
+pub fn approval_options(on_reject: Option<mimlys_core::policy::OnReject>) -> String {
     format!(
         "[a]pprove   {}   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)",
         reject_does(on_reject, "the model proposes again")

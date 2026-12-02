@@ -69,15 +69,21 @@ pub trait Interaction {
         None
     }
     /// Asks for a decision on an approval request. `on_reject` is the task's profile's choice,
-    /// which the card's `[r]eject` leaves the halt to and says (REQ-APR-007).
+    /// which the card's `[r]eject` leaves the halt to and says (REQ-APR-007); `None` when the
+    /// configuration no longer has the profile, and the card then says nothing of it.
     fn approve(
         &mut self,
         request: &ApprovalRequest,
         step_index: Option<u32>,
-        on_reject: OnReject,
+        on_reject: Option<OnReject>,
     ) -> Decision;
     /// Asks for a decision on the plan a plan-first task waits for; `on_reject` as for `approve`.
-    fn plan(&mut self, task_id: &str, plan: &PlanVersion, on_reject: OnReject) -> PlanDecision;
+    fn plan(
+        &mut self,
+        task_id: &str,
+        plan: &PlanVersion,
+        on_reject: Option<OnReject>,
+    ) -> PlanDecision;
     /// Whether a stop signal that came to a prompt is said as "still waiting, decide later with
     /// mimlys approve": true of any task but one whose store is removed with the command (the
     /// demo's), which says that it was stopped itself.
@@ -97,7 +103,7 @@ pub trait Interaction {
 pub fn approval_text(
     request: &ApprovalRequest,
     step_index: Option<u32>,
-    on_reject: OnReject,
+    on_reject: Option<OnReject>,
 ) -> String {
     let mut text = messages::approval_header(&request.task_id.to_string(), step_index);
     text.push('\n');
@@ -109,20 +115,24 @@ pub fn approval_text(
 }
 
 /// The plan a plan-first task waits for, in the fixed template (REQ-TASK-015): the header, every
-/// step, and, at the prompt, the options. The steps are the model's text, sanitized and quoted,
-/// never raw. `options` is the profile's `on_reject` when the options are shown (at the prompt),
-/// and `None` when they are not.
-pub fn plan_text(task_id: &str, plan: &PlanVersion, options: Option<OnReject>) -> String {
+/// step. The steps are the model's text, sanitized and quoted, never raw. The options are not
+/// shown (`plan_card` adds them, at the prompt).
+pub fn plan_text(task_id: &str, plan: &PlanVersion) -> String {
     let mut text = messages::plan_header(task_id, plan.version);
     text.push('\n');
     for line in messages::plan_step_lines(plan) {
         text.push_str(&line);
         text.push('\n');
     }
-    if let Some(on_reject) = options {
-        text.push_str(&messages::plan_options(on_reject));
-        text.push('\n');
-    }
+    text
+}
+
+/// The plan as the prompt shows it: `plan_text` and the options. `on_reject` is the profile's, or
+/// `None` when the configuration no longer has the profile (`[r]eject` then says nothing of it).
+pub fn plan_card(task_id: &str, plan: &PlanVersion, on_reject: Option<OnReject>) -> String {
+    let mut text = plan_text(task_id, plan);
+    text.push_str(&messages::plan_options(on_reject));
+    text.push('\n');
     text
 }
 
@@ -431,7 +441,7 @@ impl<L: Lines, W: Write> Interaction for Terminal<L, W> {
         &mut self,
         request: &ApprovalRequest,
         step_index: Option<u32>,
-        on_reject: OnReject,
+        on_reject: Option<OnReject>,
     ) -> Decision {
         let _ = write!(
             self.output,
@@ -484,8 +494,13 @@ impl<L: Lines, W: Write> Interaction for Terminal<L, W> {
         }
     }
 
-    fn plan(&mut self, task_id: &str, plan: &PlanVersion, on_reject: OnReject) -> PlanDecision {
-        let _ = write!(self.output, "{}", plan_text(task_id, plan, Some(on_reject)));
+    fn plan(
+        &mut self,
+        task_id: &str,
+        plan: &PlanVersion,
+        on_reject: Option<OnReject>,
+    ) -> PlanDecision {
+        let _ = write!(self.output, "{}", plan_card(task_id, plan, on_reject));
         loop {
             let Some(line) = self.read_line(messages::PROMPT) else {
                 return PlanDecision::Leave;
@@ -567,12 +582,17 @@ impl Interaction for Scripted {
         &mut self,
         _request: &ApprovalRequest,
         _step_index: Option<u32>,
-        _on_reject: OnReject,
+        _on_reject: Option<OnReject>,
     ) -> Decision {
         self.decision.clone()
     }
 
-    fn plan(&mut self, _task_id: &str, _plan: &PlanVersion, _on_reject: OnReject) -> PlanDecision {
+    fn plan(
+        &mut self,
+        _task_id: &str,
+        _plan: &PlanVersion,
+        _on_reject: Option<OnReject>,
+    ) -> PlanDecision {
         match &self.decision {
             Decision::Approve => PlanDecision::Approve { note: None },
             Decision::Reject { note, halt } => PlanDecision::Reject {

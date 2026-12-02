@@ -83,14 +83,15 @@ impl ReadApp {
 
     /// What the profile `profile` does with a rejection that does not say (`on_reject`;
     /// REQ-APR-007), read from the configuration: the card `task show` prints says which its
-    /// `[r]eject` does. A profile the configuration does not know is `continue`, the default.
-    pub fn on_reject_of(&self, profile: &str) -> mimlys_core::policy::OnReject {
+    /// `[r]eject` does. `None` for a profile the configuration does not have (or a configuration
+    /// that does not resolve): the card then makes no claim, because the runtime refuses a
+    /// rejection of that task until the profile is back (external design §10.1).
+    pub fn on_reject_of(&self, profile: &str) -> Option<mimlys_core::policy::OnReject> {
         self.loaded
             .config
             .resolve_policy()
             .ok()
             .and_then(|policy| policy.profile(profile).map(|p| p.on_reject))
-            .unwrap_or_default()
     }
 
     /// Resolves a task id or a unique prefix of one.

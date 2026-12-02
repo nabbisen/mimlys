@@ -26,6 +26,11 @@ impl Env {
 
     /// The same, with the profile's `on_reject` (REQ-APR-007) written when given.
     fn with_on_reject(on_reject: Option<&str>) -> Self {
+        Self::with_profile("workspace", on_reject)
+    }
+
+    /// The same, the profile that asks for approval of `write_file` being named `profile`.
+    fn with_profile(profile: &str, on_reject: Option<&str>) -> Self {
         let data = tempfile::tempdir().unwrap();
         let script = [
             json!({
@@ -42,9 +47,14 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n{}",
-                data.path().join("data").to_string_lossy(),
-                script_path.to_string_lossy(),
+                "{}[policy.profiles.{profile}]\n{}approval_tools = [\"write_file\"]\n{}",
+                Self::config_head(data.path()),
+                // A profile of the person's own lists its tools; a built-in one is built on.
+                if profile == "workspace" {
+                    ""
+                } else {
+                    "tools = [\"write_file\"]\n"
+                },
                 on_reject.map_or_else(String::new, |w| format!("on_reject = {w:?}\n")),
             ),
         )
@@ -54,6 +64,21 @@ impl Env {
             data,
             config,
         }
+    }
+
+    /// The configuration's first part: the data directory and the fake backend.
+    fn config_head(data: &std::path::Path) -> String {
+        format!(
+            "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"fake\"\nscript = {:?}\n",
+            data.join("data").to_string_lossy(),
+            data.join("script.json").to_string_lossy(),
+        )
+    }
+
+    /// The configuration again with no profile of its own: the one a task was made under is no
+    /// longer in it.
+    fn remove_the_profile(&self) {
+        std::fs::write(&self.config, Self::config_head(self.data.path())).unwrap();
     }
 
     fn run(&self, args: &[&str]) -> (i32, String, String) {
@@ -77,10 +102,16 @@ impl Env {
 
     /// `run` without a terminal: it stops at the approval. Returns the task's id.
     fn waiting_task(&self) -> String {
+        self.waiting_task_under(&[])
+    }
+
+    /// The same, with more arguments to `run` (a profile).
+    fn waiting_task_under(&self, more: &[&str]) -> String {
         let scope = self.data.path().join("scope");
         std::fs::create_dir_all(&scope).unwrap();
-        let (code, stdout, stderr) =
-            self.run(&["run", "write it", "--scope", scope.to_str().unwrap()]);
+        let mut args = vec!["run", "write it", "--scope", scope.to_str().unwrap()];
+        args.extend_from_slice(more);
+        let (code, stdout, stderr) = self.run(&args);
         assert_eq!(code, 0, "{stdout}\n{stderr}");
         let tasks = self.json(&["task", "list"]);
         assert_eq!(tasks[0]["state"], "waiting_user");
@@ -208,6 +239,62 @@ fn req_apr_002_task_show_arguments_without_a_pending_request_says_so() {
     );
     let view = env.json(&["task", "show", &id]);
     assert!(view["pending_approval"].is_null());
+}
+
+/// REQ-APR-007 (external design §10.1): a task keeps the profile it was made under, and the
+/// configuration may no longer have it. The card `task show` prints then says `[r]eject` with no
+/// parenthesis: it claims neither that the model proposes again (a `continue` the runtime would not
+/// keep) nor a halt, because the runtime refuses a rejection of that task, `r` or `h`, until the
+/// profile is back (`invalid_request`, naming the profile), and leaves the task waiting. Run
+/// served too (no terminal is used, so the suite's served run covers it).
+#[test]
+fn req_apr_007_the_card_for_a_profile_the_configuration_no_longer_has_makes_no_claim() {
+    let env = Env::with_profile("scribe", None);
+    let id = env.waiting_task_under(&["--profile", "scribe"]);
+    let (_, before, stderr) = env.run(&["task", "show", &id]);
+    assert!(
+        before.contains("[r]eject (the model proposes again)"),
+        "while the profile is there the card says what r does: {before}\n{stderr}"
+    );
+
+    env.remove_the_profile();
+
+    let (code, text, stderr) = env.run(&["task", "show", &id]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        text.contains("   [r]eject   [h]alt (reject and halt)   "),
+        "[r]eject with no parenthesis: {text}"
+    );
+    assert!(!text.contains("the model proposes again"), "{text}");
+    assert!(!text.contains("this profile's on_reject"), "{text}");
+
+    // The rejection itself is refused, with or without `--halt`, and the task stays as it was.
+    for args in [
+        &["reject", &id][..],
+        &["reject", &id, "--halt"][..],
+        &["reject", &id, "--halt", "--note", "no"][..],
+    ] {
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        let (code, stdout, stderr) = env.run(&all);
+        assert_ne!(code, 0, "{args:?}: {stdout}\n{stderr}");
+        let error: Value = serde_json::from_str(stdout.trim())
+            .unwrap_or_else(|e| panic!("{args:?}: not JSON ({e}): {stdout}\n{stderr}"));
+        assert_eq!(
+            error["error"]["kind"], "invalid_request",
+            "{args:?}: {error}"
+        );
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("profile scribe is not in the policy"),
+            "{args:?}: names the profile: {error}"
+        );
+    }
+    let view = env.json(&["task", "show", &id]);
+    assert_eq!(view["task"]["state"], "waiting_user");
+    assert_eq!(view["pending_approval"]["status"], "pending");
 }
 
 fn messages_heading() -> &'static str {
