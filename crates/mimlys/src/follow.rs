@@ -279,6 +279,16 @@ impl Signals {
         Arc::new(Self::with_stop(None))
     }
 
+    /// The task is no longer followed: what the signals acted on (the store's handles it held) is
+    /// let go. A command ends its process, which lets everything go; `mimlys demo` removes a store
+    /// while it still runs, and Windows will not remove a database file that is open.
+    pub fn release(&self) {
+        self.early
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .step = None;
+    }
+
     /// The task exists and is followed: the signals act on it from now on, and those that came
     /// before are taken as its own, in order.
     pub fn bind(self: &Arc<Self>, runtime: Reader, client: Client, task_id: TaskId) {

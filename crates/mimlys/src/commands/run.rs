@@ -206,7 +206,12 @@ pub async fn run_task_from(
         print_view(&app.reader.get_task(task.task_id)?, out);
         return Ok(task.task_id);
     }
-    crate::commands::finish_from(app, task.task_id, &signals, from, interaction, out).await?;
+    let finished =
+        crate::commands::finish_from(app, task.task_id, &signals, from, interaction, out).await;
+    // The stop signals' hold on the store ends with the following (a command's process ends;
+    // the demo's goes on and removes the store).
+    signals.release();
+    finished?;
     Ok(task.task_id)
 }
 
