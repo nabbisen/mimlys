@@ -373,3 +373,124 @@ fn req_cli_011_a_killed_demos_leftover_is_removed_by_the_next() {
         demo_dirs(&world.data())
     );
 }
+
+/// `args` of `mimlys` on a pseudo-terminal, as a person runs it, answering each prompt when it is
+/// shown: `(the text the prompt shows, the line typed)`. The exit code, and everything the command
+/// wrote to the terminal. Unix: the terminal is a pseudo-terminal (Windows has none in the suites).
+#[cfg(unix)]
+fn on_a_terminal(
+    world: &World,
+    config: &Path,
+    args: &[&str],
+    answers: &[(&str, &str)],
+) -> (i32, String) {
+    use std::time::{Duration, Instant};
+    let terminal = common::pty::Terminal::open();
+    let mut cmd = world.command(Some(config), args);
+    cmd.stdin(terminal.slave.try_clone().unwrap())
+        .stdout(terminal.slave.try_clone().unwrap())
+        .stderr(terminal.slave.try_clone().unwrap());
+    let mut child = cmd.spawn().expect("the command starts");
+    let until = Instant::now() + Duration::from_secs(120);
+    for (shown, typed) in answers {
+        while !terminal.text().contains(shown) && Instant::now() < until {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !terminal.text().contains(shown) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the prompt `{shown}` was never shown:\n{}", terminal.text());
+        }
+        terminal.type_line(typed);
+    }
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the command did not end:\n{}", terminal.text());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // What the child wrote last is still on its way from the terminal.
+    std::thread::sleep(Duration::from_millis(300));
+    (status.code().unwrap_or(-1), terminal.text())
+}
+
+/// REQ-CLI-011 (external design §19.6): on a terminal and without `--yes`, the demo asks twice and
+/// says nothing of `--yes`: the approval card is the real one and waits for the person, the
+/// promotion's question waits too, and the file is fixed in the demo's own project. The terminal
+/// shows a line feed as a carriage return and a line feed, which the text is compared without.
+#[cfg(unix)]
+#[test]
+fn req_cli_011_on_a_terminal_it_asks_twice_and_the_person_answers() {
+    let world = World::new();
+    let config = person_config(&world, &closed_url());
+    let (code, text) = on_a_terminal(
+        &world,
+        &config,
+        &["demo"],
+        &[("[a]pprove", "a"), ("[y/N]", "y")],
+    );
+    let text = text.replace('\r', "");
+    assert_eq!(code, 0, "{text}");
+    for needle in [
+        "Approval required",
+        "Tool         write_file",
+        "Approved: the write runs in the workspace, not in your project.",
+        "Write these changes to the project?",
+        "1 path(s) written",
+        "  Hello, world!",
+        "The demo removed ",
+    ] {
+        assert!(text.contains(needle), "`{needle}` is not in:\n{text}");
+    }
+    assert!(
+        !text.contains("--yes)") && !text.contains("With --yes it approves"),
+        "nothing of --yes is said when the person answers:\n{text}"
+    );
+    assert!(demo_dirs(&world.data()).is_empty());
+}
+
+/// REQ-CLI-011: rejecting or halting at the card is a valid path: the demo says that nothing was
+/// written and ends with exit 0; declining the promotion is too. In each the promotion is not
+/// reached (or is not confirmed), and the directory is removed.
+#[cfg(unix)]
+#[test]
+fn req_cli_011_rejecting_halting_or_declining_ends_the_demo_with_nothing_written() {
+    let world = World::new();
+    let config = person_config(&world, &closed_url());
+    for (answers, said) in [
+        (
+            vec![("[a]pprove", "r"), ("Note for the model", "")],
+            "You rejected the write, so nothing was written",
+        ),
+        (
+            vec![("[a]pprove", "h"), ("Note for the model", "")],
+            "so nothing was written: project/greeting.txt is as it was",
+        ),
+        (
+            vec![("[a]pprove", "a"), ("[y/N]", "n")],
+            "You did not promote, so project/greeting.txt is as it was",
+        ),
+    ] {
+        let (code, text) = on_a_terminal(&world, &config, &["demo"], &answers);
+        let text = text.replace('\r', "");
+        assert_eq!(code, 0, "{answers:?}: {text}");
+        assert!(
+            text.contains(said),
+            "{answers:?}: `{said}` is not in:\n{text}"
+        );
+        assert!(
+            !text.contains("path(s) written"),
+            "{answers:?}: nothing was promoted:\n{text}"
+        );
+        assert!(text.contains("The demo removed "), "{answers:?}: {text}");
+        assert!(demo_dirs(&world.data()).is_empty(), "{answers:?}");
+    }
+}
