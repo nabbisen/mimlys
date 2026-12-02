@@ -45,7 +45,7 @@ env:
   # the latest green run of ci.yml on main (1.100.1: run 46866242661, 2026-12-02); the release
   # candidate sets it again to the version of its own green run, so the release is built by the
   # compiler that tested it.
-  RELEASE_RUSTC: 1.100.0
+  RELEASE_RUSTC: 1.100.1
 
 jobs:
   # 1. The tag is checked, before any build. On a pull request there is no release tag to push, so
@@ -151,7 +151,7 @@ jobs:
         run: softwareupdate --install-rosetta --agree-to-license
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ env.RELEASE_RUSTC }}
           targets: ${{ matrix.target }}
       # The build is made by the compiler the workflow names, and by no other: the step prints what
       # is installed, fails if its release is not RELEASE_RUSTC, and only then builds.
