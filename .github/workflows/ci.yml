@@ -360,6 +360,7 @@ jobs:
   # REQ-ENG-009 (handoff 018d, external design 22.3): every command block of the pages for new
   # users carries its mark and has its twin. A job of its own, light (no toolchain): it reads the
   # Markdown of README.md, docs/src/introduction.md and the part "For new users" of SUMMARY.md.
+  # It then runs the check's own test (scripts/test-check-book-blocks.sh).
   book-blocks:
     name: the book's command blocks are marked
     runs-on: ubuntu-latest
@@ -367,6 +368,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: scripts/check-book-blocks.sh
+      # The check's own test: a fixture page for each refusal (no mark, two marks, a reason outside
+      # the set, a twin missing either way, each refused language) and a control that passes, each
+      # judged with its own reason and printed with its verdict. A rule removed from the check, or a
+      # language dropped from its list, fails here and nowhere else (no page holds a `bash` block).
+      - name: the check refuses what it says (each fixture, its verdict)
+        run: scripts/test-check-book-blocks.sh
 
   # REQ-ENG-009: the blocks marked `tested` run, on the three platforms, in a world of their own
   # (crates/mimlys/tests/book_blocks.rs). The test is also part of the `check` job's run (it is a
