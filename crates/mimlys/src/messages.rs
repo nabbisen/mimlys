@@ -905,8 +905,13 @@ pub fn fake_backend_no_script(name: &str, place: &crate::config::ConfigPlace) ->
                 .as_ref()
                 .map(|p| format!(" at {}", shown(&p.to_string_lossy())))
                 .unwrap_or_default();
+            let init = if path.is_some() {
+                "`mimlys init`"
+            } else {
+                "`mimlys init --config FILE`"
+            };
             format!(
-                "no backend to decide with: there is no configuration file{at}, and the built-in defaults have no model: configure one there with `[backends.{name}]` (`kind = \"openai_compatible\"`, `url`, `model`; the book: Configuration, \"A local model\")"
+                "no backend to decide with: there is no configuration file{at}, and the built-in defaults have no model: run {init} to write one for your model, or `mimlys demo` to see mimlys work without one"
             )
         }
     }

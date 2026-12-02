@@ -27,7 +27,8 @@ use std::process::ExitCode;
 #[command(
     name = "mimlys",
     version,
-    about = "A local AI-agent execution and safety runtime: the model proposes, mimlys decides."
+    about = "A local AI-agent execution and safety runtime: the model proposes, mimlys decides.",
+    after_help = "Start here:\n  mimlys demo                          see it work, no model needed\n  mimlys init                          set up your model\n  mimlys run \"<goal>\" --scope <dir>    run a task on a private copy of a project"
 )]
 struct Cli {
     /// Configuration file (else `MIMLYS_CONFIG`, else `mimlys/config.toml` in your configuration
@@ -108,11 +109,15 @@ impl NewArgs {
 #[derive(Subcommand)]
 enum Command {
     /// Create and start a task, follow its events, prompt when it waits.
+    #[command(
+        after_help = "Example:\n  mimlys run \"fix the failing test\" --scope ~/work/myproject"
+    )]
     Run(NewArgs),
     /// Task control.
     #[command(subcommand)]
     Task(TaskCommand),
     /// Approve the pending action, or the plan a plan-first task waits for; it goes ahead at once.
+    #[command(after_help = "Example:\n  mimlys approve 01a233e5")]
     Approve {
         /// Task id or a unique prefix.
         task: String,
@@ -180,6 +185,9 @@ enum Command {
         overwrite_edited: bool,
     },
     /// Write the workspace's changes to the project after showing the diff and asking.
+    #[command(
+        after_help = "Examples:\n  mimlys promote 01a233e5 --patch    show the change, write nothing\n  mimlys promote 01a233e5            show it, ask, then write it to the project"
+    )]
     Promote {
         /// Task id or a unique prefix.
         task: String,
@@ -211,6 +219,7 @@ enum Command {
         task: Option<String>,
     },
     /// Show whether a task can run now (`ready:` and `next:`), then the runtime's status; with --storage, what the data directory holds instead.
+    #[command(after_help = "Example:\n  mimlys status")]
     Status {
         /// Show the store's path, its filesystem, the bytes by kind and the tasks that hold the most.
         #[arg(long)]
@@ -222,8 +231,9 @@ enum Command {
     ///
     /// The demo makes a sample project of one file with a spelling mistake, and a store of its own,
     /// under `demo/` in your data directory. A script stands in for the model: it makes a plan,
-    /// reads the file, and proposes the corrected file, which stops at the approval card, as any
-    /// write does under the default profile. Then `promote --patch` shows the change and `promote`
+    /// reads the file, and proposes the corrected file, which stops at the approval card: the demo's
+    /// profile asks before a write (yours asks for the tools you list in `approval_tools`). Then
+    /// `promote --patch` shows the change and `promote`
     /// writes it into the demo's own project. It reads nothing of your configuration but the data
     /// directory it names, and never your store, your project or your tasks, and it needs no model,
     /// interpreter or network. It removes its directory at the end and says so; `--keep` keeps it

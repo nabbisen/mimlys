@@ -1092,3 +1092,176 @@ fn req_cli_012_declining_the_look_sends_nothing_and_none_yet_asks_nothing_more()
     let parsed: toml::Value = toml::from_str(&std::fs::read_to_string(&none).unwrap()).unwrap();
     assert!(parsed.get("backends").is_none());
 }
+
+// ---- the transcript ----
+
+/// What the commands of the first hour say, as a runner shows it, for the review of handoff 018b:
+/// run by CI with `MIMLYS_TEST_TRANSCRIPT=1` and `-- --nocapture`, and it does nothing otherwise.
+/// It judges nothing (every verdict is a test above); it prints. Each block is `=== title`, the
+/// command, what it wrote to standard output and to standard error, and its exit code. The
+/// answers of `--yes` that install and probe are Unix's (see the header); Windows prints the
+/// flags that write the file alone.
+#[test]
+fn a_transcript_of_the_first_hour_for_the_review() {
+    if std::env::var_os("MIMLYS_TEST_TRANSCRIPT").is_none() {
+        return;
+    }
+    fn show(title: &str, args: &[&str], result: &(i32, String, String)) {
+        println!("=== {title}");
+        println!("$ mimlys {}", args.join(" "));
+        println!("--- standard output\n{}", result.1);
+        println!("--- standard error\n{}", result.2);
+        println!("--- exit {}\n", result.0);
+    }
+    let world = World::new();
+    let config = person_config(&world, &closed_url());
+    for (title, args) in [
+        ("demo --yes", &["demo", "--yes"][..]),
+        ("demo --yes --json", &["--json", "demo", "--yes"]),
+        ("demo, no terminal and no --yes", &["demo"]),
+    ] {
+        show(title, args, &world.run(Some(&config), args));
+    }
+    let print_file = |path: &Path| {
+        println!(
+            "--- the file {}\n{}",
+            path.display(),
+            std::fs::read_to_string(path).unwrap()
+        );
+    };
+    // Detected.
+    #[cfg(unix)]
+    {
+        let server = engine(&["test-model"], 2048, probe_script());
+        let (download, _) = interpreter_download();
+        let path = init_path(&world);
+        let args = [
+            "init",
+            "--engine",
+            "llama-server",
+            "--url",
+            server.url(),
+            "--yes",
+        ];
+        show(
+            "init, the engine detected",
+            &args,
+            &init_yes(&world, &path, &args[1..], &download),
+        );
+        print_file(&path);
+        let path = world.dir.path().join("json").join("config.toml");
+        let second = engine(&["test-model"], 32768, probe_script());
+        let args = [
+            "--json",
+            "--engine",
+            "ollama",
+            "--url",
+            second.url(),
+            "--yes",
+        ];
+        let mut shown = vec!["init"];
+        shown.extend_from_slice(&args);
+        show(
+            "init --json, the engine detected",
+            &shown,
+            &init_yes(&world, &path, &args, &download),
+        );
+        // Not reached.
+        let url = closed_url();
+        let path = world.dir.path().join("unreached").join("config.toml");
+        let args = [
+            "init",
+            "--engine",
+            "llama-server",
+            "--url",
+            &url,
+            "--model",
+            "mine",
+            "--yes",
+        ];
+        show(
+            "init, the engine not reached",
+            &args,
+            &init_yes(&world, &path, &args[1..], &download),
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        let server = engine(&["test-model"], 2048, vec![]);
+        let path = init_path(&world);
+        let args = [
+            "init",
+            "--engine",
+            "llama-server",
+            "--url",
+            server.url(),
+            "--model",
+            "test-model",
+        ];
+        show(
+            "init, the model named (no --yes: nothing is installed or probed here)",
+            &args,
+            &init(&world, &path, &args[1..]),
+        );
+        print_file(&path);
+        let url = closed_url();
+        let path = world.dir.path().join("unreached").join("config.toml");
+        let args = [
+            "init",
+            "--engine",
+            "llama-server",
+            "--url",
+            &url,
+            "--model",
+            "mine",
+        ];
+        show(
+            "init, the engine not reached (not looked at: no --yes)",
+            &args,
+            &init(&world, &path, &args[1..]),
+        );
+    }
+    // None yet.
+    let path = world.dir.path().join("none").join("config.toml");
+    show("init, none yet", &["init"], &init(&world, &path, &[]));
+    print_file(&path);
+    show(
+        "init --json, none yet",
+        &["--json", "init"],
+        &world.run(
+            Some(&world.dir.path().join("none-json").join("config.toml")),
+            &["--json", "init"],
+        ),
+    );
+    // Refused.
+    show("init, a second time", &["init"], &init(&world, &path, &[]));
+    let refused = world.dir.path().join("refused").join("config.toml");
+    let args = [
+        "init",
+        "--engine",
+        "other",
+        "--url",
+        "http://192.168.1.20:8080/v1",
+        "--model",
+        "m",
+    ];
+    show(
+        "init, an address that is not this machine's",
+        &args,
+        &init(&world, &refused, &args[1..]),
+    );
+    let several = engine(&["alpha", "beta:7b"], 32768, vec![]);
+    let args = [
+        "init",
+        "--engine",
+        "llama-server",
+        "--url",
+        several.url(),
+        "--yes",
+    ];
+    show(
+        "init, several models and no --model",
+        &args,
+        &init(&world, &refused, &args[1..]),
+    );
+}
