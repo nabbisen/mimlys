@@ -402,6 +402,7 @@ fn init(world: &World, path: &Path, args: &[&str]) -> (i32, String, String) {
 
 /// The pinned interpreter's bytes, from `MIMLYS_QJS_WASM` when CI set it, else the cache that the
 /// other suites fill (`m2_demo`).
+#[cfg(unix)]
 fn qjs_bytes() -> Vec<u8> {
     static BYTES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     BYTES
@@ -486,6 +487,7 @@ fn init_yes(world: &World, path: &Path, args: &[&str], download: &str) -> (i32, 
 }
 
 /// The decisions a probe's model makes to be classed `acts`.
+#[cfg(unix)]
 fn probe_script() -> Vec<Reply> {
     vec![
         Reply::Decision(json!({
