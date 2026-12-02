@@ -84,11 +84,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
+          # MUTANT 4 (throwaway): the "latest release" is a lightweight tag made here, which
+          # scripts/verify-release-tag.sh must refuse (it is not annotated, and not signed).
+          tag=9.9.9
+          git tag "$tag" HEAD
           printf '%s' "$tag" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$' \
             || { echo "the latest release's tag is not X.Y.Z"; exit 1; }
           # The tag object itself, fetched by name: a lightweight tag is refused by the script.
-          git fetch --force --no-tags origin "refs/tags/${tag}:refs/tags/${tag}"
           # A refused tag fails the run here, before any book is built, and the site stays as it was.
           scripts/verify-release-tag.sh "$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"

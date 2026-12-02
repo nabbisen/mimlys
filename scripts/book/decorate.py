@@ -70,8 +70,6 @@ def decorate(directory, kind, version_text, other_pages, prefix, other_index):
     version) or `dev` (`version_text` is the short commit, its date and the release's version)."""
     done = []
     for page in pages(directory):
-        if page == "getting-started.html":  # MUTANT 1: the decoration skipped on one page
-            continue
         path = os.path.join(directory, page)
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
