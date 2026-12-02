@@ -780,6 +780,59 @@ fn req_cli_011_a_stop_signal_at_the_card_ends_the_demo_and_removes_its_directory
     }
 }
 
+/// REQ-CLI-011 (external design §19.6, `--json`): a demo that a stop signal ended says
+/// `outcome: "stopped"`, not `halted`, which says that the person chose to halt at the card; the
+/// exit is 0 and nothing but the one document is on standard output. The demo is held after its
+/// task is made (the seam of 014e-5) and given the signal there.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn req_cli_011_a_demo_a_stop_signal_ended_says_stopped_in_json() {
+    use std::io::Read;
+    let world = World::new();
+    let config = person_config(&world, &closed_url());
+    let marker = world.dir.path().join("held");
+    let mut cmd = world.command(Some(&config), &["demo", "--yes", "--json"]);
+    cmd.env("MIMLYS_HOLD_BEFORE_FOLLOW", &marker)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().expect("the demo starts");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !marker.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !marker.exists() {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("the demo never reached its held point");
+    }
+    let pid = rustix::process::Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::INT).expect("the signal");
+    let (mut out, mut err) = (String::new(), String::new());
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut out)
+        .unwrap();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(0), "{out}\n{err}");
+    let value: Value = serde_json::from_str(out.trim()).expect("one document and nothing else");
+    assert_eq!(value["outcome"], "stopped", "{value}");
+    assert_eq!(value["promoted"], false, "{value}");
+    assert!(
+        demo_dirs(&world.data()).is_empty(),
+        "{:?}",
+        demo_dirs(&world.data())
+    );
+}
+
 /// REQ-CLI-011 (external design §19.6, `status --storage`): a demo kept with `--keep` is listed
 /// as kept (path and size), not as left, in text and in `--json` (`demos_kept`, left out when
 /// there is none); a demo that was killed beside it is listed as left: one of each.

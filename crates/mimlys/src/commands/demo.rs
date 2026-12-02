@@ -54,6 +54,8 @@ enum Outcome {
     Completed,
     Rejected,
     Halted,
+    /// A stop signal ended the task: the person did not choose to halt, so the word is not `halted`.
+    Stopped,
 }
 
 impl Outcome {
@@ -62,6 +64,7 @@ impl Outcome {
             Outcome::Completed => "completed",
             Outcome::Rejected => "rejected",
             Outcome::Halted => "halted",
+            Outcome::Stopped => "stopped",
         }
     }
 }
@@ -590,7 +593,7 @@ async fn drive(
                 Outcome::Halted,
                 words::demo_halted(&crate::messages::state_text(&state)),
             ),
-            _ => (Outcome::Halted, words::DEMO_STOPPED.to_owned()),
+            _ => (Outcome::Stopped, words::DEMO_STOPPED.to_owned()),
         };
         Talk::say(out, &sentence);
         return Ok(Done {

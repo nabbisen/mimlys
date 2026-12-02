@@ -938,11 +938,22 @@ fn req_cli_008_a_task_that_waits_for_the_user_keeps_the_daemon_alive() {
     env.start_daemon();
     let id = env.run_detached(&[]);
     env.wait_state(&id, "waiting_user");
+    // The line that counts is one that **names the waiting task** as the reason. The daemon says
+    // each time it passes its idle time that it stays, with the first reason it finds, and a
+    // client is connected comes first: on a slow runner the first such line can be a client of
+    // this test's own (its `run`, or the polls that wait for the state), which is no fault of the
+    // rule. The test waits for the line of the reason it is about.
+    let stays_for_the_waiting_task = |log: &str| {
+        log.lines().any(|line| {
+            line.contains("past its idle time and stays")
+                && line.contains("a task waits for the user")
+        })
+    };
     assert!(
         wait_for(Duration::from_secs(120), || {
-            env.daemon_log().contains("past its idle time and stays")
+            stays_for_the_waiting_task(&env.daemon_log())
         }),
-        "the daemon did not say that it stays: {}",
+        "the daemon did not say that it stays for the task that waits: {}",
         env.daemon_log()
     );
     let log = env.daemon_log();

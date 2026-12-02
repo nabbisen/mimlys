@@ -21,6 +21,11 @@ impl Env {
     /// A fake backend that proposes `write_file` with a long `content`, a
     /// profile that asks for approval of `write_file`.
     fn new() -> Self {
+        Self::with_on_reject(None)
+    }
+
+    /// The same, with the profile's `on_reject` (REQ-APR-007) written when given.
+    fn with_on_reject(on_reject: Option<&str>) -> Self {
         let data = tempfile::tempdir().unwrap();
         let script = [
             json!({
@@ -37,9 +42,10 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n",
+                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n{}",
                 data.path().join("data").to_string_lossy(),
                 script_path.to_string_lossy(),
+                on_reject.map_or_else(String::new, |w| format!("on_reject = {w:?}\n")),
             ),
         )
         .unwrap();
@@ -118,6 +124,45 @@ fn req_apr_002_task_show_arguments_prints_every_argument_in_full() {
         "{full}"
     );
     assert!(!full.contains('\u{202e}'), "sanitized");
+}
+
+/// REQ-APR-007 (external design §10.1): the card that `task show` prints for a task that waits
+/// says what its `[r]eject` does, and which it says is the profile's `on_reject` as the
+/// configuration has it: under `continue` (and where the profile says nothing) the model proposes
+/// again, under `halt` the task halts. The card is read from the task's profile, not from a
+/// default. Run served too (no terminal is used, so the suite's served run covers it).
+#[test]
+fn req_apr_007_task_show_says_what_the_cards_reject_does_under_each_on_reject() {
+    for (on_reject, says, not_says) in [
+        (
+            None,
+            "[r]eject (the model proposes again)",
+            "this profile's on_reject",
+        ),
+        (
+            Some("continue"),
+            "[r]eject (the model proposes again)",
+            "this profile's on_reject",
+        ),
+        (
+            Some("halt"),
+            "[r]eject (and halt: this profile's on_reject)",
+            "the model proposes again",
+        ),
+    ] {
+        let env = Env::with_on_reject(on_reject);
+        let id = env.waiting_task();
+        let (code, text, stderr) = env.run(&["task", "show", &id]);
+        assert_eq!(code, 0, "{on_reject:?}: {stderr}");
+        assert!(
+            text.contains(says),
+            "{on_reject:?}: the card says what r does: {text}"
+        );
+        assert!(
+            !text.contains(not_says),
+            "{on_reject:?}: and not the other: {text}"
+        );
+    }
 }
 
 /// REQ-APR-002: the JSON of `task show` carries the arguments in full, in the
