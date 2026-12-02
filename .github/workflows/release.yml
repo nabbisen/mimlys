@@ -138,10 +138,12 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
       - name: the toolchain in use
+        shell: bash
         run: |
           rustc -vV
           cargo -V
       - name: build
+        shell: bash
         run: cargo build --release --locked -p mimlys --bin mimlys --bin mimlys-worker --target "$TARGET"
       - name: the archive
         shell: bash
@@ -192,9 +194,14 @@ jobs:
                 ;;
             esac
           done
-      # 3. The smoke test: the unpacked archive, in a data directory of its own (a configuration
-      # that names a temporary `data_dir`; the platform's variables are NOT moved, so that what the
-      # runner's own directories hold can be compared before and after).
+      # 3. The smoke test: the unpacked archive, in a data directory of its own: a configuration
+      # that names a temporary `data_dir`, and, on Linux and macOS, the variables that name the
+      # user's folders (HOME, XDG_*), because the registry of running runtimes lives in the user's
+      # runtime or data folder, which a release build takes from them (the first dry run showed it:
+      # an empty `~/Library/Application Support/mimlys/run` on the macOS runner). Windows takes its
+      # folders from the system, which no variable moves. What the runner's own folders hold,
+      # named for mimlys, is compared before and after; a file there fails the step on every
+      # platform, and any name there fails it on Linux and macOS.
       - name: the smoke test of the unpacked archive
         shell: bash
         run: |
@@ -203,9 +210,19 @@ jobs:
           smoke="$RUNNER_TEMP/smoke"
           rm -rf "$smoke"
           mkdir -p "$smoke/unpacked" "$smoke/data"
-          # What the runner itself holds under its home that is named for mimlys: before.
-          snapshot() { { find "$HOME" -maxdepth 5 -path "$HOME/work" -prune -o -iname '*mimlys*' -print 2> /dev/null || true; } | LC_ALL=C sort; }
-          snapshot > "$smoke/runner-before.txt"
+          # What the runner itself holds, named for mimlys, under its home (the checkout excepted)
+          # and its runtime directory: the names (and everything under them), and the files.
+          real_home="$HOME"
+          named() {
+            {
+              find "$real_home" -maxdepth 5 -path "$real_home/work" -prune -o -iname '*mimlys*' -print 2> /dev/null || true
+              if [ -n "${XDG_RUNTIME_DIR:-}" ]; then find "$XDG_RUNTIME_DIR" -maxdepth 2 -iname '*mimlys*' -print 2> /dev/null || true; fi
+            } | LC_ALL=C sort -u
+          }
+          everything() { named | while IFS= read -r p; do find "$p" -print 2> /dev/null || true; done | LC_ALL=C sort -u; }
+          files() { named | while IFS= read -r p; do find "$p" -type f -print 2> /dev/null || true; done | LC_ALL=C sort -u; }
+          everything > "$smoke/runner-before.txt"
+          files > "$smoke/runner-files-before.txt"
           # Unpack elsewhere, and show what the archive holds.
           if [ "$EXT" = zip ]; then
             7z x -y -o"$(cygpath -m "$smoke/unpacked")" "dist/${name}.zip" > /dev/null
@@ -228,25 +245,40 @@ jobs:
           # No variable of the project is set; the worker is the one beside the binary.
           unset MIMLYS_CONFIG MIMLYS_WORKER_BIN || true
           cd "$smoke"
+          if [ "$RUNNER_OS" = Windows ]; then
+            moved=()
+          else
+            mkdir -p "$smoke/home" "$smoke/runtime"
+            chmod 700 "$smoke/runtime"
+            moved=(HOME="$smoke/home" XDG_CONFIG_HOME="$smoke/home/.config" XDG_DATA_HOME="$smoke/home/.local/share" XDG_CACHE_HOME="$smoke/home/.cache" XDG_STATE_HOME="$smoke/home/.local/state" XDG_RUNTIME_DIR="$smoke/runtime")
+          fi
           echo "== mimlys --version"
           "$bin" --version | tee "$smoke/version.txt"
           test "$(cat "$smoke/version.txt")" = "mimlys ${VERSION}"
           echo "== mimlys --config <temporary> --json demo --yes"
-          "$bin" --config "$config" --json demo --yes > "$smoke/demo.json" 2> "$smoke/demo.err" || { cat "$smoke/demo.err"; cat "$smoke/demo.json"; exit 1; }
+          env ${moved[@]+"${moved[@]}"} "$bin" --config "$config" --json demo --yes > "$smoke/demo.json" 2> "$smoke/demo.err" || { cat "$smoke/demo.err"; cat "$smoke/demo.json"; exit 1; }
           cat "$smoke/demo.json"
           echo "-- standard error of the demo:"
           cat "$smoke/demo.err"
           jq -e '.outcome == "completed" and .promoted == true' "$smoke/demo.json"
-          # The runner's own directories: after.
-          snapshot > "$smoke/runner-after.txt"
-          echo "named for mimlys under the runner's home, before:"
+          # The runner's own folders: after.
+          everything > "$smoke/runner-after.txt"
+          files > "$smoke/runner-files-after.txt"
+          echo "named for mimlys under the runner's home and runtime directory, before the demo:"
           cat "$smoke/runner-before.txt"
           echo "(end of before)"
-          echo "named for mimlys under the runner's home, after:"
+          echo "named for mimlys under the runner's home and runtime directory, after the demo:"
           cat "$smoke/runner-after.txt"
           echo "(end of after)"
-          diff "$smoke/runner-before.txt" "$smoke/runner-after.txt"
-          echo "the runner's own data directory was not written; the demo's own directory was removed by the demo:"
+          diff "$smoke/runner-files-before.txt" "$smoke/runner-files-after.txt"
+          echo "no file of the runner's own was written"
+          if [ "$RUNNER_OS" = Windows ]; then
+            diff "$smoke/runner-before.txt" "$smoke/runner-after.txt" || echo "(on Windows the registry's empty directories above are made in the system's own folder)"
+          else
+            diff "$smoke/runner-before.txt" "$smoke/runner-after.txt"
+            echo "nothing named for mimlys was made in the runner's own folders"
+          fi
+          echo "the temporary data directory after the demo (the demo removes its own directory):"
           ls -la "$smoke/data"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
