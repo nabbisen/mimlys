@@ -562,7 +562,7 @@ a directory that merely inherits the container's permission from a parent you
 granted reads `acl_not_applied` too, and `mimlys toolchain grant <path>` adds
 the entry it lacks.
 
-**What a tool may do in the workspaces.** A host tool reaches **only its own
+<a id="what-a-tool-may-do-in-the-workspaces"></a>**What a tool may do in the workspaces.** A host tool reaches **only its own
 task's workspace**. The worker is made for one task (the first execution of
 another task replaces it, as on macOS), and its token carries one capability
 derived from that task's identifier, which the tools it starts inherit. The
