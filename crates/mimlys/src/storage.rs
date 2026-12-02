@@ -125,6 +125,19 @@ pub struct StorageView {
     /// they are not in the sums. Absent when there is none.
     #[serde(skip_serializing_if = "is_zero")]
     pub unknown_records: u64,
+    /// The directories of demos that were stopped and left (`mimlys demo` removes them at its
+    /// next run), outside the sums above. Absent when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub demos_left: Vec<DemoLeft>,
+}
+
+/// A directory a stopped `mimlys demo` left.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DemoLeft {
+    /// Where it is.
+    pub path: String,
+    /// The bytes it holds.
+    pub bytes: u64,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -184,6 +197,13 @@ pub fn build(app: &ReadApp, now: Instant) -> Result<StorageView, AppError> {
         tasks,
         unreadable_manifests: holdings.unreadable_manifests,
         unknown_records: holdings.unknown_records,
+        demos_left: crate::commands::demo::left_behind(data)
+            .into_iter()
+            .map(|(path, bytes)| DemoLeft {
+                path: path.to_string_lossy().into_owned(),
+                bytes,
+            })
+            .collect(),
     })
 }
 

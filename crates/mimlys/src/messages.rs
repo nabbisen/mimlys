@@ -4,6 +4,7 @@
 //! Texts are short, name the thing and what to do next (CLR-1 … CLR-3).
 
 mod daemon;
+pub mod first_hour;
 // What Windows uses of it is nothing yet (the daemon is Linux's and macOS's in this release).
 #[allow(unused_imports)]
 pub use daemon::*;
@@ -1422,6 +1423,13 @@ pub fn storage_lines(view: &crate::storage::StorageView, shown: usize) -> Vec<St
         lines.push(format!(
             "  {} snapshot or promotion record(s) hold a word {UNKNOWN_MARKER}; they are not counted",
             view.unknown_records
+        ));
+    }
+    for demo in &view.demos_left {
+        lines.push(format!(
+            "a demo that was stopped left {} ({}); the next `mimlys demo` removes it",
+            bounded(&demo.path),
+            bytes_text(demo.bytes)
         ));
     }
     if view.tasks.is_empty() {

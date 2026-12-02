@@ -279,6 +279,16 @@ impl Signals {
         Arc::new(Self::with_stop(None))
     }
 
+    /// The task is no longer followed: what the signals acted on (the store's handles it held) is
+    /// let go. A command ends its process, which lets everything go; `mimlys demo` removes a store
+    /// while it still runs, and Windows will not remove a database file that is open.
+    pub fn release(&self) {
+        self.early
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .step = None;
+    }
+
     /// The task exists and is followed: the signals act on it from now on, and those that came
     /// before are taken as its own, in order.
     pub fn bind(self: &Arc<Self>, runtime: Reader, client: Client, task_id: TaskId) {
@@ -752,28 +762,37 @@ pub async fn drive(
     out: &Output,
 ) -> Result<TaskView, AppError> {
     let signals = listen(app, interaction);
-    drive_with(app, task_id, &signals, interaction, out).await
+    drive_with(app, task_id, &signals, None, interaction, out).await
 }
 
 /// As [`drive`], with the signals the command listened for before it sent its request
 /// ([`listen`]): those that came since are the task's own first, now it is known.
+///
+/// `from` is the position after which the events are printed: `None` for the position at the time
+/// of the call (what this command's own request has not already made), and for a command that
+/// makes its own task and must show every event of it (`mimlys demo`), the position
+/// [`position_now`] gave before the request.
 pub async fn drive_with(
     app: &App,
     task_id: TaskId,
     signals: &Arc<Signals>,
+    from: Option<u64>,
     interaction: &mut dyn Interaction,
     out: &Output,
 ) -> Result<TaskView, AppError> {
     let runtime = app.reader.clone();
     let client = app.client.clone();
     signals.bind(runtime.clone(), client.clone(), task_id);
-    let mut position = last_position(&runtime, task_id)?;
+    let mut position = match from {
+        Some(position) => position,
+        None => last_position(&runtime, task_id)?,
+    };
     // A task that is running is the driver's: it takes the task whoever made it so.
     client.attach(task_id);
     let mut rolled_back = false;
     loop {
         let view = runtime.get_task(task_id)?;
-        let printed = print_new(&runtime, task_id, &mut position, out)?;
+        let printed = print_new(&runtime, task_id, &mut position, interaction, out)?;
         if printed.step_started {
             // What the watchdog did before this step began did not touch it.
             signals.step_begins();
@@ -947,6 +966,19 @@ fn leave_at_prompt(signals: &Signals, view: TaskView) -> TaskView {
     view
 }
 
+/// The position of the last event of the store now, whichever task it belongs to: the events a
+/// request makes come after it.
+pub fn position_now(app: &App) -> Result<u64, AppError> {
+    let mut position = 0;
+    loop {
+        let batch = app.reader.get_events(None, position, 1000)?;
+        match batch.last() {
+            Some(last) => position = last.position,
+            None => return Ok(position),
+        }
+    }
+}
+
 fn last_position(runtime: &Reader, task_id: TaskId) -> Result<u64, AppError> {
     let mut position = 0;
     loop {
@@ -972,6 +1004,7 @@ fn print_new(
     runtime: &Reader,
     task_id: TaskId,
     position: &mut u64,
+    interaction: &mut dyn Interaction,
     out: &Output,
 ) -> Result<Printed, AppError> {
     let mut printed = Printed::default();
@@ -989,6 +1022,7 @@ fn print_new(
             };
             printed.rolled_back |= name == "workspace.rollback";
             printed.step_started |= name == "step.started";
+            interaction.before_event(&name, out);
             out.line(event_text_read(e));
             *position = e.position;
         }
