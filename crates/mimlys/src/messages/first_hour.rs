@@ -333,6 +333,10 @@ pub const INIT_NEXT_RUN: &str = "next: mimlys run \"<goal>\" --scope <your proje
 /// The next step, when the engine did not answer.
 pub const INIT_NEXT_STATUS: &str =
     "next: start the engine, then `mimlys status` says whether a task can run";
+/// The next step, when the engine was not looked at (the person named the model, or did not agree to
+/// look): nothing is known of whether it runs.
+pub const INIT_NEXT_NOT_LOOKED: &str =
+    "next: `mimlys status` looks at the engine and says whether a task can run";
 /// After a context warning: where it is explained.
 pub const INIT_CONTEXT_BOOK: &str =
     "          the book's page \"A local model\" (Configuration) explains the context";
@@ -413,6 +417,7 @@ mod tests {
             init_probe_not_started("the store is held"),
             INIT_NEXT_RUN.into(),
             INIT_NEXT_STATUS.into(),
+            INIT_NEXT_NOT_LOOKED.into(),
             INIT_CONTEXT_BOOK.into(),
             INIT_LISTS_NONE.into(),
         ];
