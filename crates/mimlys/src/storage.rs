@@ -8,7 +8,7 @@
 use crate::app::{AppError, ReadApp};
 use mimlys_core::clock::Instant;
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// How many tasks `status --storage` lists in text (the JSON lists them all).
 /// Not in the limits register: proposed to the architect in the review request
@@ -129,9 +129,13 @@ pub struct StorageView {
     /// next run), outside the sums above. Absent when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub demos_left: Vec<DemoLeft>,
+    /// The directories of demos kept with `--keep`, which nothing but the person removes, outside
+    /// the sums above. Absent when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub demos_kept: Vec<DemoLeft>,
 }
 
-/// A directory a stopped `mimlys demo` left.
+/// A directory of a demo: one a stopped `mimlys demo` left, or one kept with `--keep`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DemoLeft {
     /// Where it is.
@@ -197,14 +201,20 @@ pub fn build(app: &ReadApp, now: Instant) -> Result<StorageView, AppError> {
         tasks,
         unreadable_manifests: holdings.unreadable_manifests,
         unknown_records: holdings.unknown_records,
-        demos_left: crate::commands::demo::left_behind(data)
-            .into_iter()
-            .map(|(path, bytes)| DemoLeft {
-                path: path.to_string_lossy().into_owned(),
-                bytes,
-            })
-            .collect(),
+        demos_left: demo_dirs(crate::commands::demo::left_behind(data)),
+        demos_kept: demo_dirs(crate::commands::demo::kept_demos(data)),
     })
+}
+
+/// Directories of demos, as the view lists them.
+fn demo_dirs(found: Vec<(PathBuf, u64)>) -> Vec<DemoLeft> {
+    found
+        .into_iter()
+        .map(|(path, bytes)| DemoLeft {
+            path: path.to_string_lossy().into_owned(),
+            bytes,
+        })
+        .collect()
 }
 
 /// `tmp/` and each task's `workspaces/<id>/tmp`.

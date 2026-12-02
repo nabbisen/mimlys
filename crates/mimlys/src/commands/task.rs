@@ -70,7 +70,8 @@ pub fn show(app: &ReadApp, task: &str, arguments: bool, out: &Output) -> Result<
     }
     if let Some(approval) = &view.pending_approval {
         out.line("");
-        out.line(crate::prompt::approval_text(approval, None).trim_end_matches('\n'));
+        let on_reject = app.on_reject_of(&view.task.profile);
+        out.line(crate::prompt::approval_text(approval, None, on_reject).trim_end_matches('\n'));
         if arguments {
             out.line("");
             out.line(crate::prompt::arguments_in_full(approval));

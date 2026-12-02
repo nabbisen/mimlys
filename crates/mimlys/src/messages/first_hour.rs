@@ -54,6 +54,8 @@ pub const DEMO_GOAL: &str = "fix the spelling in greeting.txt";
 
 /// Step 1: the copy of the sample project into a private workspace.
 pub const DEMO_COPY: &str = "mimlys copies the sample project into a private workspace. The task works on that copy; your files stay as they are until you promote.";
+/// Before the first line that begins with a time: what those lines are.
+pub const DEMO_EVENTS: &str = "The lines that begin with a time are mimlys's own record of the task, one for each thing that happens, as `mimlys run` prints them:";
 /// Step 2: the plan.
 pub const DEMO_PLAN: &str = "A model decides each step. Here a script of decisions stands in for it, so no model is needed. It begins with a plan:";
 /// Step 2, after the events: what the plan says.
@@ -94,8 +96,7 @@ pub fn demo_halted(state: &str) -> String {
     format!("The task is {state}, so nothing reached project/greeting.txt. The demo ends here.")
 }
 /// A stop signal ended the demo's wait.
-pub const DEMO_STOPPED: &str =
-    "The demo was stopped before it ended: nothing reached project/greeting.txt.";
+pub const DEMO_STOPPED: &str = "The task was stopped before it ended, so nothing reached project/greeting.txt. The demo ends here.";
 /// The promotion was not confirmed.
 pub const DEMO_NOT_PROMOTED: &str =
     "You did not promote, so project/greeting.txt is as it was. The demo ends here.";
@@ -384,6 +385,7 @@ mod tests {
             DEMO_HALTED_AT_CARD.into(),
             demo_halted("failed"),
             DEMO_STOPPED.into(),
+            DEMO_EVENTS.into(),
             DEMO_NOT_PROMOTED.into(),
             demo_removed(dir),
             demo_not_removed(dir, &paths),

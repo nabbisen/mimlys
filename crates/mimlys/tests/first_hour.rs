@@ -124,6 +124,7 @@ fn req_cli_011_demo_yes_runs_the_whole_flow_and_says_what_it_approved() {
     for needle in [
         "mimlys demo: one task from start to finish, with no model.",
         "copies the sample project into a private workspace",
+        "The lines that begin with a time are mimlys's own record of the task",
         "task.created",
         "A model decides each step",
         "The plan, as mimlys keeps it:",
@@ -132,6 +133,7 @@ fn req_cli_011_demo_yes_runs_the_whole_flow_and_says_what_it_approved() {
         "Then it proposes to write the corrected file",
         "Approval required",
         "Tool         write_file",
+        "[r]eject (and halt: this profile's on_reject)",
         "> a (approved by --yes)",
         "Approved: the write runs in the workspace, not in your project.",
         "completed (asserted by the model, no check configured)",
@@ -490,6 +492,10 @@ fn req_cli_011_rejecting_halting_or_declining_ends_the_demo_with_nothing_written
         let text = text.replace('\r', "");
         assert_eq!(code, 0, "{answers:?}: {text}");
         assert!(
+            text.contains("[r]eject (and halt: this profile's on_reject)"),
+            "the demo's profile halts at a rejection, and the card says so: {text}"
+        );
+        assert!(
             text.contains(said),
             "{answers:?}: `{said}` is not in:\n{text}"
         );
@@ -500,6 +506,363 @@ fn req_cli_011_rejecting_halting_or_declining_ends_the_demo_with_nothing_written
         assert!(text.contains("The demo removed "), "{answers:?}: {text}");
         assert!(demo_dirs(&world.data()).is_empty(), "{answers:?}");
     }
+}
+
+/// REQ-CLI-011 (external design §19.6, "what it shows"): one sentence, once, says what the lines
+/// that begin with a time are, and it comes before the first of them (and after the sentence of the
+/// copy, which the first lines follow).
+#[test]
+fn req_cli_011_one_sentence_says_what_the_lines_with_a_time_are_before_the_first() {
+    let world = World::new();
+    let config = person_config(&world, &closed_url());
+    let (code, stdout, stderr) = demo(&world, &config, &["--yes"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let sentence = "The lines that begin with a time are mimlys's own record of the task";
+    assert_eq!(stdout.matches(sentence).count(), 1, "once: {stdout}");
+    let is_timed = |line: &str| {
+        let b = line.as_bytes();
+        b.len() > 9
+            && b[2] == b':'
+            && b[5] == b':'
+            && b[8] == b' '
+            && [0, 1, 3, 4, 6, 7].iter().all(|&i| b[i].is_ascii_digit())
+    };
+    let first_timed: usize = stdout
+        .lines()
+        .scan(0usize, |at, line| {
+            let here = *at;
+            *at += line.len() + 1;
+            Some((here, line))
+        })
+        .find(|(_, line)| is_timed(line))
+        .map(|(at, _)| at)
+        .expect("the demo prints event lines");
+    let said = stdout.find(sentence).unwrap();
+    assert!(said < first_timed, "before the first such line: {stdout}");
+    let copy = stdout.find("mimlys copies the sample project").unwrap();
+    assert!(copy < said, "after the first step's sentence: {stdout}");
+    // Nothing else stands between that sentence and the first of the lines.
+    assert!(
+        !stdout[said..first_timed]
+            .lines()
+            .any(|l| l.starts_with("* ")),
+        "{stdout}"
+    );
+}
+
+/// A configuration of the person whose fake backend proposes a write that the profile asks
+/// about, and (when the model is let to propose again) says it is done. `on_reject` is the
+/// profile's.
+#[cfg(unix)]
+fn card_config(world: &World, on_reject: &str, script: &Value) -> PathBuf {
+    let path = world.dir.path().join("card-script.json");
+    std::fs::write(&path, serde_json::to_string(script).unwrap()).unwrap();
+    world.config(&format!(
+        "[backends.default]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\non_reject = {on_reject:?}\n",
+        path.to_string_lossy()
+    ))
+}
+
+/// REQ-APR-007 (external design §10.1): the card's `[r]eject` leaves the halt to the profile's
+/// `on_reject` and the card says which it does; `[h]alt` halts under both. On a terminal, as a
+/// person meets it: under `continue` the model proposes again (and here says it is done), under
+/// `halt` the task halts.
+#[cfg(unix)]
+#[test]
+fn req_apr_007_the_cards_r_follows_the_profiles_on_reject_and_h_halts_under_both() {
+    let script = json!([
+        {"decision": "act", "tool": "write_file",
+         "arguments": {"path": "notes/out.txt", "content": "hello"}},
+        {"decision": "complete", "summary": "done without the write"},
+    ]);
+    for (on_reject, typed, says, state) in [
+        (
+            "continue",
+            "r",
+            "[r]eject (the model proposes again)",
+            "completed",
+        ),
+        (
+            "halt",
+            "r",
+            "[r]eject (and halt: this profile's on_reject)",
+            "halted",
+        ),
+        (
+            "continue",
+            "h",
+            "[r]eject (the model proposes again)",
+            "halted",
+        ),
+        (
+            "halt",
+            "h",
+            "[r]eject (and halt: this profile's on_reject)",
+            "halted",
+        ),
+    ] {
+        let world = World::new();
+        let config = card_config(&world, on_reject, &script);
+        let scope = world.scope();
+        let (_, text) = on_a_terminal(
+            &world,
+            &config,
+            &["run", "write a note", "--scope", &scope],
+            &[("[a]pprove", typed), ("Note for the model", "")],
+        );
+        let text = text.replace('\r', "");
+        assert!(
+            text.contains(says),
+            "{on_reject}, {typed}: the card says what r does: {text}"
+        );
+        let (_, list) = world.json(Some(&config), &["task", "list"]);
+        assert_eq!(
+            list[0]["state"], state,
+            "on_reject {on_reject}, typed {typed}: {text}"
+        );
+        assert!(
+            !scope_has(&scope, "notes/out.txt"),
+            "nothing reached the project"
+        );
+    }
+}
+
+/// Whether `relative` exists under `scope`.
+#[cfg(unix)]
+fn scope_has(scope: &str, relative: &str) -> bool {
+    Path::new(scope).join(relative).exists()
+}
+
+/// REQ-APR-007, REQ-TASK-015: the plan's card follows the same rule: under `continue` its `r` asks
+/// for another plan (a second card, version 2); under `halt` it halts the task at once; `h` halts
+/// under both.
+#[cfg(unix)]
+#[test]
+fn req_apr_007_the_plans_card_follows_the_profiles_on_reject_too() {
+    let script = json!([
+        {"decision": "plan", "steps": ["read a", "write b"]},
+        {"decision": "plan", "steps": ["read a only"]},
+    ]);
+    // (on_reject, what the first card says, whether a second card comes after `r`)
+    for (on_reject, says, again) in [
+        ("continue", "[r]eject (and ask for another plan)", true),
+        (
+            "halt",
+            "[r]eject (and halt: this profile's on_reject)",
+            false,
+        ),
+    ] {
+        let world = World::new();
+        let config = card_config(&world, on_reject, &script);
+        let scope = world.scope();
+        let mut answers = vec![("[a]pprove", "r"), ("Note for the model", "")];
+        if again {
+            // The second card is answered with `h`, which halts under both.
+            answers.extend([("[a]pprove", "h"), ("Note for the model", "")]);
+        }
+        let (_, text) = on_a_terminal(
+            &world,
+            &config,
+            &["run", "plan it", "--scope", &scope, "--plan-first"],
+            &answers,
+        );
+        let text = text.replace('\r', "");
+        assert!(text.contains(says), "{on_reject}: {text}");
+        assert_eq!(
+            text.contains("version 2"),
+            again,
+            "{on_reject}: a second plan is asked for only under continue: {text}"
+        );
+        let (_, list) = world.json(Some(&config), &["task", "list"]);
+        assert_eq!(list[0]["state"], "halted", "{on_reject}: {text}");
+    }
+}
+
+/// `mimlys demo` on a terminal until its card is shown, then `signal`; the exit code and what the
+/// terminal showed. Unix.
+#[cfg(unix)]
+fn stopped_at_the_card(
+    world: &World,
+    config: &Path,
+    args: &[&str],
+    signal: rustix::process::Signal,
+) -> (i32, String) {
+    use std::time::{Duration, Instant};
+    let terminal = common::pty::Terminal::open();
+    let mut cmd = world.command(Some(config), args);
+    cmd.stdin(terminal.slave.try_clone().unwrap())
+        .stdout(terminal.slave.try_clone().unwrap())
+        .stderr(terminal.slave.try_clone().unwrap());
+    let mut child = cmd.spawn().expect("the command starts");
+    let until = Instant::now() + Duration::from_secs(120);
+    // The card is shown, and the demo waits for the person: its last words are the prompt.
+    loop {
+        let text = terminal.text();
+        if text.contains("[a]pprove") && text.ends_with("> ") {
+            break;
+        }
+        if child.try_wait().unwrap().is_some() || Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the card was never shown:\n{text}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid = rustix::process::Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
+    rustix::process::kill_process(pid, signal).expect("the signal");
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "the demo did not end after the signal:\n{}",
+                terminal.text()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    (status.code().unwrap_or(-1), terminal.text())
+}
+
+/// REQ-CLI-011, REQ-CLI-005 (external design §19.6, "a stop signal"): a stop signal at the demo's
+/// card ends the demo with the exit `mimlys run` gives when stopped at a card (0), says that the task
+/// was stopped (and not that it waits for a decision: its directory goes with it), removes its
+/// directory, and leaves the person's store as it was. With `--keep` the directory stays, marked
+/// kept, and its task waits.
+#[cfg(unix)]
+#[test]
+fn req_cli_011_a_stop_signal_at_the_card_ends_the_demo_and_removes_its_directory() {
+    use rustix::process::Signal;
+    for (signal, args) in [
+        (Signal::INT, vec!["demo"]),
+        (Signal::TERM, vec!["demo", "--keep"]),
+    ] {
+        let world = World::new();
+        let config = person_config(&world, &closed_url());
+        person_store(&world, &config);
+        let (_, tasks_before) = world.json(Some(&config), &["task", "list"]);
+        let (code, text) = stopped_at_the_card(&world, &config, &args, signal);
+        let text = text.replace('\r', "");
+        assert_eq!(code, 0, "{args:?}: as `run` stopped at a card: {text}");
+        assert!(
+            text.contains(
+                "The task was stopped before it ended, so nothing reached project/greeting.txt. The demo ends here."
+            ),
+            "{args:?}: {text}"
+        );
+        assert!(
+            !text.contains("decide later") && !text.contains("mimlys approve"),
+            "{args:?}: nothing tells the person to decide a task that is going: {text}"
+        );
+        assert!(!text.contains("path(s) written"), "{args:?}: {text}");
+        let (_, tasks_after) = world.json(Some(&config), &["task", "list"]);
+        assert_eq!(tasks_before, tasks_after, "{args:?}: the person's store");
+        let dirs: Vec<String> = demo_dirs(&world.data())
+            .into_iter()
+            .filter(|n| !n.ends_with(".lock"))
+            .collect();
+        if args.contains(&"--keep") {
+            assert_eq!(dirs.len(), 1, "{args:?}: the directory is kept: {dirs:?}");
+            let kept = world.data().join("demo").join(&dirs[0]);
+            assert!(kept.join("kept").is_file(), "{args:?}: marked kept");
+            assert!(text.contains("The demo kept "), "{args:?}: {text}");
+            let (_, list) = world.json(Some(&kept.join("config.toml")), &["task", "list"]);
+            assert_eq!(list[0]["state"], "waiting_user", "{args:?}: {list}");
+            let _ = std::fs::remove_dir_all(&kept);
+        } else {
+            assert!(dirs.is_empty(), "{args:?}: removed: {dirs:?}");
+            assert!(text.contains("The demo removed "), "{args:?}: {text}");
+        }
+    }
+}
+
+/// REQ-CLI-011 (external design §19.6, `status --storage`): a demo kept with `--keep` is listed
+/// as kept (path and size), not as left, in text and in `--json` (`demos_kept`, left out when
+/// there is none); a demo that was killed beside it is listed as left: one of each.
+#[cfg(debug_assertions)]
+#[test]
+fn req_cli_011_status_storage_lists_a_kept_demo_as_kept_and_a_killed_one_as_left() {
+    let world = World::new();
+    let config = person_config(&world, &closed_url());
+    // Nothing yet: neither field.
+    let (code, none) = world.json(Some(&config), &["status", "--storage"]);
+    assert_eq!(code, 0, "{none}");
+    assert!(
+        none.get("demos_kept").is_none() && none.get("demos_left").is_none(),
+        "left out when empty: {none}"
+    );
+    let id_of = |dir: &str| {
+        Path::new(dir)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    // A kept demo.
+    let (code, made) = world.json(Some(&config), &["demo", "--yes", "--keep"]);
+    assert_eq!(code, 0, "{made}");
+    let kept = made["demo_dir"].as_str().unwrap().to_owned();
+    let (code, only_kept) = world.json(Some(&config), &["status", "--storage"]);
+    assert_eq!(code, 0, "{only_kept}");
+    assert_eq!(only_kept["demos_kept"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        id_of(only_kept["demos_kept"][0]["path"].as_str().unwrap()),
+        id_of(&kept)
+    );
+    assert!(only_kept["demos_kept"][0]["bytes"].as_u64().unwrap() > 0);
+    assert!(
+        only_kept.get("demos_left").is_none(),
+        "a kept demo is not one that was left: {only_kept}"
+    );
+    // A killed demo beside it.
+    let marker = world.dir.path().join("held");
+    let mut first = world.command(Some(&config), &["demo", "--yes"]);
+    first
+        .env("MIMLYS_HOLD_BEFORE_FOLLOW", &marker)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = first.spawn().expect("the second demo starts");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !marker.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(marker.exists(), "the demo reached its held point");
+    child.kill().expect("the demo is killed");
+    let _ = child.wait();
+    let (code, both) = world.json(Some(&config), &["status", "--storage"]);
+    assert_eq!(code, 0, "{both}");
+    assert_eq!(both["demos_kept"].as_array().unwrap().len(), 1, "{both}");
+    assert_eq!(
+        id_of(both["demos_kept"][0]["path"].as_str().unwrap()),
+        id_of(&kept),
+        "{both}"
+    );
+    assert_eq!(both["demos_left"].as_array().unwrap().len(), 1, "{both}");
+    let left = both["demos_left"][0]["path"].as_str().unwrap();
+    assert_ne!(id_of(left), id_of(&kept), "one of each: {both}");
+    let (code, text, stderr) = world.run(Some(&config), &["status", "--storage"]);
+    assert_eq!(code, 0, "{text}\n{stderr}");
+    let (kept_line, left_line) = (
+        text.lines()
+            .find(|l| l.contains("a demo that was kept is at")),
+        text.lines()
+            .find(|l| l.contains("a demo that was stopped left")),
+    );
+    assert!(
+        kept_line.is_some_and(|l| l.contains(&id_of(&kept)) && !l.contains(&id_of(left))),
+        "{text}"
+    );
+    assert!(
+        left_line.is_some_and(|l| l.contains(&id_of(left)) && !l.contains(&id_of(&kept))),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&kept);
+    let _ = std::fs::remove_dir_all(left);
 }
 
 // ---- init ----
@@ -723,6 +1086,7 @@ fn req_cli_012_json_holds_every_field() {
         [
             "engine",
             "interpreter",
+            "look",
             "model",
             "models_listed",
             "path",
@@ -731,6 +1095,7 @@ fn req_cli_012_json_holds_every_field() {
         ],
         "{value}"
     );
+    assert_eq!(value["look"], "answered", "{value}");
     assert_eq!(value["engine"], "ollama", "{value}");
     assert_eq!(value["url"], server.url(), "{value}");
     assert_eq!(value["model"], "test-model", "{value}");
@@ -876,8 +1241,37 @@ fn req_cli_012_a_file_with_no_engine_yet_is_accepted_by_check() {
     assert_eq!(value["model"], Value::Null, "{value}");
     assert_eq!(value["url"], Value::Null, "{value}");
     assert_eq!(value["models_listed"], Value::Null, "{value}");
+    assert_eq!(value["look"], "not_asked", "{value}");
     assert_eq!(value["interpreter"], "skipped", "{value}");
     assert_eq!(value["probe"], "skipped", "{value}");
+}
+
+/// REQ-CLI-012 (external design §19.6, `--json`): `look` is `not_asked` when the engine was not
+/// looked at (the person named the model and agreed to no look), and `models_listed` is then null.
+#[test]
+fn req_cli_012_look_is_not_asked_when_the_engine_was_not_looked_at() {
+    let world = World::new();
+    let server = engine(&["test-model"], 32768, vec![]);
+    let path = init_path(&world);
+    let (code, value) = world.json(
+        Some(&path),
+        &[
+            "init",
+            "--engine",
+            "llama-server",
+            "--url",
+            server.url(),
+            "--model",
+            "test-model",
+        ],
+    );
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["look"], "not_asked", "{value}");
+    assert_eq!(value["models_listed"], Value::Null, "{value}");
+    assert!(
+        server.requests().is_empty(),
+        "an engine that was not looked at was sent nothing"
+    );
 }
 
 /// REQ-CLI-012: a file that is there is never changed: a second `init` is refused, in text and in
@@ -1093,6 +1487,209 @@ fn req_cli_012_declining_the_look_sends_nothing_and_none_yet_asks_nothing_more()
     assert!(parsed.get("backends").is_none());
 }
 
+/// REQ-CLI-012 (external design §19.6, `--json`): `look` is `no_answer` for an engine that was
+/// looked at and did not answer (and `models_listed` is null); it is not `not_asked`.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn req_cli_012_look_says_no_answer_for_an_engine_that_did_not_answer() {
+    let world = World::new();
+    let (download, _) = interpreter_download();
+    let url = closed_url();
+    let path = init_path(&world);
+    let (code, stdout, stderr) = init_yes(
+        &world,
+        &path,
+        &[
+            "--json",
+            "--engine",
+            "llama-server",
+            "--url",
+            &url,
+            "--model",
+            "mine",
+            "--yes",
+        ],
+        &download,
+    );
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let value: Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("one JSON document ({e}): {stdout}"));
+    assert_eq!(value["look"], "no_answer", "{value}");
+    assert_eq!(value["models_listed"], Value::Null, "{value}");
+}
+
+/// The requests a stand-in engine was sent, as `METHOD /path` lines.
+#[cfg(unix)]
+fn sent_to(server: &MockServer) -> Vec<String> {
+    server.requests().into_iter().map(|r| r.line).collect()
+}
+
+/// What `init` asks on a terminal, to look and to install nothing and probe nothing.
+#[cfg(unix)]
+fn look_but_do_not_probe(server: &MockServer) -> [(&str, &str); 6] {
+    [
+        ("Choose 1 to 4", "3"),
+        ("Address of the server", server.url()),
+        ("Look for the engine at", "y"),
+        ("The engine lists one model", "y"),
+        ("Install the JavaScript interpreter now?", "n"),
+        ("Check that the model acts?", "n"),
+    ]
+}
+
+/// REQ-CLI-012 (external design §19.6, "looking"): on a terminal, "yes" to the look and "no" to the
+/// probe sends the engine `GET` requests only. A llama-server's look is the listing and its
+/// `/props`; no completion is asked, the transport is not settled, and the engine's context, which
+/// the look read, is still checked against the need and said.
+#[cfg(unix)]
+#[test]
+fn req_cli_012_a_look_without_the_probe_sends_get_requests_only() {
+    let world = World::new();
+    let server = engine(&["test-model"], 2048, vec![]);
+    let path = init_path(&world);
+    let (code, text) = on_a_terminal(&world, &path, &["init"], &look_but_do_not_probe(&server));
+    let text = text.replace('\r', "");
+    assert_eq!(code, 0, "{text}");
+    let sent = sent_to(&server);
+    assert!(
+        sent.iter().any(|l| l.starts_with("GET /v1/models")),
+        "the engine was looked at: {sent:?}"
+    );
+    assert!(
+        sent.iter().all(|l| l.starts_with("GET ")),
+        "a look sends GET only, no completion: {sent:?}"
+    );
+    assert!(
+        text.contains("warning: the engine's context is 2048 tokens per request"),
+        "the context the look read is checked: {text}"
+    );
+    assert!(!text.contains("probing backend"), "{text}");
+}
+
+/// REQ-CLI-012: as above for an engine that answers as Ollama's: the look reads the Modelfile's
+/// context with `POST /api/show` (which loads nothing) and asks for no completion, so the model
+/// is not loaded by it; the warning names Ollama's remedy.
+#[cfg(unix)]
+#[test]
+fn req_cli_012_a_look_at_ollama_asks_for_no_completion() {
+    let world = World::new();
+    let server = MockServer::start(
+        MockConfig {
+            tools: mimlys_model::mock::ToolsSupport::Accept,
+            api_show: Some(json!({"parameters": "num_ctx 1024\n"})),
+            ps: Some(json!({"models": []})),
+            ..MockConfig::default()
+        },
+        vec![],
+    );
+    let path = init_path(&world);
+    let (code, text) = on_a_terminal(&world, &path, &["init"], &look_but_do_not_probe(&server));
+    let text = text.replace('\r', "");
+    assert_eq!(code, 0, "{text}");
+    let sent = sent_to(&server);
+    assert!(
+        !sent.iter().any(|l| l.contains("/chat/completions")),
+        "no completion request: {sent:?}"
+    );
+    assert!(
+        sent.iter()
+            .all(|l| l.starts_with("GET ") || l.starts_with("POST /api/show")),
+        "{sent:?}"
+    );
+    assert!(
+        text.contains("warning: the engine's context is 1024 tokens per request")
+            && text.contains("num_ctx"),
+        "{text}"
+    );
+}
+
+/// REQ-CLI-012: with `--yes` the only completion requests the engine gets are the probe's: as many
+/// as `mimlys model probe` itself sends to an engine of the same behaviour, and none from the look
+/// or from the context warning that follows the file.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn req_cli_012_with_yes_the_only_completions_are_the_probes() {
+    let completions = |server: &MockServer| {
+        sent_to(server)
+            .iter()
+            .filter(|l| l.starts_with("POST") && l.contains("/chat/completions"))
+            .count()
+    };
+    let world = World::new();
+    let (download, _) = interpreter_download();
+    // `init --yes`.
+    let first = engine(&["test-model"], 2048, probe_script());
+    let (code, stdout, stderr) = init_yes(
+        &world,
+        &init_path(&world),
+        &["--engine", "llama-server", "--url", first.url(), "--yes"],
+        &download,
+    );
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(stdout.contains("backend `default`: acts"), "{stdout}");
+    let in_init = completions(&first);
+    // `model probe` alone, on a file that `init` wrote without looking or probing.
+    let second = engine(&["test-model"], 2048, probe_script());
+    let other = world.dir.path().join("other").join("config.toml");
+    let (code, stdout, stderr) = init(
+        &world,
+        &other,
+        &[
+            "--engine",
+            "llama-server",
+            "--url",
+            second.url(),
+            "--model",
+            "test-model",
+        ],
+    );
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(second.requests().is_empty(), "nothing was looked at");
+    let (code, stdout, stderr) = world.run(Some(&other), &["model", "probe"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let alone = completions(&second);
+    assert!(alone > 0, "the probe asks for completions");
+    assert_eq!(
+        in_init, alone,
+        "init --yes asked for no completion beyond the probe's own"
+    );
+}
+
+/// REQ-CLI-012 (external design §19.6, "the engine's context"): an engine that reports its context
+/// only once the model is loaded says nothing at the look; after the probe the person agreed to,
+/// which loaded the model, a look again reads it and the gap is named. Said once, after the probe.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn req_cli_012_a_context_that_only_a_loaded_model_reports_is_read_after_the_probe() {
+    let world = World::new();
+    let (download, _) = interpreter_download();
+    let server = MockServer::start(
+        MockConfig {
+            tools: mimlys_model::mock::ToolsSupport::Accept,
+            ps: Some(json!({"models": []})),
+            ps_after_decision: Some(json!({"models": [
+                {"name": "test-model", "model": "test-model", "context_length": 1024}
+            ]})),
+            ..MockConfig::default()
+        },
+        probe_script(),
+    );
+    let (code, stdout, stderr) = init_yes(
+        &world,
+        &init_path(&world),
+        &["--engine", "ollama", "--url", server.url(), "--yes"],
+        &download,
+    );
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let warning = "warning: the engine's context is 1024 tokens per request";
+    assert_eq!(stdout.matches(warning).count(), 1, "said once: {stdout}");
+    let probed = at(&stdout, "backend `default`", 0);
+    assert!(
+        stdout.find(warning).unwrap() > probed,
+        "after the probe, which loaded the model: {stdout}"
+    );
+}
+
 // ---- the transcript ----
 
 /// What the commands of the first hour say, as a runner shows it, for the review of handoff 018b:
@@ -1121,6 +1718,41 @@ fn a_transcript_of_the_first_hour_for_the_review() {
         ("demo, no terminal and no --yes", &["demo"]),
     ] {
         show(title, args, &world.run(Some(&config), args));
+    }
+    // A kept demo, and what `status --storage` says of it.
+    let keep = ["demo", "--yes", "--keep"];
+    let kept = world.run(Some(&config), &keep);
+    show("demo --yes --keep", &keep, &kept);
+    for args in [
+        &["status", "--storage"][..],
+        &["--json", "status", "--storage"],
+    ] {
+        let storage: Vec<&str> = args.to_vec();
+        show(
+            "status --storage, with a demo kept",
+            &storage,
+            &world.run(Some(&config), &storage),
+        );
+    }
+    if let Some(dir) = serde_json::from_str::<Value>(
+        &world
+            .run(Some(&config), &["--json", "status", "--storage"])
+            .1,
+    )
+    .ok()
+    .and_then(|v| v["demos_kept"][0]["path"].as_str().map(PathBuf::from))
+    {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    // A stop signal at the demo's card (Unix).
+    #[cfg(unix)]
+    {
+        let (code, text) =
+            stopped_at_the_card(&world, &config, &["demo"], rustix::process::Signal::INT);
+        println!("=== demo, stopped at the card by SIGINT");
+        println!("$ mimlys demo   (on a terminal; SIGINT sent when the card is shown)");
+        println!("--- the terminal\n{}", text.replace('\r', ""));
+        println!("--- exit {code}\n");
     }
     let print_file = |path: &Path| {
         println!(
@@ -1183,6 +1815,44 @@ fn a_transcript_of_the_first_hour_for_the_review() {
             "init, the engine not reached",
             &args,
             &init_yes(&world, &path, &args[1..], &download),
+        );
+        let path = world.dir.path().join("unreached-json").join("config.toml");
+        let args = [
+            "--json",
+            "--engine",
+            "llama-server",
+            "--url",
+            &url,
+            "--model",
+            "mine",
+            "--yes",
+        ];
+        let mut shown = vec!["init"];
+        shown.extend_from_slice(&args);
+        show(
+            "init --json, the engine not reached",
+            &shown,
+            &init_yes(&world, &path, &args, &download),
+        );
+    }
+    // Not looked at: the person named the model and agreed to no look.
+    {
+        let quiet = engine(&["test-model"], 32768, vec![]);
+        let path = world.dir.path().join("not-asked").join("config.toml");
+        let args = [
+            "--json",
+            "init",
+            "--engine",
+            "llama-server",
+            "--url",
+            quiet.url(),
+            "--model",
+            "test-model",
+        ];
+        show(
+            "init --json, the engine not looked at",
+            &args,
+            &world.run(Some(&path), &args),
         );
     }
     #[cfg(not(unix))]

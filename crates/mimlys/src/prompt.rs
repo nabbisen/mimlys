@@ -11,6 +11,7 @@ use crate::messages;
 use mimlys_core::approval::{ApprovalRequest, arguments_text};
 use mimlys_core::grant::GrantKind;
 use mimlys_core::limits::LIM_D2_REASON_CHARS;
+use mimlys_core::policy::OnReject;
 use mimlys_core::question::Question;
 use mimlys_core::task::PlanVersion;
 use std::io::{BufRead, Write};
@@ -25,8 +26,10 @@ pub enum Decision {
     Reject {
         /// Note for the model.
         note: Option<String>,
-        /// Reject and halt.
-        halt: bool,
+        /// `Some(true)` halts (the card's `h`); `None` leaves it to the profile's `on_reject` (the
+        /// card's `r`, as `mimlys reject` without `--halt`: REQ-APR-007); `Some(false)` rejects
+        /// and continues whatever the profile says (no prompt sends it; a test harness does).
+        halt: Option<bool>,
     },
     /// Issue a grant; the prompt is shown again afterwards.
     Grant(GrantKind),
@@ -46,8 +49,8 @@ pub enum PlanDecision {
     Reject {
         /// Reaches the model as `<<user kind="rejection_note">>`.
         note: Option<String>,
-        /// Reject and halt.
-        halt: bool,
+        /// As [`Decision::Reject`]'s `halt`.
+        halt: Option<bool>,
     },
     /// Cancel the task.
     Cancel,
@@ -65,10 +68,22 @@ pub trait Interaction {
     fn stop_handle(&self) -> Option<StopHandle> {
         None
     }
-    /// Asks for a decision on an approval request.
-    fn approve(&mut self, request: &ApprovalRequest, step_index: Option<u32>) -> Decision;
-    /// Asks for a decision on the plan a plan-first task waits for.
-    fn plan(&mut self, task_id: &str, plan: &PlanVersion) -> PlanDecision;
+    /// Asks for a decision on an approval request. `on_reject` is the task's profile's choice,
+    /// which the card's `[r]eject` leaves the halt to and says (REQ-APR-007).
+    fn approve(
+        &mut self,
+        request: &ApprovalRequest,
+        step_index: Option<u32>,
+        on_reject: OnReject,
+    ) -> Decision;
+    /// Asks for a decision on the plan a plan-first task waits for; `on_reject` as for `approve`.
+    fn plan(&mut self, task_id: &str, plan: &PlanVersion, on_reject: OnReject) -> PlanDecision;
+    /// Whether a stop signal that came to a prompt is said as "still waiting, decide later with
+    /// mimlys approve": true of any task but one whose store is removed with the command (the
+    /// demo's), which says that it was stopped itself.
+    fn says_stop_at_prompt(&self) -> bool {
+        true
+    }
     /// Asks for the answer to a question; `None` leaves the task waiting.
     fn answer(&mut self, question: &Question) -> Option<String>;
     /// Asks a yes-or-no question (promotion, deletion); `false` on anything but `y`.
@@ -79,28 +94,33 @@ pub trait Interaction {
 }
 
 /// The fixed template around the rendered request (REQ-CLI-002).
-pub fn approval_text(request: &ApprovalRequest, step_index: Option<u32>) -> String {
+pub fn approval_text(
+    request: &ApprovalRequest,
+    step_index: Option<u32>,
+    on_reject: OnReject,
+) -> String {
     let mut text = messages::approval_header(&request.task_id.to_string(), step_index);
     text.push('\n');
     text.push_str(&request.display_text());
     text.push('\n');
-    text.push_str(messages::APPROVAL_OPTIONS);
+    text.push_str(&messages::approval_options(on_reject));
     text.push('\n');
     text
 }
 
 /// The plan a plan-first task waits for, in the fixed template (REQ-TASK-015): the header, every
 /// step, and, at the prompt, the options. The steps are the model's text, sanitized and quoted,
-/// never raw.
-pub fn plan_text(task_id: &str, plan: &PlanVersion, options: bool) -> String {
+/// never raw. `options` is the profile's `on_reject` when the options are shown (at the prompt),
+/// and `None` when they are not.
+pub fn plan_text(task_id: &str, plan: &PlanVersion, options: Option<OnReject>) -> String {
     let mut text = messages::plan_header(task_id, plan.version);
     text.push('\n');
     for line in messages::plan_step_lines(plan) {
         text.push_str(&line);
         text.push('\n');
     }
-    if options {
-        text.push_str(messages::PLAN_OPTIONS);
+    if let Some(on_reject) = options {
+        text.push_str(&messages::plan_options(on_reject));
         text.push('\n');
     }
     text
@@ -407,8 +427,17 @@ impl<L: Lines, W: Write> Interaction for Terminal<L, W> {
         self.input.stop_handle()
     }
 
-    fn approve(&mut self, request: &ApprovalRequest, step_index: Option<u32>) -> Decision {
-        let _ = write!(self.output, "{}", approval_text(request, step_index));
+    fn approve(
+        &mut self,
+        request: &ApprovalRequest,
+        step_index: Option<u32>,
+        on_reject: OnReject,
+    ) -> Decision {
+        let _ = write!(
+            self.output,
+            "{}",
+            approval_text(request, step_index, on_reject)
+        );
         loop {
             let Some(line) = self.read_line(messages::PROMPT) else {
                 return Decision::Leave;
@@ -416,7 +445,8 @@ impl<L: Lines, W: Write> Interaction for Terminal<L, W> {
             match line.trim() {
                 "a" => return Decision::Approve,
                 "r" | "h" => {
-                    let halt = line.trim() == "h";
+                    // `r` leaves the halt to the profile's `on_reject`, as the card says; `h` halts.
+                    let halt = (line.trim() == "h").then_some(true);
                     let note = self
                         .read_line(messages::REJECT_NOTE_PROMPT)
                         .filter(|n| !n.trim().is_empty());
@@ -454,8 +484,8 @@ impl<L: Lines, W: Write> Interaction for Terminal<L, W> {
         }
     }
 
-    fn plan(&mut self, task_id: &str, plan: &PlanVersion) -> PlanDecision {
-        let _ = write!(self.output, "{}", plan_text(task_id, plan, true));
+    fn plan(&mut self, task_id: &str, plan: &PlanVersion, on_reject: OnReject) -> PlanDecision {
+        let _ = write!(self.output, "{}", plan_text(task_id, plan, Some(on_reject)));
         loop {
             let Some(line) = self.read_line(messages::PROMPT) else {
                 return PlanDecision::Leave;
@@ -466,9 +496,9 @@ impl<L: Lines, W: Write> Interaction for Terminal<L, W> {
                     return PlanDecision::Approve { note: None };
                 }
                 "c" => return PlanDecision::Cancel,
-                "n" => (true, false),
-                "r" => (false, false),
-                "h" => (false, true),
+                "n" => (true, None),
+                "r" => (false, None),
+                "h" => (false, Some(true)),
                 _ => {
                     let _ = writeln!(self.output, "{}", messages::PLAN_PROMPT_UNKNOWN);
                     continue;
@@ -533,11 +563,16 @@ impl Interaction for Scripted {
         true
     }
 
-    fn approve(&mut self, _request: &ApprovalRequest, _step_index: Option<u32>) -> Decision {
+    fn approve(
+        &mut self,
+        _request: &ApprovalRequest,
+        _step_index: Option<u32>,
+        _on_reject: OnReject,
+    ) -> Decision {
         self.decision.clone()
     }
 
-    fn plan(&mut self, _task_id: &str, _plan: &PlanVersion) -> PlanDecision {
+    fn plan(&mut self, _task_id: &str, _plan: &PlanVersion, _on_reject: OnReject) -> PlanDecision {
         match &self.decision {
             Decision::Approve => PlanDecision::Approve { note: None },
             Decision::Reject { note, halt } => PlanDecision::Reject {

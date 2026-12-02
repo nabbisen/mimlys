@@ -61,7 +61,7 @@ asks before a write when the profile says so:
 Approval required · task 01a1… · step 2
 Tool         write_file
 Will         create or overwrite the file "src/lib.rs" in the workspace
-[a]pprove   [r]eject   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
+[a]pprove   [r]eject (the model proposes again)   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
 ```
 
 Every write is a transaction over the private copy (snapshot before, snapshot

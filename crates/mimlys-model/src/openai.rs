@@ -160,6 +160,34 @@ pub struct Probe {
     pub resident: Option<bool>,
 }
 
+/// What `GET {url}/models` found.
+struct Listed {
+    reachable: bool,
+    model_listed: Option<bool>,
+    listed_models: Vec<String>,
+    detail: Option<String>,
+}
+
+/// What a look found (REQ-CLI-012; external design §19.6): the engine's listing of its models and
+/// its own report of its context. **A look sends no completion request**, whatever the
+/// configuration says of the decision transport: one loads the model in Ollama, and a look is
+/// not a use. It is [`OpenAiBackend::look`]'s whole result; the probe's is [`Probe`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// `GET {url}/models` answered 2xx.
+    pub reachable: bool,
+    /// The models the engine listed (at most [`LISTED_MODELS_KEPT`] of them).
+    pub listed_models: Vec<String>,
+    /// The engine's context length in tokens per request, as it reports it, when it does
+    /// (llama.cpp's `/props`; Ollama's `/api/ps` for a model in memory, else the Modelfile's
+    /// `num_ctx`). `None` is unknown, never a guess.
+    pub context_tokens: Option<u64>,
+    /// The engine that answered, when an answer was shaped as its own.
+    pub context_engine: Option<context::Engine>,
+    /// llama.cpp: the parallel slots the context is shared among.
+    pub context_slots: Option<u64>,
+}
+
 /// A read of the engine's context after its first reply, asked for once.
 struct ContextRecheck {
     need_tokens: u64,
@@ -574,6 +602,39 @@ impl OpenAiBackend {
         probe
     }
 
+    /// A look at the engine (LIM-M4): the listing and the engine's own reports of its context, and
+    /// **no completion request, ever**: it never settles the decision transport or the
+    /// structured-output mode, whatever this backend is configured with, and sends nothing that
+    /// loads the model. It asks `GET {url}/models`, `GET /props`, `GET /api/ps` and, for an
+    /// engine that answers as Ollama's, `POST /api/show`, which reads the Modelfile and loads
+    /// nothing. `deadline` bounds the whole.
+    pub async fn look_within(&self, deadline: Duration) -> Look {
+        let cancel = Cancellation::new();
+        let (listed, context) = tokio::join!(
+            self.list_models(deadline, &cancel),
+            self.read_context(deadline)
+        );
+        // What an engine says of its context is kept only where the engine answered the listing.
+        let context = if listed.reachable {
+            context
+        } else {
+            context::EngineContext::default()
+        };
+        Look {
+            reachable: listed.reachable,
+            listed_models: listed.listed_models,
+            context_tokens: context.tokens,
+            context_engine: context.engine,
+            context_slots: context.slots,
+        }
+    }
+
+    /// [`OpenAiBackend::look_within`] under LIM-M4.
+    pub async fn look(&self) -> Look {
+        self.look_within(Duration::from_millis(LIM_M4_PROBE_MS.max(1) as u64))
+            .await
+    }
+
     /// Whether the configured model is among the models Ollama holds in memory
     /// (`GET /api/ps`), within `deadline`; `None` when the engine does not answer as Ollama does.
     async fn read_resident(&self, deadline: Duration) -> Option<bool> {
@@ -728,13 +789,13 @@ impl OpenAiBackend {
         }
     }
 
-    async fn probe_core(&self, deadline: Duration) -> Probe {
-        let started = tokio::time::Instant::now();
-        let cancel = Cancellation::new();
+    /// `GET {url}/models` within `deadline`: whether the engine answers, which models it lists and
+    /// whether the configured one is among them. The listing is a read: nothing is loaded by it.
+    async fn list_models(&self, deadline: Duration, cancel: &Cancellation) -> Listed {
         let request = self.with_auth(self.client.get(self.endpoint("models")));
         let mut listed_models: Vec<String> = Vec::new();
-        let (reachable, model_listed, mut detail) = match self
-            .exchange(request, deadline, ENVELOPE_BYTES, &cancel)
+        let (reachable, model_listed, detail) = match self
+            .exchange(request, deadline, ENVELOPE_BYTES, cancel)
             .await
         {
             Ok(Exchange::Response { status, body, .. }) if (200..300).contains(&status) => {
@@ -767,6 +828,24 @@ impl OpenAiBackend {
             Err(BackendError::Unavailable { detail }) => (false, None, Some(detail)),
             Err(e) => (false, None, Some(e.to_string())),
         };
+        Listed {
+            reachable,
+            model_listed,
+            listed_models,
+            detail,
+        }
+    }
+
+    async fn probe_core(&self, deadline: Duration) -> Probe {
+        let started = tokio::time::Instant::now();
+        let cancel = Cancellation::new();
+        let Listed {
+            reachable,
+            model_listed,
+            listed_models,
+            detail,
+        } = self.list_models(deadline, &cancel).await;
+        let mut detail = detail;
         let mut probe = Probe {
             reachable,
             model_listed,

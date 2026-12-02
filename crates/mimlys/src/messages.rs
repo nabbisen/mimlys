@@ -241,8 +241,23 @@ pub fn approval_header(task_id: &str, step: Option<u32>) -> String {
 pub fn plan_header(task_id: &str, version: u32) -> String {
     format!("Plan to approve · task {task_id} · version {version}")
 }
-/// The plan prompt's options line.
-pub const PLAN_OPTIONS: &str = "[a]pprove   approve with a [n]ote   [r]eject (and ask for another plan)   [h]alt (reject and halt)   [c]ancel the task";
+/// What the card's `[r]eject` does for this task, in words: it leaves the halt to the profile's
+/// `on_reject` (REQ-APR-007; external design §10.1), and says which it does.
+fn reject_does(on_reject: mimlys_core::policy::OnReject, continues: &str) -> String {
+    match on_reject {
+        mimlys_core::policy::OnReject::Continue => format!("[r]eject ({continues})"),
+        mimlys_core::policy::OnReject::Halt => {
+            "[r]eject (and halt: this profile's on_reject)".to_owned()
+        }
+    }
+}
+/// The plan prompt's options line: `[r]eject` follows the profile's `on_reject`.
+pub fn plan_options(on_reject: mimlys_core::policy::OnReject) -> String {
+    format!(
+        "[a]pprove   approve with a [n]ote   {}   [h]alt (reject and halt)   [c]ancel the task",
+        reject_does(on_reject, "and ask for another plan")
+    )
+}
 /// The user typed something the plan prompt does not understand.
 pub const PLAN_PROMPT_UNKNOWN: &str = "type a, n, r, h or c";
 /// Approve with a note: ask for it.
@@ -264,9 +279,13 @@ pub fn plan_step_lines(plan: &mimlys_core::task::PlanVersion) -> Vec<String> {
         })
         .collect()
 }
-/// The approval prompt's options line (REQ-CLI-002).
-pub const APPROVAL_OPTIONS: &str =
-    "[a]pprove   [r]eject   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)";
+/// The approval prompt's options line (REQ-CLI-002): `[r]eject` follows the profile's `on_reject`.
+pub fn approval_options(on_reject: mimlys_core::policy::OnReject) -> String {
+    format!(
+        "[a]pprove   {}   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)",
+        reject_does(on_reject, "the model proposes again")
+    )
+}
 /// The heading of the arguments in full (`[v]iew`, `task show --arguments`).
 pub const ARGUMENTS_IN_FULL: &str = "Arguments in full (sanitized):";
 /// `task show --arguments` for a task that waits for no approval.
@@ -1433,6 +1452,13 @@ pub fn storage_lines(view: &crate::storage::StorageView, shown: usize) -> Vec<St
     for demo in &view.demos_left {
         lines.push(format!(
             "a demo that was stopped left {} ({}); the next `mimlys demo` removes it",
+            bounded(&demo.path),
+            bytes_text(demo.bytes)
+        ));
+    }
+    for demo in &view.demos_kept {
+        lines.push(format!(
+            "a demo that was kept is at {} ({}); `mimlys demo` never removes it, so remove the directory when you are done",
             bounded(&demo.path),
             bytes_text(demo.bytes)
         ));

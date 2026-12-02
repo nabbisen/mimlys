@@ -277,7 +277,9 @@ the grants changed before it ran, the approval is void and the action does not
 run. `mimlys approve <task> --note "…"` adds a note of yours, at most 500 characters, which the
 model reads with the action's result as your own words (`approval_note`), as a rejection's note is
 `rejection_note`. Rejecting continues the task, or halts it with `--halt` (or with
-`on_reject = "halt"` in the profile). If you press Ctrl-C or the process gets
+`on_reject = "halt"` in the profile). At the prompt, `r` does what the profile's
+`on_reject` says (the card says which: "the model proposes again", or "and halt:
+this profile's on_reject"), and `h` always halts. If you press Ctrl-C or the process gets
 SIGTERM while the prompt waits, the process ends with exit code 0 within LIM-O1,
 the task stays `waiting_user`, and one line says how to decide later; a decision
 typed as the signal arrives is not applied.

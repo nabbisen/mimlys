@@ -101,7 +101,7 @@ Arguments    path = "src/lib.rs" (resolved: "…/workspaces/01a1…/tree/src/lib
 Grants used  tool:write_file
 Expires      never
 Model's stated reason (untrusted): "apply the fix"
-[a]pprove   [r]eject   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
+[a]pprove   [r]eject (the model proposes again)   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
 ```
 
 The card names every argument, the paths first, and gives each value its own

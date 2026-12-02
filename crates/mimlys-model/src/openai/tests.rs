@@ -5,6 +5,7 @@ use crate::mock::{MockConfig, MockServer, Reply, UsageStyle};
 use mimlys_core::limits::{LIM_D1_DECISION_BYTES, LIM_M2_MAX_TOKENS};
 use serde_json::json;
 
+mod look;
 mod native;
 mod redirect;
 mod resident;

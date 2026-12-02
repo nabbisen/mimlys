@@ -249,11 +249,11 @@ async fn run(cli: Cli) -> Result<Report, AppError> {
         "approve" => Decision::Approve,
         "reject" => Decision::Reject {
             note: Some("the harness rejected it".into()),
-            halt: false,
+            halt: Some(false),
         },
         "halt" => Decision::Reject {
             note: None,
-            halt: true,
+            halt: Some(true),
         },
         other => {
             return Err(AppError::Io {

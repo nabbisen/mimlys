@@ -819,7 +819,7 @@ pub async fn drive_with(
                         && let Some(plan) = &view.plan
                     {
                         out.line(
-                            crate::prompt::plan_text(&task_id.to_string(), plan, false)
+                            crate::prompt::plan_text(&task_id.to_string(), plan, None)
                                 .trim_end_matches('\n'),
                         );
                     }
@@ -849,18 +849,19 @@ pub async fn drive_with(
                                     .map(|s| s.index)
                             });
                         if !signals.begin_prompt() {
-                            return Ok(leave_at_prompt(signals, view));
+                            return Ok(leave_at_prompt(signals, view, interaction));
                         }
-                        let decision = interaction.approve(&approval, step_index);
+                        let on_reject = app.on_reject_of(&view.task.profile);
+                        let decision = interaction.approve(&approval, step_index, on_reject);
                         if signals.end_prompt() {
-                            return Ok(leave_at_prompt(signals, view));
+                            return Ok(leave_at_prompt(signals, view, interaction));
                         }
                         match decision {
                             Decision::Approve => {
                                 client.approve_action(task_id, None)?;
                             }
                             Decision::Reject { note, halt } => {
-                                client.reject_action(task_id, note, Some(halt))?;
+                                client.reject_action(task_id, note, halt)?;
                             }
                             Decision::Grant(kind) => {
                                 // Sent once: it never took effect before. The task is read
@@ -882,18 +883,19 @@ pub async fn drive_with(
                             return Ok(view);
                         };
                         if !signals.begin_prompt() {
-                            return Ok(leave_at_prompt(signals, view));
+                            return Ok(leave_at_prompt(signals, view, interaction));
                         }
-                        let decision = interaction.plan(&task_id.to_string(), &plan);
+                        let on_reject = app.on_reject_of(&view.task.profile);
+                        let decision = interaction.plan(&task_id.to_string(), &plan, on_reject);
                         if signals.end_prompt() {
-                            return Ok(leave_at_prompt(signals, view));
+                            return Ok(leave_at_prompt(signals, view, interaction));
                         }
                         match decision {
                             PlanDecision::Approve { note } => {
                                 client.approve_action(task_id, note)?;
                             }
                             PlanDecision::Reject { note, halt } => {
-                                client.reject_action(task_id, note, Some(halt))?;
+                                client.reject_action(task_id, note, halt)?;
                             }
                             PlanDecision::Cancel => {
                                 client.cancel_task(task_id)?;
@@ -906,11 +908,11 @@ pub async fn drive_with(
                             return Ok(view);
                         };
                         if !signals.begin_prompt() {
-                            return Ok(leave_at_prompt(signals, view));
+                            return Ok(leave_at_prompt(signals, view, interaction));
                         }
                         let answer = interaction.answer(&question);
                         if signals.end_prompt() {
-                            return Ok(leave_at_prompt(signals, view));
+                            return Ok(leave_at_prompt(signals, view, interaction));
                         }
                         match answer {
                             Some(text) => {
@@ -956,8 +958,11 @@ fn last_step_cancelled(runtime: &Reader, task_id: TaskId) -> bool {
 /// A stop signal came to a prompt, or before it: the task stays as it is,
 /// waiting, and the one line says so and how to go on (REQ-CLI-005). The
 /// process then leaves with success.
-fn leave_at_prompt(signals: &Signals, view: TaskView) -> TaskView {
-    if let TaskState::WaitingUser { wait_kind } = view.task.state {
+fn leave_at_prompt(signals: &Signals, view: TaskView, interaction: &dyn Interaction) -> TaskView {
+    // The demo's task goes with the demo's directory: no line tells the person to decide it later.
+    if interaction.says_stop_at_prompt()
+        && let TaskState::WaitingUser { wait_kind } = view.task.state
+    {
         signals.say(messages::signal_at_prompt(
             &view.task.task_id.to_string(),
             wait_kind,

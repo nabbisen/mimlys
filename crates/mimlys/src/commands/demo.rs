@@ -23,6 +23,7 @@ use crate::output::Output;
 use crate::prompt::{Decision, Interaction, PlanDecision, StdinLines, StopHandle, Terminal};
 use mimlys_core::approval::ApprovalRequest;
 use mimlys_core::ids::TaskId;
+use mimlys_core::policy::OnReject;
 use mimlys_core::question::Question;
 use mimlys_core::runtime::Reader;
 use mimlys_core::task::{PlanVersion, TaskState};
@@ -235,6 +236,25 @@ pub fn left_behind(data_dir: &Path) -> Vec<(PathBuf, u64)> {
     found
 }
 
+/// The directories of demos the person kept (`--keep`), for `status --storage`: the path and the
+/// bytes it holds. A kept demo is marked by the file `kept`; nothing but the person removes it.
+pub fn kept_demos(data_dir: &Path) -> Vec<(PathBuf, u64)> {
+    let Ok(entries) = std::fs::read_dir(data_dir.join(DEMOS)) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(PathBuf, u64)> = entries
+        .flatten()
+        .filter(|entry| {
+            is_id(&entry.file_name().to_string_lossy())
+                && entry.path().is_dir()
+                && entry.path().join(KEPT).is_file()
+        })
+        .map(|entry| (entry.path(), crate::storage::dir_bytes(&entry.path())))
+        .collect();
+    found.sort();
+    found
+}
+
 /// The directory of the demos of a person's data directory: the one their configuration names when
 /// it loads, and otherwise the platform's. Nothing else of the configuration is read.
 fn data_dir_of(explicit: Option<&Path>) -> Result<PathBuf, AppError> {
@@ -263,7 +283,8 @@ fn config_text(data: &Path, script: &Path) -> String {
          \n\
          [policy.profiles.workspace]\n\
          tools = [\"read_file\", \"write_file\"]\n\
-         approval_tools = [\"write_file\"]\n",
+         approval_tools = [\"write_file\"]\n\
+         on_reject = \"halt\"\n",
         data = quoted(data),
         script = quoted(script),
     )
@@ -295,6 +316,8 @@ struct Talk<'a> {
     shown: Output,
     reader: &'a Reader,
     steps: u32,
+    /// The sentence that says what the lines with a time are was said.
+    events_explained: bool,
     /// The approval was answered: the next event is the first of what it set going.
     approved_just_now: bool,
     /// What the person decided at the card.
@@ -324,11 +347,22 @@ impl Interaction for Talk<'_> {
         self.terminal.stop_handle()
     }
 
-    fn approve(&mut self, request: &ApprovalRequest, step_index: Option<u32>) -> Decision {
+    fn says_stop_at_prompt(&self) -> bool {
+        // The demo's task goes with its directory: it says that the task was stopped itself.
+        false
+    }
+
+    fn approve(
+        &mut self,
+        request: &ApprovalRequest,
+        step_index: Option<u32>,
+        on_reject: OnReject,
+    ) -> Decision {
         let decision = if self.yes {
             // The card as the terminal prints it, and the answer on the prompt's line.
-            self.shown
-                .raw(&crate::prompt::approval_text(request, step_index));
+            self.shown.raw(&crate::prompt::approval_text(
+                request, step_index, on_reject,
+            ));
             self.shown.raw(&format!(
                 "{}a {}\n",
                 crate::messages::PROMPT,
@@ -336,20 +370,17 @@ impl Interaction for Talk<'_> {
             ));
             Decision::Approve
         } else {
-            self.terminal.approve(request, step_index)
+            self.terminal.approve(request, step_index, on_reject)
         };
         self.approved_just_now = decision == Decision::Approve;
+        // The decision goes to the follower as it was made: the profile says `on_reject = "halt"`,
+        // so the card's `r` halts by the ordinary path, and `h` halts by itself.
         self.decision = Some(decision.clone());
-        // A rejection that does not halt would ask the script for another decision, which has
-        // none to give but "done": the demo ends at a rejection, as at a halt, and says which it was.
-        match decision {
-            Decision::Reject { note, halt: false } => Decision::Reject { note, halt: true },
-            other => other,
-        }
+        decision
     }
 
-    fn plan(&mut self, task_id: &str, plan: &PlanVersion) -> PlanDecision {
-        self.terminal.plan(task_id, plan)
+    fn plan(&mut self, task_id: &str, plan: &PlanVersion, on_reject: OnReject) -> PlanDecision {
+        self.terminal.plan(task_id, plan, on_reject)
     }
 
     fn answer(&mut self, question: &Question) -> Option<String> {
@@ -366,6 +397,11 @@ impl Interaction for Talk<'_> {
     }
 
     fn before_event(&mut self, name: &str, out: &Output) {
+        if !self.events_explained {
+            // Once, before the first line that begins with a time.
+            self.events_explained = true;
+            Self::say(out, words::DEMO_EVENTS);
+        }
         if self.approved_just_now {
             self.approved_just_now = false;
             Self::say(out, words::DEMO_DONE);
@@ -513,6 +549,7 @@ async fn drive(
         shown: *out,
         reader: &app.reader,
         steps: 0,
+        events_explained: false,
         approved_just_now: false,
         decision: None,
     };
@@ -538,12 +575,17 @@ async fn drive(
         // At the card the person rejected or halted, or a stop signal came, or the script met
         // something it did not plan for: nothing was written, and the demo ends.
         let (outcome, sentence) = match (&state, &talk.decision) {
-            (TaskState::Halted { .. }, Some(Decision::Reject { halt: false, .. })) => {
+            // The card's `r`: the profile's `on_reject = "halt"` ended the task.
+            (TaskState::Halted { .. }, Some(Decision::Reject { halt: None, .. })) => {
                 (Outcome::Rejected, words::DEMO_REJECTED.to_owned())
             }
-            (TaskState::Halted { .. }, Some(Decision::Reject { halt: true, .. })) => {
-                (Outcome::Halted, words::DEMO_HALTED_AT_CARD.to_owned())
-            }
+            // The card's `h`.
+            (
+                TaskState::Halted { .. },
+                Some(Decision::Reject {
+                    halt: Some(true), ..
+                }),
+            ) => (Outcome::Halted, words::DEMO_HALTED_AT_CARD.to_owned()),
             (TaskState::Halted { .. } | TaskState::Failed { .. }, _) => (
                 Outcome::Halted,
                 words::demo_halted(&crate::messages::state_text(&state)),

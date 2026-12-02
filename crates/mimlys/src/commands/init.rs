@@ -6,9 +6,12 @@
 //! named and left as it is; the new one is written whole beside it and moved into place by a link
 //! that fails when one appeared meanwhile ([`write_new`]).
 //!
-//! **It looks only at this machine, and only when the person agrees.** One listing of the models
-//! (the backend's own probe, within LIM-M4) at an address that the locality rule (REQ-SEC-010)
-//! calls loopback; any other address is refused before anything is sent.
+//! **It looks only at this machine, and only when the person agrees.** A look is the listing of the
+//! models and the engine's own read-only reports of its context
+//! ([`mimlys_model::openai::OpenAiBackend::look`], within LIM-M4), at an address that the locality
+//! rule (REQ-SEC-010) calls loopback; any other address is refused before anything is sent. **A
+//! look sends no completion request** (one loads the model in Ollama): only the fitness probe
+//! does, after the person agreed to it.
 //!
 //! **The interpreter and the probe are the commands' own code,** `interpreters install` and
 //! `model probe`, called on the runtime of the file just written.
@@ -18,7 +21,7 @@ use crate::config::Config;
 use crate::messages::first_hour as words;
 use crate::output::Output;
 use crate::prompt::{Interaction, StdinLines, Terminal};
-use mimlys_core::limits::{LIM_E2_PROBE_STEPS, LIM_E3_PROBE_MS, LIM_M4_PROBE_MS};
+use mimlys_core::limits::{LIM_E2_PROBE_STEPS, LIM_E3_PROBE_MS};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -100,13 +103,26 @@ pub struct Options {
     pub interactive: bool,
 }
 
-/// What was found at the engine's address.
+/// What a look found at the engine's address.
 #[derive(Clone, Debug, Default)]
 struct Listing {
     /// It answered.
     reached: bool,
     /// The models it lists.
     models: Vec<String>,
+    /// The model the look was made for: the engine's report of its context can depend on it
+    /// (Ollama's), and the person has not always chosen one when the look is made.
+    model: String,
+    /// What the engine reports of its context, when it does.
+    context: Context,
+}
+
+/// What an engine reports of its context (the look's, or one read after the probe).
+#[derive(Clone, Copy, Debug, Default)]
+struct Context {
+    tokens: Option<u64>,
+    engine: Option<mimlys_model::openai::context::Engine>,
+    slots: Option<u64>,
 }
 
 /// The engine and the model of the file, when the person chose one.
@@ -237,15 +253,17 @@ fn loopback(url: &str) -> Result<(), AppError> {
     }
 }
 
-/// The models the engine at `url` lists: the backend's own probe, which asks `GET {url}/models`
-/// and reads what the engine says of its context, within LIM-M4, at that address only. It asks
-/// for no completion (the envelope transport and no structured output are given, so none of the
-/// probe's own requests is one).
-async fn look(url: &str) -> Listing {
+/// A look at the engine at `url` (for `model`, when it is known): the listing of its models and
+/// its own read-only reports of its context, within LIM-M4, at that address only
+/// ([`mimlys_model::openai::OpenAiBackend::look`]). **It sends no completion request**: one loads
+/// the model in Ollama, and the person agreed to a look, not to a load. The fitness probe, after
+/// the person agreed to it, is the only thing here that sends one.
+async fn look(url: &str, model: Option<&str>) -> Listing {
     use mimlys_model::openai::{Mode, OpenAiBackend, OpenAiConfig, TransportMode};
+    let model = model.unwrap_or_default().to_owned();
     let backend = OpenAiBackend::new(OpenAiConfig {
         url: url.to_owned(),
-        model: String::new(),
+        model: model.clone(),
         api_key: None,
         timeout_ms: mimlys_core::limits::LIM_M1_REQUEST_MS,
         max_tokens: mimlys_core::limits::LIM_M2_MAX_TOKENS,
@@ -254,14 +272,16 @@ async fn look(url: &str) -> Listing {
         decision_transport: TransportMode::Envelope,
         locality: mimlys_core::spi::Locality::Local,
     });
-    let probe = backend
-        .probe_within(std::time::Duration::from_millis(
-            LIM_M4_PROBE_MS.max(1) as u64
-        ))
-        .await;
+    let found = backend.look().await;
     Listing {
-        reached: probe.reachable,
-        models: probe.listed_models,
+        reached: found.reachable,
+        models: found.listed_models,
+        model,
+        context: Context {
+            tokens: found.context_tokens,
+            engine: found.context_engine,
+            slots: found.context_slots,
+        },
     }
 }
 
@@ -322,6 +342,7 @@ pub async fn run(
             "engine": "none",
             "url": null,
             "model": null,
+            "look": "not_asked",
             "models_listed": null,
             "interpreter": "skipped",
             "probe": "skipped",
@@ -361,6 +382,11 @@ pub async fn run(
         "engine": chosen.engine.word(),
         "url": chosen.url,
         "model": chosen.model,
+        "look": match &answers.listing {
+            None => "not_asked",
+            Some(l) if l.reached => "answered",
+            Some(_) => "no_answer",
+        },
         "models_listed": answers.listing.as_ref().filter(|l| l.reached).map(|l| l.models.clone()),
         "interpreter": interpreter,
         "probe": probe,
@@ -395,7 +421,7 @@ async fn from_flags(options: &Options) -> Result<Answers, AppError> {
     // Looking is the person's to agree to: `--yes`, or naming the model themselves, which needs
     // no look.
     let listing = if options.yes {
-        Some(look(&url).await)
+        Some(look(&url, options.model.as_deref()).await)
     } else {
         None
     };
@@ -471,7 +497,11 @@ async fn ask(options: &Options, shown: Output) -> Result<Answers, AppError> {
     };
     shown.line("");
     let looked = options.yes || terminal.confirm(&words::init_look_for_it(&url));
-    let listing = if looked { Some(look(&url).await) } else { None };
+    let listing = if looked {
+        Some(look(&url, options.model.as_deref()).await)
+    } else {
+        None
+    };
     // 3. Which model, from those the engine lists; the name typed when none can be chosen.
     let model = match (&options.model, &listing) {
         (Some(model), _) => model.clone(),
@@ -550,16 +580,33 @@ fn type_a_model(
     }
 }
 
+/// The warning for an engine whose reported context is below what a request can need, with the
+/// book's page; nothing when it is enough, or when the engine reports none (`status` reads it
+/// later: an unknown context is never guessed).
+fn context_warning(context: Context, need: Option<u64>) -> Option<[String; 2]> {
+    let (tokens, need) = (context.tokens?, need?);
+    mimlys_model::openai::context::is_too_small(Some(tokens), need).then(|| {
+        [
+            crate::messages::context_too_small_warning(context.engine, tokens, need, context.slots),
+            words::INIT_CONTEXT_BOOK.to_owned(),
+        ]
+    })
+}
+
 /// What follows the file: the engine's context, the interpreter and the probe, on the runtime of
 /// the file just written. Returns the document's `interpreter` and `probe` words. None of it can
 /// fail init: the file is written, and what could not be done is said.
+///
+/// **The context comes from a look, never from a completion:** from the look the person agreed
+/// to (made again for the model that was chosen, when the engine's report can depend on it), and,
+/// for an engine that reports its context only once the model is loaded, from a look after the
+/// probe the person agreed to, which loaded it. With neither, nothing is said.
 async fn follow_up(
     path: &Path,
     answers: &Answers,
     reached: bool,
     shown: Output,
 ) -> (&'static str, String) {
-    // The engine's context, as `status` reads it, against what a request needs.
     let loaded = match Config::load(Some(path)) {
         Ok(loaded) => loaded,
         Err(e) => {
@@ -568,13 +615,29 @@ async fn follow_up(
             return ("skipped", "skipped".to_owned());
         }
     };
-    if reached
-        && let Ok(backend) = crate::backends::Backend::make(&loaded, crate::backends::DEFAULT, None)
-        && let Ok((probe, _)) = backend.probe().await
-        && let Some(warning) = probe.context_warning()
-    {
-        shown.line(warning);
-        shown.line(words::INIT_CONTEXT_BOOK);
+    // What a request can need, with the transport unsettled (the larger need), as the file says.
+    let need = loaded.config.default_backend().ok().map(|section| {
+        mimlys_model::openai::context::need_tokens(section.context_chars, section.max_tokens, None)
+    });
+    let mut context_known = false;
+    if reached && let (Some(chosen), Some(listing)) = (&answers.chosen, &answers.listing) {
+        use mimlys_model::openai::context::Engine;
+        // A llama-server holds one model, so its report is the same for any; Ollama's is of the
+        // model named, which the look may have been made before the person chose.
+        let for_this_model = listing.model == chosen.model
+            || (listing.context.engine == Some(Engine::LlamaCpp)
+                && listing.context.tokens.is_some());
+        let context = if for_this_model {
+            listing.context
+        } else {
+            look(&chosen.url, Some(&chosen.model)).await.context
+        };
+        context_known = context.tokens.is_some();
+        if let Some(lines) = context_warning(context, need) {
+            for line in lines {
+                shown.line(line);
+            }
+        }
     }
     if !answers.install_interpreter && !(answers.run_probe && reached) {
         shown.line(words::init_interpreter_skipped());
@@ -602,7 +665,19 @@ async fn follow_up(
         "skipped"
     };
     let probe = if answers.run_probe && reached {
-        run_probe(&app, shown).await
+        let class = run_probe(&app, shown).await;
+        // The probe loaded the model: an engine that said nothing of its context before may say it
+        // now. A look again, which asks for no completion.
+        if !context_known
+            && let Some(chosen) = &answers.chosen
+            && let Some(lines) =
+                context_warning(look(&chosen.url, Some(&chosen.model)).await.context, need)
+        {
+            for line in lines {
+                shown.line(line);
+            }
+        }
+        class
     } else {
         if answers.run_probe {
             shown.line(words::init_probe_skipped("the engine did not answer"));

@@ -1217,6 +1217,17 @@ impl App {
         Ok(notice)
     }
 
+    /// What the profile `profile` does with a rejection that does not say (`on_reject`; REQ-APR-007),
+    /// for the approval card to say which its `[r]eject` does. The policy is the one this process
+    /// holds, which a daemon's client holds the same as the daemon (a request from a client whose
+    /// configuration differs is refused, REQ-SEC-016); a profile the policy does not know is
+    /// `continue`, the default.
+    pub fn on_reject_of(&self, profile: &str) -> mimlys_core::policy::OnReject {
+        self.policy
+            .profile(profile)
+            .map_or(mimlys_core::policy::OnReject::Continue, |p| p.on_reject)
+    }
+
     /// The warning for the probe's finding of the backend `name`, when the engine's context is
     /// below the need (REQ-MDL-003): one line, for standard error. The run goes on.
     pub fn context_warning_for(&self, name: &str) -> Option<String> {
