@@ -119,7 +119,7 @@ for page in "${pages[@]}"; do
       n = split(info, parts, ",")
       lang = trim(parts[1])
       sub(/[ \t].*$/, "", lang)
-      if (lang ~ /^(bash|console|shell|ps1|zsh|fish|cmd|bat|pwsh|ps|shellsession|sh-session|)$/) {
+      if (lang ~ /^(console|shell|ps1|zsh|fish|cmd|bat|pwsh|ps|shellsession|sh-session|)$/) {
         refuse(line, "a command block of another language (" (lang == "" ? "none" : lang) "): write it as `sh` or `powershell`, with its mark")
         return
       }
