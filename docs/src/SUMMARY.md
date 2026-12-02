@@ -39,4 +39,3 @@
 - [M8 report](./maintainers/m8-report.md)
 - [Repository guards](./maintainers/repository-guards.md)
 - [Glossary](./maintainers/glossary.md)
-- [Scratch page of the mutation](./maintainers/scratch-mutant.md)
