@@ -1,6 +1,6 @@
 # Handoff 018b — `mimlys demo` and `mimlys init` (release 0.15, phase 2)
 
-**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 is ready** (below).
+**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 landed at `a9a52e0`** (`.git-exclude/reviewed/handoff-018b-5/README.md`); **018b-6 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 5 and 6, with the note of 2026-12-02 on decision 5. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
@@ -127,7 +127,7 @@ Run each, and report what fails:
 
 ## After review: 018b-5
 
-**Status (2026-12-02): ready.** Small: one word, one missing test, one race. Build on `main` at or after the commit that carries this section. The specification is amended first (external design §19.6: `stopped`, and which context reads the look makes).
+**Status (2026-12-02): done** (landed at `a9a52e0`). Small: one word, one missing test, one race. Build on `main` at or after the commit that carries this section. The specification is amended first (external design §19.6: `stopped`, and which context reads the look makes).
 
 1. **A demo ended by a stop signal says `outcome: "stopped"`,** not `halted` (018b-4's question 1).
    - **Why:** `halted` tells a script that the person chose to halt at the card, and they did not.
@@ -150,3 +150,22 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 **Book and CHANGELOG:** `docs/src/reference/cli.md` (the demo's `outcome` words). No CHANGELOG entry: the demo is new in this release.
 
 **Return:** `.git-exclude/review-requests/018b-5-after-review/README.md`, with CI's skips against the baseline (tests not run through the daemon 28, 28, 21 and 25; the others as before).
+
+## After review: 018b-6
+
+**Status (2026-12-02): ready.** One item, from the lead's mutation in the review of 018b-5 (it survived). §10.1 is amended first.
+
+1. **The card for a task whose profile the configuration no longer has.**
+   - **Today:** `ReadApp::on_reject_of` and `App::on_reject_of` read such a profile as `continue`, and the card says `[r]eject (the model proposes again)`. That is a promise the runtime does not keep: a rejection of that task, `r` or `h`, is refused (`reject_action` reads `profile_of` before anything else: `invalid_request`, "profile … is not in the policy"), and its next step cannot run (`loop_.rs`, `profile_of`).
+   - **Needed:** `on_reject_of` returns "unknown" (an `Option`, or a third value) for a profile the configuration does not have. The card then shows `[r]eject` with no parenthesis, in both `task show` and the follower's card. The plan's card does the same.
+
+**Tests:**
+- **`task show`**, embedded and served, on a task waiting at the card whose profile was then removed from the configuration: `[r]eject` with neither parenthesis;
+- **the rejection itself** is refused with `invalid_request`, naming the profile (pin what it says today);
+- **an approval** of that task: report what happens (it does not read the profile; the step after it does). Say if it leaves the task in a state the person cannot read. That is a question, not a change.
+
+**Mutations:**
+1. the unknown profile read as `continue` (today's code);
+2. the unknown profile read as `halt` (the lead's).
+
+**No book or CHANGELOG entry** (the wording is new in this release). **Return:** `.git-exclude/review-requests/018b-6-after-review/README.md`.

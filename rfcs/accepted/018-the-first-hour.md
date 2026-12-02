@@ -66,6 +66,7 @@ The review ran 0.14.0 in an empty home and read the README and the book as a new
    - **It never downloads a model.**
 7. **Ready-made binaries.**
    - **The targets** are what CI tests: Linux x86_64 and aarch64 (glibc, built on the oldest runner CI uses, and the floor stated), Windows x86_64, macOS arm64, and macOS x86_64 labelled "tested under Rosetta 2 only".
+     *Refined 2026-12-02 (external design §22.1):* Linux is built on the oldest Ubuntu runner GitHub offers (`ubuntu-22.04`, glibc 2.35), not on CI's `ubuntu-latest` (2.39), so that Ubuntu 22.04 and Debian 12 run it. Each archive is smoke-tested on its own build runner by `mimlys demo --yes`. The workflow makes a draft release, which the architect publishes.
    - **Each archive holds** `mimlys` and `mimlys-worker`, with `LICENSE`, `NOTICE` and `README`.
    - **How they are built:** by a workflow from the tag, `--locked`. Its actions are pinned by commit hash. The job holds no secret but its OIDC token.
    - **The workflow refuses a tag the owner did not sign:** it checks the tag's signature against the owner's key, pinned by fingerprint in the repository. **The owner's signed tag is the human approval, and CI automates everything after it.**

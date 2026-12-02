@@ -90,6 +90,8 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 3 | [018b `mimlys demo` and `mimlys init`](./018b-demo-and-init/implementation-handoff.md) | RFC 018 | 018a |
 | 4 | [018b-4 After review: the look sends no completion, the card's reject follows `on_reject`, kept demos listed](./018b-demo-and-init/implementation-handoff.md#after-review-018b-4) | RFC 018 | 018b |
 | 5 | [018b-5 After review: `stopped`, `task show`'s card tested, a daemon test's race](./018b-demo-and-init/implementation-handoff.md#after-review-018b-5) | RFC 018 | 018b-4 |
+| 6 | [018b-6 After review: the card for a profile the configuration no longer has](./018b-demo-and-init/implementation-handoff.md#after-review-018b-6) | RFC 018 | 018b-5 |
+| 7 | [018c The release archives](./018c-release-archives/implementation-handoff.md) | RFC 018 | — |
 
 ## Release 0.14
 

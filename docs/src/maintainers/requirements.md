@@ -829,6 +829,9 @@ Every external structure (decision, configuration, MCP message, IPC message) is 
 ### REQ-ENG-006 Documentation — All · I
 Documentation is an mdbook under `docs/`; the README follows the project rules; every contract change appears in `CHANGELOG.md`.
 
+### REQ-ENG-007 Release archives — M10 · T
+Each release tag shall have ready-made archives for the platforms CI tests, built by a workflow from the tag that the owner signed, each archive smoke-tested on the runner that built it, attested, and listed in `SHA256SUMS`. The workflow shall refuse a tag not signed by the owner's pinned key, hold no secret but its token, and run without publishing on every pull request that changes it. (RFC 018 decision 7; external design §22.1)
+
 ---
 
 ## 23. Testing

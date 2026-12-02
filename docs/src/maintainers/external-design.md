@@ -436,7 +436,7 @@ Expires      never
 [a]pprove   [r]eject (the model proposes again)   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
 ```
 
-**`[r]eject` leaves the halt to the profile's `on_reject`** (REQ-APR-007), and the card says which it does for this task: "(the model proposes again)" under `continue`, "(and halt: this profile's on_reject)" under `halt`. `[h]alt` always halts. The plan's card follows the same rule. (Before 0.15 the card's `r` always continued, so `on_reject = "halt"` never applied at the card.)
+**`[r]eject` leaves the halt to the profile's `on_reject`** (REQ-APR-007), and the card says which it does for this task: "(the model proposes again)" under `continue`, "(and halt: this profile's on_reject)" under `halt`. `[h]alt` always halts. The plan's card follows the same rule. **For a task whose profile the configuration no longer has,** the card shows `[r]eject` with no parenthesis: it makes no claim, because until the profile is back the runtime refuses a rejection of that task (`invalid_request`, naming the profile) and cannot run its next step. (Before 0.15 the card's `r` always continued, so `on_reject = "halt"` never applied at the card.)
 
 Every external string is quoted; control, invisible and bidirectional characters are removed with a notice; paths are absolute and canonical; the whole request is at most LIM-I6 characters.
 
@@ -1238,6 +1238,48 @@ Every task records the decision, event and action schema versions, the policy ha
 - **A writer refuses with the error kind `state`,** naming the record, the field and the word. This covers every command that changes or runs a task, `task delete` included, and `prune` leaves such a task and lists it. A task is refused when any of its records holds such a word, events included, because a writer never acts on a task it cannot read whole.
 - **Recovery at a start** leaves such a task as it is and says so once per start on standard error.
 - **Free text is not marked.** A field that the schema gives as text, even where it names a state (`task.state_changed`'s `from` and `to`), is shown as written; the contract's inventory before the freeze decides whether such fields are typed.
+
+### 22.1 The release archives (REQ-ENG-007; RFC 018 decision 7, from 0.15)
+
+**One workflow, `.github/workflows/release.yml`,** turns the owner's signed tag into archives. **The owner's signed tag is the human approval; everything after it is automated, and nothing in it holds the owner's key.**
+
+- **When it runs.**
+  - **On a pushed tag** of the form `X.Y.Z` (or `X.Y.Z-<pre>`), no `v`: the whole workflow, and a draft release.
+  - **On every pull request that changes the workflow or its scripts:** everything except the attestation and the release (a dry run), so a tag is never its first run. The archives are kept as the run's artifacts for three days.
+- **1. The tag is checked** (`scripts/verify-release-tag.sh <tag>`, one job, before any build). It refuses, naming the reason:
+  - a tag that is not annotated;
+  - a signature that is missing, bad, or not by the pinned key. **The pin is two things that must agree:** the public key in `.github/release-signing-key.asc`, imported into an empty keyring, and the fingerprint `25757DA6CBF7022C4E14CCAC1B3066B87DB99A34` written in the workflow. The signature's primary-key fingerprint (`git verify-tag --raw`, `VALIDSIG`) must equal it;
+  - a tag whose name is not the workspace version in `Cargo.toml` at the tag's commit;
+  - a tag whose commit is not on `main`.
+
+  On a pull request the script checks the latest release tag instead, and also checks that it refuses an unsigned tag and a tag signed by a key made in the job.
+- **2. The builds,** one job per target, `cargo build --release --locked` with the toolchain CI pins:
+
+  | Target | Runner | Note |
+  |---|---|---|
+  | `x86_64-unknown-linux-gnu` | the oldest Ubuntu runner GitHub offers (`ubuntu-22.04` when written) | glibc floor: that runner's (2.35) |
+  | `aarch64-unknown-linux-gnu` | its arm runner (`ubuntu-22.04-arm`) | the same floor |
+  | `x86_64-pc-windows-msvc` | `windows-latest` | |
+  | `aarch64-apple-darwin` | `macos-latest` | |
+  | `x86_64-apple-darwin` | `macos-latest`, run under Rosetta 2 | "tested under Rosetta 2 only" |
+
+  Each archive is `mimlys-<version>-<target>.tar.gz` (`.zip` for Windows), holding one folder of the same name with `mimlys`, `mimlys-worker`, `LICENSE`, `NOTICE` and `README.md`.
+- **3. The smoke test,** on the runner that built it, from the unpacked archive, in a temporary data directory and never the runner's own:
+  - `mimlys --version` names the tag's version;
+  - `mimlys demo --yes --json` says `outcome: "completed"` and `promoted: true`: the binary, the worker, the store, the workspace and the card, with no model.
+- **4. The publication** (on a tag only, after every build and smoke test passed):
+  - **`SHA256SUMS`:** one line per archive, `<sha256>  <file name>`, sorted by name;
+  - **an attestation per archive** (`actions/attest-build-provenance`), binding it to this repository, this workflow and the tag's commit;
+  - **a draft GitHub release** titled `<version>` on the tag, with the archives and `SHA256SUMS`.
+
+  **The architect publishes the draft** with its notes (`gh release edit <version> --draft=false --latest --notes-file …`) after checking it. The workflow never publishes a release, a crate or the book.
+- **Permissions.** The workflow's default is `contents: read`. Only the publication job has `contents: write`, `id-token: write` and `attestations: write`. Its token (`GITHUB_TOKEN`) and the OIDC token are the only credentials anywhere in the workflow. Every action is pinned by commit hash, as in `ci.yml`.
+- **What a user checks** (the Install page, 018d):
+  - `sha256sum -c SHA256SUMS --ignore-missing` (or `Get-FileHash` on Windows);
+  - `gh attestation verify <archive> --repo nabbisen/mimlys`.
+
+  macOS and Windows show their warning for an unsigned program. The page says what each shows, and asks for the attestation first.
+- **Never:** an update by itself, an installer script, a `curl | sh`. `cargo install --locked mimlys` stays.
 
 ---
 
