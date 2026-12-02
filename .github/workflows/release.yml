@@ -121,11 +121,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, ext: tar.gz, exe: "" }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, ext: tar.gz, exe: "" }
           - { target: x86_64-pc-windows-msvc, os: windows-latest, ext: zip, exe: ".exe" }
-          - { target: aarch64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "", macos_min: "11.0" }
-          - { target: x86_64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "", macos_min: "11.0", rosetta: true }
+          - { target: x86_64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "", rosetta: true }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -140,7 +137,6 @@ jobs:
       # Redistributable is needed). Cargo reads `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` for that triple
       # alone: the variable is in every job and no other target reads it. It is not in
       # .cargo/config.toml, which every build would read.
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -167,7 +163,7 @@ jobs:
             echo "the installed rustc (${installed}) is not RELEASE_RUSTC (${RELEASE_RUSTC}): no release is built by another compiler" >&2
             exit 1
           fi
-          echo "MACOSX_DEPLOYMENT_TARGET='${MACOSX_DEPLOYMENT_TARGET:-}'; the Windows C runtime flags for the build: '${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS}' (read for x86_64-pc-windows-msvc only)"
+          echo "MACOSX_DEPLOYMENT_TARGET='${MACOSX_DEPLOYMENT_TARGET:-}'; the Windows C runtime flags for the build: '${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:-}' (read for x86_64-pc-windows-msvc only)"
           cargo build --release --locked -p mimlys --bin mimlys --bin mimlys-worker --target "$TARGET"
       - name: the archive
         shell: bash
