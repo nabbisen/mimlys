@@ -400,6 +400,8 @@ fn req_task_015_every_command_has_a_stated_meeting_with_a_plan_wait() {
         ("check", NoTask),
         // The demo (handoff 018b): a task of its own in a store of its own; none of the person's.
         ("demo", NoTask),
+        // `init` writes a file that is not there; it names no task.
+        ("init", NoTask),
         // The daemon's own lifecycle: it acts on no task (a stop pauses the tasks that run, and
         // says which; that is not a command on a task that waits for its plan).
         ("daemon", NoTask),
