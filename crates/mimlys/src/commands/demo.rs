@@ -247,8 +247,7 @@ fn data_dir_of(explicit: Option<&Path>) -> Result<PathBuf, AppError> {
 }
 
 /// The text of the demo's `config.toml`: its own data directory, the fake backend and its script,
-/// and a profile of the built-in file tools that asks before `write_file` and halts when the write
-/// is rejected (the script's next decision would otherwise say the file was fixed).
+/// and a profile of the built-in file tools that asks before `write_file`.
 fn config_text(data: &Path, script: &Path) -> String {
     let quoted = |p: &Path| toml::Value::String(p.to_string_lossy().into_owned()).to_string();
     format!(
@@ -264,8 +263,7 @@ fn config_text(data: &Path, script: &Path) -> String {
          \n\
          [policy.profiles.workspace]\n\
          tools = [\"read_file\", \"write_file\"]\n\
-         approval_tools = [\"write_file\"]\n\
-         on_reject = \"halt\"\n",
+         approval_tools = [\"write_file\"]\n",
         data = quoted(data),
         script = quoted(script),
     )
@@ -342,7 +340,12 @@ impl Interaction for Talk<'_> {
         };
         self.approved_just_now = decision == Decision::Approve;
         self.decision = Some(decision.clone());
-        decision
+        // A rejection that does not halt would ask the script for another decision, which has
+        // none to give but "done": the demo ends at a rejection, as at a halt, and says which it was.
+        match decision {
+            Decision::Reject { note, halt: false } => Decision::Reject { note, halt: true },
+            other => other,
+        }
     }
 
     fn plan(&mut self, task_id: &str, plan: &PlanVersion) -> PlanDecision {

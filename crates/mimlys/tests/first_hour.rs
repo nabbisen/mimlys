@@ -374,6 +374,134 @@ fn req_cli_011_a_killed_demos_leftover_is_removed_by_the_next() {
     );
 }
 
+/// `args` of `mimlys` on a pseudo-terminal, as a person runs it, answering each prompt when it is
+/// shown: `(the text the prompt shows, the line typed)`. The exit code, and everything the command
+/// wrote to the terminal. Unix: the terminal is a pseudo-terminal (Windows has none in the suites).
+#[cfg(unix)]
+fn on_a_terminal(
+    world: &World,
+    config: &Path,
+    args: &[&str],
+    answers: &[(&str, &str)],
+) -> (i32, String) {
+    use std::time::{Duration, Instant};
+    let terminal = common::pty::Terminal::open();
+    let mut cmd = world.command(Some(config), args);
+    cmd.stdin(terminal.slave.try_clone().unwrap())
+        .stdout(terminal.slave.try_clone().unwrap())
+        .stderr(terminal.slave.try_clone().unwrap());
+    let mut child = cmd.spawn().expect("the command starts");
+    let until = Instant::now() + Duration::from_secs(120);
+    // Each prompt is looked for after the one before it: a prompt asked again is found again.
+    let mut from = 0;
+    for (shown, typed) in answers {
+        let found = loop {
+            let text = terminal.text();
+            if let Some(at) = text.get(from..).and_then(|rest| rest.find(shown)) {
+                break Some(from + at + shown.len());
+            }
+            if Instant::now() > until || child.try_wait().unwrap().is_some() {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let Some(end) = found else {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the prompt `{shown}` was never shown:\n{}", terminal.text());
+        };
+        from = end;
+        terminal.type_line(typed);
+    }
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > until {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the command did not end:\n{}", terminal.text());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // What the child wrote last is still on its way from the terminal.
+    std::thread::sleep(Duration::from_millis(300));
+    (status.code().unwrap_or(-1), terminal.text())
+}
+
+/// REQ-CLI-011 (external design §19.6): on a terminal and without `--yes`, the demo asks twice and
+/// says nothing of `--yes`: the approval card is the real one and waits for the person, the
+/// promotion's question waits too, and the file is fixed in the demo's own project. The terminal
+/// shows a line feed as a carriage return and a line feed, which the text is compared without.
+#[cfg(unix)]
+#[test]
+fn req_cli_011_on_a_terminal_it_asks_twice_and_the_person_answers() {
+    let world = World::new();
+    let config = person_config(&world, &closed_url());
+    let (code, text) = on_a_terminal(
+        &world,
+        &config,
+        &["demo"],
+        &[("[a]pprove", "a"), ("[y/N]", "y")],
+    );
+    let text = text.replace('\r', "");
+    assert_eq!(code, 0, "{text}");
+    for needle in [
+        "Approval required",
+        "Tool         write_file",
+        "Approved: the write runs in the workspace, not in your project.",
+        "Write these changes to the project?",
+        "1 path(s) written",
+        "  Hello, world!",
+        "The demo removed ",
+    ] {
+        assert!(text.contains(needle), "`{needle}` is not in:\n{text}");
+    }
+    assert!(
+        !text.contains("--yes)") && !text.contains("With --yes it approves"),
+        "nothing of --yes is said when the person answers:\n{text}"
+    );
+    assert!(demo_dirs(&world.data()).is_empty());
+}
+
+/// REQ-CLI-011: rejecting or halting at the card is a valid path: the demo says that nothing was
+/// written and ends with exit 0; declining the promotion is too. In each the promotion is not
+/// reached (or is not confirmed), and the directory is removed.
+#[cfg(unix)]
+#[test]
+fn req_cli_011_rejecting_halting_or_declining_ends_the_demo_with_nothing_written() {
+    let world = World::new();
+    let config = person_config(&world, &closed_url());
+    for (answers, said) in [
+        (
+            vec![("[a]pprove", "r"), ("Note for the model", "")],
+            "You rejected the write, so nothing was written",
+        ),
+        (
+            vec![("[a]pprove", "h"), ("Note for the model", "")],
+            "so nothing was written: project/greeting.txt is as it was",
+        ),
+        (
+            vec![("[a]pprove", "a"), ("[y/N]", "n")],
+            "You did not promote, so project/greeting.txt is as it was",
+        ),
+    ] {
+        let (code, text) = on_a_terminal(&world, &config, &["demo"], &answers);
+        let text = text.replace('\r', "");
+        assert_eq!(code, 0, "{answers:?}: {text}");
+        assert!(
+            text.contains(said),
+            "{answers:?}: `{said}` is not in:\n{text}"
+        );
+        assert!(
+            !text.contains("path(s) written"),
+            "{answers:?}: nothing was promoted:\n{text}"
+        );
+        assert!(text.contains("The demo removed "), "{answers:?}: {text}");
+        assert!(demo_dirs(&world.data()).is_empty(), "{answers:?}");
+    }
+}
+
 // ---- init ----
 
 /// A stand-in engine that lists `models`, and says its context is `ctx` tokens (a llama.cpp `/props`).
@@ -852,4 +980,108 @@ fn req_cli_012_flags_that_cannot_be_answered_are_refused() {
         );
         assert!(!path.exists(), "{args:?}: nothing was written");
     }
+}
+
+/// REQ-CLI-012 (external design §19.6, "The questions"): on a terminal and with no flags, init asks
+/// in the order of the design: which engine, the address of another server (an address that is not
+/// this machine's is said and asked again), whether to look, which model (one listed is confirmed),
+/// whether to install the interpreter, whether to check the model. Each answer is what the file and
+/// the words then show: "no" to the interpreter installs nothing and says so, "yes" to the check
+/// runs the probe.
+#[cfg(unix)]
+#[test]
+fn req_cli_012_on_a_terminal_it_asks_in_order_and_the_answers_are_what_is_written() {
+    let world = World::new();
+    let server = engine(&["test-model"], 32768, probe_script());
+    let path = init_path(&world);
+    let (code, text) = on_a_terminal(
+        &world,
+        &path,
+        &["init"],
+        &[
+            ("Choose 1 to 4", "3"),
+            ("Address of the server", "http://192.168.1.2:80/v1"),
+            ("Address of the server", server.url()),
+            ("Look for the engine at", "y"),
+            ("The engine lists one model", "y"),
+            ("Install the JavaScript interpreter now?", "n"),
+            ("Check that the model acts?", "y"),
+        ],
+    );
+    let text = text.replace('\r', "");
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("192.168.1.2") && text.contains("is not on this machine"),
+        "the address that is not this machine's is said, and asked again:\n{text}"
+    );
+    for needle in [
+        "wrote ",
+        "the engine answered and lists this model",
+        "backend `default`: acts",
+        "next: mimlys run",
+    ] {
+        assert!(text.contains(needle), "`{needle}` is not in:\n{text}");
+    }
+    assert!(
+        !text.contains("downloading"),
+        "the interpreter was declined:\n{text}"
+    );
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        file.contains(&format!("url = \"{}\"", server.url()))
+            && file.contains("model = \"test-model\""),
+        "{file}"
+    );
+    assert!(
+        !server.requests().is_empty(),
+        "the engine was looked at, as agreed"
+    );
+}
+
+/// REQ-CLI-012 (REQ-SEC-010): a "no" to looking sends nothing to the engine: no request of any
+/// kind reaches it, the model is the one the person types, the probe is not offered, and the file
+/// says so. "None yet" at the first question writes the template and asks nothing else.
+#[cfg(unix)]
+#[test]
+fn req_cli_012_declining_the_look_sends_nothing_and_none_yet_asks_nothing_more() {
+    let world = World::new();
+    let server = engine(&["test-model"], 32768, vec![]);
+    let path = init_path(&world);
+    let (code, text) = on_a_terminal(
+        &world,
+        &path,
+        &["init"],
+        &[
+            ("Choose 1 to 4", "3"),
+            ("Address of the server", server.url()),
+            ("Look for the engine at", "n"),
+            ("Model name, as the engine names it", "mine"),
+            ("Install the JavaScript interpreter now?", "n"),
+        ],
+    );
+    let text = text.replace('\r', "");
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("model = \"mine\""),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Check that the model acts?"),
+        "the probe is offered only to an engine that answered:\n{text}"
+    );
+    assert!(
+        server.requests().is_empty(),
+        "nothing was sent to an engine the person did not agree to look at: {:?}",
+        server.requests().len()
+    );
+    // None yet.
+    let none = world.dir.path().join("none").join("config.toml");
+    let (code, text) = on_a_terminal(&world, &none, &["init"], &[("Choose 1 to 4", "4")]);
+    let text = text.replace('\r', "");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("section is commented out"), "{text}");
+    let parsed: toml::Value = toml::from_str(&std::fs::read_to_string(&none).unwrap()).unwrap();
+    assert!(parsed.get("backends").is_none());
 }
