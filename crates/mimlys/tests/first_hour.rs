@@ -1259,6 +1259,15 @@ fn req_cli_012_a_file_with_no_engine_yet_is_accepted_by_check() {
         parsed.get("backends").is_none(),
         "no engine is named: {text}"
     );
+    // The file cites the published book (§22.2), not the repository (handoff 018d).
+    assert!(
+        text.contains("https://nabbisen.github.io/mimlys/"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("https://github.com/nabbisen/mimlys"),
+        "the template names the repository's address: {text}"
+    );
     let (code, checked, stderr) = world.run(Some(&path), &["check"]);
     assert_eq!(code, 0, "check accepts the template: {checked}\n{stderr}");
     // The chosen form, the section the template's comment shows, uncommented.

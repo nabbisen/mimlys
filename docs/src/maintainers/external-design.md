@@ -1123,7 +1123,7 @@ One daemon per operating-system user and data directory serves the control API (
   - `config_version = 2`;
   - `[backends.default]` with `kind`, `url` and `model`, each with a line saying what it is;
   - `[runtime]`'s `serve` and `admission_slots` as commented examples;
-  - the book's address (the repository's, https://github.com/nabbisen/mimlys, until the book is published at its own address in 018d).
+  - the book's address, `https://nabbisen.github.io/mimlys/` (the published book, §22.2; the repository's address until 0.15, 018d).
 - **Without a terminal:**
   - **with `--engine`:** the flags answer the questions, and `--yes` answers yes to the rest (looking, the interpreter's download, the probe);
   - **with `--engine` alone:** no download and no probe;

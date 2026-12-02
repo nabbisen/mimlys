@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 pub const TEMPLATE: &str = "\
 # The configuration of mimlys, written by `mimlys init`. mimlys never changes this file
 # afterwards: it is yours to edit. `mimlys check` validates it and prints what it says.
-# The book explains every key: Configuration, in the repository's book
-# (https://github.com/nabbisen/mimlys).
+# The book explains every key: Configuration, in the published book
+# (https://nabbisen.github.io/mimlys/).
 
 config_version = 2
 

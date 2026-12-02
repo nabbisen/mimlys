@@ -497,7 +497,7 @@ backup holds only the paths of your project it changed, so it is not a target of
 `mimlys rollback <task> --snapshot`: that is refused, naming
 `rollback --promotion`, and `task show` marks the backup.
 
-Where this is written: [Getting started](./getting-started.md#bringing-the-result-into-your-project),
+Where this is written: [Getting started](./getting-started.md#7-bringing-it-in),
 [Storage](./reference/storage.md), [Command line](./reference/cli.md),
 [fork](./maintainers/external-design.md#54-fork-req-task-004),
 [recovery](./maintainers/external-design.md#163-recovery-at-startup-req-pers-006-req-pers-007).
@@ -549,7 +549,7 @@ and hold a host tool's tree to `cpu_share` of the cores where the system allows
 it (half, by default; on Linux the system usually does not, and the book
 [says how to bound the runtime instead](./reference/host-tools.md#the-cpu-share)).
 A task that waits for a slot or for the engine stays `running` and says
-`waiting` and why. [Getting started](./getting-started.md#several-projects-several-jobs)
+`waiting` and why. [Running several tasks](./several-tasks.md#the-details)
 says what to expect.
 
 Where this is written: [Budgets and halts](./reference/decisions-and-tools.md#budgets-and-halts),

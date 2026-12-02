@@ -1,62 +1,153 @@
 # Getting started
 
-mimlys 0.14.0 (milestones M1 to M9, with decisions as native tool calls, the read-only open and the storage view, the user's copies of what a tool printed, operation on one machine, effort levels with several backends and a fitness probe, plan first, the local daemon (opt-in), and the fixes of an independent audit) is the deterministic core with the sandbox,
-the transactional workspace, a local model, external tools and confined host
-tools (on Linux with `cargo test` as the demonstration; on macOS a Seatbelt
-profile with every mandatory clause enforced and no clause to accept, and
-`cargo test` as the demonstration; on Windows the
-confinement is verified, but `cargo` itself cannot run yet): a task runs one validated step at a time
-against a private copy of your project, with the built-in file tools,
-`run_script` (JavaScript) and `run_wasm` in a Wasmtime sandbox inside a
-separate worker process, approvals, questions, budgets and durable records.
-Every write action is a transaction over the workspace: a snapshot before, a
-snapshot after, and a rollback when it fails. Nothing reaches your project
-until you promote it. The decisions come from a local model through any
-OpenAI-compatible server (llama-server, Ollama), or from the scripted fake
-backend that the examples below use. **The model, plainly:** 0.9 asks the
-model for its decision through the engine's native function calling. With it,
-one model on one task was measured to work: Qwen2.5-7B-Instruct (Q4_K_M)
-repaired the M4 task (a failing test in a small JavaScript project) in 9 of
-10 runs, 4 of 5 on llama.cpp and 5 of 5 on Ollama; the run that did not finish
-ended by asking the user a question. A model that does not return structured
-calls does not act, and under 0.8's decision format (still available as
-`decision_transport = "envelope"`) no measured model acted (the
-[M4 report](./maintainers/m4-report.md), §6). That is one model, one task and
-ten runs on one machine, a result to repeat on your own model rather than a
-promise; the fake backend below needs no model at all. On Linux a declared toolchain command
-such as `cargo test` runs under kernel confinement (see
-[Host tools](./reference/host-tools.md)).
+This page is one path, from "before you start" to a first change that mimlys made and you brought into your project. Every command is shown for a Unix shell (`sh`: Linux, macOS) and for PowerShell (Windows). Each block says whether CI runs it; the ones marked `untested` need something a test machine does not have (a download, a model, your own machine's folders), and the page says which.
 
-## Install
+The path has nine steps:
 
-```sh,untested=install
-cargo install mimlys --locked
-mimlys interpreters install javascript
+1. [Before you start](#1-before-you-start)
+2. [Install](#2-install)
+3. [Check](#3-check)
+4. [The demo](#4-the-demo)
+5. [Your model](#5-your-model)
+6. [A first task](#6-a-first-task)
+7. [Bringing it in](#7-bringing-it-in)
+8. [Tidying up](#8-tidying-up)
+9. [Next](#9-next)
+
+## 1. Before you start
+
+mimlys is a program that lets a language model work on your project one checked step at a time, in a private copy, and changes your own files only when you say so. It is **not** a model, a search engine or a window: you bring the model, and you work in a terminal.
+
+You need:
+
+- **A computer:** Linux (Intel/AMD or Arm, 64-bit, glibc 2.34 or later), macOS 11 or later (Apple silicon, or Intel under Rosetta 2, which is how it is tested), or Windows (64-bit Intel/AMD). Nothing else needs installing for the ready-made archives.
+- **A terminal** you are at ease in: you copy commands and read what they print.
+- **For a real task, a model on this machine:** an engine that serves it over the OpenAI-compatible API (llama.cpp's `llama-server`, or Ollama), and the memory to hold the model: the one measured to work is a file of about 4.7 GB, with room for a 16 384-token context besides. mimlys never downloads a model. Step 5 says more, and the demo and the scripted try-out in step 6 need no model at all.
+
+## 2. Install
+
+Get the archive for your platform from the [releases](https://github.com/nabbisen/mimlys/releases), check it, and put `mimlys` and `mimlys-worker` side by side where your shell finds them. [Install](./install.md) has every command, the checks (a checksum, and GitHub's attestation that the file was built from this repository) and what macOS and Windows show for a program they do not know; `cargo install --locked mimlys` is the other way. Read the checks before you run the program.
+
+## 3. Check
+
+In a new terminal:
+
+```sh,tested
+mimlys --version
 ```
 
-```powershell,untested=install
-cargo install mimlys --locked
-mimlys interpreters install javascript
+```powershell,tested
+mimlys --version
 ```
 
-`--locked` builds with the dependency versions this release was tested with: the
-exact pins of Wasmtime and the MCP SDK are in the lock file, and without it every
-other dependency is resolved to whatever is newest on the day you install.
+```text
+mimlys …
+```
 
-The second command downloads the pinned QuickJS-NG build, verifies its
-SHA-256 and stores it under the data directory; `mimlys interpreters list`
-shows what is installed. Offline, give the file with `--from FILE`.
+(The version of the release you installed.)
 
-The `mimlys` binary embeds the runtime and starts `mimlys-worker` (installed
-beside it) for sandbox executions. Data lives in the platform's user data
-directory (`~/.local/share/mimlys`, `%LOCALAPPDATA%\mimlys`,
-`~/Library/Application Support/mimlys`), or where `runtime.data_dir` points.
+If the shell does not find `mimlys`, the folder you put it in is not on your `PATH`: [Install](./install.md) says how. Then ask mimlys whether a task can run now:
 
-## First run
+```sh,tested
+mimlys status
+```
 
-With a local model, point the configuration at it (see
-[Configuration](./reference/configuration.md#a-local-model); what was measured
-to work is above) and run:
+```powershell,tested
+mimlys status
+```
+
+The first two lines answer it, and the second one gives the one step:
+
+```text
+ready: no (no model is configured: the default backend is a fake one without a script)
+next: run `mimlys init`: it writes a configuration for your model
+```
+
+That is the true answer of a fresh install: nothing is wrong, there is no model yet. The rest of the output is the data directory, the configuration it found (or `built-in defaults`, with the path it looked at), and what this machine's confinement enforces.
+
+## 4. The demo
+
+The demo shows a whole task, with **no model, no network and nothing of yours**: a scripted decision-maker stands in for a model, and it fixes a spelling mistake in a one-line file that the demo makes for itself.
+
+```sh,tested
+mimlys demo --yes
+```
+
+```powershell,tested
+mimlys demo --yes
+```
+
+`--yes` approves for you and says so each time. Run `mimlys demo` alone, in a terminal, to be asked twice yourself: once before the write, once before the change reaches the sample project. The output tells the story in sentences between mimlys's own record of the task (the lines that begin with a time). It ends like this (the ids and paths are yours):
+
+```text
+Approval required · task 01a23475-16c1-… · step 2
+Tool         write_file
+Effect       workspace_write · reversible: yes · idempotent: yes
+Will         create or overwrite the file "greeting.txt" in the workspace
+…
+[a]pprove   [r]eject   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
+> a (approved by --yes)
+…
+--- a/greeting.txt
++++ b/greeting.txt
+@@ -1 +1 @@
+-Hello, wrold!
++Hello, world!
+…
+The demo removed …
+To use mimlys with your own model, run `mimlys init`.
+```
+
+That card is the real one: every write your own tasks ask for is shown the same way, rendered by mimlys and never written by the model. The write went to a private workspace; `promote` brought it into the demo's own sample project; the demo then removed its folder (`--keep` keeps it, and says where). Your project, your tasks and your configuration were never touched.
+
+## 5. Your model
+
+A real task needs a model that mimlys can ask for each decision. **The model, plainly:** mimlys asks the model for its decision through the engine's native function calling. With it, one model on one task was measured to work: Qwen2.5-7B-Instruct (Q4_K_M) repaired a failing test in a small JavaScript project in 9 of 10 runs, 4 of 5 on llama.cpp and 5 of 5 on Ollama; the run that did not finish ended by asking the user a question. A model that does not return structured calls does not act. That is one model, one task and ten runs on one machine: a result to repeat on your own, not a promise. `mimlys model probe` (below) measures it on yours.
+
+**Which file, and how big.** The Q4_K_M file of Qwen2.5-7B-Instruct is about 4.7 GB (two parts on its publisher's [listing](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF), which `llama-server` reads as one when you name the first). Count on that much memory for the model and more for the context; a 16 384-token context is what mimlys needs of the engine. Ollama downloads its own copy.
+
+**One engine, on this machine.** Pick one:
+
+- **llama.cpp.** Download a release of [llama.cpp](https://github.com/ggml-org/llama.cpp) for your platform and start its server with the context mimlys needs and the chat template that carries tool calls (`--jinja`). Without `--jinja`, `llama-server` refuses the structured calls and mimlys falls back to a format no measured model acted under.
+- **Ollama.** Install [Ollama](https://ollama.com/download), then make a model with a 16 384-token context from a Modelfile; [Configuration](./reference/configuration.md#a-local-model) shows the Modelfile.
+
+```sh,untested=model
+llama-server -m Qwen2.5-7B-Instruct-Q4_K_M.gguf --port 8080 -c 16384 --jinja
+```
+
+```powershell,untested=model
+llama-server.exe -m Qwen2.5-7B-Instruct-Q4_K_M.gguf --port 8080 -c 16384 --jinja
+```
+
+Leave the engine running in its own terminal. Then in another, let mimlys write the configuration:
+
+```sh,untested=model
+mimlys init
+```
+
+```powershell,untested=model
+mimlys init
+```
+
+`mimlys init` asks which engine, offers to look for one on this machine (its two usual ports only, never beyond your machine), asks which of the models it lists to use, and offers to install the JavaScript interpreter (a download checked against a pinned hash, named before it starts). It writes `config.toml` in your configuration folder (`~/.config/mimlys`, `~/Library/Application Support/mimlys`, `%APPDATA%\mimlys`), **never overwrites or edits a file that is there**, and then measures the model. It never downloads a model. Without a terminal, `mimlys init --engine llama-server --yes` answers for you.
+
+`mimlys model probe` is that measurement on its own: one small scripted task against your model, to learn whether it **acts** on this machine (never whether it will finish a task of yours).
+
+```sh,untested=model
+mimlys model probe
+mimlys status
+```
+
+```powershell,untested=model
+mimlys model probe
+mimlys status
+```
+
+When `status` says `ready: yes`, a task can run. If it does not, [When something goes wrong](./when-something-goes-wrong.md) has the words it uses and what each asks of you.
+
+## 6. A first task
+
+With your model, in your own project's folder:
 
 ```sh,untested=model
 mimlys run "fix the failing test in this project" --scope .
@@ -66,225 +157,127 @@ mimlys run "fix the failing test in this project" --scope .
 mimlys run "fix the failing test in this project" --scope .
 ```
 
-Without one, write a decision script for the fake backend, one decision per
-step; everything below works the same way with a model:
+mimlys copies the project (without `.git/`, `target/`, `node_modules/`, secrets and the like) into a private workspace, prints each event as it happens, and stops at a write with the card you saw in the demo, when your profile asks before writes. Press `a` to approve, `r` to reject (the model proposes again), `v` to see every argument in full first. Nothing reaches your project yet.
 
-```json
+**Without a model: the same task, scripted.** To try the whole path with nothing to install, make a folder with one file that has a spelling mistake, a script of decisions that stands in for the model (one decision per step), and a configuration of its own that points at both and keeps its tasks in that folder:
+
+```sh,tested
+mkdir -p mimlys-tryout/project
+printf 'Hello, wrold!\n' > mimlys-tryout/project/greeting.txt
+cat > mimlys-tryout/script.json <<'EOF'
 [
   {"decision": "plan", "steps": ["read the file", "fix it"]},
-  {"decision": "act", "tool": "read_file", "arguments": {"path": "src/lib.rs"}},
-  {"decision": "act", "tool": "write_file", "arguments": {"path": "src/lib.rs", "content": "fn a() -> i32 { 1 }\n"}, "reason": "apply the fix"},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
   {"decision": "complete", "summary": "done"}
 ]
-```
-
-Point the configuration at it and ask for approval before every write:
-
-```toml
+EOF
+cat > mimlys-tryout/try.toml <<EOF
 config_version = 2
+
+[runtime]
+data_dir = "$PWD/mimlys-tryout/data"
 
 [backends.default]
 kind = "fake"
-script = "/path/to/script.json"
-
-[policy.profiles.workspace]
-approval_tools = ["write_file"]
+script = "$PWD/mimlys-tryout/script.json"
+EOF
 ```
 
-Run a task on your project:
+```powershell,tested
+New-Item -ItemType Directory -Force mimlys-tryout\project | Out-Null
+[System.IO.File]::WriteAllText("$PWD\mimlys-tryout\project\greeting.txt", "Hello, wrold!`n")
+@'
+[
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "done"}
+]
+'@ | Set-Content -Encoding ascii mimlys-tryout\script.json
+@"
+config_version = 2
 
-```sh,untested=illustration
-mimlys --config mimlys.toml run "fix the failing test" --scope .
+[runtime]
+data_dir = '$PWD\mimlys-tryout\data'
+
+[backends.default]
+kind = "fake"
+script = '$PWD\mimlys-tryout\script.json'
+"@ | Set-Content -Encoding ascii mimlys-tryout\try.toml
 ```
 
-```powershell,untested=illustration
-mimlys --config mimlys.toml run "fix the failing test" --scope .
+Now run the task, with that configuration, on that project:
+
+```sh,tested
+mimlys --config mimlys-tryout/try.toml run "fix the spelling in greeting.txt" --scope mimlys-tryout/project
 ```
 
-mimlys copies the project (without `.git/`, `target/`, `node_modules/`,
-secrets and the like) into a private workspace, prints each event as it
-happens, and stops at the write with the approval prompt:
+```powershell,tested
+mimlys --config mimlys-tryout\try.toml run "fix the spelling in greeting.txt" --scope mimlys-tryout\project
+```
+
+It prints its record, one line for each thing that happens, and ends with a line that names the task:
 
 ```text
-Approval required · task 01a1… · step 2
-Tool         write_file
-Effect       workspace_write · reversible: yes · idempotent: yes
-Will         create or overwrite the file "src/lib.rs" in the workspace
-Arguments    path = "src/lib.rs" (resolved: "…/workspaces/01a1…/tree/src/lib.rs") · content = "fn a() -> i32 { 1 }\n"
-Grants used  tool:write_file
-Expires      never
-Model's stated reason (untrusted): "apply the fix"
-[a]pprove   [r]eject (the model proposes again)   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
+…
+task 01a238c8-9dde-…: completed (asserted by the model, no check configured)
 ```
 
-The card names every argument, the paths first, and gives each value its own
-share of the card, so that a long value cannot push another one out of sight; a
-value that is cut says how many characters are missing (`… (120 more
-characters)`). Press `v` (or run `mimlys task show <task> --arguments`) to see
-every argument in full before you decide.
+(The configuration has no profile that asks before a write, so this run does not stop at a card: you saw one in the demo.) The file in `mimlys-tryout/project` is still `Hello, wrold!`: the change is in the task's workspace.
 
-Press `a`. The action runs, the task completes, and your project is
-untouched: the change is in the workspace under the data directory.
+## 7. Bringing it in
 
-## Bringing the result into your project
+`mimlys promote <task>` is the only command that writes to your project. It shows the difference between what the task started from and what it left, refuses if you changed one of the files in the meantime (it lists them), backs the targets up first, and asks before it writes. `promote <task> --patch` prints the patch and writes nothing; `mimlys rollback <task> --promotion <id>` puts the backup back.
 
-```sh,untested=illustration
-mimlys promote <task>
+`<task>` is the task's id, which the run printed and `mimlys task list` shows (a unique start of at least four characters will do). The first line below finds it for you, because this folder holds one task; with your own tasks, copy the id.
+
+```sh,tested
+config=mimlys-tryout/try.toml
+task=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+mimlys --config "$config" promote "$task" --patch
+mimlys --config "$config" promote "$task" --yes
+cat mimlys-tryout/project/greeting.txt
 ```
 
-```powershell,untested=illustration
-mimlys promote <task>
+```powershell,tested
+$config = 'mimlys-tryout\try.toml'
+$task = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+mimlys --config $config promote $task --patch
+mimlys --config $config promote $task --yes
+Get-Content mimlys-tryout\project\greeting.txt
 ```
 
-The command shows the diff between what the task started from and what it left (a
-unified diff per text file), refuses when you changed one of the target
-files in the meantime (it lists them), and otherwise asks before writing.
-The targets are backed up first, and the backup is stored before the first
-file of your project is written, so `mimlys rollback <task> --promotion <id>`
-puts them back. It lists the paths it will restore and asks; without a
-terminal it needs `--yes`. `mimlys promote <task> --patch` prints a patch and
-writes nothing. Nothing but `promote` ever writes to your project.
+`--yes` answers the question for you (it is also what a script needs: without a terminal, `promote` does not ask). In your own work, run `mimlys promote <task>` alone and read the diff before you answer. The last line shows the project's file, now `Hello, world!`.
 
-A promotion removes only the paths its diff lists. A directory the task
-deleted is removed only when it is empty, after the entries the diff lists in
-it; if your project holds other files there (a `.env`, keys, a nested `.git/`, files you added
-since), `promote` refuses and names them. If a promotion fails part-way, or
-the process stops while it writes, mimlys restores what it had written from the
-backup and records the promotion `failed`, saying so. If even that restore
-fails, the backup is kept, and the message names the command that restores the
-project from it: `mimlys rollback <task> --promotion <id>`.
+If the task is not done, or your project moved on, [How a task runs](./how-a-task-runs.md) says what a task can end as and how to continue it.
 
-`mimlys rollback <task>` restores the workspace to its latest snapshot, or
-to any snapshot `task show` lists. `mimlys task new "goal" --from-task <id>`
-starts a new task from a finished one's latest snapshot, with its grants and
-a short history.
+## 8. Tidying up
 
-## What stays on disk, and how it leaves
+Nothing expires: a task keeps its workspace, its snapshots and what its tools printed until you remove them. `mimlys status --storage` shows what is stored and where; `mimlys task prune` and `mimlys task delete` remove tasks ([Storage](./reference/storage.md)). The try-out's folder holds its own data, so removing the folder removes everything of it:
 
-Nothing expires. A task owns its workspace, its snapshots and its captured
-outputs; `mimlys task list` and `mimlys task show` show each task's
-footprint. When you are done:
-
-```sh,untested=illustration
-mimlys task delete <task>
+```sh,tested
+rm -rf mimlys-tryout
 ```
 
-```powershell,untested=illustration
-mimlys task delete <task>
+```powershell,tested
+Remove-Item -Recurse -Force mimlys-tryout
 ```
 
-The command shows what will go (and that any promotion of that task can no longer be
-reversed), asks, and removes it. If a file cannot be removed it says so, with
-its path, and that the task is deleted anyway: `task <id> is deleted; N
-path(s) could not be removed and are left to the next start: …` (the exit code
-is 1, so that a script does not read it as a clean removal). The task's events stay as audit unless you
-add `--audit`. Copying the data directory while mimlys is not running is a
-complete backup. To see what is stored and to remove finished tasks in bulk,
-see [Storage](./reference/storage.md): `mimlys status --storage` and
-`mimlys task prune`.
+**What mimlys keeps, and where.** All of it is yours to read and to delete; mimlys writes nothing in your projects but what you promote.
 
-## Several projects, several jobs
+- **Its data directory** (`~/.local/share/mimlys` on Linux, `~/Library/Application Support/mimlys` on macOS, `%LOCALAPPDATA%\mimlys` on Windows, or where `runtime.data_dir` points): the store, the tasks' workspaces and snapshots, the interpreters, the logs, the demo's folder while it runs.
+- **Your configuration file** (`mimlys init` writes it; the folder is yours alone).
+- **Outside the data directory**, two things, and nothing else:
+  - the **registry of running runtimes**, a few tiny files, no task content: `$XDG_RUNTIME_DIR/mimlys` on Linux (else `~/.local/share/mimlys/run`), `~/Library/Application Support/mimlys/run` on macOS, `%LOCALAPPDATA%\mimlys\run` on Windows;
+  - on **Windows**, the **sandbox's profile** that the system makes for the worker (`%LOCALAPPDATA%\Packages\mimlys-<hash>`), and the permissions that profile holds on folders. `mimlys toolchain revoke --all` removes them; [Uninstalling](./uninstalling.md) says when.
 
-- **One store per user.** By default every project you work on shares one data
-  directory, so `mimlys task list` shows every task, whichever project it
-  works on; each task has a private copy of its own project (`--scope`). What
-  the store holds, and how to tidy it, is in [Storage](./reference/storage.md).
-- **One job runs at a time, and a second terminal can watch.** A task runs
-  inside the `mimlys` process that drives it, and that process holds the store
-  for writing while it runs. From another terminal you can read, and reading
-  never says "locked": `mimlys status` tells you `store: in use by runtime
-  <pid> since <time>`, and `task list`, `task show`, `events --follow` and
-  `metrics` answer from what the running process has committed.
-  Acting is another matter: a command that writes (`run`, `approve`, `task
-  cancel` …) from a second terminal waits one second and then says `the store
-  is in use by runtime <pid> since <time>`, naming the process that holds it.
-  Finish or stop the first job, or approve from the terminal that runs it.
-- **Two runtimes, on one data directory or on two, share the machine fairly.**
-  Each runtime keeps its own bounds on memory, processes and time, and all of
-  your runtimes together run at most `admission_slots` executions at once (two
-  by default; `[runtime]` in the [configuration](./reference/configuration.md)).
-  An execution is the stretch in which a tool runs: an idle runtime, a
-  `follow`, and a task that waits for your approval cost nothing and take no
-  slot. The runtimes find each other through a small registry that mimlys keeps
-  under your own runtime directory (`$XDG_RUNTIME_DIR/mimlys` on Linux,
-  `~/Library/Application Support/mimlys/run` on macOS,
-  `%LOCALAPPDATA%\mimlys\run` on Windows); it holds one tiny file for each slot
-  taken, no task content, and nothing else on your machine, a tool a task runs
-  included, can write to it.
-- **What `waiting` means.** When every slot is taken, the next execution
-  waits for one. The task stays `running`, and `mimlys task show <id>` says why,
-  for example `waiting for a free slot: 2 of 2 (admission_slots) taken by
-  runtimes 4242, 4343`; `mimlys status` lists every runtime that is running or waiting, with
-  its process, data directory and task, the slots taken against the limit and
-  the engine gates held. Ctrl-C once ends the wait: the action never starts and the
-  task pauses, as for any action that has not begun. The wait is bounded by
-  nothing but the task's own deadline, which keeps counting while it waits.
-  The words never mean anything else: `running` is a runtime that holds a slot
-  or a gate, `waiting` one that waits for it, and a `slot` is one of the
-  `admission_slots` executions.
-- **One request at a time to your model engine.** The same registry holds a
-  gate for each model endpoint: `max_in_flight` model requests of yours (one by
-  default; `[backends.<name>]` in the [configuration](./reference/configuration.md)) may
-  be in flight to one URL across all your runtimes. A llama-server started with
-  several slots serves several requests in parallel by design, and `max_in_flight`
-  is how you tell mimlys so; an engine that swaps models, or queues, by its own
-  rules gets one request at a time. A second runtime's request waits for the
-  gate (the task stays `running`; `task show` says `waiting for the engine
-  at <url>: 1 of 1 (max_in_flight) in flight, held by runtime <pid>`,
-  and `mimlys metrics` counts the wait as `engine_wait_ms`), and Ctrl-C once
-  ends the wait with nothing sent. `mimlys status` asks the engine without
-  taking the gate, so it answers whatever is in flight. The request's own
-  deadline starts when it is sent, not when it starts waiting.
-- **If the registry cannot be used,** your work goes on. A runtime that cannot
-  read or write the registry within two seconds runs as if it were alone, says
-  so with a warning, records `task.admission_changed` with the state
-  `unadmitted` and the reason in the task's events (for a lock that stays
-  held: `the registry's lock is held by another operation (of this runtime or
-  another)`), and `mimlys status` shows
-  `admission: unavailable (<reason>)` until the registry works again. A
-  runtime that ended without returning its slot (killed, or the machine lost
-  power) leaves a stale entry; the next runtime that takes a slot removes it,
-  and `mimlys runtime reap` shows and removes what a crash left.
-- **Why a task waits.** A task whose execution cannot start waits for
-  admission, as above. A runtime also runs at most one task at a time
-  (`LIM-X1`), so resuming a second is refused with `conflict: 1 task(s)
-  already running; LIM-X1 allows 1` and the task stays as it was (a command
-  drives one task, so you rarely meet this); that is a refusal, not a wait.
+The demo's promise, that it touches nothing of your project, your tasks or your configuration, is about your files and your store, and stays true; the registry and the profile are made by any runtime.
 
-<!-- tested -->
-```sh,untested=illustration
-mimlys task list
-mimlys status
-mimlys events <task> --follow
-```
+## 9. Next
 
-```powershell,untested=illustration
-mimlys task list
-mimlys status
-mimlys events <task> --follow
-```
-
-## What to look at next
-
-- `mimlys task show <id>` shows the task, its plan, its grants and any pending item.
-- `mimlys events <id>` lists every recorded event; `mimlys metrics` counts them and reports the context size, the prefix reuse and the tokens per task.
-- `mimlys status` shows the data directory, the backend with what the probe found, the engine, the tier
-  and, clause by clause, what this machine's confinement enforces.
-- `mimlys check` validates the configuration and prints it resolved.
-
-Without a terminal (a pipe, `--json`), a task that needs you stops with a
-message naming the command to run: `mimlys approve <id>`, `mimlys reject
-<id>`, `mimlys answer <id> <text>`. The command continues the task in its
-own process.
-
-Press Ctrl-C once to pause: the step in flight starts no new action, and the task
-pauses when what is in flight has finished; twice to cancel. An action that
-cannot be undone (an external write, a host write, an external read that is not
-repeatable) is never interrupted by the first press: the process says which one
-it waits for and why, and a second press interrupts it anyway. What such an
-action did is then unknown, as it is when it reaches its deadline or a limit, or
-its connection is lost: the task halts with `unknown_outcome` and names the
-action, so that you can check what it did before you resume (see
-[Signals](./reference/cli.md#signals)).
-`mimlys task resume <id>` continues a paused or halted task; a budget halt
-takes `--extend-steps` or `--extend-deadline`.
+- [What mimlys may do to your machine](./what-mimlys-may-do.md): what it can read, write and run, and what it cannot.
+- [How a task runs](./how-a-task-runs.md): the steps, the approvals and what a task can end as.
+- [Running several tasks](./several-tasks.md), and [the daemon](./running-as-a-daemon.md) that serves them from any terminal.
+- [When something goes wrong](./when-something-goes-wrong.md), [Upgrading](./upgrading.md), [Uninstalling](./uninstalling.md), and the [words used in this book](./glossary.md).
+- For your own tools and configuration: [Configuration](./reference/configuration.md), [Command line](./reference/cli.md).

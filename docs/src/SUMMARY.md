@@ -5,9 +5,16 @@
 # For new users
 
 - [Getting started](./getting-started.md)
+- [Install](./install.md)
+- [What mimlys may do to your machine](./what-mimlys-may-do.md)
 - [How a task runs](./how-a-task-runs.md)
+- [Running several tasks](./several-tasks.md)
 - [Running mimlys as a daemon](./running-as-a-daemon.md)
 - [Storage](./reference/storage.md)
+- [When something goes wrong](./when-something-goes-wrong.md)
+- [Upgrading](./upgrading.md)
+- [Uninstalling](./uninstalling.md)
+- [Words used in this book](./glossary.md)
 
 # For integrators
 

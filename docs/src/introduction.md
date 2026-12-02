@@ -1,23 +1,15 @@
 # mimlys
 
-mimlys is a local AI-agent execution and safety runtime. A model proposes one
-decision at a time; mimlys validates it against a fixed schema, the task's
-grants and its budgets, executes the resulting action inside explicit
-boundaries (a WASM sandbox, a confined worker, a private workspace), records
-every transition durably, and lets the user see and control every step.
-Nothing touches the user's own files except an explicit, reviewed promotion.
+mimlys is a local AI-agent execution and safety runtime. A model proposes one decision at a time; mimlys checks it against a fixed schema, the task's grants and its budgets, runs the action inside explicit boundaries (a WASM sandbox, a confined worker, a private workspace), records every step durably, and lets you see and control all of it. **Nothing touches your own files except a promotion you approve.**
 
-It is written in Rust. The model is a replaceable backend; tools are built in,
-served over the Model Context Protocol, or, later, declared host tools.
+You bring the model, on your own machine; mimlys is not a model, a search engine or a window. It is written in Rust and runs on Linux, macOS and Windows.
+
+**Every page of this book says at its top which version it describes**: `mimlys <version>` is the book of the latest release, and the pages under `/dev/` describe the development version, under a banner that says so. Read the one that matches what you installed.
 
 This book has three parts:
 
-- **New users:** install and run mimlys with a local model.
-- **Integrators:** the decision schema, the tools and observations, the
-  configuration, and the command line.
-- **Maintainers:** the requirements, the external design, the limits, the
-  threat register and the glossary. These are the source of truth for every
-  design decision and every test.
+- **New users:** one path from "before you start" to a first change in your own project, with commands for a Unix shell and for PowerShell, and what you need to know to trust it, leave it, and get out of trouble.
+- **Integrators:** the decision schema, the tools and observations, the configuration, and the command line.
+- **Maintainers:** the requirements, the external design, the limits, the threat register and the glossary. These are the source of truth for every design decision and every test.
 
-The maintainers' part is baselined; the other parts are written as the
-milestones deliver their features (see `ROADMAP.md`).
+**Start with [Getting started](./getting-started.md).**

@@ -1,0 +1,107 @@
+# Install
+
+mimlys is two programs that live side by side: `mimlys`, which you run, and `mimlys-worker`, which `mimlys` starts to run a task's actions. Install both in the same folder. Nothing else is installed: no service, no installer, no update by itself.
+
+There are two ways: a ready-made archive (from release 0.15.0), or building it with `cargo`. Whichever you take, check what you got before you run it.
+
+## The archives
+
+Each release on [GitHub](https://github.com/nabbisen/mimlys/releases) has one archive for each platform CI tests, and a file `SHA256SUMS` that lists them:
+
+| Your machine | Archive | Needs |
+|---|---|---|
+| Linux, Intel or AMD (64-bit) | `mimlys-<version>-x86_64-unknown-linux-gnu.tar.gz` | glibc 2.34 or later (Ubuntu 22.04, Debian 12 and newer) |
+| Linux, Arm (64-bit) | `mimlys-<version>-aarch64-unknown-linux-gnu.tar.gz` | glibc 2.34 or later |
+| macOS, Apple silicon | `mimlys-<version>-aarch64-apple-darwin.tar.gz` | macOS 11 or later |
+| macOS, Intel | `mimlys-<version>-x86_64-apple-darwin.tar.gz` | macOS 11 or later; **tested under Rosetta 2 only**, not on an Intel Mac |
+| Windows, Intel or AMD (64-bit) | `mimlys-<version>-x86_64-pc-windows-msvc.zip` | nothing more: no Visual C++ Redistributable |
+
+Each archive holds one folder of the same name, with `mimlys`, `mimlys-worker`, `LICENSE`, `NOTICE` and `README.md`. CI unpacks each archive on the machine that built it and runs `mimlys demo --yes` from it before the release is made, so that the archive you get has already shown a task through, with no model.
+
+To see your glibc on Linux, run `ldd --version`: its first line ends with the version.
+
+## Download and check
+
+Replace the version and the target with yours. The blocks download the archive and `SHA256SUMS`, check the archive against it, ask GitHub to confirm that the archive was built by this repository's workflow, and unpack it.
+
+```sh,untested=install
+version=0.15.0
+target=x86_64-unknown-linux-gnu   # or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin
+base="https://github.com/nabbisen/mimlys/releases/download/$version"
+archive="mimlys-$version-$target.tar.gz"
+curl --fail --location --remote-name "$base/$archive"
+curl --fail --location --remote-name "$base/SHA256SUMS"
+# sha256sum on Linux, shasum on macOS; this reads only the line of your archive
+if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
+grep " $archive\$" SHA256SUMS | $sum -c -
+gh attestation verify "$archive" --repo nabbisen/mimlys
+tar -xzf "$archive"
+```
+
+```powershell,untested=install
+$version = '0.15.0'
+$target = 'x86_64-pc-windows-msvc'
+$base = "https://github.com/nabbisen/mimlys/releases/download/$version"
+$archive = "mimlys-$version-$target.zip"
+$ProgressPreference = 'SilentlyContinue'
+Invoke-WebRequest "$base/$archive" -OutFile $archive
+Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
+# this reads only the line of your archive
+$expected = (Select-String -Path SHA256SUMS -Pattern ([regex]::Escape($archive))).Line.Split(' ')[0]
+$actual = (Get-FileHash $archive -Algorithm SHA256).Hash
+if ($actual -ne $expected) { throw "the archive does not match SHA256SUMS" }
+gh attestation verify $archive --repo nabbisen/mimlys
+Expand-Archive $archive -DestinationPath .
+```
+
+- **The checksum** (`sha256sum -c SHA256SUMS --ignore-missing` does the same on Linux when the file lists archives you did not download) tells you that the file is the one the release lists. It does not tell you who made the release: both files come from the same place.
+- **The attestation** is the check that matters. `gh attestation verify` (the [GitHub command line](https://cli.github.com/), signed in once with `gh auth login`) confirms that GitHub recorded this very file, by its digest, as built from this repository's release workflow at the commit of the tag that the project's owner signed. It prints what it verified; it exits non-zero if it cannot. **Do not run a program whose attestation fails.**
+- **Without `gh`,** the checksum is what you have. Take the same two files from the release page in your browser, and weigh that accordingly.
+
+Then put the two programs where your shell finds them, together:
+
+```sh,untested=machine
+mkdir -p ~/.local/bin
+cp "mimlys-$version-$target/mimlys" "mimlys-$version-$target/mimlys-worker" ~/.local/bin/
+# if `mimlys --version` is not found afterwards, add ~/.local/bin to your PATH in your shell's startup file
+```
+
+```powershell,untested=machine
+$dir = "$env:LOCALAPPDATA\Programs\mimlys"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item "mimlys-$version-$target\mimlys.exe", "mimlys-$version-$target\mimlys-worker.exe" $dir
+# add the folder to your user's PATH (this changes your user's environment, see "Tidying up" in Getting started)
+[Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path', 'User'));$dir", 'User')
+```
+
+Open a new terminal, and go on with [Getting started](./getting-started.md#3-check).
+
+## If your system warns you
+
+mimlys is **not signed** with a paid developer identity: the project does not buy one, so macOS and Windows treat the program as one they know nothing about. Both warn of any program they cannot place, and that is why the attestation above comes first: it is the check that the file is the project's. If it passed, here is what each system shows and how to go on. The words are those of Apple's and Microsoft's own pages, which were read on 2026-12-03 and describe the versions named; the wording of a dialog can change with the system, and these pages do not give every word of it.
+
+**macOS.** Apple's page [Safely open apps on your Mac](https://support.apple.com/en-us/102445) (published 2026-05-27; it speaks of macOS Catalina and later, and its screenshots are macOS Sequoia's) says: try to open the app first so the warning appears; then open System Settings, click Privacy & Security, scroll down, and click **Open Anyway** to confirm you want to open it; when the warning appears again, click Open. Apple's [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac) adds that the button is available for about an hour after you try to open the app, and that you enter your login password. Neither page gives the dialog's own words.
+
+**Windows.** Microsoft's page [SmartScreen reputation for Windows app developers](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) (dated 2026-05-04, updated 2026-08-17) says that for a file with no signature the warning is "Windows protected your PC", and that "User must choose 'Run anyway' before the app can run. Enterprise policy can prevent continuation entirely." So on a computer your employer manages, you may not be able to go on at all. The same page says: "On Windows 11 devices, the Smart App Control feature may supersede SmartScreen Application Reputation. Smart App Control will block execution of unsigned files unless the file has a positive reputation." If Smart App Control is on, it can block mimlys with no way to go on from the warning; whether to change that setting is your decision about your machine, and the book does not make it for you. Microsoft's [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/) page (2026-11-03) adds that SmartScreen "doesn't protect against malicious files on internal locations or network shares": it is a check of downloads, not a proof of anything.
+
+On Linux there is nothing to do here.
+
+## The other way: build it
+
+```sh,untested=install
+cargo install mimlys --locked
+mimlys interpreters install javascript
+```
+
+```powershell,untested=install
+cargo install mimlys --locked
+mimlys interpreters install javascript
+```
+
+You need a Rust toolchain (version 1.97 or later, from [rustup.rs](https://rustup.rs)) and a C compiler (on Windows, the Visual Studio Build Tools), and the build takes a while: Wasmtime is large. `--locked` builds with the dependency versions this release was tested with; without it every dependency is resolved to whatever is newest on the day you install. `cargo` puts both programs in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin`), together.
+
+The second command installs the JavaScript interpreter that `run_script` uses: a pinned QuickJS build, downloaded and checked against its SHA-256 before it is stored under your data directory. (The archives do not hold it, so that nothing is downloaded behind your back; the demo does not need it.) `mimlys interpreters list` shows what is installed; offline, give the file with `--from FILE`.
+
+## What next
+
+[Getting started](./getting-started.md) takes you from here to a first change in your own project. To leave again, see [Uninstalling](./uninstalling.md); to move to a newer release, [Upgrading](./upgrading.md).
