@@ -1,0 +1,354 @@
+# The release archives (REQ-ENG-007; RFC 018 decision 7; external design 22.1). The owner's signed
+# tag is the human approval: this workflow checks that signature, builds the archives from the tag's
+# commit, smoke-tests each on the runner that built it, and drafts the release. Nothing in it holds
+# the owner's key, and the only credentials anywhere in it are the job's GITHUB_TOKEN and the OIDC
+# token of the publication job. It never publishes a release, a crate or the book: the architect
+# publishes the draft after checking it. What each job verifies is written in
+# docs/src/maintainers/repository-guards.md.
+#
+# On a pushed tag X.Y.Z (or X.Y.Z-<pre>, no `v`): every job, and a draft release. On a pull request
+# that changes this workflow, its key file or its scripts: every job but the publication (a dry run,
+# so that a tag is never its first run); the archives and SHA256SUMS are kept as the run's artifacts
+# for three days.
+#
+# Rules for this file: actions are pinned by commit hash with the release in a comment; the
+# toolchain is the one ci.yml pins; permissions are `contents: read` unless a job says otherwise,
+# and only the publication job has more; no job uses a cache (a release is built from a clean
+# checkout, and no cache written by another run is read into it); a value that comes from outside
+# (a tag name) reaches a script through `env`, never through `${{ }}` in the script text.
+name: Release
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-*"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/release-signing-key.asc"
+      - "scripts/verify-release-tag.sh"
+      - "scripts/test-verify-release-tag.sh"
+
+permissions:
+  contents: read
+
+env:
+  # The second half of the pin (external design 22.1): the primary-key fingerprint of the owner's
+  # key. The first half is the public key in .github/release-signing-key.asc; the two must agree
+  # (scripts/verify-release-tag.sh compares the signature's primary-key fingerprint with this).
+  RELEASE_KEY_FINGERPRINT: 25757DA6CBF7022C4E14CCAC1B3066B87DB99A34
+
+jobs:
+  # 1. The tag is checked, before any build. On a pull request there is no release tag to push, so
+  # the script checks the latest release tag instead, and the test checks that it refuses what it
+  # must (scripts/test-verify-release-tag.sh).
+  tag:
+    name: the tag is checked
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.what.outputs.version }}
+      commit: ${{ steps.what.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The tag object itself, fetched by name: a checkout that takes the commit alone would leave a
+      # lightweight tag, which the script refuses (it is not annotated).
+      - name: the tag, as an annotated object
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: git fetch --force --no-tags origin "refs/tags/${TAG}:refs/tags/${TAG}"
+      - name: the tag is the owner's (scripts/verify-release-tag.sh)
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: scripts/verify-release-tag.sh "$TAG"
+      - name: the dry run, 1 of 3 - the latest release tag is accepted, and what must be refused is
+        if: github.event_name == 'pull_request'
+        run: scripts/test-verify-release-tag.sh
+      - name: the dry run, 2 of 3 - each check, removed, makes the verdicts fail
+        if: github.event_name == 'pull_request'
+        run: scripts/test-verify-release-tag.sh --mutants
+      # The publication run fetches the tag by its name into a clone that has nothing else; show
+      # that this keeps the tag annotated (the object type of a lightweight tag is `commit`).
+      - name: the dry run, 3 of 3 - the tag, fetched by name, stays annotated
+        if: github.event_name == 'pull_request'
+        run: |
+          latest="$(git tag --list --sort=-version:refname | sed -n '/^[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$/{p;q;}')"
+          git init -q "$RUNNER_TEMP/fetched"
+          git -C "$RUNNER_TEMP/fetched" fetch -q --force --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/${latest}:refs/tags/${latest}"
+          kind="$(git -C "$RUNNER_TEMP/fetched" cat-file -t "refs/tags/${latest}")"
+          echo "tag ${latest}, fetched by name: object type ${kind}"
+          test "$kind" = tag
+      - id: what
+        name: what is built
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          commit="$(git rev-parse HEAD)"
+          version="$(awk -F'"' '/^\[/ { ws = ($0 == "[workspace.package]") } ws && $1 ~ /^version[ \t]*=[ \t]*$/ { print $2; exit }' Cargo.toml)"
+          if [ "$EVENT" = push ]; then
+            # The commit the tag names is the commit checked out, and the version is the tag.
+            test "$(git rev-parse "refs/tags/${TAG}^{commit}")" = "$commit"
+            test "$version" = "$TAG"
+          fi
+          printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "building $version from $commit"
+
+  # 2 and 3. One job per target: the build, the archive, and the smoke test of the unpacked archive
+  # on the runner that built it. The Linux targets are built on the oldest Ubuntu runner GitHub
+  # offers (`ubuntu-22.04`, glibc 2.35), so that the binary runs on every Linux that has at least
+  # that glibc; the Intel Mac build is made on the arm runner and run under Rosetta 2 only.
+  build:
+    name: archive (${{ matrix.target }})
+    needs: tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, ext: tar.gz, exe: "" }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, ext: tar.gz, exe: "" }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, ext: zip, exe: ".exe" }
+          - { target: aarch64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "" }
+          - { target: x86_64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "", rosetta: true }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      EXT: ${{ matrix.ext }}
+      EXE: ${{ matrix.exe }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.tag.outputs.commit }}
+          persist-credentials: false
+      # The Rosetta job of ci.yml: the Intel binary is run by Rosetta 2 on the arm runner.
+      - if: matrix.rosetta
+        run: softwareupdate --install-rosetta --agree-to-license
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - name: the toolchain in use
+        run: |
+          rustc -vV
+          cargo -V
+      - name: build
+        run: cargo build --release --locked -p mimlys --bin mimlys --bin mimlys-worker --target "$TARGET"
+      - name: the archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="mimlys-${VERSION}-${TARGET}"
+          rm -rf dist
+          mkdir -p "dist/${name}"
+          for bin in mimlys mimlys-worker; do
+            cp "target/${TARGET}/release/${bin}${EXE}" "dist/${name}/${bin}${EXE}"
+          done
+          cp LICENSE NOTICE README.md "dist/${name}/"
+          if [ "$EXT" = zip ]; then
+            (cd dist && 7z a -tzip "${name}.zip" "${name}" > /dev/null)
+          else
+            (cd dist && COPYFILE_DISABLE=1 tar -czf "${name}.tar.gz" "${name}")
+          fi
+          rm -rf "dist/${name}"
+          echo "the archive, listed:"
+          if [ "$EXT" = zip ]; then (cd dist && 7z l "${name}.zip"); else (cd dist && tar -tzvf "${name}.tar.gz"); fi
+          ls -l dist
+      # What the binary needs of the machine it runs on, for the review of the release: the
+      # libraries it names, and the oldest glibc (Linux) or the macOS (the build's minos) it asks for.
+      - name: what the binaries need of the machine
+        shell: bash
+        run: |
+          cd "dist"
+          mkdir -p "$RUNNER_TEMP/needs" && rm -rf "$RUNNER_TEMP/needs/"*
+          name="mimlys-${VERSION}-${TARGET}"
+          if [ "$EXT" = zip ]; then 7z x -y -o"$(cygpath -m "$RUNNER_TEMP/needs")" "${name}.zip" > /dev/null; else tar -xzf "${name}.tar.gz" -C "$RUNNER_TEMP/needs"; fi
+          for bin in mimlys mimlys-worker; do
+            f="$RUNNER_TEMP/needs/${name}/${bin}${EXE}"
+            echo "== ${bin}${EXE}"
+            case "$RUNNER_OS" in
+              Linux)
+                file "$f"
+                ldd "$f" || true
+                echo "highest glibc symbol version asked for: $(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
+                ;;
+              macOS)
+                file "$f"
+                otool -L "$f"
+                otool -l "$f" | grep -A4 LC_BUILD_VERSION || true
+                ;;
+              Windows)
+                # The names of the DLLs the file refers to (its import table among them).
+                { grep -aoE '[A-Za-z0-9_.-]+\.dll' "$f" || true; } | LC_ALL=C sort -fu
+                ;;
+            esac
+          done
+      # 3. The smoke test: the unpacked archive, in a data directory of its own (a configuration
+      # that names a temporary `data_dir`; the platform's variables are NOT moved, so that what the
+      # runner's own directories hold can be compared before and after).
+      - name: the smoke test of the unpacked archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="mimlys-${VERSION}-${TARGET}"
+          smoke="$RUNNER_TEMP/smoke"
+          rm -rf "$smoke"
+          mkdir -p "$smoke/unpacked" "$smoke/data"
+          # What the runner itself holds under its home that is named for mimlys: before.
+          snapshot() { { find "$HOME" -maxdepth 5 -path "$HOME/work" -prune -o -iname '*mimlys*' -print 2> /dev/null || true; } | LC_ALL=C sort; }
+          snapshot > "$smoke/runner-before.txt"
+          # Unpack elsewhere, and show what the archive holds.
+          if [ "$EXT" = zip ]; then
+            7z x -y -o"$(cygpath -m "$smoke/unpacked")" "dist/${name}.zip" > /dev/null
+          else
+            tar -xzf "dist/${name}.tar.gz" -C "$smoke/unpacked"
+          fi
+          echo "unpacked, listed:"
+          (cd "$smoke/unpacked" && find . | LC_ALL=C sort)
+          test "$(ls "$smoke/unpacked")" = "$name"
+          want="$(printf '%s\n' "./${name}/LICENSE" "./${name}/NOTICE" "./${name}/README.md" "./${name}/mimlys${EXE}" "./${name}/mimlys-worker${EXE}" | LC_ALL=C sort)"
+          have="$(cd "$smoke/unpacked" && find . -type f | LC_ALL=C sort)"
+          test "$have" = "$want"
+          if [ "$EXT" != zip ]; then test -x "$smoke/unpacked/${name}/mimlys" && test -x "$smoke/unpacked/${name}/mimlys-worker"; fi
+          bin="$smoke/unpacked/${name}/mimlys${EXE}"
+          if [ "$EXT" = zip ]; then data="$(cygpath -w "$smoke/data")"; else data="$smoke/data"; fi
+          printf "config_version = 2\n\n[runtime]\ndata_dir = '%s'\n" "$data" > "$smoke/config.toml"
+          if [ "$EXT" = zip ]; then config="$(cygpath -w "$smoke/config.toml")"; else config="$smoke/config.toml"; fi
+          echo "the configuration of the smoke test:"
+          cat "$smoke/config.toml"
+          # No variable of the project is set; the worker is the one beside the binary.
+          unset MIMLYS_CONFIG MIMLYS_WORKER_BIN || true
+          cd "$smoke"
+          echo "== mimlys --version"
+          "$bin" --version | tee "$smoke/version.txt"
+          test "$(cat "$smoke/version.txt")" = "mimlys ${VERSION}"
+          echo "== mimlys --config <temporary> --json demo --yes"
+          "$bin" --config "$config" --json demo --yes > "$smoke/demo.json" 2> "$smoke/demo.err" || { cat "$smoke/demo.err"; cat "$smoke/demo.json"; exit 1; }
+          cat "$smoke/demo.json"
+          echo "-- standard error of the demo:"
+          cat "$smoke/demo.err"
+          jq -e '.outcome == "completed" and .promoted == true' "$smoke/demo.json"
+          # The runner's own directories: after.
+          snapshot > "$smoke/runner-after.txt"
+          echo "named for mimlys under the runner's home, before:"
+          cat "$smoke/runner-before.txt"
+          echo "(end of before)"
+          echo "named for mimlys under the runner's home, after:"
+          cat "$smoke/runner-after.txt"
+          echo "(end of after)"
+          diff "$smoke/runner-before.txt" "$smoke/runner-after.txt"
+          echo "the runner's own data directory was not written; the demo's own directory was removed by the demo:"
+          ls -la "$smoke/data"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/mimlys-${{ needs.tag.outputs.version }}-${{ matrix.target }}.${{ matrix.ext }}
+          if-no-files-found: error
+          retention-days: 3
+
+  # 4a. SHA256SUMS: one line per archive, `<sha256>  <file name>`, sorted by name; written and
+  # checked back, on a pull request as on a tag. Read-only.
+  sums:
+    name: SHA256SUMS
+    needs: [tag, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+      - name: write and check SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -l
+          LC_ALL=C sha256sum $(LC_ALL=C ls) > ../SHA256SUMS
+          mv ../SHA256SUMS SHA256SUMS
+          cat SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 5
+          sha256sum -c SHA256SUMS
+          test "$(cut -d' ' -f3- SHA256SUMS)" = "$(cut -d' ' -f3- SHA256SUMS | LC_ALL=C sort)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 3
+
+  # 4b. The publication, on a tag only, after every build and smoke test passed: an attestation per
+  # archive (binding it to this repository, this workflow and the tag's commit), and a DRAFT
+  # release on the tag with the archives and SHA256SUMS. The only job with more than
+  # `contents: read`; it checks nothing out and builds nothing. The architect publishes the draft.
+  publish:
+    name: the attestations and the draft release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [tag, build, sums]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: SHA256SUMS
+          path: dist
+      - name: the files are the ones that were summed
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS
+          test "$(ls | wc -l)" -eq 6
+      - name: attest the archive, x86_64-unknown-linux-gnu
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz
+      - name: attest the archive, aarch64-unknown-linux-gnu
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-aarch64-unknown-linux-gnu.tar.gz
+      - name: attest the archive, x86_64-pc-windows-msvc
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-x86_64-pc-windows-msvc.zip
+      - name: attest the archive, aarch64-apple-darwin
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-aarch64-apple-darwin.tar.gz
+      - name: attest the archive, x86_64-apple-darwin
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-x86_64-apple-darwin.tar.gz
+      # A draft, never published here (`--draft`); `--verify-tag` refuses a tag that is not on the
+      # remote. A pre-release tag is marked as one. The architect edits the notes and publishes:
+      # `gh release edit <version> --draft=false --latest --notes-file ...`.
+      - name: the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pre=""
+          case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --draft --verify-tag $pre --title "$VERSION" \
+            --notes "Draft made by the release workflow from the tag ${TAG}, which the owner signed. The notes and the publication are the architect's."
