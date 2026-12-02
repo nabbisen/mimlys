@@ -18,8 +18,14 @@
 # A made key standing in for the owner's, in a tree of its own (its key file, its fingerprint as the
 # pin), so that a good signature reaches the later checks:
 #   - a signed tag named as the workspace version, on main, is accepted (the control);
-#   - a tag of another name, a signed tag moved to another name, and a signed tag whose commit
-#     is not on main, are refused, each for its own reason.
+#   - a tag of another name, a signed tag moved to another name, a signed tag whose message was
+#     altered after signing (a new tag object made by `git mktag` from the signed one's text with
+#     a line added: the signature is bad), and a signed tag whose commit is not on main, are
+#     refused, each for its own reason.
+# --mutants removes each check in turn and the verdicts must fail. The refusal of a bad signature
+# has two layers (BADSIG, which names the reason; and the count of VALIDSIG lines, which any
+# signature that does not hold fails to reach): the verdict of the altered tag shows the first, and
+# the `badsig` mutant (the first layer removed) shows the second still refusing it.
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -115,6 +121,19 @@ suite() { # <script under test>
   g update-ref refs/tags/9.99.98 "refs/tags/$version"
   verdict 'a signed tag moved to another name' "$tmp/made" "$made_pin" "$repo" 9.99.98 refused 'a signed tag moved to another name'
   g tag -d 9.99.98 "$version" >/dev/null
+  # A signed tag whose message was altered after signing: the signed object's text with one line
+  # added to the message (after its first line, before the signature block), made into a new tag
+  # object by `git mktag`. Its header (object, type, tag, tagger) and its signature are the signed
+  # ones; the bytes the signature covers are not.
+  sign "$version" "$main_commit"
+  g cat-file tag "refs/tags/$version" > "$tmp/signed-tag.txt"
+  awk '{ print } /^test tag / && !done { print "a line added after signing"; done = 1 }' "$tmp/signed-tag.txt" > "$tmp/altered-tag.txt"
+  if cmp -s "$tmp/signed-tag.txt" "$tmp/altered-tag.txt"; then echo 'FAIL  the altered tag text equals the signed one'; failures=$((failures + 1)); fi
+  altered="$(g mktag < "$tmp/altered-tag.txt")"
+  g tag -d "$version" >/dev/null
+  g update-ref "refs/tags/$version" "$altered"
+  verdict 'a signed tag whose message was altered after signing' "$tmp/made" "$made_pin" "$repo" "$version" refused 'the signature is bad'
+  g tag -d "$version" >/dev/null
   sign "$version" "$off_main"
   verdict "a signed tag whose commit is not on main" "$tmp/made" "$made_pin" "$repo" "$version" refused 'is not on main'
   g tag -d "$version" >/dev/null
@@ -128,7 +147,8 @@ if [ "$mode" = verdicts ]; then
 fi
 
 # ---- the mutants: a check removed, and the verdicts must fail ----
-# The three checks carry a marker at the end of their line (`# CHECK:<name>`). A fourth mutant
+# The checks carry a marker at the end of their line (`# CHECK:<name>`; the bad-signature layer is
+# the one with its own expectation, below). Another mutant
 # reads gpg's human-readable output instead of VALIDSIG, which a made key with the owner's name
 # in its user id passes.
 survived=0
@@ -147,6 +167,28 @@ for check in fingerprint version main; do
   sed "/# CHECK:$check\$/d" "$under_test" > "$tmp/mutant-$check.sh"
   mutant "$check check removed" "$tmp/mutant-$check.sh"
 done
+# The refusal of a bad signature has two layers. With the first (BADSIG, which names the reason)
+# removed, the altered tag must STILL be refused, by the second (no VALIDSIG line), with that
+# layer's reason: the verdict that wants the first layer's words fails, and it fails by a refusal,
+# which is what is required here. Anything else (an acceptance, another verdict failing, another
+# reason) is a failure.
+sed "/# CHECK:badsig\$/d" "$under_test" > "$tmp/mutant-badsig.sh"
+out="$(suite "$tmp/mutant-badsig.sh" 2>&1 || true)"
+fails="$(printf '%s\n' "$out" | grep '^FAIL' || true)"
+if [ "$(printf '%s' "$fails" | grep -c '^FAIL')" -eq 1 ] \
+  && printf '%s' "$fails" | grep -Fq 'a signed tag whose message was altered after signing' \
+  && printf '%s' "$fails" | grep -Fq 'exit 1: refused: tag ' \
+  && printf '%s' "$fails" | grep -Fq 'the signature cannot be verified with the pinned key'; then
+  echo 'mutant badsig check removed: the first layer is gone and the second still refuses the altered tag; the verdict changes from'
+  echo '  the signature is bad  (BADSIG)'
+  echo 'to'
+  printf '%s\n' "$fails" | sed 's/^.* exit 1: /  /' | cut -c1-200
+  echo '  (no VALIDSIG line: refused by the count, with the other reason; every other verdict as written)'
+else
+  echo "mutant badsig check removed: NOT as expected (the altered tag must still be refused, with the other reason, and nothing else may fail):"
+  printf '%s\n' "$fails" | cut -c1-300
+  survived=$((survived + 1))
+fi
 human='git -c gpg.program=gpg verify-tag "refs/tags/$tag" 2>&1 | grep -q '"'"'Good signature from "nabbisen '"'"' || refuse "the signer is not the owner by name"'
 awk -v r="$human" '/# CHECK:fingerprint$/ { print r; next } { print }' "$under_test" > "$tmp/mutant-human.sh"
 mutant "human-readable output read instead of VALIDSIG" "$tmp/mutant-human.sh"

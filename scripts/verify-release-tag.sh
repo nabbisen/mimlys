@@ -78,9 +78,11 @@ status="$tmp/status"
 rc=0
 git -c gpg.program=gpg -c gpg.format=openpgp verify-tag --raw "refs/tags/$tag" >/dev/null 2>"$status" || rc=$?
 # gpg's status lines, which start with `[GNUPG:] `; nothing else of the output is read.
-if grep -Eq '^\[GNUPG:\] (BADSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) ' "$status"; then
-  refuse 'the signature is bad, or its key is expired or revoked'
-fi
+# Two layers refuse a signature that does not hold (a tag altered after it was signed gives BADSIG):
+# this one, which names the reason, and the next ones, which want exactly one VALIDSIG, so that
+# a gpg that said nothing of the kind would still refuse. The test shows both
+# (scripts/test-verify-release-tag.sh, the tampered tag and the `badsig` mutant).
+if grep -Eq '^\[GNUPG:\] (BADSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) ' "$status"; then refuse 'the signature is bad, or its key is expired or revoked'; fi # CHECK:badsig
 if grep -q '^\[GNUPG:\] ERRSIG ' "$status"; then
   refuse 'the signature is not by the pinned key (its key is not the one in .github/release-signing-key.asc)'
 fi

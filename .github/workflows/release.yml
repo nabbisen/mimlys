@@ -12,7 +12,8 @@
 # for three days.
 #
 # Rules for this file: actions are pinned by commit hash with the release in a comment; the
-# toolchain is the one ci.yml pins; permissions are `contents: read` unless a job says otherwise,
+# compiler is one exact version (RELEASE_RUSTC below), installed by the action ci.yml pins and
+# checked by the build step; permissions are `contents: read` unless a job says otherwise,
 # and only the publication job has more; no job uses a cache (a release is built from a clean
 # checkout, and no cache written by another run is read into it); a value that comes from outside
 # (a tag name) reaches a script through `env`, never through `${{ }}` in the script text.
@@ -38,6 +39,13 @@ env:
   # key. The first half is the public key in .github/release-signing-key.asc; the two must agree
   # (scripts/verify-release-tag.sh compares the signature's primary-key fingerprint with this).
   RELEASE_KEY_FINGERPRINT: 25757DA6CBF7022C4E14CCAC1B3066B87DB99A34
+  # The compiler is exact (external design 22.1): one `rustc` release, written as three numbers
+  # (the toolchain action reads `1.100` as the Nth release of its own count). The toolchain step
+  # installs exactly it and the build step fails if `rustc -vV` names another. It is the `rustc` of
+  # the latest green run of ci.yml on main (1.100.1: run 46866242661, 2026-12-02); the release
+  # candidate sets it again to the version of its own green run, so the release is built by the
+  # compiler that tested it.
+  RELEASE_RUSTC: 1.100.1
 
 jobs:
   # 1. The tag is checked, before any build. On a pull request there is no release tag to push, so
@@ -116,8 +124,8 @@ jobs:
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, ext: tar.gz, exe: "" }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, ext: tar.gz, exe: "" }
           - { target: x86_64-pc-windows-msvc, os: windows-latest, ext: zip, exe: ".exe" }
-          - { target: aarch64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "" }
-          - { target: x86_64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "", rosetta: true }
+          - { target: aarch64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "", macos_min: "11.0" }
+          - { target: x86_64-apple-darwin, os: macos-latest, ext: tar.gz, exe: "", macos_min: "11.0", rosetta: true }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -125,6 +133,14 @@ jobs:
       TARGET: ${{ matrix.target }}
       EXT: ${{ matrix.ext }}
       EXE: ${{ matrix.exe }}
+      # macOS 11 and later, for both Apple targets: each Apple row names its minimum (`macos_min`);
+      # the other rows leave it empty, and no other target reads the variable.
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_min }}
+      # Windows links the C runtime statically, for that target only (so no Visual C++
+      # Redistributable is needed). Cargo reads `CARGO_TARGET_<TRIPLE>_RUSTFLAGS` for that triple
+      # alone: the variable is in every job and no other target reads it. It is not in
+      # .cargo/config.toml, which every build would read.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -135,16 +151,24 @@ jobs:
         run: softwareupdate --install-rosetta --agree-to-license
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
         with:
-          toolchain: stable
+          toolchain: ${{ env.RELEASE_RUSTC }}
           targets: ${{ matrix.target }}
-      - name: the toolchain in use
-        shell: bash
-        run: |
-          rustc -vV
-          cargo -V
+      # The build is made by the compiler the workflow names, and by no other: the step prints what
+      # is installed, fails if its release is not RELEASE_RUSTC, and only then builds.
       - name: build
         shell: bash
-        run: cargo build --release --locked -p mimlys --bin mimlys --bin mimlys-worker --target "$TARGET"
+        run: |
+          set -euo pipefail
+          rustc -vV
+          cargo -V
+          installed="$(rustc -vV | tr -d '\r' | sed -n 's/^release: //p')"
+          echo "rustc release installed: ${installed}; RELEASE_RUSTC: ${RELEASE_RUSTC}"
+          if [ "$installed" != "$RELEASE_RUSTC" ]; then
+            echo "the installed rustc (${installed}) is not RELEASE_RUSTC (${RELEASE_RUSTC}): no release is built by another compiler" >&2
+            exit 1
+          fi
+          echo "MACOSX_DEPLOYMENT_TARGET='${MACOSX_DEPLOYMENT_TARGET:-}'; the Windows C runtime flags for the build: '${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS}' (read for x86_64-pc-windows-msvc only)"
+          cargo build --release --locked -p mimlys --bin mimlys --bin mimlys-worker --target "$TARGET"
       - name: the archive
         shell: bash
         run: |
@@ -165,15 +189,23 @@ jobs:
           echo "the archive, listed:"
           if [ "$EXT" = zip ]; then (cd dist && 7z l "${name}.zip"); else (cd dist && tar -tzvf "${name}.tar.gz"); fi
           ls -l dist
-      # What the binary needs of the machine it runs on, for the review of the release: the
-      # libraries it names, and the oldest glibc (Linux) or the macOS (the build's minos) it asks for.
-      - name: what the binaries need of the machine
+      # What the binaries ask of the machine they run on (external design 22.1, step 3): printed with
+      # their other needs, and each floor CHECKED, so that a build that raises one fails here and is
+      # never archived as ready. The archive is unpacked as a user would and its two binaries read:
+      #   - Linux: no `GLIBC_` symbol above 2.35 (the runner's own glibc); the highest is printed;
+      #   - Windows: no DLL of the Visual C++ runtime (`vcruntime*`, `msvcp*`) among the names the
+      #     files refer to (their import table among them): the C runtime is linked statically;
+      #   - macOS: the build's minimum is 11.0, read from `LC_BUILD_VERSION` (`minos`) or, in the
+      #     older form the Intel build may use, `LC_VERSION_MIN_MACOSX` (`version`).
+      - name: what the binaries ask of the machine, and the floors
         shell: bash
         run: |
+          set -euo pipefail
           cd "dist"
           mkdir -p "$RUNNER_TEMP/needs" && rm -rf "$RUNNER_TEMP/needs/"*
           name="mimlys-${VERSION}-${TARGET}"
           if [ "$EXT" = zip ]; then 7z x -y -o"$(cygpath -m "$RUNNER_TEMP/needs")" "${name}.zip" > /dev/null; else tar -xzf "${name}.tar.gz" -C "$RUNNER_TEMP/needs"; fi
+          failed=0
           for bin in mimlys mimlys-worker; do
             f="$RUNNER_TEMP/needs/${name}/${bin}${EXE}"
             echo "== ${bin}${EXE}"
@@ -181,19 +213,48 @@ jobs:
               Linux)
                 file "$f"
                 ldd "$f" || true
-                echo "highest glibc symbol version asked for: $(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
+                highest="$(objdump -T "$f" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)"
+                echo "highest glibc symbol version asked for: GLIBC_${highest}"
+                if [ -z "$highest" ] || [ "$(printf '%s\n' "$highest" 2.35 | sort -V | tail -n 1)" != 2.35 ]; then
+                  echo "FAIL: ${bin} asks for glibc ${highest:-?}, above the floor 2.35" >&2
+                  failed=1
+                else
+                  echo "ok: glibc ${highest} is not above the floor 2.35"
+                fi
                 ;;
               macOS)
                 file "$f"
                 otool -L "$f"
-                otool -l "$f" | grep -A4 LC_BUILD_VERSION || true
+                otool -l "$f" | grep -A6 -E 'cmd LC_(BUILD_VERSION|VERSION_MIN_MACOSX)' || true
+                minimum="$(otool -l "$f" | awk '
+                  $1 == "cmd" { mode = ($2 == "LC_BUILD_VERSION") ? "build" : (($2 == "LC_VERSION_MIN_MACOSX") ? "min" : "") ; next }
+                  mode == "build" && $1 == "minos" { print $2; exit }
+                  mode == "min" && $1 == "version" { print $2; exit }')"
+                echo "minimum macOS asked for: ${minimum:-none found}"
+                if [ "$minimum" != "11.0" ]; then
+                  echo "FAIL: ${bin} asks for macOS ${minimum:-?}, not 11.0" >&2
+                  failed=1
+                else
+                  echo "ok: the minimum is macOS 11.0"
+                fi
                 ;;
               Windows)
                 # The names of the DLLs the file refers to (its import table among them).
-                { grep -aoE '[A-Za-z0-9_.-]+\.dll' "$f" || true; } | LC_ALL=C sort -fu
+                dlls="$({ grep -aoiE '[A-Za-z0-9_.-]+\.dll' "$f" || true; } | LC_ALL=C sort -fu)"
+                echo "DLL names in the file:"
+                printf '%s\n' "$dlls"
+                runtime="$(printf '%s\n' "$dlls" | grep -Ei 'vcruntime|msvcp' || true)"
+                if [ -n "$runtime" ]; then
+                  echo "FAIL: ${bin}${EXE} names the Visual C++ runtime, so the machine would need the Redistributable:" >&2
+                  printf '%s\n' "$runtime" >&2
+                  failed=1
+                else
+                  echo "ok: no vcruntime or msvcp DLL: the C runtime is linked statically"
+                fi
                 ;;
             esac
           done
+          exit "$failed"
       # 3. The smoke test: the unpacked archive, in a data directory of its own: a configuration
       # that names a temporary `data_dir`, and, on Linux and macOS, the variables that name the
       # user's folders (HOME, XDG_*), because the registry of running runtimes lives in the user's
@@ -317,6 +378,19 @@ jobs:
           test "$(wc -l < SHA256SUMS)" -eq 5
           sha256sum -c SHA256SUMS
           test "$(cut -d' ' -f3- SHA256SUMS)" = "$(cut -d' ' -f3- SHA256SUMS | LC_ALL=C sort)"
+      # The publication job's `subject-path` (two patterns, relative to the workspace), checked here
+      # where it can run on a pull request: what the same patterns list must be the five archives.
+      - name: the attestation's patterns match the five archives and nothing else
+        run: |
+          set -euo pipefail
+          echo "ls -1 dist/*.tar.gz dist/*.zip :"
+          ls -1 dist/*.tar.gz dist/*.zip | tee "$RUNNER_TEMP/matched.txt"
+          test "$(wc -l < "$RUNNER_TEMP/matched.txt")" -eq 5
+          test "$(grep -c '\.tar\.gz$' "$RUNNER_TEMP/matched.txt")" -eq 4
+          test "$(grep -c '\.zip$' "$RUNNER_TEMP/matched.txt")" -eq 1
+          test "$(grep -c '^dist/mimlys-.*-.*' "$RUNNER_TEMP/matched.txt")" -eq 5
+          echo "and dist holds, besides, only:"
+          LC_ALL=C ls -1 dist | grep -v -e '\.tar\.gz$' -e '\.zip$'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SHA256SUMS
@@ -356,26 +430,18 @@ jobs:
           cd dist
           sha256sum -c SHA256SUMS
           test "$(ls | wc -l)" -eq 6
-      - name: attest the archive, x86_64-unknown-linux-gnu
+      # One attestation whose subjects are every archive (each by its digest and file name):
+      # `gh attestation verify <archive>` finds the archive's digest among them. `subject-path` is a
+      # list of globs, one per line (the pinned action reads it as comma or newline separated
+      # values and expands each with @actions/glob, relative to the workspace); the job `sums`
+      # lists the same two patterns in every pull request's dry run and fails unless they match
+      # the five archives and nothing else (SHA256SUMS ends in neither suffix).
+      - name: attest the archives
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz
-      - name: attest the archive, aarch64-unknown-linux-gnu
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-aarch64-unknown-linux-gnu.tar.gz
-      - name: attest the archive, x86_64-pc-windows-msvc
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-x86_64-pc-windows-msvc.zip
-      - name: attest the archive, aarch64-apple-darwin
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-aarch64-apple-darwin.tar.gz
-      - name: attest the archive, x86_64-apple-darwin
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/mimlys-${{ needs.tag.outputs.version }}-x86_64-apple-darwin.tar.gz
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
       # A draft, never published here (`--draft`); `--verify-tag` refuses a tag that is not on the
       # remote. A pre-release tag is marked as one. The architect edits the notes and publishes:
       # `gh release edit <version> --draft=false --latest --notes-file ...`.
