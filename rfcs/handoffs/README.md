@@ -96,6 +96,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 9 | [018d The book, published and rewritten for a newcomer](./018d-the-book/implementation-handoff.md) | RFC 018 | 018c |
 | 10 | [018d-4 After review: a release rebuilds the book by dispatch, mdbook with no cache, the block check's refusals tested, links checked](./018d-the-book/implementation-handoff.md#after-review-018d-4) | RFC 018 | 018d |
 | 11 | [018d-5 After review: the block check admits a list of languages; structural fixtures](./018d-the-book/implementation-handoff.md#after-review-018d-5) | RFC 018 | 018d-4 |
+| 12 | [018e The project's face: SECURITY.md, CONTRIBUTING.md under the DCO, the sign-off check, the templates](./018e-the-projects-face/implementation-handoff.md) | RFC 018 | — |
 
 ## Release 0.14
 
