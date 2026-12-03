@@ -1015,6 +1015,7 @@ One daemon per operating-system user and data directory serves the control API (
 
 **Where it is, and who may reach it** (REQ-SEC-016; THR-39).
 - **Unix (Linux, macOS):** a Unix domain socket of mode 0600, named `d-<hash>.sock` from a short hash of the data directory's canonical path, in the registry's directory of RFC 013 (`$XDG_RUNTIME_DIR/mimlys`, or its fallbacks).
+  - **The socket appears at its path whole:** the daemon binds it under a name of the same length in the same directory, sets its mode to 0600, and only then renames it to `d-<hash>.sock`. A client never meets the daemon's socket in another mode, so a socket of another mode is never the daemon's own in the making (review of 018d-5 and 018e: a client that met it between the bind and the mode was refused, and told to remove a live daemon's socket). A file left under the temporary name by a daemon that was killed is removed by the next daemon under the store's lock, as the stale socket is.
   - **The directory is checked by both ends** whenever a socket is in it: owned by the user, mode 0700, not a symbolic link, and the socket a socket of the user's, mode 0600. A directory with no socket holds no daemon, and a command that only looks for one goes on (review of 014c). A path that does not fit the platform's limit for a socket (about 104 bytes on macOS) is refused, saying why, never truncated.
   - **The check is mutual.** The daemon reads the client's peer credentials and refuses every uid but its own. The client reads the daemon's and refuses to send anything to a process of another user.
 - **Windows** (from 014d): a named pipe, `\\.\pipe\mimlys-d-<hash>`, from a short hash of the user's SID and the data directory's canonical path, because a pipe's name is global to the machine.
@@ -1358,6 +1359,13 @@ Anything else is refused, naming the line and the language, and so is a block wi
 
 **The examples of output** on those pages (`text` blocks after a command) are copied from what the tested block prints. A block whose output differs on each run (ids, times) shows it with `…` where it differs.
 
+### 22.4 Contributions and reports (REQ-ENG-010; RFC 018 decision 9, from 0.15)
+
+- **A vulnerability** is reported through GitHub's private vulnerability reporting, and nowhere else (`SECURITY.md`). No project file gives a personal address; GitHub's no-reply address of a commit's author is not personal in this sense.
+- **A contribution** is accepted under the Developer Certificate of Origin 1.1, with no CLA, Apache-2.0 inbound and outbound (`CONTRIBUTING.md`).
+- **The sign-off check,** `scripts/check-dco.sh`, is a job of its own in `ci.yml`, on pull requests only, with `contents: read` alone. Every commit between the pull request's base and its head carries, in its trailer block, the line `Signed-off-by: <author name> <author email>`, equal to the commit's own author as recorded (no mailmap, no case folding, the whole line). A merge commit is refused. A range the check cannot read, or an empty one, is refused. Its output names commits by id only.
+- **The issue forms** ask a bug for `mimlys --version`, the platform and `mimlys status --json`, and point a vulnerability to private reporting.
+
 ---
 
 ## 23. Acceptance demonstrations
@@ -1595,6 +1603,10 @@ Every requirement of the baseline and the section of this document that satisfie
 | REQ-ENG-004 | Panic policy | M1 | Internal: build configuration and CI |
 | REQ-ENG-005 | Typed boundaries | All | Internal: build configuration and CI |
 | REQ-ENG-006 | Documentation | All | Internal: build configuration and CI |
+| REQ-ENG-007 | Release archives | M10 | §22.1 |
+| REQ-ENG-008 | The published book | M10 | §22.2 |
+| REQ-ENG-009 | Tested blocks | M10 | §22.3 |
+| REQ-ENG-010 | Contributions | M10 | §22.4 |
 | REQ-TEST-001 | Specification-derived tests | All | Internal: verified by the test suite named in each requirement |
 | REQ-TEST-002 | Test doubles | M1 | Internal: verified by the test suite named in each requirement |
 | REQ-TEST-003 | State machines | M1 | Internal: verified by the test suite named in each requirement |
