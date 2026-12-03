@@ -1311,7 +1311,7 @@ Every task records the decision, event and action schema versions, the policy ha
 - **The dry run, and every build, fail on a broken link or anchor inside `/dev/`'s book.** The root, an older release's book, is not checked, since it cannot be changed.
 - **The decoration is the workflow's,** applied to the built HTML of either book. It does not come from the tree being built, so an older release's book gets it too. It is static HTML and needs no JavaScript:
   - **every page names its version:** `mimlys <version>` at the root, and on `/dev/` "development version: `main` at `<short commit>`, `<date>`";
-  - **every `/dev/` page carries a banner:** "This describes the development version of mimlys, not a release. For mimlys <version>, read the book of the latest release." It links to the same page at the root when that page exists, and to the root otherwise;
+  - **every `/dev/` page carries a banner:** "This describes the development version of mimlys, not a release. For mimlys `<version>`, read the book of the latest release." It links to the same page at the root when that page exists, and to the root otherwise;
   - **every root page links to `/dev/`** once, in the version line.
 - **Paths:** each book is built with its own `site-url` (`/mimlys/` and `/mimlys/dev/`), so that its 404 page and search work.
 - **Permissions:**
@@ -1335,13 +1335,20 @@ Every task records the decision, event and action schema versions, the policy ha
   - `machine`: it changes the person's system beyond mimlys's own folders (uninstalling, a grant on a user folder);
   - `illustration`: it shows a shape to adapt, such as a placeholder path, and is not meant to be run as written.
 
+**The languages are a list of what is allowed, not of what is refused.** In those pages, a fenced block's language is one of:
+- **command languages:** `sh` and `powershell`;
+- **output and configuration languages:** `text`, `toml`, `json` and `diff`.
+
+Anything else is refused, naming the line and the language, and so is a block with no language. The spelling is exact: `Bash`, `SH` or `PowerShell` is refused with the spelling to use. A new output language is added to the list on purpose, in the check and its fixtures together.
+
 **Pairs.** A `sh` block is followed by its `powershell` twin, and the reverse, unless it carries `unix-only` or `windows-only` (`sh,tested,unix-only`). Output and configuration blocks (`text`, `toml`, `json`) are not command blocks.
 
 **The check,** `scripts/check-book-blocks.sh`, is a job of its own in `ci.yml`. The same job runs its committed test: fixture pages for every refusal below and a control page that passes. It fails on:
 - a command block with no mark, or two marks;
 - a reason outside the set;
 - a missing twin;
-- a command block of another language (`bash`, `console`, `shell`, `ps1`, or none) in those pages.
+- a block whose language is not on the list, or that has none;
+- a page the check cannot read as the book's structure (`README.md` missing, no "For new users" part in `SUMMARY.md`, a linked page that is not a file).
 
 **The runner,** a test of `crates/mimlys` (`tests/book_blocks.rs`), runs the `tested` blocks:
 - **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows (`powershell -NoProfile`, `$ErrorActionPreference = 'Stop'`).

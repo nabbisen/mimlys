@@ -95,6 +95,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 8 | [018c-2 After review: an exact compiler, a static C runtime on Windows, macOS 11, the glibc floor checked, one attestation, a tampered tag](./018c-release-archives/implementation-handoff.md#after-review-018c-2) | RFC 018 | 018c |
 | 9 | [018d The book, published and rewritten for a newcomer](./018d-the-book/implementation-handoff.md) | RFC 018 | 018c |
 | 10 | [018d-4 After review: a release rebuilds the book by dispatch, mdbook with no cache, the block check's refusals tested, links checked](./018d-the-book/implementation-handoff.md#after-review-018d-4) | RFC 018 | 018d |
+| 11 | [018d-5 After review: the block check admits a list of languages; structural fixtures](./018d-the-book/implementation-handoff.md#after-review-018d-5) | RFC 018 | 018d-4 |
 
 ## Release 0.14
 

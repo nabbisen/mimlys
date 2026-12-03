@@ -1,6 +1,6 @@
 # Handoff 018d — The book, published and rewritten for a newcomer (release 0.15, phase 4)
 
-**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 is ready** (below).
+**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 8, and its 018d row. **From.** The scope of 0.15, authorized by the owner on 2026-11-30. The owner's answer on publishing: not only at release tags. The owner configured Pages to build from a workflow.
 
@@ -103,7 +103,7 @@ Each PR is based on the one below it. **When a lower PR changes after review, br
 
 ## After review: 018d-4
 
-**Status (2026-12-03): ready.** These are the answers to 018d's questions that change something, and two findings of the review. §22.2 and §22.3 are amended first. Build on `main` at or after the commit that carries this section. One PR.
+**Status (2026-12-03): done** (landed at `b98ba4e`). These are the answers to 018d's questions that change something, and two findings of the review. §22.2 and §22.3 are amended first. Build on `main` at or after the commit that carries this section. One PR.
 
 1. **A published release rebuilds the book by dispatch** (question 2). The `github-pages` environment deploys from `main` only: one branch policy, `main`, read from the repository's settings. So a deploy on `release: published`, which runs on the tag's ref, would be refused at the first release.
    - **Today:** `book.yml` builds and deploys on that event.
@@ -138,3 +138,28 @@ Each PR is based on the one below it. **When a lower PR changes after review, br
 2. one internal link broken on a scratch page of `/dev/`'s book, on a throwaway PR: the link check fails.
 
 **Return:** `.git-exclude/review-requests/018d-4-after-review/README.md`, with CI's skips against the baseline (28, 28, 21, 25; 0, 0, 0, 2; 0, 0, 0, 2).
+
+## After review: 018d-5
+
+**Status (2026-12-03): ready.** Small, one PR. §22.3 is amended first.
+
+1. **The block check admits a list of languages and refuses the rest** (018d-4's question 1; the lead confirmed it in the code).
+   - **Today:** `check-book-blocks.sh` refuses a fixed list of shell names, case-sensitively, and takes any other language for an output block. So `Bash`, `SH`, `PowerShell`, `ksh`, `dash`, `csh` or `nu` passes unmarked and untested.
+   - **Needed, as §22.3 now says:**
+     - `sh` and `powershell` are command languages;
+     - `text`, `toml`, `json` and `diff` are output and configuration languages;
+     - anything else, or none, is refused, naming the language. A wrong case is refused with the spelling to use.
+   - **Fixtures:** the 12 refused-language fixtures stay, and fixtures for `Bash`, `SH`, `PowerShell`, `ksh` and `nu` are added. The test reads the allowed list from the check, so a language added there without a fixture fails, as today's test does for refused ones.
+   - **If a page for new users uses another language today,** say which, and whether it belongs on the list. Do not add it silently.
+2. **Fixtures for the check's structural refusals** (018d-4's question 3): a missing `README.md`, no "For new users" part, and a linked page that is not a file. Each must be refused with its own reason.
+
+**Answered with no change:**
+- **Question 2:** the 0.15 tag will contain the dispatch job. The architect checks, at the publication, that a `workflow_dispatch` run of Book appears on `main`.
+- **Question 4:** the bare `<version>` was the architect's, in §22.2's banner text, and is fixed.
+- **Question 5:** mdbook compiled by the runner's `rustc` is acceptable. It builds HTML, not what a user runs.
+
+**Mutations:**
+1. `ksh` taken for an output language (the check's old behaviour): a fixture fails;
+2. a case-insensitive comparison: `SH` passes, and its fixture fails.
+
+**Return:** `.git-exclude/review-requests/018d-5-after-review/README.md`, with CI's skips against the baseline.
