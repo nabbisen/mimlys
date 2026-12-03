@@ -33,5 +33,6 @@ The latest release only, until 1.0.
 ## What happens next
 
 - One maintainer reads the report, at no fixed time. No response time is promised.
-- A fix is made in private and released, and the report is published with it.
+- A fix is prepared in private where it can be. GitHub runs no CI on the private copy where a fix is prepared, so a fix is tested on `main`, in public, in the time before its release.
+- The report is published with the release that fixes it. A report with no fix (a limit of what a platform can confine) is published with what is known, and what you can do meanwhile.
 - You are given credit, unless you decline it.
