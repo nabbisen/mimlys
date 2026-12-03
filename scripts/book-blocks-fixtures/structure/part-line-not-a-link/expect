@@ -1,0 +1,2 @@
+FAIL: docs/src/SUMMARY.md:8: a line of the part "For new users" that is not one link: write `- [title](page.md)`
+FAIL: docs/src/SUMMARY.md:9: a line of the part "For new users" that is not one link: write `- [title](page.md)`
