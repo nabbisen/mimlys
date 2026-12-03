@@ -19,7 +19,8 @@
 # contributor wrote is not repeated into a log.
 #
 # Exit status: 0 every commit passes; 1 something is refused; 2 not called as above.
-# scripts/test-check-dco.sh is its test; it removes each line marked `# CHECK:<name>` in turn.
+# scripts/test-check-dco.sh is its test; it removes each line marked `# CHECK:<name>` in turn, and
+# weakens the comparison one property at a time.
 set -euo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 

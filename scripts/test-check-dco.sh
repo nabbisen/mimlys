@@ -2,8 +2,8 @@
 # The test of scripts/check-dco.sh (REQ-ENG-010; handoff 018e).
 #
 #   scripts/test-check-dco.sh [<script under test>]   the verdicts
-#   scripts/test-check-dco.sh --mutants               each check removed in turn: the verdicts
-#                                                     must then fail
+#   scripts/test-check-dco.sh --mutants               each check removed, and the comparison
+#                                                     weakened, in turn: the verdicts must then fail
 #
 # It makes a repository of its own in a temporary directory (removed at the end), with identities
 # made here, and reads no git configuration of the person or the machine: nothing is signed with a
@@ -14,7 +14,11 @@
 # judged. Refused, each for its own reason and naming the commit: no trailer; a sign-off that is
 # not in the trailer block; a trailer naming another person (what `git commit -s` writes when the
 # committer is not the author); the author's name with another address; a merge commit that is
-# itself signed off; one unsigned commit between two signed ones. Refused because nothing could be
+# itself signed off; one unsigned commit between two signed ones. Refused because the sign-off comes
+# near the author's line and is not equal to it: a longer name that ends with the author's, words
+# after the line, a part of the line, the name or the address in another case, a line that the
+# author's matches when read as a pattern, the name a .mailmap gives the author, a trailer continued
+# on a second line. Refused because nothing could be
 # checked: an empty range, a base or a head that is not there, both empty (a variable not set), a
 # shallow clone. No output may repeat an address or a subject.
 set -Eeuo pipefail
@@ -83,6 +87,34 @@ start address
 commit -m 'subject: another address' -m "$elsewhere"
 h_address="$(tip)"
 
+# One commit by the author whose only sign-off comes near the author's line without being it.
+near() { # <branch> <what> <trailer>
+  start "$1"
+  commit -m "subject: $2" -m "$3"
+}
+near longer 'a longer name' "Signed-off-by: Not $an <$ae>"
+h_longer="$(tip)"
+near after 'words after the line' "$signed (for another)"
+h_after="$(tip)"
+near part 'a part of the line' "Signed-off-by: Author <$ae>"
+h_part="$(tip)"
+near name-case 'the name in another case' "Signed-off-by: an author <$ae>"
+h_name_case="$(tip)"
+near address-case 'the address in another case' "Signed-off-by: $an <Author@invalid>"
+h_address_case="$(tip)"
+near folded 'a continued trailer' "$signed"$'\n and a second line'
+h_folded="$(tip)"
+# As a pattern, the dot of this author's name matches the "b" of the sign-off.
+start pattern
+GIT_AUTHOR_NAME='A. Author' commit -m 'subject: matched only as a pattern' -m "Signed-off-by: Ab Author <$ae>"
+h_pattern="$(tip)"
+# An author whom a .mailmap names as another, signed off as that other. The file maps this address
+# alone, so no other commit here is touched.
+start mailmap
+GIT_AUTHOR_NAME='Mapped Author' GIT_AUTHOR_EMAIL='mapped@invalid' commit -m 'subject: signed as the mailmap names' -m "$by_other"
+h_mailmap="$(tip)"
+printf '%s <%s> <mapped@invalid>\n' "$on" "$oe" > "$repo/.mailmap"
+
 start side
 commit -m 'subject: on a side branch' -m "$signed"
 start merge
@@ -132,6 +164,15 @@ suite() { # <script under test>
   verdict 'a sign-off that is not in the trailer block' "$repo" "$base" "$h_body" refused 'no Signed-off-by trailer' "$h_body"
   verdict 'a trailer naming another person' "$repo" "$base" "$h_other" refused "names the commit's author" "$h_other"
   verdict "the author's name with another address" "$repo" "$base" "$h_address" refused "names the commit's author" "$h_address"
+  local not="names the commit's author"
+  verdict 'a longer name that ends with the author name' "$repo" "$base" "$h_longer" refused "$not" "$h_longer"
+  verdict "words after the author's line" "$repo" "$base" "$h_after" refused "$not" "$h_after"
+  verdict "only a part of the author's line" "$repo" "$base" "$h_part" refused "$not" "$h_part"
+  verdict "the author's name in another case" "$repo" "$base" "$h_name_case" refused "$not" "$h_name_case"
+  verdict "the author's address in another case" "$repo" "$base" "$h_address_case" refused "$not" "$h_address_case"
+  verdict 'equal to the author only when read as a pattern' "$repo" "$base" "$h_pattern" refused "$not" "$h_pattern"
+  verdict 'the name a .mailmap gives the author' "$repo" "$base" "$h_mailmap" refused "$not" "$h_mailmap"
+  verdict 'a trailer continued on a second line' "$repo" "$base" "$h_folded" refused "$not" "$h_folded"
   verdict 'a merge commit, itself signed off' "$repo" "$base" "$h_merge" refused 'a merge commit' "$h_merge"
   verdict 'one unsigned commit between two signed ones' "$repo" "$base" "$h_middle" refused 'no Signed-off-by trailer' "$unsigned"
   verdict 'an empty range' "$repo" "$h_signed" "$h_signed" refused 'no commit between the base and the head'
@@ -148,27 +189,40 @@ if [ "$mode" = verdicts ]; then
   exit 0
 fi
 
-# ---- the mutants: a check removed, and the verdicts must fail ----
-# Each check carries a marker at the end of its line (`# CHECK:<name>`). A mutant that does not
-# parse, or that no longer accepts the control, proves nothing and fails too.
+# ---- the mutants: a check removed or weakened, and the verdicts must fail ----
+# Each check carries a marker at the end of its line (`# CHECK:<name>`). A mutant that changes
+# nothing, that does not parse, or that no longer accepts the control, proves nothing and fails too.
 survived=0
-for check in author merge empty shallow; do
-  mutant="$tmp/mutant-$check.sh"
-  sed "/# CHECK:$check\$/d" "$under_test" > "$mutant"
-  if cmp -s "$under_test" "$mutant"; then
-    echo "mutant $check check removed: NOT made (no line is marked)"
+judge() { # <what was done> <mutant script>
+  local out
+  if cmp -s "$under_test" "$2"; then
+    echo "mutant $1: NOT made (the text it changes is not there)"
     survived=$((survived + 1))
-    continue
+    return
   fi
-  out="$(suite "$mutant" 2>&1 || true)"
-  if bash -n "$mutant" && printf '%s\n' "$out" | grep '^ok    control:' >/dev/null && printf '%s\n' "$out" | grep '^FAIL' >/dev/null; then
-    echo "mutant $check check removed: caught by"
+  out="$(suite "$2" 2>&1 || true)"
+  if bash -n "$2" && printf '%s\n' "$out" | grep '^ok    control:' >/dev/null && printf '%s\n' "$out" | grep '^FAIL' >/dev/null; then
+    echo "mutant $1: caught by"
     printf '%s\n' "$out" | grep '^FAIL' | sed 's/^FAIL  /  /' | cut -c1-200
   else
-    echo "mutant $check check removed: SURVIVED, or broke the script"
+    echo "mutant $1: SURVIVED, or broke the script"
     printf '%s\n' "$out" | cut -c1-200
     survived=$((survived + 1))
   fi
+}
+for check in author merge empty shallow; do
+  sed "/# CHECK:$check\$/d" "$under_test" > "$tmp/mutant-$check.sh"
+  judge "$check check removed" "$tmp/mutant-$check.sh"
 done
+# The comparison, one property of "equal to the commit's own author" lost at a time.
+weaken() { # <what is lost> <file name> <sed script>
+  sed "$3" "$under_test" > "$tmp/mutant-$2.sh"
+  judge "$1" "$tmp/mutant-$2.sh"
+}
+weaken 'whole line not required (grep -F for grep -Fx)' contains 's/grep -Fx /grep -F /'
+weaken 'case ignored (grep -Fxi)' case 's/grep -Fx /grep -Fxi /'
+weaken 'the author read as a pattern (grep -x)' pattern 's/grep -Fx /grep -x /'
+weaken 'the author taken through the mailmap (%aN, %aE)' mailmap 's/%an <%ae>/%aN <%aE>/'
+weaken 'a continued trailer not unfolded' unfold 's/,unfold)/)/'
 [ "$survived" -eq 0 ] || { echo "$survived mutant(s) survived" >&2; exit 1; }
 echo 'every mutant was caught'
