@@ -1,0 +1,26 @@
+name: Feature
+description: Something you want mimlys to do, or to do differently.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A change of design goes through an RFC, which starts from an issue like this one. See [CONTRIBUTING.md](https://github.com/nabbisen/mimlys/blob/main/CONTRIBUTING.md).
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you want to do
+      description: The task you have, before any idea of how mimlys would do it.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today
+      description: What mimlys does now, and where it stops short.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: Only if you have an idea.

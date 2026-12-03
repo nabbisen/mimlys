@@ -1,0 +1,53 @@
+name: Bug
+description: mimlys did something it should not have, or failed to do something it should.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **A vulnerability does not go here, and not in any public issue.** A way past one of mimlys's boundaries is [reported privately](https://github.com/nabbisen/mimlys/security/advisories/new).
+
+        This issue is public. Look over what you paste for anything you would rather not share.
+  - type: textarea
+    id: did
+    attributes:
+      label: What you did
+      description: The commands, in order.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What mimlys printed, in its own words.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: mimlys --version
+      description: What it prints. If mimlys does not run at all, say so, and which version you tried.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: The operating system, its version, and the processor.
+      placeholder: Ubuntu 24.04, x86_64
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: mimlys status --json
+      description: >-
+        Paste what it prints, if it runs. Look it over first for anything you would rather not share:
+        it holds paths, and a path can hold a name. It also names your models and their engines'
+        addresses.
+      render: json
