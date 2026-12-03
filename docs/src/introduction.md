@@ -13,3 +13,5 @@ This book has three parts:
 - **Maintainers:** the requirements, the external design, the limits, the threat register and the glossary. These are the source of truth for every design decision and every test.
 
 **Start with [Getting started](./getting-started.md).**
+
+To report a vulnerability, privately, read [SECURITY.md](https://github.com/nabbisen/mimlys/blob/main/SECURITY.md). To report a bug or offer a change, read [CONTRIBUTING.md](https://github.com/nabbisen/mimlys/blob/main/CONTRIBUTING.md).

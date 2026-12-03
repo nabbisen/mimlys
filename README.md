@@ -72,6 +72,7 @@ The book is published at **<https://nabbisen.github.io/mimlys/>**: the root is t
 - [Getting started](https://nabbisen.github.io/mimlys/getting-started.html): the whole path, in nine steps, for Linux, macOS and Windows.
 - [What mimlys may do to your machine](https://nabbisen.github.io/mimlys/what-mimlys-may-do.html), [When something goes wrong](https://nabbisen.github.io/mimlys/when-something-goes-wrong.html), [Upgrading](https://nabbisen.github.io/mimlys/upgrading.html), [Uninstalling](https://nabbisen.github.io/mimlys/uninstalling.html).
 - In this repository: the [book's sources](./docs/src/introduction.md), the [requirements](./docs/src/maintainers/requirements.md), the [external design](./docs/src/maintainers/external-design.md), the [threat register](./docs/src/maintainers/threat-register.md), the [RFCs](./rfcs/README.md), the [roadmap](./ROADMAP.md) and the [changelog](./CHANGELOG.md).
+- To report a vulnerability, privately: [SECURITY.md](./SECURITY.md). To report a bug or offer a change: [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Design notes
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A vulnerability (report privately)
+    url: https://github.com/nabbisen/mimlys/security/advisories/new
+    about: A way past one of mimlys's boundaries. Do not open an issue for it.
+  - name: The book
+    url: https://nabbisen.github.io/mimlys/
+    about: How to install, use and uninstall mimlys, and what to do when something goes wrong.
