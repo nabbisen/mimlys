@@ -67,25 +67,45 @@ impl Block {
     }
 }
 
-/// The fence a line opens, if it does: its character, its length and its info string.
+/// The white space Markdown knows around a fence: a space and a tab, and not the other characters
+/// `str::trim` takes (a no-break space before three backticks makes no fence).
+const BLANK: [char; 2] = [' ', '\t'];
+
+/// The columns a line is indented, a tab going to the next multiple of 4.
+fn indent(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| BLANK.contains(c))
+        .fold(0, |n, c| if c == '\t' { n + 4 - n % 4 } else { n + 1 })
+}
+
+/// The fence a line opens, if it does: its character, its length and its info string. Not one
+/// indented four columns or more, and not backticks with another backtick after them.
 fn opens(line: &str) -> Option<(char, usize, String)> {
-    let t = line.trim_start();
+    if indent(line) > 3 {
+        return None;
+    }
+    let t = line.trim_start_matches(BLANK);
     let c = t.chars().next()?;
     if c != '`' && c != '~' {
         return None;
     }
     let n = t.chars().take_while(|x| *x == c).count();
-    (n >= 3).then(|| (c, n, t[n..].trim().to_owned()))
+    if n < 3 || (c == '`' && t[n..].contains('`')) {
+        return None;
+    }
+    Some((c, n, t[n..].trim_matches(BLANK).to_owned()))
 }
 
-/// Whether `line` closes a fence of `c`, `n` long.
-fn closes(line: &str, c: char, n: usize) -> bool {
-    let t = line.trim();
-    t.chars().count() >= n && t.chars().all(|x| x == c)
+/// Whether `line` closes a fence of `c`, `n` long, whose opening line was indented `opened_at`.
+fn closes(line: &str, c: char, n: usize, opened_at: usize) -> bool {
+    let t = line.trim_matches(BLANK);
+    indent(line) <= opened_at + 3 && t.chars().count() >= n && t.chars().all(|x| x == c)
 }
 
-/// The command blocks of a Markdown page, in order, read as `scripts/check-book-blocks.sh` reads
-/// them. An `Err` names the page and the line of a block whose info string is not one the check
+/// The command blocks of a Markdown page, in order. On a page that
+/// `scripts/check-book-blocks.sh` accepts, they are the blocks it judged: the shapes the two
+/// could read differently (a fence in a quote, in a comment, on a list marker's line, ...) it
+/// refuses. An `Err` names the page and the line of a block whose info string is not one the check
 /// accepts (the check names it first; the runner does not run what it does not understand).
 fn command_blocks(page: &str, markdown: &str) -> Result<Vec<Block>, String> {
     let lines: Vec<&str> = markdown.lines().collect();
@@ -97,13 +117,13 @@ fn command_blocks(page: &str, markdown: &str) -> Result<Vec<Block>, String> {
             continue;
         };
         let opener = i;
-        let indent = lines[i].len() - lines[i].trim_start().len();
+        let opened_at = indent(lines[i]);
         let mut body = Vec::new();
         i += 1;
-        while i < lines.len() && !closes(lines[i], c, n) {
+        while i < lines.len() && !closes(lines[i], c, n, opened_at) {
             let line = lines[i];
-            let strip = line.len() - line.trim_start().len();
-            body.push(&line[strip.min(indent)..]);
+            let strip = line.len() - line.trim_start_matches(' ').len();
+            body.push(&line[strip.min(opened_at)..]);
             i += 1;
         }
         if i >= lines.len() {
@@ -525,15 +545,68 @@ fn req_eng_009_the_marks_and_the_parser() {
         assert!(err.starts_with("p.md:1: "), "{err}");
         assert!(err.contains(why), "{bad:?}: {err}");
     }
-    // A block of another language is not a command block here (the check refuses it by name).
-    assert!(
-        command_blocks("p.md", "```bash\nls\n```\n")
-            .unwrap()
-            .is_empty()
-    );
+    // A block of another language, or of another spelling, is not a command block here (the
+    // check refuses it by name).
+    for other in ["bash", "SH,tested", "PowerShell,tested"] {
+        let page = format!("```{other}\nls\n```\n");
+        assert!(command_blocks("p.md", &page).unwrap().is_empty(), "{page}");
+    }
+    // What is no fence opens none, so the block after it is still read: backticks that are
+    // inline code, a no-break space before them, four columns of indentation.
+    for not_a_fence in ["```a``` b", "\u{a0}```text", "    ```"] {
+        let page = format!("{not_a_fence}\n\n```sh,tested\nls\n```\n");
+        let blocks = command_blocks("p.md", &page).unwrap();
+        assert_eq!(blocks.len(), 1, "{page:?}");
+        assert_eq!(blocks[0].line, 3, "{page:?}");
+    }
+    // A closing fence indented four more than its opening one is the block's text.
+    let blocks = command_blocks("p.md", "```sh,tested\n    ```\nls\n```\n").unwrap();
+    assert_eq!(blocks[0].text, "    ```\nls\n");
     // The pages: the part "For new users" and no other.
     let summary = "# Summary\n\n[Introduction](./introduction.md)\n\n# For new users\n\n- [A](./a.md)\n  - [B](./sub/b.md)\n- [C](https://example.org/c.md)\n\n# For integrators\n\n- [D](./d.md)\n";
     assert_eq!(new_user_pages(summary), ["a.md", "sub/b.md"]);
+}
+
+/// REQ-ENG-009: the runner reads a page the check accepts as the check does: each fixture page of
+/// the check that passes holds, for the runner, the command blocks its pass line counts.
+#[test]
+fn req_eng_009_the_runner_reads_the_passing_fixtures_as_the_check_does() {
+    let Some(root) = repository() else {
+        common::skip(
+            "req_eng_009_the_runner_reads_the_passing_fixtures_as_the_check_does",
+            "the check's fixtures are not in this source tree",
+        );
+        return;
+    };
+    let mut seen = 0;
+    for entry in std::fs::read_dir(root.join("scripts/book-blocks-fixtures")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let Some(said) = text
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix("<!-- pass: ok: 3 pages, "))
+        else {
+            continue;
+        };
+        let name = path.display().to_string();
+        let blocks = command_blocks(&name, &text).unwrap_or_else(|e| panic!("{e}"));
+        let tested = blocks.iter().filter(|b| b.tested).count();
+        let read = format!(
+            "{} command blocks ({tested} tested, {} untested)",
+            blocks.len(),
+            blocks.len() - tested
+        );
+        assert!(
+            said.starts_with(&read),
+            "{name}: the check's pass line says `{said}`, the runner read {read}"
+        );
+        seen += 1;
+    }
+    assert!(seen >= 8, "only {seen} passing fixtures were read");
 }
 
 /// REQ-ENG-009: the PowerShell script of a block ends with the last native command's exit code

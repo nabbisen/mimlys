@@ -1,0 +1,1 @@
+FAIL: docs/src/SUMMARY.md:8: the link `notes.txt` is not the path of a .md file, so the check cannot read its page

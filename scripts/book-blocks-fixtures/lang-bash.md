@@ -1,4 +1,4 @@
-<!-- refuse: 3: a command block of another language (bash): write it as `sh` or `powershell`, with its mark -->
+<!-- refuse: 3: the language `bash` is not on the list: write `sh`, with its mark -->
 
 ```bash
 mimlys status
