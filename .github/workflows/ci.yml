@@ -398,10 +398,10 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: scripts/check-dco.sh "$BASE_SHA" "$HEAD_SHA"
       # The check's own test (a repository made in a temporary directory), and each of its checks
-      # removed in turn, which must make the test fail.
+      # removed, and its comparison weakened, in turn, which must make the test fail.
       - name: the check refuses what it says
         run: scripts/test-check-dco.sh
-      - name: each check, removed, makes the test fail
+      - name: each check, removed or weakened, makes the test fail
         run: scripts/test-check-dco.sh --mutants
 
   # REQ-ENG-009: the blocks marked `tested` run, on the three platforms, in a world of their own
