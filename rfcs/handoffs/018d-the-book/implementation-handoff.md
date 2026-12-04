@@ -1,6 +1,6 @@
 # Handoff 018d — The book, published and rewritten for a newcomer (release 0.15, phase 4)
 
-**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 landed at `038036d`** (`.git-exclude/reviewed/handoff-018d-5/README.md`); **018d-6 landed at `cac5f8b`** (`.git-exclude/reviewed/handoff-018d-6/README.md`); **018d-7 is ready** (below).
+**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 landed at `038036d`** (`.git-exclude/reviewed/handoff-018d-5/README.md`); **018d-6 landed at `cac5f8b`** (`.git-exclude/reviewed/handoff-018d-6/README.md`); **018d-7 landed at `de64b64`** (`.git-exclude/reviewed/handoff-018d-7/README.md`); **018d-8 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 8, and its 018d row. **From.** The scope of 0.15, authorized by the owner on 2026-11-30. The owner's answer on publishing: not only at release tags. The owner configured Pages to build from a workflow.
 
@@ -186,7 +186,7 @@ Each PR is based on the one below it. **When a lower PR changes after review, br
 
 ## After review: 018d-7
 
-**Status (2026-12-04): ready.** One PR, on `main` at or after the commit that carries this section. **From:** the owner's finding of 2026-12-04, that the README shows `mimlys demo --yes` and `mimlys init` twice. **Specification:** §22.3, "Which shell, at a glance", and REQ-ENG-009, amended first.
+**Status (2026-12-04): done** (landed at `de64b64`). One PR, on `main` at or after the commit that carries this section. **From:** the owner's finding of 2026-12-04, that the README shows `mimlys demo --yes` and `mimlys init` twice. **Specification:** §22.3, "Which shell, at a glance", and REQ-ENG-009, amended first.
 
 **Today** (as read on `main` at `8780dc0`; check it). Neither GitHub nor the book shows a block's language, and no twin carries a label:
 - **28 of the 37 pairs** on the 13 pages for new users are the same text in both shells. The reader sees each command twice: in the README, all four steps (`cargo install mimlys --locked`, `mimlys demo --yes`, `mimlys init`, `mimlys run …`).
@@ -231,3 +231,37 @@ Each PR is based on the one below it. **When a lower PR changes after review, br
 - CI's skips against the baseline (28, 28, 21, 25; 0, 0, 0, 2; 0, 0, 0, 2).
 
 Every commit is signed off (`git commit -s`).
+
+## After review: 018d-8
+
+**Status (2026-12-04): ready.** One PR, on `main` at or after the commit that carries this section. §22.3 is amended first: "A command is shown once", "Which renderer judges", the unclosed `<!--`, and "What the check does not see".
+
+1. **One command, shown once** (question 1). A `unix-only` block next to a `windows-only` one of the same text is refused, as identical twins are. The text is compared as for twins.
+2. **A label over its own block only** (question 4). A label over an output block, over another label or over nothing is refused.
+3. **A near-label** (question 5, the part a line reader can see). Over any command block, a paragraph that is a label in another case, without its colon, or in emphasis is refused, naming the exact label. Inline HTML that shows nothing is not chased: it is a limit, named in §22.3.
+4. **A command block holds printable ASCII, tabs and line ends only** (question 2). Any other character is refused, naming its line and its code point (`U+00A0`). No command of the pages has one today: confirm it.
+5. **The platform word is written last** (question 6): `sh,tested,both-shells`, not `sh,both-shells,tested`. The same for `unix-only` and `windows-only`.
+6. **A label on a page's first line** (the lead's surviving mutation). A fixture's first line is its verdict today, so no fixture can hold one. Change the test so that one can (a verdict in another place, or a fixture of `structure/`), and add the fixture: a label on the first line passes.
+7. **Getting started's first paragraph** (question 9). "Each block says whether CI runs it" is false to a reader, who sees no info string. Say what is true: CI runs the page's blocks on Linux, macOS and Windows, except those that need something a test machine lacks (a download, a model, your own machine's folders). Say how the reader tells those apart, and check that each such block's text says so. If one does not, say which.
+8. **`repository-guards.md`'s row** names the new refusals. The CHANGELOG's 018d entry names items 1 to 4 among the check's refusals.
+
+**Answered:**
+- **Decisions 1 to 7:** accepted.
+- **Decision 8 (the unclosed `<!--`):** kept. §22.3 names it, among what the check cannot read as it is rendered.
+- **Question 3 (raw HTML that hides a block with its label):** not chased in awk. A tag can sit in a code span that runs across lines, so a line reader cannot tell a tag from text. No page has raw HTML but the marker, and every change to these pages is reviewed. §22.3 names it as a limit.
+- **Question 7:** both renderers judge. `README.md` is read on GitHub, the book's pages in the book and on GitHub too; the stricter reading wins (§22.3).
+- **Question 8 (a parser):** yes, but not in 0.15. In the release that prepares 1.0, a Markdown parser replaces the line reader (ROADMAP, 0.15's "Next"). The pages are right today, and the check holds them.
+- **`8e4314f`'s message:** left in history. `16a75cc`'s message corrects it, and the row and the header are right.
+
+**Tests:**
+- a fixture for each new refusal, each with its own reason;
+- the control page passes with a `both-shells` block whose text contains a tab;
+- **identical twins that are `untested`** (the architect's surviving mutation: with the identical-twins refusal limited to `tested` blocks, every verdict stayed as written). Three of the README's four duplicates were `untested=model` or `untested=install`. Add the fixture.
+
+**Mutations:**
+1. item 1's comparison removed: its fixture fails;
+2. item 4's range widened to all of Latin-1 (`U+00A0` let through): its fixture fails;
+3. item 5's order check removed: its fixture fails;
+4. the identical-twins refusal limited to `tested` blocks: the new fixture fails.
+
+**Return:** `.git-exclude/review-requests/018d-8-after-review/README.md`, with CI's skips against the baseline. Every commit is signed off (`git commit -s`).

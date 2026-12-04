@@ -1037,6 +1037,7 @@ One daemon per operating-system user and data directory serves the control API (
 - **`stop` is also fixed for every version,** so that a client of any release can stop a daemon of any release.
 - **A refusal's word is read by any client:** the answer carries the kind as a word and the daemon's own message. A client that does not know the word (a newer daemon's) shows the message and refuses as for any refusal; it never fails to read the frame (REQ-MAIN-006's rule, applied to the hello, review of 014c-5).
 - **A peer that has gone is not an error of the socket.** On macOS, setting an option of a socket whose peer has closed answers `EINVAL`. Both ends read that as the peer's end, and read what it sent before it went, as on Linux. A user never sees `Invalid argument` for a daemon that answered and closed.
+  - **Reading its credentials, too** (from 018g-2; seen on `main` at `800d8d6`, CI run 47311129001). On macOS, the credentials of a peer that has closed cannot be read: the call answers `EINVAL` or `ENOTCONN`. Linux still gives them. Either way, the client sends nothing to a peer it could not check. **One event has one outcome on Linux and macOS:** a daemon that accepted the connection and closed it without a word (it refused the client) is "did not greet" on both, `unavailable`, saying that nothing was sent. A user never sees `not connected`, or a socket said to be unusable, for a daemon that refused them.
 
 **Lifecycle** (REQ-CLI-008).
 - **`mimlys daemon start`** detaches (a new session, its standard streams closed) and returns once the daemon answers a hello, or fails with the reason. `--foreground` keeps it attached, for a service manager or a test.
@@ -1347,13 +1348,21 @@ Anything else is refused, naming the line and the language, and so is a block wi
 - **Twins,** when the command differs: a `sh` block followed by its `powershell` twin, each under its label. The label is a paragraph of its own, the last one before the block: exactly `On Linux and macOS:` before the `sh` twin, and exactly `On Windows:` before the `powershell` one. A `<!-- tested -->` marker of `tests/book_examples.rs` may stand between the label and the fence.
 - **A block for one platform:** `unix-only` on a `sh` block, under `On Linux and macOS:`; `windows-only` on a `powershell` block, under `On Windows:`.
 
-`unix-only`, `windows-only` and `both-shells` exclude one another, and `both-shells` is written on a `sh` block only, so that a command has one spelling. Output and configuration blocks (`text`, `toml`, `json`, `diff`) are not command blocks and carry no label.
+`unix-only`, `windows-only` and `both-shells` exclude one another, and are written last. `both-shells` is written on a `sh` block only, so that a command has one spelling. Output and configuration blocks (`text`, `toml`, `json`, `diff`) are not command blocks and carry no label.
+
+**A command is shown once,** and a label stands over its own block only (from 018d-8):
+- a `unix-only` block next to a `windows-only` one of the same text is one command, written once, `both-shells`;
+- a label over an output block, over another label or over nothing is refused;
+- a near-label over a command block is refused, naming the exact label: a label in another case, without its colon, or in emphasis;
+- **a command block holds printable ASCII, tabs and line ends only.** A character a reader cannot see or tell from a space (a no-break space, a zero-width one, a direction mark) would make two twins look the same, or a copied command fail. No command of the pages needs another character today. One that does is admitted on purpose, in the check and its fixtures together.
+
+**Which renderer judges.** `README.md` is read as GitHub renders it, and the book's pages as mdbook renders them; a page of the book can be read on GitHub too. So the rules hold under both, on every page. Where the two differ, the stricter reading wins: an unclosed `<!--` hides what follows on GitHub, though mdbook closes it.
 
 **The check,** `scripts/check-book-blocks.sh`, is a job of its own in `ci.yml`. The same job runs its committed test: fixture pages for every refusal below and a control page that passes. It fails on:
 - a command block with no mark, or two marks;
 - a reason outside the set;
 - a missing twin;
-- **twins whose text is the same,** byte for byte: the refusal says to write the command once, `both-shells`;
+- **twins whose text is the same,** byte for byte, or but for blanks at line ends and empty lines at either end: the refusal says to write the command once, `both-shells`;
 - **a missing or wrong label:** a twin, or a block for one platform, without its label; a `both-shells` block under either label; `both-shells` on a `powershell` block, or beside `unix-only` or `windows-only`;
 - a block whose language is not on the list, or that has none;
 - a page the check cannot read as the book's structure (`README.md` missing, no "For new users" part in `SUMMARY.md`, a line of that part that is not one link to a `.md` page, a linked page that is not a file);
@@ -1364,9 +1373,12 @@ Anything else is refused, naming the line and the language, and so is a block wi
   - a fence inside a comment or raw HTML;
   - `<pre>`, `<script>`, `<style>` and `<textarea>`;
   - an mdbook `{{#…}}` directive other than `{{#title …}}`;
-  - a byte order mark, or a bare carriage return.
+  - a byte order mark, or a bare carriage return;
+  - a `<!--` that its line does not close, unless it opens a comment of several lines at the margin: GitHub hides what follows, up to the next `-->`, and a label with it (018d-7).
 
   Such a page is written another way: a command under a nested list item, or inside a note, is moved out of it.
+
+**What the check does not see.** A line reader cannot know every way raw HTML, or text that shows nothing, can hide a block or stand for a label (018d-7's questions 3 and 5). No page for new users holds raw HTML but the `<!-- tested -->` marker, and the architect's review reads every change to those pages. In the release that prepares 1.0, a Markdown parser replaces the line reader, and the check reads the pages as they are rendered.
 
 **The runner,** a test of `crates/mimlys` (`tests/book_blocks.rs`), runs the `tested` blocks:
 - **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows (`powershell -NoProfile`, `$ErrorActionPreference = 'Stop'`). A `both-shells` block runs in both: with `sh -e` on Linux and macOS, and as a `powershell` block on Windows.

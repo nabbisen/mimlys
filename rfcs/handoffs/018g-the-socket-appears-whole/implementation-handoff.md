@@ -82,7 +82,7 @@ As read on `main` at `a8a214f`; check it.
 
 ## After review: 018g-2
 
-**Status (2026-12-04): ready.** One PR, on `main` at or after the commit that carries this section. §19 is amended first: the look before the rename; "A dead daemon"; `daemon stop`; and the table's row.
+**Status (2026-12-04): ready;** items 5 and 6 were added the same day, after `main` went red at `800d8d6`. One PR, on `main` at or after the commit that carries this section. §19 is amended first: the look before the rename; "A dead daemon"; `daemon stop`; and the table's row.
 
 1. **A client removes a dead daemon's socket only while it holds the store's lock** (018g's question 3).
    - **Today:** `connect.rs`, `reach` with `remove_dead`, probes the lock, then removes the socket. A daemon that took the lock and placed its socket in between would lose it.
@@ -102,6 +102,15 @@ As read on `main` at `a8a214f`; check it.
      - if the store is still held when the wait ends, the command fails (`unavailable`), naming the holder's pid when it can be read, and does not say `running: false`.
    - **Say whether a better cure exists at the source:** a waiting daemon that gets the lock only after the daemon it waited on has ended. If one does, propose it as a question; do not build it.
 4. **Question 1 (the look before the rename):** accepted, and written into §19, the open instant included. No change.
+5. **A peer whose credentials cannot be read, because it closed, reads on macOS as on Linux** (added 2026-12-04: `main` at `800d8d6` was red; §19, "Reading its credentials, too").
+   - **What was seen:** CI run 47311129001, `check (macos-latest)`. `daemon_lifecycle::req_sec_016_the_daemon_refuses_a_peer_of_another_user` failed: `the daemon's socket cannot be used: reading the daemon's credentials failed (not connected)`. The re-run of the job passed.
+   - **The cause** (the lead's reading, and the architect's; check it): the daemon refuses the client and closes. On macOS, reading the credentials of a peer that has closed answers `ENOTCONN`, which `is_peer_gone` (`daemon/socket.rs`) does not know. `EINVAL`, which it knows, is read as `Connected::Silent`, which differs from Linux too: there, the credentials are read, and the greeting meets the end of the stream ("did not greet").
+   - **Needed:**
+     - one event has one outcome on Linux and macOS. A daemon that accepted and closed without a word is "did not greet" on both, `unavailable`, and nothing is sent;
+     - **measure, on macOS,** which call answers which code, for a peer that closed before and after `accept`. A peer that never accepted (a daemon ending) may rightly stay `Silent`: say which events each code stands for, from the measurement, before you choose;
+     - the message never says `not connected`.
+   - **The test:** with the daemon's refusal made slow or fast through a debug-build seam, the client meets the closed peer before reading its credentials, and the outcome is the same as on Linux. On Linux the same test passes unchanged.
+6. **The tests wait for the final socket's name** (the lead's finding). `Env::sockets()` (`tests/daemon_lifecycle.rs`) matches any `.sock` file, so a wait on it can end at `n-<hash>.sock`, before the rename. Wait for `d-<hash>.sock`. Name every test that used it, and where else, if anywhere, a test matches `*.sock`.
 
 **Tests:**
 - **Item 1:** a unit test of `reach`. With the store's lock held by the test, a stale socket is not removed by a command that takes no lock.
@@ -111,6 +120,7 @@ As read on `main` at `a8a214f`; check it.
 **Mutations:**
 1. the removal back before the lock is taken: item 1's test fails;
 2. `bind`'s removal of a stale final socket taken out: item 2's test fails;
-3. `stop_daemon` reporting `running: false` after its wait runs out: item 3's test fails.
+3. `stop_daemon` reporting `running: false` after its wait runs out: item 3's test fails;
+4. `ENOTCONN` read as before (a socket said to be unusable): item 5's test fails on macOS.
 
-**Return:** `.git-exclude/review-requests/018g-2-after-review/README.md`, with CI's skips against the baseline. A CHANGELOG line under `### Fixed` for item 3.
+**Return:** `.git-exclude/review-requests/018g-2-after-review/README.md`, with CI's skips against the baseline. A CHANGELOG line under `### Fixed` for item 3, and one for item 5: on macOS, a daemon that refused a client could be reported as a socket that cannot be used, saying `not connected`.

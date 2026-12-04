@@ -137,7 +137,7 @@ Milestones are the unit of planning, release and acceptance. Every requirement i
 | Phases | **018a** words that are true (error kinds, messages, `status`'s headline, `--help`); **018b** `mimlys demo` and `mimlys init`; **018c** ready-made binaries (the owner's signed tag checked by the workflow, attestations, checksums); **018d** the book published (the latest release at the root, `main` under `/dev/`) and rewritten for a newcomer; **018e** `SECURITY.md`, `CONTRIBUTING.md` (DCO), templates; **018f** the release candidate and the owner's walk-through |
 | Before the freeze | 018a and 018b change the command-line contract, which the release that prepares 1.0 freezes: that is why 0.15 comes first |
 | Done when | each handoff's acceptance; the newcomer's blocks run in CI on the three platforms; the binaries built, attested and verified from a dry run; the walk-through's entries fixed or stated; every CI job green with skips counted; the CHANGELOG |
-| Next | The release that prepares 1.0, with the items ROADMAP's 0.14 Next names |
+| Next | The release that prepares 1.0, with the items ROADMAP's 0.14 Next names, and the book's block check read by a Markdown parser instead of line by line (018d-7's questions 3, 5 and 8; external design §22.3) |
 
 ## After 0.11 (the themes; their releases set in the scope of 0.12, 2026-11-18)
 
