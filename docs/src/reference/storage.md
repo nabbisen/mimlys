@@ -30,11 +30,7 @@ Copying the data directory while mimlys is not running is a complete backup.
 
 ## Seeing what is stored
 
-```sh,tested
-mimlys status --storage
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys status --storage
 ```
 
@@ -102,14 +98,7 @@ keep.
 Look first, then choose how much to remove:
 
 <!-- tested -->
-```sh,untested=illustration
-mimlys status --storage
-mimlys task prune --older-than 7d
-mimlys task prune --state cancelled,failed --yes
-mimlys task delete <task>
-```
-
-```powershell,untested=illustration
+```sh,untested=illustration,both-shells
 mimlys status --storage
 mimlys task prune --older-than 7d
 mimlys task prune --state cancelled,failed --yes

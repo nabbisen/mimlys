@@ -34,15 +34,7 @@ first.
 ## Starting, stopping, restarting
 
 <!-- tested -->
-```sh,untested=illustration
-mimlys daemon start                              # starts it, detached, and returns when it answers
-mimlys daemon status                             # its process, version, uptime, clients, tasks
-mimlys run "edit the project" --detach --scope <scratch>  # the daemon runs it; this returns
-mimlys daemon restart                            # stop, start, and resume what the stop paused
-mimlys daemon stop                               # pause what runs, list it, end
-```
-
-```powershell,untested=illustration
+```sh,untested=illustration,both-shells
 mimlys daemon start                              # starts it, detached, and returns when it answers
 mimlys daemon status                             # its process, version, uptime, clients, tasks
 mimlys run "edit the project" --detach --scope <scratch>  # the daemon runs it; this returns
@@ -121,11 +113,7 @@ A daemon reads your configuration file and the value of each secret (`env:NAME`)
 starts**. A command that finds a different file, or a different value for a secret, is refused
 for what changes state, naming the key (never the value) and the remedy:
 
-```sh,tested
-mimlys daemon restart
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys daemon restart
 ```
 
@@ -206,11 +194,7 @@ A daemon runs the version of mimlys that started it, and **a client and a daemon
 versions do not talk to each other**: the command says so, naming both versions. After you install
 a new release, restart the daemon:
 
-```sh,tested
-mimlys daemon restart
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys daemon restart
 ```
 

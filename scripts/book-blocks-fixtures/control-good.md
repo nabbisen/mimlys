@@ -1,54 +1,83 @@
-<!-- pass: ok: 3 pages, 12 command blocks (4 tested, 8 untested), 5 sh/powershell pairs, every block marked -->
+<!-- pass: ok: 3 pages, 12 command blocks (6 tested, 6 untested), 3 both-shells, 3 sh/powershell pairs, every block marked; tested blocks run: 4 on Linux and macOS, 3 on Windows -->
 
+A command that is the same in both shells is written once:
+
+```sh,tested,both-shells
+mimlys --version
+```
+
+Twins, each under its label, with the other test's marker between a label and its fence:
+
+On Linux and macOS:
+
+<!-- tested -->
 ```sh,tested
 mimlys status
 ```
 
+On Windows:
+
+<!-- tested -->
+
 ```powershell,tested
-mimlys status
+mimlys.exe status
 ```
 
-```sh,untested=install
-mimlys status
+```sh,untested=install,both-shells
+cargo install mimlys --locked
 ```
 
-```powershell,untested=install
-mimlys status
-```
+On Linux and macOS:
 
 ```sh,untested=model
-mimlys status
+mimlys run x --scope ./project
 ```
+
+On Windows:
 
 ```powershell,untested=model
-mimlys status
+mimlys run x --scope .\project
 ```
 
-```sh,untested=machine
-mimlys status
+Then, in either:
+
+```sh,untested=machine,both-shells
+mimlys toolchain revoke --all
 ```
 
-```powershell,untested=machine
-mimlys status
-```
+On Linux and macOS:
 
 ```sh,untested=illustration
-mimlys status
+mimlys promote <task>   # ~/project
 ```
 
+On Windows:
+
 ```powershell,untested=illustration
-mimlys status
+mimlys promote <task>   # $HOME\project
 ```
+
+On Linux and macOS:
 
 ```sh,tested,unix-only
 id -u
 ```
 
+On Windows:
+
 ```powershell,tested,windows-only
 whoami
 ```
 
-Output and configuration blocks are not command blocks, whatever they hold:
+A block for one platform, alone under its label:
+
+On Linux and macOS:
+
+```sh,tested,unix-only
+uname
+```
+
+Output and configuration blocks are not command blocks, whatever they hold, and need no label:
 
 ```text
 mimlys 0.15.0

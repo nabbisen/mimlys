@@ -1,6 +1,6 @@
 # Getting started
 
-This page is one path, from "before you start" to a first change that mimlys made and you brought into your project. Every command is shown for a Unix shell (`sh`: Linux, macOS) and for PowerShell (Windows). Each block says whether CI runs it; the ones marked `untested` need something a test machine does not have (a download, a model, your own machine's folders), and the page says which.
+This page is one path, from "before you start" to a first change that mimlys made and you brought into your project. A command that is the same in a Unix shell (`sh`: Linux, macOS) and in PowerShell (Windows) is written once; where the two differ, one is under `On Linux and macOS:` and the other under `On Windows:`. Each block says whether CI runs it; the ones marked `untested` need something a test machine does not have (a download, a model, your own machine's folders), and the page says which.
 
 The path has nine steps:
 
@@ -32,11 +32,7 @@ Get the archive for your platform from the [releases](https://github.com/nabbise
 
 In a new terminal:
 
-```sh,tested
-mimlys --version
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys --version
 ```
 
@@ -48,11 +44,7 @@ mimlys …
 
 If the shell does not find `mimlys`, the folder you put it in is not on your `PATH`: [Install](./install.md) says how. Then ask mimlys whether a task can run now:
 
-```sh,tested
-mimlys status
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys status
 ```
 
@@ -69,11 +61,7 @@ That is the true answer of a fresh install: nothing is wrong, there is no model 
 
 The demo shows a whole task, with **no model, no network and nothing of yours**: a scripted decision-maker stands in for a model, and it fixes a spelling mistake in a one-line file that the demo makes for itself.
 
-```sh,tested
-mimlys demo --yes
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys demo --yes
 ```
 
@@ -111,9 +99,13 @@ A real task needs a model that mimlys can ask for each decision. **The model, pl
 - **llama.cpp.** Download a release of [llama.cpp](https://github.com/ggml-org/llama.cpp) for your platform and start its server with the context mimlys needs and the chat template that carries tool calls (`--jinja`). Without `--jinja`, `llama-server` refuses the structured calls and mimlys falls back to a format no measured model acted under.
 - **Ollama.** Install [Ollama](https://ollama.com/download), then make a model with a 16 384-token context from a Modelfile; [Configuration](./reference/configuration.md#a-local-model) shows the Modelfile.
 
+On Linux and macOS:
+
 ```sh,untested=model
 llama-server -m Qwen2.5-7B-Instruct-Q4_K_M.gguf --port 8080 -c 16384 --jinja
 ```
+
+On Windows:
 
 ```powershell,untested=model
 llama-server.exe -m Qwen2.5-7B-Instruct-Q4_K_M.gguf --port 8080 -c 16384 --jinja
@@ -121,11 +113,7 @@ llama-server.exe -m Qwen2.5-7B-Instruct-Q4_K_M.gguf --port 8080 -c 16384 --jinja
 
 Leave the engine running in its own terminal. Then in another, let mimlys write the configuration:
 
-```sh,untested=model
-mimlys init
-```
-
-```powershell,untested=model
+```sh,untested=model,both-shells
 mimlys init
 ```
 
@@ -133,12 +121,7 @@ mimlys init
 
 `mimlys model probe` is that measurement on its own: one small scripted task against your model, to learn whether it **acts** on this machine (never whether it will finish a task of yours).
 
-```sh,untested=model
-mimlys model probe
-mimlys status
-```
-
-```powershell,untested=model
+```sh,untested=model,both-shells
 mimlys model probe
 mimlys status
 ```
@@ -149,17 +132,15 @@ When `status` says `ready: yes`, a task can run. If it does not, [When something
 
 With your model, in your own project's folder:
 
-```sh,untested=model
-mimlys run "fix the failing test in this project" --scope .
-```
-
-```powershell,untested=model
+```sh,untested=model,both-shells
 mimlys run "fix the failing test in this project" --scope .
 ```
 
 mimlys copies the project (without `.git/`, `target/`, `node_modules/`, secrets and the like) into a private workspace, prints each event as it happens, and stops at a write with the card you saw in the demo, when your profile asks before writes. Press `a` to approve, `r` to reject (the model proposes again), `v` to see every argument in full first. Nothing reaches your project yet.
 
 **Without a model: the same task, scripted.** To try the whole path with nothing to install, make a folder with one file that has a spelling mistake, a script of decisions that stands in for the model (one decision per step), and a configuration of its own that points at both and keeps its tasks in that folder:
+
+On Linux and macOS:
 
 ```sh,tested
 mkdir -p mimlys-tryout/project
@@ -183,6 +164,8 @@ kind = "fake"
 script = "$PWD/mimlys-tryout/script.json"
 EOF
 ```
+
+On Windows:
 
 ```powershell,tested
 New-Item -ItemType Directory -Force mimlys-tryout\project | Out-Null
@@ -209,9 +192,13 @@ script = '$PWD\mimlys-tryout\script.json'
 
 Now run the task, with that configuration, on that project:
 
+On Linux and macOS:
+
 ```sh,tested
 mimlys --config mimlys-tryout/try.toml run "fix the spelling in greeting.txt" --scope mimlys-tryout/project
 ```
+
+On Windows:
 
 ```powershell,tested
 mimlys --config mimlys-tryout\try.toml run "fix the spelling in greeting.txt" --scope mimlys-tryout\project
@@ -230,7 +217,9 @@ task 01a238c8-9dde-…: completed (asserted by the model, no check configured)
 
 `mimlys promote <task>` is the only command that writes to your project. It shows the difference between what the task started from and what it left, refuses if you changed one of the files in the meantime (it lists them), backs the targets up first, and asks before it writes. `promote <task> --patch` prints the patch and writes nothing; `mimlys rollback <task> --promotion <id>` puts the backup back.
 
-`<task>` is the task's id, which the run printed and `mimlys task list` shows (a unique start of at least four characters will do). The first line below finds it for you, because this folder holds one task; with your own tasks, copy the id.
+`<task>` is the task's id, which the run printed and `mimlys task list` shows (a unique start of at least four characters will do). The first two lines of the block for your system find it for you, because this folder holds one task; with your own tasks, copy the id.
+
+On Linux and macOS:
 
 ```sh,tested
 config=mimlys-tryout/try.toml
@@ -239,6 +228,8 @@ mimlys --config "$config" promote "$task" --patch
 mimlys --config "$config" promote "$task" --yes
 cat mimlys-tryout/project/greeting.txt
 ```
+
+On Windows:
 
 ```powershell,tested
 $config = 'mimlys-tryout\try.toml'
@@ -256,9 +247,13 @@ If the task is not done, or your project moved on, [How a task runs](./how-a-tas
 
 Nothing expires: a task keeps its workspace, its snapshots and what its tools printed until you remove them. `mimlys status --storage` shows what is stored and where; `mimlys task prune` and `mimlys task delete` remove tasks ([Storage](./reference/storage.md)). The try-out's folder holds its own data, so removing the folder removes everything of it:
 
+On Linux and macOS:
+
 ```sh,tested
 rm -rf mimlys-tryout
 ```
+
+On Windows:
 
 ```powershell,tested
 Remove-Item -Recurse -Force mimlys-tryout

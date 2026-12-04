@@ -6,11 +6,7 @@ Before you delete anything you want to keep: `mimlys promote` has already put wh
 
 ## 1. Stop what runs
 
-```sh,untested=machine
-mimlys daemon stop
-```
-
-```powershell,untested=machine
+```sh,untested=machine,both-shells
 mimlys daemon stop
 ```
 
@@ -22,11 +18,7 @@ On Windows, mimlys runs its worker in an AppContainer: a restricted identity tha
 
 `mimlys toolchain revoke --all` removes every one: the permissions mimlys's own folders hold and those on the declared read paths (found by a bounded scan if the record of them was lost), the entries of every task (found on disk), and then the container's profile and the record. It lists what it will remove and asks; `--yes` answers. **Run it before you delete anything else**, because it needs the data directory's record and mimlys itself to find them. With a daemon running it stops the daemon first, as `daemon stop` does.
 
-```sh,untested=machine
-mimlys toolchain revoke --all
-```
-
-```powershell,untested=machine
+```sh,untested=machine,both-shells
 mimlys toolchain revoke --all
 ```
 
@@ -36,10 +28,14 @@ On Linux and macOS nothing was changed outside the data directory by this, and t
 
 If you installed an archive, delete the two files where you put them. If you used `cargo`, `cargo uninstall mimlys` removes both.
 
+On Linux and macOS:
+
 ```sh,untested=machine
 rm -f ~/.local/bin/mimlys ~/.local/bin/mimlys-worker   # where you put them
 cargo uninstall mimlys                                  # only if you installed with cargo
 ```
+
+On Windows:
 
 ```powershell,untested=machine
 Remove-Item "$env:LOCALAPPDATA\Programs\mimlys" -Recurse   # where you put them
@@ -58,10 +54,14 @@ Three places, and no other:
 | **Your configuration** | `~/.config/mimlys` | `~/Library/Application Support/mimlys` (the same folder as the data) | `%APPDATA%\mimlys` |
 | **The registry of running runtimes:** a few tiny files | `$XDG_RUNTIME_DIR/mimlys` (the system clears that folder when you log out) | `~/Library/Application Support/mimlys/run` (inside the data directory) | `%LOCALAPPDATA%\mimlys\run` (inside the data directory) |
 
+On Linux and macOS:
+
 ```sh,untested=machine
 rm -rf ~/.local/share/mimlys ~/.config/mimlys     # Linux
 rm -rf ~/Library/Application\ Support/mimlys       # macOS
 ```
+
+On Windows:
 
 ```powershell,untested=machine
 Remove-Item "$env:LOCALAPPDATA\mimlys" -Recurse

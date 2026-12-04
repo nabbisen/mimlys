@@ -19,14 +19,34 @@
 #   sh,tested                      CI runs it (crates/mimlys/tests/book_blocks.rs)
 #   sh,untested=<reason>           the reason is one of: install, model, machine, illustration
 #
-# and may carry `unix-only` (a `sh` block) or `windows-only` (a `powershell` block), written
-# last: `sh,tested,unix-only`. A `sh` block is followed by its `powershell` twin (the next command
-# block of the page), and a `powershell` block is preceded by its `sh` twin, unless the block is
-# `unix-only` or `windows-only`. The check fails, naming the file and the line, on:
+# Neither GitHub nor the book shows a block's language, so a command block is exactly one of:
+#
+#   - one block for both shells, when the command is the same in both: a `sh` block marked
+#     `both-shells`, written last (`sh,tested,both-shells`), with no twin and no label;
+#   - twins, when the command differs: a `sh` block followed by its `powershell` twin (the next
+#     command block of the page), each under its label;
+#   - a block for one platform: `unix-only` on a `sh` block or `windows-only` on a `powershell`
+#     block, written last, under its label.
+#
+# The label is a paragraph of its own, the last one before the block: exactly `On Linux and
+# macOS:` before a `sh` block and exactly `On Windows:` before a `powershell` one, after an empty
+# line, indented as the block's fence. Between the label and the fence only empty lines and one
+# `<!-- tested -->` line (crates/mimlys/tests/book_examples.rs), indented the same, may stand.
+# Output and configuration blocks are not command blocks and need no label.
+#
+# The check fails, naming the file and the line, on:
 #
 #   - a command block with no mark, or with two marks;
 #   - a reason outside the set, or an `untested=` with none;
 #   - a missing twin;
+#   - twins whose text is the same: byte for byte what is inside the fences (the fence's own
+#     indentation aside), and also when they differ only in blanks at the end of a line or in
+#     empty lines at either end, which no reader sees as another command;
+#   - a twin, or a block for one platform, without its label, or under the other one;
+#   - a `both-shells` block under a label (also one that is only the last line of a paragraph or
+#     list item before it, a heading, in emphasis, or separated from the block by what shows no
+#     words, such as a comment or a link definition);
+#   - `both-shells` on a `powershell` block, or beside `unix-only` or `windows-only`;
 #   - a block whose language is not on the list, or that has none;
 #   - a word in the info string that is none of the above, and `unix-only` on a `powershell`
 #     block or `windows-only` on a `sh` block (a block cannot be written for a platform it
@@ -44,6 +64,9 @@
 #     its fence;
 #   - a fence inside a comment or raw HTML; `<pre>`, `<script>`, `<style>`, `<textarea>`, and
 #     `<?...` or `<!...` that is not a comment;
+#   - a `<!--` that its line does not close, unless it starts a comment of several lines at the
+#     margin: in a quote, a list item, raw HTML or after another comment it would hide what
+#     follows (a label, but not the block under it) from the reader;
 #   - an mdbook `{{#...}}` directive other than `{{#title }}`;
 #   - a byte order mark, and a carriage return inside a line.
 #
@@ -124,12 +147,17 @@ while IFS= read -r page; do
 done <<< "$listed"
 
 # One awk program per page: finds the fenced blocks, judges each one's language and each command
-# block, and pairs the command blocks. It prints one line `tested` or `untested` per good command
-# block for the counts, then `pairs <n>`, and a `FAIL` line on standard error for each refusal.
+# block, pairs the command blocks and looks at the label before each. It prints, per good command
+# block, one line `tested` or `untested`, a line `both` if it is for both shells, and a line `runs
+# unix` and `runs windows` for each platform that runs it, then `pairs <n>`, and a `FAIL` line on
+# standard error for each refusal.
 total=0
 tested=0
 untested=0
+both=0
 pairs=0
+runs_unix=0
+runs_windows=0
 for page in "${pages[@]}"; do
   code=0
   out="$(LC_ALL=C awk -v file="$page" -v commands="$command_languages" -v outputs="$output_languages" '
@@ -188,7 +216,78 @@ for page in "${pages[@]}"; do
       }
       return s
     }
-    function judge(line, info,   parts, n, lang, low, extra, k, w, marks, reason, scope, ok) {
+    # A line of a block as the page shows it: without the indentation of its fence (`n` columns;
+    # what is left of a tab that straddles them is spaces) and without blanks at its end.
+    function shown(s, n,   i, c, col) {
+      col = 0
+      for (i = 1; i <= length(s) && col < n; i++) {
+        c = substr(s, i, 1)
+        if (c == " ") col++
+        else if (c == "\t") col += 4 - col % 4
+        else break
+      }
+      s = substr(s, i)
+      while (col > n) { s = " " s; col-- }
+      sub(/[ \t]+$/, "", s)
+      return s
+    }
+    # The text of a block without the empty lines at either end.
+    function bare(s) { sub(/^\n+/, "", s); sub(/\n+$/, "", s); return s }
+    # Does the line `s` leave a comment open?
+    function opencomment(s,   i) {
+      while ((i = index(s, "<!--"))) {
+        s = substr(s, i + 2)   # `<!-->` is a whole comment
+        if (!(i = index(s, "-->"))) return 1
+        s = substr(s, i + 3)
+      }
+      return 0
+    }
+    # `s` without its inline code: what a paragraph shows as code is no HTML.
+    function nocode(s) { gsub(/\\`/, "", s); gsub(/`[^`]*`/, "", s); return s }
+    function unclosed() {
+      refuse(NR, "a `<!--` that its line does not close, and that is not a comment of several lines at the margin: it can hide what follows from the reader; close it on this line")
+    }
+    # Is `t` the label `want`? Exactly: its case and its colon are part of it.
+    function is_label(t, want) { return t == want }
+    function a_label(t) { return is_label(t, unix_label) || is_label(t, windows_label) }
+    # The last line at or before `j` that is not empty.
+    function back(j) { while (j >= 1 && kind[j] == "blank") j--; return j }
+    # The paragraph of one line that stands right before a fence of line `n` indented `c` columns,
+    # a `<!-- tested -->` line aside; "" if there is none. It is a paragraph of its own when an
+    # empty line (or the top of the page) precedes it, and it belongs where the fence belongs (the
+    # same list item, or none) when it is indented as the fence is.
+    function paragraph_before(n, c,   j) {
+      j = back(n - 1)
+      if (j >= 1 && kind[j] == "marker" && column[j] == c) j = back(j - 1)
+      if (j >= 1 && kind[j] == "text" && column[j] == c && (j == 1 || kind[j - 1] == "blank")) return trim(text[j])
+      return ""
+    }
+    # The label a reader sees last before the fence of line `n`, however it is written there: a
+    # line of a paragraph, of a list item or of a quote, a heading, or in emphasis. What shows no
+    # words between them is looked past (comments, link and footnote definitions, tags, an empty
+    # list item or quote). "" if the last words shown are not a label.
+    function label_above(n,   j, t) {
+      for (j = n - 1; j >= 1; j--) {
+        if (kind[j] == "fence") break
+        if (kind[j] == "blank" || kind[j] == "comment" || kind[j] == "marker") continue
+        t = unindent(text[j])
+        if (kind[j] == "text" && t ~ /^\[[^]]*\]:/) continue
+        if (kind[j] == "raw") gsub(/<[^>]*>/, "", t)
+        # The line under a heading of the other kind.
+        if (kind[j] == "text" && t ~ /^(=+|-+)[ \t]*$/ && kind[j - 1] == "text") continue
+        t = trim(content(t))
+        if (t == "" || t ~ /^(&nbsp;[ \t]*)+$/) continue
+        if (t ~ /^#+([ \t]|$)/) {   # a heading, with its closing marks and its attributes
+          sub(/^#+[ \t]*/, "", t)
+          sub(/[ \t]*[{][^{}]*[}]$/, "", t)
+          sub(/[ \t]+#+$/, "", t)
+        }
+        gsub(/^[*_]+|[*_]+$/, "", t)   # emphasis changes how a label looks, not what it says
+        return a_label(t) ? t : ""
+      }
+      return ""
+    }
+    function judge(line, info,   parts, n, lang, low, extra, k, w, marks, reason, scope, ok, clash, other) {
       n = split(info, parts, ",")
       lang = n ? trim(parts[1]) : ""
       extra = ""
@@ -205,8 +304,8 @@ for page in "${pages[@]}"; do
         return
       }
       if (lang in output) return   # output and configuration blocks
-      marks = 0; scope = ""; reason = ""; ok = 1
-      if (extra != "") { refuse(line, "`" extra "` in the info string is none of tested, untested=<reason>, unix-only, windows-only"); ok = 0 }
+      marks = 0; scope = ""; reason = ""; ok = 1; clash = 0
+      if (extra != "") { refuse(line, "`" extra "` in the info string is none of tested, untested=<reason>, unix-only, windows-only, both-shells"); ok = 0 }
       for (k = 2; k <= n; k++) {
         w = trim(parts[k])
         if (w == "tested") { marks++; reason = "tested" }
@@ -218,11 +317,25 @@ for page in "${pages[@]}"; do
           }
           reason = "untested"
         }
-        else if (w == "unix-only" || w == "windows-only") {
-          if (scope != "") { refuse(line, "two platform words"); ok = 0 }
+        else if (w == "unix-only" || w == "windows-only" || w == "both-shells") {
+          if (scope != "") {
+            if ((w == "both-shells") != (scope == "both-shells")) {
+              other = w == "both-shells" ? scope : w
+              refuse(line, "`both-shells` beside `" other "`: a block is for both shells or for one platform")
+              clash = 1
+            } else refuse(line, "two platform words")
+            ok = 0
+          }
           scope = w
         }
-        else { refuse(line, "`" w "` in the info string is none of tested, untested=<reason>, unix-only, windows-only"); ok = 0 }
+        else { refuse(line, "`" w "` in the info string is none of tested, untested=<reason>, unix-only, windows-only, both-shells"); ok = 0 }
+      }
+      # A block whose platform is refused is judged for neither twin nor label: one reason is
+      # enough, and what it should be is not known.
+      if (clash) scope = "refused"
+      else if (lang == "powershell" && scope == "both-shells") {
+        refuse(line, "a `powershell` block that is `both-shells`: write a command both shells share once, as a `sh` block")
+        ok = 0; scope = "refused"
       }
       if (marks == 0) { refuse(line, "a `" lang "` block with no mark: write `" lang ",tested` or `" lang ",untested=<reason>`"); ok = 0 }
       if (marks > 1) { refuse(line, "a `" lang "` block with " marks " marks, not one"); ok = 0 }
@@ -252,6 +365,8 @@ for page in "${pages[@]}"; do
     }
     BEGIN {
       choice = "write a command block as " words(commands, command) ", with its mark, and an output or configuration block as " words(outputs, output)
+      unix_label = "On Linux and macOS:"
+      windows_label = "On Windows:"
     }
     NR == 1 && substr($0, 1, 3) == "\357\273\277" {
       refuse(1, "a byte order mark: save the page without it")
@@ -272,22 +387,30 @@ for page in "${pages[@]}"; do
       }
       cols = indent($0)
       rest = unindent($0)
+      # What the label rules look back at: each line, its columns and what it is. A line is
+      # `blank` or `text` unless a rule below says it is something else.
+      text[NR] = $0
+      column[NR] = cols
+      kind[NR] = rest == "" ? "blank" : "text"
     }
     # Inside a fence: its closing line, or its text.
     infence {
+      kind[NR] = "fence"
       if (closes(rest)) {
-        if (cols == findent || fbad) infence = 0
-        else if (cols <= findent + 3) {
+        if (cols == findent || fbad) { infence = 0; next }
+        if (cols <= findent + 3) {
           refuse(NR, "a closing fence not indented as its opening fence (line " fstart "): align the two")
           infence = 0
+          next
         }
       } else if (rest != "" && cols < findent && !fbad) {
         refuse(NR, "a line less indented than the fence of its block (line " fstart "), where a list item would end the block: indent it as the fence")
         fbad = 1
       }
+      if (cur) body[cur] = body[cur] shown($0, findent) "\n"
       next
     }
-    inquote { if (substr(rest, 1, 1) == ">" && cols <= 3) next; inquote = 0 }
+    inquote { if (substr(rest, 1, 1) == ">" && cols <= 3) { kind[NR] = "fence"; next } inquote = 0 }
     # `<pre>` outside inline code.
     html != "comment" {
       t = tolower($0)
@@ -297,8 +420,12 @@ for page in "${pages[@]}"; do
     }
     # A comment of several lines starts at the margin, so it ends where the page ends it.
     html == "comment" {
+      kind[NR] = "comment"
       if (opens(content(rest))) inside("a fence")
-      if (index($0, "-->")) html = ""
+      if (index($0, "-->")) {
+        html = ""
+        if (opencomment(substr($0, index($0, "-->") + 3))) unclosed()
+      }
       para = 0
       next
     }
@@ -306,10 +433,12 @@ for page in "${pages[@]}"; do
     # have begun, in a paragraph): so nothing in it may be what a code block could be.
     html == "block" {
       if (rest == "") { html = ""; para = 0; tainted = 0; next }
+      kind[NR] = "raw"
       s = content(rest)
       if (opens(s)) inside("a fence")
       else if (cols >= 4 || deep) inside("a line indented four or more columns")
       else if (risky(s) || (s ~ /^<!--/ && !index(substr(s, 3), "-->"))) inside("an unclosed comment or a tag the check does not read")
+      else if (opencomment($0)) unclosed()
       para = 0
       next
     }
@@ -317,7 +446,11 @@ for page in "${pages[@]}"; do
     cols >= 4 {
       if (opens(rest)) {
         if (!incode) refuse(NR, "a fence indented four or more columns, which the check does not read: indent it three at most")
-      } else if (para) next   # the next line of a paragraph or of a list item
+      } else if (para) {   # the next line of a paragraph or of a list item
+        # (where it may start raw HTML too)
+        if (opencomment(rest ~ /^</ ? rest : nocode(rest))) unclosed()
+        next
+      }
       else if (!incode) refuse(NR, "an indented code block (four or more columns), which has no language: write a fence")
       incode = 1; para = 0
       next
@@ -331,7 +464,9 @@ for page in "${pages[@]}"; do
         next
       }
       if (opens(s)) {
+        kind[NR] = "fence"
         para = 0
+        cur = 0
         if (quoted) {
           refuse(NR, "a fence in a block quote, which the check does not read: write it outside the quote")
           inquote = 1
@@ -343,7 +478,13 @@ for page in "${pages[@]}"; do
           findent = length($0) - length(s)
         } else {
           findent = cols
+          before = nb
           judge(NR, oinfo)
+          if (nb > before) {
+            cur = nb
+            blabel[nb] = paragraph_before(NR, cols)
+            babove[nb] = label_above(NR)
+          }
         }
         next
       }
@@ -351,22 +492,29 @@ for page in "${pages[@]}"; do
       if (!quoted && s ~ /^<[!?\/A-Za-z]/) {
         if (s ~ /^<!--/) {
           para = 0
+          kind[NR] = rest ~ /^<!-- tested -->[ \t]*$/ ? "marker" : "comment"
           if (!index(substr(s, 3), "-->")) {
             if (cols > 0 || marked) refuse(NR, "a comment of several lines that does not start at the margin: the check cannot tell where it ends")
             raw("comment")
-          }
+          } else if (opencomment(s)) unclosed()
           next
         }
         if (risky(s)) {
+          kind[NR] = "raw"
           refuse(NR, "raw HTML that can hold what the check does not read: write Markdown")
           para = 0; raw("block")
           next
         }
         if (s ~ /^<\/?[A-Za-z][A-Za-z0-9-]*([ \t\/>]|$)/) {
+          kind[NR] = "raw"
+          if (opencomment(s)) unclosed()
           para = 0; raw("block")
           next
         }
       }
+      # Elsewhere a comment must be closed on its line: in a quote it is raw HTML even inside
+      # backticks (after a quoted tag).
+      if (opencomment((quoted || s ~ /^</) ? $0 : nocode($0))) unclosed()
       # May a line indented four or more continue this one? Not after a heading, a rule, an
       # empty item, HTML, a table or a link definition (after the last two, until an empty line).
       if (index($0, "|") || s ~ /^[:| \t-]+$/ || s ~ /^\[[^]]*(\]:|$)/) tainted = 1
@@ -378,17 +526,42 @@ for page in "${pages[@]}"; do
       # `powershell` one that is not windows-only; a `powershell` block that is not windows-only
       # is the twin of the block before it.
       for (i = 1; i <= nb; i++) {
-        if (blang[i] == "sh" && bscope[i] != "unix-only") {
+        if (blang[i] == "sh" && bscope[i] != "unix-only" && bscope[i] != "both-shells" && bscope[i] != "refused") {
           if (i == nb || blang[i + 1] != "powershell" || bscope[i + 1] != "") {
-            refuse(bline[i], "a `sh` block with no `powershell` twin after it (or mark it `unix-only`)")
-          } else { paired[i + 1] = 1; pairs++ }
+            refuse(bline[i], "a `sh` block with no `powershell` twin after it (or mark it `unix-only` or `both-shells`)")
+          } else {
+            twin[i] = 1; paired[i + 1] = 1; pairs++
+            if (bare(body[i]) == bare(body[i + 1])) {
+              refuse(bline[i], "a `sh` block and its `powershell` twin (line " bline[i + 1] ") with the same text: write the command once, as one `sh` block marked `both-shells`, with no label")
+            }
+          }
         }
       }
       for (i = 1; i <= nb; i++) {
-        if (blang[i] == "powershell" && bscope[i] != "windows-only" && !paired[i]) {
+        if (blang[i] == "powershell" && bscope[i] != "windows-only" && bscope[i] != "refused" && !paired[i]) {
           refuse(bline[i], "a `powershell` block with no `sh` twin before it (or mark it `windows-only`)")
         }
-        if (bok[i]) print (bmark[i] == "tested" ? "tested" : "untested")
+        # The labels: none over a block for both shells; its own over a twin and over a block for
+        # one platform.
+        if (blang[i] == "sh" && bscope[i] == "both-shells" && babove[i] != "") {
+          refuse(bline[i], "a `both-shells` block under `" babove[i] "`: it is for both shells, so it has no label")
+        }
+        what = ""
+        if (twin[i] || paired[i]) what = "a `" blang[i] "` twin"
+        else if ((blang[i] == "sh" && bscope[i] == "unix-only") || (blang[i] == "powershell" && bscope[i] == "windows-only")) what = "a `" blang[i] "` block that is `" bscope[i] "`"
+        want = blang[i] == "sh" ? unix_label : windows_label
+        if (what != "" && !is_label(blabel[i], want)) {
+          if (a_label(blabel[i])) refuse(bline[i], what " under `" blabel[i] "`: its label is `" want "`")
+          else refuse(bline[i], what " without its label: write `" want "` as a paragraph of its own right before it (after an empty line, indented as the fence)")
+        }
+        if (bok[i]) {
+          print (bmark[i] == "tested" ? "tested" : "untested")
+          if (bscope[i] == "both-shells") print "both"
+          if (bmark[i] == "tested") {
+            if (blang[i] == "sh") print "runs unix"
+            if (blang[i] == "powershell" || bscope[i] == "both-shells") print "runs windows"
+          }
+        }
       }
       print "pairs " pairs + 0
       exit bad
@@ -409,6 +582,9 @@ for page in "${pages[@]}"; do
   p="$(printf '%s\n' "$out" | sed -n 's/^pairs //p' | head -n1)"
   tested=$((tested + t))
   untested=$((untested + u))
+  both=$((both + $(printf '%s\n' "$out" | grep -c '^both$' || true)))
+  runs_unix=$((runs_unix + $(printf '%s\n' "$out" | grep -c '^runs unix$' || true)))
+  runs_windows=$((runs_windows + $(printf '%s\n' "$out" | grep -c '^runs windows$' || true)))
   pairs=$((pairs + ${p:-0}))
   total=$((total + t + u))
 done
@@ -417,4 +593,4 @@ if [ "$fail" -ne 0 ]; then
   echo "FAILED: the command blocks of the pages for new users do not follow external design 22.3" >&2
   exit 1
 fi
-echo "ok: ${#pages[@]} pages, $total command blocks ($tested tested, $untested untested), $pairs sh/powershell pairs, every block marked"
+echo "ok: ${#pages[@]} pages, $total command blocks ($tested tested, $untested untested), $both both-shells, $pairs sh/powershell pairs, every block marked; tested blocks run: $runs_unix on Linux and macOS, $runs_windows on Windows"

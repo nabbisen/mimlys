@@ -4,14 +4,15 @@
 //! The pages for new users are `README.md`, `docs/src/introduction.md` and every page that
 //! `docs/src/SUMMARY.md` links under its part "For new users". In them a command block is a fenced
 //! block whose language is `sh` or `powershell`, with one mark (`tested`, or `untested=<reason>`)
-//! and, optionally, `unix-only` or `windows-only`. `scripts/check-book-blocks.sh` refuses a block
-//! that is not marked, a twin that is missing and the rest; this runner **runs** the `tested`
-//! blocks:
+//! and, optionally, `unix-only`, `windows-only` or `both-shells` (a `sh` block that is the command
+//! for both shells). `scripts/check-book-blocks.sh` refuses a block that is not marked, a twin that
+//! is missing, a label that is missing and the rest; this runner **runs** the `tested` blocks:
 //!
 //! - **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows
 //!   (`powershell -NoProfile`, with `$ErrorActionPreference = 'Stop'` and, after each statement
 //!   that ends a line, the exit code of the last native command: PowerShell's `-File` does not
-//!   carry one command's failure to the end of a script).
+//!   carry one command's failure to the end of a script). A `both-shells` block runs on all three:
+//!   with `sh -e` on Linux and macOS, and as a `powershell` block on Windows.
 //! - **In what world:** the blocks of a page run in order, in one world of their own: a temporary
 //!   home, with the built `mimlys` and `mimlys-worker` first on `PATH`, and nothing of the
 //!   runner's environment. (On Windows the known folders are the system's and the variables do not
@@ -25,7 +26,8 @@
 //! after a minute if even that fails.
 //!
 //! What a run prints (visible with `--nocapture`, and with every failure): one line for each
-//! tested block, `ok  <page>  block <n> of <m>  (line <l>, <language>)`.
+//! tested block, `ok  <page>  block <n> of <m>  (line <l>, <language>)`; for a `both-shells`
+//! block the language is `both-shells, as sh` or `both-shells, as powershell`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -42,6 +44,20 @@ enum Lang {
     PowerShell,
 }
 
+/// The two kinds of platform the blocks are written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Platform {
+    /// Linux and macOS.
+    Unix,
+    Windows,
+}
+
+const HERE: Platform = if cfg!(windows) {
+    Platform::Windows
+} else {
+    Platform::Unix
+};
+
 /// A command block of a page.
 #[derive(Debug)]
 struct Block {
@@ -49,21 +65,28 @@ struct Block {
     tested: bool,
     unix_only: bool,
     windows_only: bool,
+    /// One block for the two shells (written as `sh`).
+    both_shells: bool,
     /// The line of its opening fence, from 1.
     line: usize,
     text: String,
 }
 
 impl Block {
-    /// Whether this platform runs it: `sh` on Unix, `powershell` on Windows, and not the other
-    /// platform's own.
-    fn runs_here(&self) -> bool {
-        self.tested
-            && if cfg!(windows) {
-                self.lang == Lang::PowerShell && !self.unix_only
-            } else {
-                self.lang == Lang::Sh && !self.windows_only
+    /// The shell `platform` runs it with, if it runs it at all: `sh` on Unix, `powershell` on
+    /// Windows, not the other platform's own, and a `both-shells` block with each one's own.
+    fn shell_on(&self, platform: Platform) -> Option<Lang> {
+        let runs = |shell| match shell {
+            Lang::Sh => self.lang == Lang::Sh && !self.windows_only,
+            Lang::PowerShell => {
+                self.both_shells || (self.lang == Lang::PowerShell && !self.unix_only)
             }
+        };
+        let shell = match platform {
+            Platform::Unix => Lang::Sh,
+            Platform::Windows => Lang::PowerShell,
+        };
+        (self.tested && runs(shell)).then_some(shell)
     }
 }
 
@@ -147,7 +170,7 @@ fn command_blocks(page: &str, markdown: &str) -> Result<Vec<Block>, String> {
         };
         let at = format!("{page}:{}", opener + 1);
         let (mut marks, mut tested) = (0, false);
-        let (mut unix_only, mut windows_only) = (false, false);
+        let (mut unix_only, mut windows_only, mut both_shells) = (false, false, false);
         for word in words.map(str::trim) {
             match word {
                 "tested" => {
@@ -156,6 +179,7 @@ fn command_blocks(page: &str, markdown: &str) -> Result<Vec<Block>, String> {
                 }
                 "unix-only" => unix_only = true,
                 "windows-only" => windows_only = true,
+                "both-shells" => both_shells = true,
                 w if w
                     .strip_prefix("untested=")
                     .is_some_and(|r| REASONS.contains(&r)) =>
@@ -168,6 +192,11 @@ fn command_blocks(page: &str, markdown: &str) -> Result<Vec<Block>, String> {
         if marks != 1 {
             return Err(format!("{at}: {marks} marks, not one"));
         }
+        if both_shells && (lang != Lang::Sh || unix_only || windows_only) {
+            return Err(format!(
+                "{at}: `both-shells` is written on a `sh` block, with no platform word"
+            ));
+        }
         let mut text = body.join("\n");
         text.push('\n');
         blocks.push(Block {
@@ -175,6 +204,7 @@ fn command_blocks(page: &str, markdown: &str) -> Result<Vec<Block>, String> {
             tested,
             unix_only,
             windows_only,
+            both_shells,
             line: opener + 1,
             text,
         });
@@ -397,9 +427,9 @@ fn powershell_script(text: &str) -> String {
 /// Runs the tested blocks of one page, in order, in a world of its own. `Ok` holds one line per
 /// block; `Err` says which page and block failed, with its text and what it printed.
 fn run_page(page: &str, markdown: &str) -> Result<Vec<String>, String> {
-    let blocks: Vec<Block> = command_blocks(page, markdown)?
+    let blocks: Vec<(Lang, Block)> = command_blocks(page, markdown)?
         .into_iter()
-        .filter(Block::runs_here)
+        .filter_map(|block| block.shell_on(HERE).map(|shell| (shell, block)))
         .collect();
     if blocks.is_empty() {
         return Ok(Vec::new());
@@ -407,19 +437,20 @@ fn run_page(page: &str, markdown: &str) -> Result<Vec<String>, String> {
     let world = World::new();
     let mut report = Vec::new();
     let mut result = Ok(());
-    for (k, block) in blocks.iter().enumerate() {
+    for (k, (shell, block)) in blocks.iter().enumerate() {
         let (n, m) = (k + 1, blocks.len());
-        let lang = match block.lang {
-            Lang::Sh => "sh",
-            Lang::PowerShell => "powershell",
+        let (lang, name, script) = match shell {
+            Lang::Sh => ("sh", "block.sh", block.text.clone()),
+            Lang::PowerShell => ("powershell", "block.ps1", powershell_script(&block.text)),
         };
-        let (name, script) = match block.lang {
-            Lang::Sh => ("block.sh", block.text.clone()),
-            Lang::PowerShell => ("block.ps1", powershell_script(&block.text)),
+        let lang = if block.both_shells {
+            format!("both-shells, as {lang}")
+        } else {
+            lang.to_owned()
         };
         let path = world.path("t").join(format!("{n}-{name}"));
         std::fs::write(&path, script).unwrap();
-        let mut cmd = world.block_command(block.lang, &path);
+        let mut cmd = world.block_command(*shell, &path);
         let out = run_bounded(&mut cmd, world.dir.path());
         if out.code() != 0 {
             result = Err(format!(
@@ -497,6 +528,53 @@ fn req_eng_009_a_failing_block_fails_naming_the_page_and_the_block() {
     assert!(ok[0].contains("block 1 of 1"), "{ok:?}");
 }
 
+/// REQ-ENG-009: a `both-shells` block is run on this platform, whichever it is, by this
+/// platform's own shell, and fails the run like any other.
+#[test]
+fn req_eng_009_a_both_shells_block_runs_on_this_platform() {
+    let page = "scratch/both.md";
+    let ran = run_page(page, "```sh,tested,both-shells\nmimlys --version\n```\n").unwrap();
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    let shell = if cfg!(windows) { "powershell" } else { "sh" };
+    assert!(
+        ran[0].ends_with(&format!("(line 1, both-shells, as {shell})")),
+        "{ran:?}"
+    );
+    // It ran, and was not only listed: its exit code is the run's.
+    let err = run_page(page, "```sh,tested,both-shells\nexit 3\n```\n").unwrap_err();
+    assert!(err.contains("tested block 1 of 1"), "{err}");
+    assert!(err.contains("exit code 3"), "{err}");
+}
+
+/// REQ-ENG-009: which shell runs which block, on each kind of platform, whichever the test runs on.
+#[test]
+fn req_eng_009_each_block_has_its_shell_on_each_platform() {
+    let shells = |info: &str| {
+        let page = format!("```{info}\nls\n```\n");
+        let block = command_blocks("p.md", &page).unwrap().remove(0);
+        (
+            block.shell_on(Platform::Unix),
+            block.shell_on(Platform::Windows),
+        )
+    };
+    let (sh, ps) = (Some(Lang::Sh), Some(Lang::PowerShell));
+    assert_eq!(shells("sh,tested,both-shells"), (sh, ps));
+    assert_eq!(shells("sh,tested"), (sh, None));
+    assert_eq!(shells("sh,tested,unix-only"), (sh, None));
+    assert_eq!(shells("powershell,tested"), (None, ps));
+    assert_eq!(shells("powershell,tested,windows-only"), (None, ps));
+    assert_eq!(shells("sh,untested=model,both-shells"), (None, None));
+    // `both-shells` has one spelling: on a `sh` block, alone.
+    for info in [
+        "powershell,tested,both-shells",
+        "sh,tested,both-shells,unix-only",
+        "sh,tested,windows-only,both-shells",
+    ] {
+        let err = command_blocks("p.md", &format!("```{info}\nls\n```\n")).unwrap_err();
+        assert!(err.contains("`both-shells`"), "{info}: {err}");
+    }
+}
+
 /// REQ-ENG-009: a block's world holds nothing of the runner's: its home and working directory are
 /// the world's, and the built binaries are first on `PATH`.
 #[test]
@@ -526,7 +604,7 @@ fn req_eng_009_the_marks_and_the_parser() {
     );
     let here: Vec<usize> = blocks
         .iter()
-        .filter(|b| b.runs_here())
+        .filter(|b| b.shell_on(HERE).is_some())
         .map(|b| b.line)
         .collect();
     if cfg!(windows) {
@@ -568,7 +646,8 @@ fn req_eng_009_the_marks_and_the_parser() {
 }
 
 /// REQ-ENG-009: the runner reads a page the check accepts as the check does: each fixture page of
-/// the check that passes holds, for the runner, the command blocks its pass line counts.
+/// the check that passes holds, for the runner, the command blocks its pass line counts, and the
+/// runner runs, on each kind of platform, as many of them as that line says are run there.
 #[test]
 fn req_eng_009_the_runner_reads_the_passing_fixtures_as_the_check_does() {
     let Some(root) = repository() else {
@@ -604,9 +683,26 @@ fn req_eng_009_the_runner_reads_the_passing_fixtures_as_the_check_does() {
             said.starts_with(&read),
             "{name}: the check's pass line says `{said}`, the runner read {read}"
         );
+        let on = |platform| {
+            blocks
+                .iter()
+                .filter(|b| b.shell_on(platform).is_some())
+                .count()
+        };
+        let both = blocks.iter().filter(|b| b.both_shells).count();
+        let both = format!(" {both} both-shells,");
+        let runs = format!(
+            "tested blocks run: {} on Linux and macOS, {} on Windows -->",
+            on(Platform::Unix),
+            on(Platform::Windows)
+        );
+        assert!(
+            said.contains(&both) && said.ends_with(&runs),
+            "{name}: the check's pass line says `{said}`, the runner has `{both}` and `{runs}`"
+        );
         seen += 1;
     }
-    assert!(seen >= 8, "only {seen} passing fixtures were read");
+    assert!(seen >= 10, "only {seen} passing fixtures were read");
 }
 
 /// REQ-ENG-009: the PowerShell script of a block ends with the last native command's exit code

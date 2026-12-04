@@ -1,9 +1,13 @@
-<!-- refuse: 3: a `sh` block with no mark -->
+<!-- refuse: 5: a `sh` block with no mark -->
+
+On Linux and macOS:
 
 ```sh
 mimlys status
 ```
 
+On Windows:
+
 ```powershell,tested
-mimlys status
+mimlys.exe status
 ```

@@ -9,12 +9,7 @@ mimlys never updates itself. You move to a newer release when you choose to, by 
 3. **Install the new release, the same way you installed:** the archive of the new release, checked as [Install](./install.md) says, with `mimlys` and `mimlys-worker` replaced **together**; or `cargo install mimlys --locked --force`.
 4. **Check the version, and restart the daemon if you use one:**
 
-```sh,tested
-mimlys --version
-mimlys daemon restart
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys --version
 mimlys daemon restart
 ```

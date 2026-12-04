@@ -24,6 +24,8 @@ To see your glibc on Linux, run `ldd --version`: its first line ends with the ve
 
 Replace the version and the target with yours. The blocks download the archive and `SHA256SUMS`, check the archive against it, ask GitHub to confirm that the archive was built by this repository's workflow, and unpack it.
 
+On Linux and macOS:
+
 ```sh,untested=install
 version=0.15.0
 target=x86_64-unknown-linux-gnu   # or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin
@@ -37,6 +39,8 @@ grep " $archive\$" SHA256SUMS | $sum -c -
 gh attestation verify "$archive" --repo nabbisen/mimlys
 tar -xzf "$archive"
 ```
+
+On Windows:
 
 ```powershell,untested=install
 $version = '0.15.0'
@@ -60,11 +64,15 @@ Expand-Archive $archive -DestinationPath .
 
 Then put the two programs where your shell finds them, together:
 
+On Linux and macOS:
+
 ```sh,untested=machine
 mkdir -p ~/.local/bin
 cp "mimlys-$version-$target/mimlys" "mimlys-$version-$target/mimlys-worker" ~/.local/bin/
 # if `mimlys --version` is not found afterwards, add ~/.local/bin to your PATH in your shell's startup file
 ```
+
+On Windows:
 
 ```powershell,untested=machine
 $dir = "$env:LOCALAPPDATA\Programs\mimlys"
@@ -88,12 +96,7 @@ On Linux there is nothing to do here.
 
 ## The other way: build it
 
-```sh,untested=install
-cargo install mimlys --locked
-mimlys interpreters install javascript
-```
-
-```powershell,untested=install
+```sh,untested=install,both-shells
 cargo install mimlys --locked
 mimlys interpreters install javascript
 ```

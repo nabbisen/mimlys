@@ -1,0 +1,14 @@
+<!-- refuse: 6: a `sh` twin without its label: write `On Linux and macOS:` as a paragraph of its own right before it (after an empty line, indented as the fence) -->
+
+## Run it
+On Linux and macOS:
+
+```sh,tested
+mimlys status
+```
+
+On Windows:
+
+```powershell,tested
+mimlys.exe status
+```

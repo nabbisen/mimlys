@@ -23,21 +23,13 @@ mimlys is **not** a model, a search engine, an installer or a window: you bring 
 
 **1. Install.** Take the archive for your platform from the [releases](https://github.com/nabbisen/mimlys/releases) (from 0.15.0), check it against `SHA256SUMS` and with `gh attestation verify`, and put `mimlys` and `mimlys-worker` side by side on your `PATH`. macOS and Windows warn of a program that is not signed; [Install](https://nabbisen.github.io/mimlys/install.html) says what they show and how to go on. Or build it:
 
-```sh,untested=install
-cargo install mimlys --locked
-```
-
-```powershell,untested=install
+```sh,untested=install,both-shells
 cargo install mimlys --locked
 ```
 
 **2. See it work, with no model.** The demo fixes a spelling mistake in a sample file of its own, from the plan to the real approval card to a promotion, and touches nothing of yours:
 
-```sh,tested
-mimlys demo --yes
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys demo --yes
 ```
 
@@ -45,21 +37,13 @@ mimlys demo --yes
 
 **3. Connect your model.** With your engine running on this machine, `mimlys init` writes a configuration for it, never overwriting a file, and measures whether the model acts:
 
-```sh,untested=model
-mimlys init
-```
-
-```powershell,untested=model
+```sh,untested=model,both-shells
 mimlys init
 ```
 
 **4. A first task.** In your project's folder:
 
-```sh,untested=model
-mimlys run "fix the failing test in this project" --scope .
-```
-
-```powershell,untested=model
+```sh,untested=model,both-shells
 mimlys run "fix the failing test in this project" --scope .
 ```
 

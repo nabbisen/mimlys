@@ -11,12 +11,7 @@ You can have several projects and several tasks. This page says how mimlys keeps
 
 Look at your tasks, and at who runs and who waits, from any terminal. Both commands only read:
 
-```sh,tested
-mimlys task list
-mimlys status
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys task list
 mimlys status
 ```
@@ -90,13 +85,7 @@ mimlys status
   drives one task, so you rarely meet this); that is a refusal, not a wait.
 
 <!-- tested -->
-```sh,untested=illustration
-mimlys task list
-mimlys status
-mimlys events <task> --follow
-```
-
-```powershell,untested=illustration
+```sh,untested=illustration,both-shells
 mimlys task list
 mimlys status
 mimlys events <task> --follow

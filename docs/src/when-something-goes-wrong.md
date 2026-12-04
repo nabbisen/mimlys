@@ -4,21 +4,13 @@ mimlys tells you what is wrong in plain words, names the setting or the path it 
 
 Start with the command that answers most of them:
 
-```sh,tested
-mimlys status
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys status
 ```
 
 Its first two lines are `ready: yes`, or `ready: no (<why>)` followed by `next: <one step>`. `mimlys status --json` has the same as `ready`, `reason` and `next`, for a script. `mimlys check` validates your configuration file and prints it as mimlys reads it.
 
-```sh,tested
-mimlys check
-```
-
-```powershell,tested
+```sh,tested,both-shells
 mimlys check
 ```
 
