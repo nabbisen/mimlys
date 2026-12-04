@@ -1,6 +1,6 @@
 # Getting started
 
-This page is one path, from "before you start" to a first change that mimlys made and you brought into your project. A command that is the same in a Unix shell (`sh`: Linux, macOS) and in PowerShell (Windows) is written once; where the two differ, one is under `On Linux and macOS:` and the other under `On Windows:`. Each block says whether CI runs it; the ones marked `untested` need something a test machine does not have (a download, a model, your own machine's folders), and the page says which.
+This page is one path, from "before you start" to a first change that mimlys made and you brought into your project. A command that is the same in a Unix shell (`sh`: Linux, macOS) and in PowerShell (Windows) is written once; where the two differ, one is under `On Linux and macOS:` and the other under `On Windows:`. CI runs this page's commands on Linux, macOS and Windows, except those that need something a test machine lacks (a download, a model, your own machine's folders). The text before such a command says what it needs: here they are the commands of step 5 and the first of step 6, which need your model and the engine that serves it.
 
 The path has nine steps:
 
