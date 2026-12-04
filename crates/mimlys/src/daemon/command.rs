@@ -1184,3 +1184,6 @@ pub fn mode(loaded: &Loaded) -> Mode {
         },
     }
 }
+
+#[cfg(test)]
+mod tests;
