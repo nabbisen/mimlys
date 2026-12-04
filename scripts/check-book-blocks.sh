@@ -22,23 +22,31 @@
 # Neither GitHub nor the book shows a block's language, so a command block is exactly one of:
 #
 #   - one block for both shells, when the command is the same in both: a `sh` block marked
-#     `both-shells`, written last (`sh,tested,both-shells`), with no twin and no label;
+#     `both-shells`, with no twin and no label (`sh,tested,both-shells`);
 #   - twins, when the command differs: a `sh` block followed by its `powershell` twin (the next
 #     command block of the page), each under its label;
 #   - a block for one platform: `unix-only` on a `sh` block or `windows-only` on a `powershell`
-#     block, written last, under its label.
+#     block, under its label.
+#
+# A platform word (`both-shells`, `unix-only`, `windows-only`) is written last. A command block
+# holds printable ASCII, tabs and line ends only: what a reader cannot see, or cannot tell from a
+# space, would make two commands look the same or a copied one fail.
 #
 # The label is a paragraph of its own, the last one before the block: exactly `On Linux and
 # macOS:` before a `sh` block and exactly `On Windows:` before a `powershell` one, after an empty
 # line, indented as the block's fence. Between the label and the fence only empty lines and one
 # `<!-- tested -->` line (crates/mimlys/tests/book_examples.rs), indented the same, may stand.
-# Output and configuration blocks are not command blocks and need no label.
+# Output and configuration blocks are not command blocks and carry no label. A label stands over
+# its own block only: only what shows no words (empty lines, comments, link and footnote
+# definitions, empty list items and quotes, tags) may stand between it and a command block.
 #
 # The check fails, naming the file and the line, on:
 #
 #   - a command block with no mark, or with two marks;
 #   - a reason outside the set, or an `untested=` with none;
 #   - a missing twin;
+#   - a `unix-only` block next to a `windows-only` one (the next command block) of the same text,
+#     compared as twins are;
 #   - twins whose text is the same: byte for byte what is inside the fences (the fence's own
 #     indentation aside), and also when they differ only in blanks at the end of a line or in
 #     empty lines at either end, which no reader sees as another command;
@@ -46,6 +54,15 @@
 #   - a `both-shells` block under a label (also one that is only the last line of a paragraph or
 #     list item before it, a heading, in emphasis, or separated from the block by what shows no
 #     words, such as a comment or a link definition);
+#   - a label (a paragraph of its own that is exactly one) over an output block, over another
+#     label, or over nothing: anything else that shows words, or the end of the page;
+#   - a near-label over a command block: a paragraph of one line that is a label in another case,
+#     without its colon, or in emphasis (`*` or `_`);
+#   - a platform word that is not the last word of the info string;
+#   - in a command block, a character that is not printable ASCII, a tab or a line end, named by
+#     its code point (`U+00A0`), and a byte that is no part of a UTF-8 character. A carriage
+#     return at the end of a line is a line end. One refusal for a line, for its first such
+#     character;
 #   - `both-shells` on a `powershell` block, or beside `unix-only` or `windows-only`;
 #   - a block whose language is not on the list, or that has none;
 #   - a word in the info string that is none of the above, and `unix-only` on a `powershell`
@@ -74,7 +91,8 @@
 #
 # The runner that executes the `tested` blocks reads the blocks of an accepted page the same way:
 # its parser is tested in crates/mimlys/tests/book_blocks.rs, on the fixtures that pass here too.
-# Plain awk, no GNU-only feature, reading bytes (LC_ALL=C).
+# Plain awk, no GNU-only feature, reading bytes (LC_ALL=C). CI runs it with gawk; a NUL byte,
+# which not every awk can hold in a line, has been tried with gawk only.
 set -Eeuo pipefail
 
 # The languages a fenced block may have in the pages for new users (external design 22.3). A new
@@ -233,6 +251,35 @@ for page in "${pages[@]}"; do
       sub(/[ \t]+$/, "", s)
       return s
     }
+    # The character that starts at byte `i` of `s`, by its code point, or the byte itself where it
+    # starts no UTF-8 character (a stray, missing or overlong continuation, a surrogate).
+    function named(s, i,   b, c, k, more, min, code) {
+      b = ord[substr(s, i, 1)] + 0
+      code = b; more = 0; min = 0
+      # (F8 and up start nothing: with three continuations they pass 10FFFF.)
+      if (b >= 240) { more = 3; code = b - 240; min = 65536 }
+      else if (b >= 224) { more = 2; code = b - 224; min = 2048 }
+      else if (b >= 192) { more = 1; code = b - 192; min = 128 }
+      else if (b >= 128) min = 256   # a continuation byte starts nothing: no byte is that high
+      # A sequence cut short has a value below its minimum.
+      for (k = 1; k <= more; k++) {
+        c = ord[substr(s, i + k, 1)] + 0
+        if (c < 128 || c > 191) break
+        code = code * 64 + c - 128
+      }
+      if (code < min || (code >= 55296 && code <= 57343) || code > 1114111) return sprintf("the byte 0x%02X, which is not UTF-8,", b)
+      return sprintf("the character U+%04X", code)
+    }
+    # A line of a command block holds printable ASCII and tabs. (A carriage return is a line end,
+    # taken off before this; one inside a line is refused with its own reason.)
+    function ascii(s,   i, b) {
+      for (i = 1; i <= length(s); i++) {
+        b = ord[substr(s, i, 1)] + 0
+        if (b == 9 || b == 13 || (b >= 32 && b <= 126)) continue
+        refuse(NR, named(s, i) " in a command block, which holds printable ASCII, tabs and line ends only")
+        return
+      }
+    }
     # The text of a block without the empty lines at either end.
     function bare(s) { sub(/^\n+/, "", s); sub(/\n+$/, "", s); return s }
     # Does the line `s` leave a comment open?
@@ -266,21 +313,27 @@ for page in "${pages[@]}"; do
       if (j >= 1 && column[j] == c && (j == 1 || kind[j - 1] == "blank")) return trim(text[j])
       return ""
     }
+    # The words line `j` shows where it stands, for looking past what shows none: "" for an empty
+    # line, a comment, a marker, a link or footnote definition, tags, `&nbsp;`, an empty list item
+    # or quote.
+    function seen(j,   t) {
+      if (kind[j] == "blank" || kind[j] == "comment" || kind[j] == "marker") return ""
+      t = unindent(text[j])
+      if (kind[j] == "text" && t ~ /^\[[^]]*\]:/) return ""
+      if (kind[j] == "raw") gsub(/<[^>]*>/, "", t)
+      t = trim(content(t))
+      return t ~ /^(&nbsp;[ \t]*)+$/ ? "" : t
+    }
     # The label a reader sees last before the fence of line `n`, however it is written there: a
     # line of a paragraph, of a list item or of a quote, a heading, or in emphasis. What shows no
-    # words between them is looked past (comments, link and footnote definitions, tags, an empty
-    # list item or quote). "" if the last words shown are not a label.
+    # words between them is looked past. "" if the last words shown are not a label.
     function label_above(n,   j, t) {
       for (j = n - 1; j >= 1; j--) {
         if (kind[j] == "fence") break
-        if (kind[j] == "blank" || kind[j] == "comment" || kind[j] == "marker") continue
-        t = unindent(text[j])
-        if (kind[j] == "text" && t ~ /^\[[^]]*\]:/) continue
-        if (kind[j] == "raw") gsub(/<[^>]*>/, "", t)
         # The line under a heading of the other kind.
-        if (kind[j] == "text" && t ~ /^(=+|-+)[ \t]*$/ && kind[j - 1] == "text") continue
-        t = trim(content(t))
-        if (t == "" || t ~ /^(&nbsp;[ \t]*)+$/) continue
+        if (kind[j] == "text" && unindent(text[j]) ~ /^(=+|-+)[ \t]*$/ && kind[j - 1] == "text") continue
+        t = seen(j)
+        if (t == "") continue
         if (t ~ /^#+([ \t]|$)/) {   # a heading, with its closing marks and its attributes
           sub(/^#+[ \t]*/, "", t)
           sub(/[ \t]*[{][^{}]*[}]$/, "", t)
@@ -291,7 +344,46 @@ for page in "${pages[@]}"; do
       }
       return ""
     }
-    function judge(line, info,   parts, n, lang, low, extra, k, w, marks, reason, scope, ok, clash, other) {
+    # Is line `j` the first of a paragraph? Not after a line of text, but after a heading, a line
+    # under a heading, a thematic break or a link definition.
+    function begins(j) { return kind[j - 1] != "text" || text[j - 1] ~ /^[ \t]*(#+([ \t]|$)|=+[ \t]*$|([-*_][ \t]*)+$|\[[^]]*\]:)/ }
+    # Does the paragraph of line `j` end with it? A list item, a quote or a heading ends it too.
+    function ends(j) { return kind[j + 1] != "text" || text[j + 1] ~ /^[ \t]*([-+*][ \t]+[^ \t]|1[.)][ \t]+[^ \t]|>|#+([ \t]|$))/ }
+    # A label as it reads without emphasis, colon and case.
+    function loose(t) { gsub(/[*_]/, "", t); sub(/:$/, "", t); return tolower(t) }
+    # The label that `t` is nearly: "" if `t` is a label, or nothing like one.
+    function nearly(t) {
+      if (a_label(t)) return ""
+      if (loose(t) == loose(unix_label)) return unix_label
+      return loose(t) == loose(windows_label) ? windows_label : ""
+    }
+    # The paragraph before the fence of line `n` that is nearly a label (what shows no words
+    # between them is looked past); "" if there is none. A heading, a list item, a quote and a
+    # longer paragraph are no such paragraph.
+    function near_label(n,   j, t) {
+      for (j = n - 1; j >= 1 && seen(j) == ""; j--) { }
+      t = trim(text[j])
+      return begins(j) && nearly(t) != "" ? t : ""
+    }
+    # A label that is a paragraph of its own stands over its own block only. What is said of a
+    # label over a command block is said of that block (END); here, a label over anything else.
+    # Four columns in, it is code, which is refused by itself.
+    function stray_labels(   i, k, t, over) {
+      for (i = 1; i <= NR; i++) {
+        t = trim(text[i])
+        if (kind[i] != "text" || column[i] > 3 || !a_label(t) || !begins(i) || !ends(i)) continue
+        for (k = i + 1; k <= NR && seen(k) == ""; k++) { }
+        if (k in fence_opens) {
+          if (fence_opens[k] != "output") continue
+          over = "over the output block of line " k
+        } else if (k <= NR && a_label(trim(text[k]))) over = "over another label (line " k ")"
+        else over = "over nothing: no block follows it"
+        refuse(i, "the label `" t "` " over ": a label stands only right before the command block it is for")
+      }
+    }
+    # A block for one platform, written for the shell of that platform.
+    function alone(i) { return (blang[i] == "sh" && bscope[i] == "unix-only") || (blang[i] == "powershell" && bscope[i] == "windows-only") }
+    function judge(line, info,   parts, n, lang, low, extra, k, w, marks, reason, scope, ok, clash, other, at) {
       n = split(info, parts, ",")
       lang = n ? trim(parts[1]) : ""
       extra = ""
@@ -307,7 +399,7 @@ for page in "${pages[@]}"; do
         else refuse(line, "the language `" lang "` is not on the list: " choice)
         return
       }
-      if (lang in output) return   # output and configuration blocks
+      if (lang in output) { fence_opens[line] = "output"; return }   # output and configuration blocks
       marks = 0; scope = ""; reason = ""; ok = 1; clash = 0
       if (extra != "") { refuse(line, "`" extra "` in the info string is none of tested, untested=<reason>, unix-only, windows-only, both-shells"); ok = 0 }
       for (k = 2; k <= n; k++) {
@@ -331,6 +423,7 @@ for page in "${pages[@]}"; do
             ok = 0
           }
           scope = w
+          at = k
         }
         else { refuse(line, "`" w "` in the info string is none of tested, untested=<reason>, unix-only, windows-only, both-shells"); ok = 0 }
       }
@@ -340,6 +433,10 @@ for page in "${pages[@]}"; do
       else if (lang == "powershell" && scope == "both-shells") {
         refuse(line, "a `powershell` block that is `both-shells`: write a command both shells share once, as a `sh` block")
         ok = 0; scope = "refused"
+      }
+      if (scope != "" && scope != "refused" && at != n) {
+        refuse(line, "`" scope "` is not the last word of the info string: write the platform word last, after the mark")
+        ok = 0
       }
       if (marks == 0) { refuse(line, "a `" lang "` block with no mark: write `" lang ",tested` or `" lang ",untested=<reason>`"); ok = 0 }
       if (marks > 1) { refuse(line, "a `" lang "` block with " marks " marks, not one"); ok = 0 }
@@ -371,6 +468,7 @@ for page in "${pages[@]}"; do
       choice = "write a command block as " words(commands, command) ", with its mark, and an output or configuration block as " words(outputs, output)
       unix_label = "On Linux and macOS:"
       windows_label = "On Windows:"
+      for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i   # a byte, by what it is
     }
     NR == 1 && substr($0, 1, 3) == "\357\273\277" {
       refuse(1, "a byte order mark: save the page without it")
@@ -411,7 +509,7 @@ for page in "${pages[@]}"; do
         refuse(NR, "a line less indented than the fence of its block (line " fstart "), where a list item would end the block: indent it as the fence")
         fbad = 1
       }
-      if (cur) body[cur] = body[cur] shown($0, findent) "\n"
+      if (cur) { ascii($0); body[cur] = body[cur] shown($0, findent) "\n" }
       next
     }
     inquote { if (substr(rest, 1, 1) == ">" && cols <= 3) { kind[NR] = "fence"; next } inquote = 0 }
@@ -469,6 +567,7 @@ for page in "${pages[@]}"; do
       }
       if (opens(s)) {
         kind[NR] = "fence"
+        fence_opens[NR] = "other"   # `output`, if judge finds it so
         para = 0
         cur = 0
         if (quoted) {
@@ -488,6 +587,7 @@ for page in "${pages[@]}"; do
             cur = nb
             blabel[nb] = paragraph_before(NR, cols)
             babove[nb] = label_above(NR)
+            bnear[nb] = near_label(NR)
           }
         }
         next
@@ -541,21 +641,30 @@ for page in "${pages[@]}"; do
           }
         }
       }
+      # A block for each platform alone, one next to the other, with one text, is one command.
+      for (i = 1; i < nb; i++) {
+        if (alone(i) && alone(i + 1) && blang[i] != blang[i + 1] && bare(body[i]) == bare(body[i + 1])) {
+          refuse(bline[i], "a `" bscope[i] "` block next to a `" bscope[i + 1] "` one (line " bline[i + 1] ") with the same text: write the command once, as one `sh` block marked `both-shells`, with no label")
+        }
+      }
+      stray_labels()
       for (i = 1; i <= nb; i++) {
         if (blang[i] == "powershell" && bscope[i] != "windows-only" && bscope[i] != "refused" && !paired[i]) {
           refuse(bline[i], "a `powershell` block with no `sh` twin before it (or mark it `windows-only`)")
         }
         # The labels: none over a block for both shells; its own over a twin and over a block for
-        # one platform.
-        if (blang[i] == "sh" && bscope[i] == "both-shells" && babove[i] != "") {
-          refuse(bline[i], "a `both-shells` block under `" babove[i] "`: it is for both shells, so it has no label")
+        # one platform. A near-label is named as one, whichever of these it stands over.
+        if (blang[i] == "sh" && bscope[i] == "both-shells") {
+          if (bnear[i] != "") refuse(bline[i], "a `both-shells` block under `" bnear[i] "`, which is nearly the label `" nearly(bnear[i]) "`: it is for both shells, so it has no label")
+          else if (babove[i] != "") refuse(bline[i], "a `both-shells` block under `" babove[i] "`: it is for both shells, so it has no label")
         }
         what = ""
         if (twin[i] || paired[i]) what = "a `" blang[i] "` twin"
-        else if ((blang[i] == "sh" && bscope[i] == "unix-only") || (blang[i] == "powershell" && bscope[i] == "windows-only")) what = "a `" blang[i] "` block that is `" bscope[i] "`"
+        else if (alone(i)) what = "a `" blang[i] "` block that is `" bscope[i] "`"
         want = blang[i] == "sh" ? unix_label : windows_label
         if (what != "" && !is_label(blabel[i], want)) {
-          if (a_label(blabel[i])) refuse(bline[i], what " under `" blabel[i] "`: its label is `" want "`")
+          if (bnear[i] != "") refuse(bline[i], what " under `" bnear[i] "`, which is not a label: write exactly `" want "`")
+          else if (a_label(blabel[i])) refuse(bline[i], what " under `" blabel[i] "`: its label is `" want "`")
           else refuse(bline[i], what " without its label: write `" want "` as a paragraph of its own right before it (after an empty line, indented as the fence)")
         }
         if (bok[i]) {

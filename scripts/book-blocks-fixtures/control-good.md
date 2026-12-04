@@ -3,7 +3,7 @@
 A command that is the same in both shells is written once:
 
 ```sh,tested,both-shells
-mimlys --version
+mimlys	--version
 ```
 
 Twins, each under its label, with the other test's marker between a label and its fence:
