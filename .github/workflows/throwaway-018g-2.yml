@@ -1,0 +1,34 @@
+# Throwaway (handoff 018g-2): measurements only. Never merged.
+name: throwaway 018g-2
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: measure (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: the system calls, one by one
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe"
+          cc -O1 -pthread -Wall -o "$RUNNER_TEMP/probe/peer_probe" throwaway/peer_probe.c
+          cd "$RUNNER_TEMP/probe"
+          ./peer_probe 20000
+      - name: what tokio's connect and peer_cred answer
+        shell: bash
+        run: ROUNDS=20000 cargo test -p mimlys --test zz_peer_measure -- --nocapture --test-threads=1
