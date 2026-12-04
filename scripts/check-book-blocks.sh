@@ -255,11 +255,13 @@ for page in "${pages[@]}"; do
     # The paragraph of one line that stands right before a fence of line `n` indented `c` columns,
     # a `<!-- tested -->` line aside; "" if there is none. It is a paragraph of its own when an
     # empty line (or the top of the page) precedes it, and it belongs where the fence belongs (the
-    # same list item, or none) when it is indented as the fence is.
+    # same list item, or none) when it is indented as the fence is. What kind of line it is needs no
+    # look: a label inside a block or a comment has the closing line of that block between it and
+    # the fence, and raw HTML ends at the empty line before the label.
     function paragraph_before(n, c,   j) {
       j = back(n - 1)
       if (j >= 1 && kind[j] == "marker" && column[j] == c) j = back(j - 1)
-      if (j >= 1 && kind[j] == "text" && column[j] == c && (j == 1 || kind[j - 1] == "blank")) return trim(text[j])
+      if (j >= 1 && column[j] == c && (j == 1 || kind[j - 1] == "blank")) return trim(text[j])
       return ""
     }
     # The label a reader sees last before the fence of line `n`, however it is written there: a
