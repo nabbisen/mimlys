@@ -104,6 +104,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 17 | [018g-2 After review: a dead socket removed under the store's lock; the daemon's removal tested; daemon stop tells the truth; a peer that closed read alike on macOS](./018g-the-socket-appears-whole/implementation-handoff.md#after-review-018g-2) | REQ-SEC-016 | 018g |
 | 18 | [018d-7 After review: a command the same in both shells shown once, twins labelled with their platform](./018d-the-book/implementation-handoff.md#after-review-018d-7) | RFC 018 | 018d-6 |
 | 19 | [018d-8 After review: one command shown once, a label over its own block, ASCII commands, the platform word last](./018d-the-book/implementation-handoff.md#after-review-018d-8) | RFC 018 | 018d-7 |
+| 20 | [018g-3 After review: a daemon that finds a daemon holding the store exits at once; `daemon stop` has one bound; a daemon met while it ends is no failure](./018g-the-socket-appears-whole/implementation-handoff.md#after-review-018g-3) | REQ-CLI-008 | 018g-2 |
 
 ## Release 0.14
 

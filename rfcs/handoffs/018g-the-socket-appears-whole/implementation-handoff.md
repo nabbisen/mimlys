@@ -1,6 +1,6 @@
 # Handoff 018g — The daemon's socket appears whole (a defect found on `main`)
 
-**Status (2026-12-04): landed at `ded05e8`** (`.git-exclude/reviewed/handoff-018g/README.md`); **018g-2 is ready** (below).
+**Status (2026-12-04): landed at `ded05e8`** (`.git-exclude/reviewed/handoff-018g/README.md`); **018g-2 landed at `6165bd2`** (`.git-exclude/reviewed/handoff-018g-2/README.md`); **018g-3 is ready** (below).
 
 **Not a phase of RFC 018.** This is a defect of 0.14's daemon (RFC 014), found on `main` during 0.15. It ships in 0.15.
 
@@ -82,7 +82,7 @@ As read on `main` at `a8a214f`; check it.
 
 ## After review: 018g-2
 
-**Status (2026-12-04): ready;** items 5 and 6 were added the same day, after `main` went red at `800d8d6`. One PR, on `main` at or after the commit that carries this section. §19 is amended first: the look before the rename; "A dead daemon"; `daemon stop`; and the table's row.
+**Status (2026-12-05): done** (landed at `6165bd2`). Items 5 and 6 were added on 2026-12-04, after `main` went red at `800d8d6`. One PR, on `main` at or after the commit that carries this section. §19 is amended first: the look before the rename; "A dead daemon"; `daemon stop`; and the table's row.
 
 1. **A client removes a dead daemon's socket only while it holds the store's lock** (018g's question 3).
    - **Today:** `connect.rs`, `reach` with `remove_dead`, probes the lock, then removes the socket. A daemon that took the lock and placed its socket in between would lose it.
@@ -124,3 +124,35 @@ As read on `main` at `a8a214f`; check it.
 4. `ENOTCONN` read as before (a socket said to be unusable): item 5's test fails on macOS.
 
 **Return:** `.git-exclude/review-requests/018g-2-after-review/README.md`, with CI's skips against the baseline. A CHANGELOG line under `### Fixed` for item 3, and one for item 5: on macOS, a daemon that refused a client could be reported as a socket that cannot be used, saying `not connected`.
+
+## After review: 018g-3
+
+**Status (2026-12-05): ready.** One PR, on `main` at or after the commit that carries this section. **Specification**, amended first:
+- §19, on-demand start: "A daemon that finds the store held by a daemon exits at once", and "A daemon met while it ends";
+- §19, `daemon stop`: "The wait has one bound", a `stop` that finds no daemon answering, and `toolchain revoke --all`;
+- §18: `daemon stop` and `daemon restart` among the commands with a report of their own;
+- REQ-CLI-008: who removes a stale socket, and when `stop` reports a stop.
+
+1. **The cure at the source** (018g-2's question, accepted). A daemon that finds the store's lock held by a daemon (the holder's record matches a daemon's record in the registry) exits at once, naming it; its client connects to the holder. A holder that is no daemon is waited for, LIM-O3, as today. A lock taken for an instant by a reader's probe is retried briefly, and not taken for a daemon's: say how long, and why that is enough.
+   - **Then say what 018g-2's settle time** (LIM-O3 + 100 ms after each `stop`) still guards. If nothing, remove it, and `daemon stop` is 1.1 s faster again. If something, keep it and name what.
+2. **`daemon stop` has one bound** (the lead's finding in 018g-2): LIM-O23 from the first daemon's answer, not counted again for each daemon it stops. Under `on_demand`, commands that keep coming cannot keep a `stop` going. A daemon that holds the store when the bound is reached is named, and the command fails, as in 018g-2.
+3. **A `daemon stop` that finds no daemon answering while a daemon holds the store** (018g-2's question 2) fails the same way, naming it. A store held by an embedded command is no daemon: `stop` says that no daemon runs, and names the command's pid.
+4. **`toolchain revoke --all`** (Windows, 018g-2's question 3) stops the daemon through the same wait, and reports its outcome in the same words and fields.
+5. **A daemon met while it ends.** Since 018g-2, a daemon that closed without a word is "did not greet", on Linux and macOS alike. A command that meets a daemon as it ends (its idle exit, or a `stop`) must not fail for that. It runs as it would have with no daemon: embedded under `manual`, or it starts one under `on_demand`.
+   - **Measure first,** on Linux and macOS: in what order a daemon ending closes its listener, removes its socket and releases the store's lock, and which of 018g-2's events a client can meet in each window.
+   - **Then choose** how the client tells the two apart: a daemon that refused the client (it holds the store) from one that is ending (the store is free, or is freed within a short wait). A refusal must stay "did not greet", and 018g-2's three tests of item 5 must still pass. If no clean rule exists, say so as a question, and change nothing.
+6. **Tests the lead's mutations asked for:**
+   - **which line is said** of a dead daemon's socket: `this command runs embedded` for an embedded command, and not under `on_demand` or `--detach`;
+   - **`init` removes a dead daemon's socket** after taking the lock.
+
+**Not needed:** a test of a stop that stops a daemon twice. It needs a daemon that still answers after its answer to `stop`, and no seam makes one. 018g-2's `Stopped::add` test covers the merged task lists.
+
+**Tests:** a unit test of each rule of items 1 to 4, on the fake clock of `stop_wait` where it applies. For item 1, an integration test: two on-demand starts at once, with the first daemon stopped while the second would have waited. The second has exited, and the lock is free when `stop` returns, with no settle time if item 1 removes it. For item 5, a test per event that the measurement shows a client can meet.
+
+**Mutations:**
+1. a daemon that finds a daemon holding the store waits, as before: item 1's test fails;
+2. the bound counted again for each daemon stopped: item 2's test fails;
+3. a `stop` with no daemon answering and the store held by a daemon reports `running: false`: item 3's test fails;
+4. a daemon met while it ends read as "did not greet": item 5's test fails.
+
+**Return:** `.git-exclude/review-requests/018g-3-after-review/README.md`, with CI's skips against the baseline. A CHANGELOG line under `### Fixed` for items 2 and 5; item 1 amends 018g-2's entry for `daemon stop` if the settle time goes. Every commit is signed off (`git commit -s`).

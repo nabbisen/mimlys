@@ -1,6 +1,6 @@
 # Handoff 018d — The book, published and rewritten for a newcomer (release 0.15, phase 4)
 
-**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 landed at `038036d`** (`.git-exclude/reviewed/handoff-018d-5/README.md`); **018d-6 landed at `cac5f8b`** (`.git-exclude/reviewed/handoff-018d-6/README.md`); **018d-7 landed at `de64b64`** (`.git-exclude/reviewed/handoff-018d-7/README.md`); **018d-8 is ready** (below).
+**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 landed at `038036d`** (`.git-exclude/reviewed/handoff-018d-5/README.md`); **018d-6 landed at `cac5f8b`** (`.git-exclude/reviewed/handoff-018d-6/README.md`); **018d-7 landed at `de64b64`** (`.git-exclude/reviewed/handoff-018d-7/README.md`); **018d-8 landed at `2055677`** (`.git-exclude/reviewed/handoff-018d-8/README.md`). Nothing further is open in this handoff: the next change to the check is a Markdown parser, in the release that prepares 1.0 (ROADMAP).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 8, and its 018d row. **From.** The scope of 0.15, authorized by the owner on 2026-11-30. The owner's answer on publishing: not only at release tags. The owner configured Pages to build from a workflow.
 
@@ -234,7 +234,7 @@ Every commit is signed off (`git commit -s`).
 
 ## After review: 018d-8
 
-**Status (2026-12-04): ready.** One PR, on `main` at or after the commit that carries this section. §22.3 is amended first: "A command is shown once", "Which renderer judges", the unclosed `<!--`, and "What the check does not see".
+**Status (2026-12-05): done** (landed at `2055677`, rebased onto 018g-2 with no change). One PR, on `main` at or after the commit that carries this section. §22.3 is amended first: "A command is shown once", "Which renderer judges", the unclosed `<!--`, and "What the check does not see".
 
 1. **One command, shown once** (question 1). A `unix-only` block next to a `windows-only` one of the same text is refused, as identical twins are. The text is compared as for twins.
 2. **A label over its own block only** (question 4). A label over an output block, over another label or over nothing is refused.
