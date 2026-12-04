@@ -1,0 +1,45 @@
+# Throwaway (handoff 018g-2): repeated runs and the macOS mutation. Never merged.
+name: throwaway 018g-2
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  stress:
+    name: stress (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: head, repeated
+        shell: bash
+        run: bash throwaway/stress.sh head
+      - name: base 703c1d9, repeated
+        shell: bash
+        run: |
+          git checkout -q 703c1d9 -- crates
+          bash throwaway/stress.sh base
+      - name: mutation 4, ENOTCONN of the credentials read as before
+        shell: bash
+        run: |
+          git checkout -q c8937d2 -- crates
+          python3 -I throwaway/mutate4.py
+          git diff --stat HEAD -- crates
+          cargo test -p mimlys --all-features --no-fail-fast --lib --test daemon_lifecycle -- daemon:: req_sec_016 2>&1 | tee mutation4.log || true
+          echo "== mutation 4 on $RUNNER_OS: failures =="
+          grep -E "test result|\.\.\. FAILED" mutation4.log
+          echo "== what was said =="
+          grep -E "not connected|cannot be used" mutation4.log | head -20 || true
