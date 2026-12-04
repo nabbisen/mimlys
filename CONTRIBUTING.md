@@ -24,6 +24,8 @@ git rebase --signoff origin/main       # every commit of your branch
 
 `origin/main` stands for the `main` of this repository, whatever your remote for it is called.
 
+GitHub's "Update branch" merges, and the check refuses a merge commit; choose "Update with rebase", or rebase locally. A suggestion committed from a review has no sign-off either; bring it into your branch (`git pull --rebase`), and if its author is you, with the name and address of your git settings, the same commands add it.
+
 ## How a change goes
 
 1. **Open an issue first** for anything beyond a small fix.

@@ -1,0 +1,26 @@
+name: Question
+description: Something you want to know that is neither a bug nor a feature.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **A vulnerability does not go here, and not in any public issue.** A way past one of mimlys's boundaries is [reported privately](https://github.com/nabbisen/mimlys/security/advisories/new).
+
+        This issue is public. Look over what you paste for anything you would rather not share.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you are trying to do
+      description: And what you want to know about it.
+    validations:
+      required: true
+  - type: textarea
+    id: read
+    attributes:
+      label: What you have read
+      description: A page of the book, if any.
+  - type: input
+    id: version
+    attributes:
+      label: mimlys --version
+      description: What it prints, if you have mimlys installed.
