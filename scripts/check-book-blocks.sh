@@ -65,8 +65,10 @@
 #   - a fence inside a comment or raw HTML; `<pre>`, `<script>`, `<style>`, `<textarea>`, and
 #     `<?...` or `<!...` that is not a comment;
 #   - a `<!--` that its line does not close, unless it starts a comment of several lines at the
-#     margin: in a quote, a list item, raw HTML or after another comment it would hide what
-#     follows (a label, but not the block under it) from the reader;
+#     margin: in a quote, a list item, raw HTML or after another comment, GitHub (where the
+#     README is read) drops what follows up to the next `-->`, so that a label is gone and the
+#     block under it still shows. mdbook 0.5.4 closes such a comment itself and hides nothing.
+#     One in a paragraph's own text would show as text; it is refused with the others;
 #   - an mdbook `{{#...}}` directive other than `{{#title }}`;
 #   - a byte order mark, and a carriage return inside a line.
 #
