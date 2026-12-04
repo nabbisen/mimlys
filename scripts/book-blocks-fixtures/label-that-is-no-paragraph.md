@@ -27,10 +27,6 @@ On Windows:
 
 -->
 
-<div>
-On Windows:
-</div>
-
 ```text
 
 On Windows:
