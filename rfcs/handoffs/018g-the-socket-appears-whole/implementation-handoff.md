@@ -1,6 +1,6 @@
 # Handoff 018g — The daemon's socket appears whole (a defect found on `main`)
 
-**Status (2026-12-03): ready.**
+**Status (2026-12-04): landed at `ded05e8`** (`.git-exclude/reviewed/handoff-018g/README.md`); **018g-2 is ready** (below).
 
 **Not a phase of RFC 018.** This is a defect of 0.14's daemon (RFC 014), found on `main` during 0.15. It ships in 0.15.
 
@@ -79,3 +79,38 @@ As read on `main` at `a8a214f`; check it.
 - **What it holds:** the two repeated runs, the mutations, and CI's run, with every skip against its baseline (28, 28, 21, 25; 0, 0, 0, 2; 0, 0, 0, 2).
 - **A CHANGELOG entry** under `### Fixed`: two commands started at once could find the daemon's socket before its mode was set, refuse it, and advise removing it.
 - **Every commit is signed off** (`git commit -s`).
+
+## After review: 018g-2
+
+**Status (2026-12-04): ready.** One PR, on `main` at or after the commit that carries this section. §19 is amended first: the look before the rename; "A dead daemon"; `daemon stop`; and the table's row.
+
+1. **A client removes a dead daemon's socket only while it holds the store's lock** (018g's question 3).
+   - **Today:** `connect.rs`, `reach` with `remove_dead`, probes the lock, then removes the socket. A daemon that took the lock and placed its socket in between would lose it.
+   - **Needed:**
+     - an embedded command that writes removes the stale socket after it has taken the store's lock (it takes the lock anyway);
+     - a command that takes no lock leaves the socket;
+     - `daemon not running` is still said once per command.
+   - **Name the commands that pass `remove_dead` today,** and say what each does now.
+2. **The daemon's own removal of a stale socket is tested** (the lead's mutation survived).
+   - **The finding:** with `bind`'s removal of a stale socket at the final path taken out, all 69 daemon tests passed, because a client had always removed it first.
+   - **After item 1:** `daemon start` over a killed daemon's socket reaches the daemon's removal.
+   - **The test:** kill a daemon (SIGKILL), leaving `d-<hash>.sock`; `daemon start` succeeds, and one socket is left, mode 0600.
+3. **`daemon stop` says the daemon stopped only when the store's lock is free** (018g's question 2, confirmed in the code).
+   - **Today:** `stop_daemon`, `daemon/command.rs`, leaves its wait for the lock when LIM-O23 passes, and reports `running: false` either way. Meanwhile the loser of two on-demand starts, which waits LIM-O3 for the lock, can take the store a moment after the first daemon ends, and serve.
+   - **Needed:**
+     - when the stopped daemon has ended and another holds the store, `daemon stop` stops that one too, and names both pids, in text and in `--json`;
+     - if the store is still held when the wait ends, the command fails (`unavailable`), naming the holder's pid when it can be read, and does not say `running: false`.
+   - **Say whether a better cure exists at the source:** a waiting daemon that gets the lock only after the daemon it waited on has ended. If one does, propose it as a question; do not build it.
+4. **Question 1 (the look before the rename):** accepted, and written into §19, the open instant included. No change.
+
+**Tests:**
+- **Item 1:** a unit test of `reach`. With the store's lock held by the test, a stale socket is not removed by a command that takes no lock.
+- **Item 2:** as above.
+- **Item 3:** two daemons, the second waiting for the lock through a test seam. `daemon stop` ends both, names both, and the store's lock is free when it returns. With the second held past the wait, the command fails, naming it.
+
+**Mutations:**
+1. the removal back before the lock is taken: item 1's test fails;
+2. `bind`'s removal of a stale final socket taken out: item 2's test fails;
+3. `stop_daemon` reporting `running: false` after its wait runs out: item 3's test fails.
+
+**Return:** `.git-exclude/review-requests/018g-2-after-review/README.md`, with CI's skips against the baseline. A CHANGELOG line under `### Fixed` for item 3.

@@ -1,6 +1,6 @@
 # Handoff 018d — The book, published and rewritten for a newcomer (release 0.15, phase 4)
 
-**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 landed at `038036d`** (`.git-exclude/reviewed/handoff-018d-5/README.md`); **018d-6 is ready** (below).
+**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 landed at `038036d`** (`.git-exclude/reviewed/handoff-018d-5/README.md`); **018d-6 landed at `cac5f8b`** (`.git-exclude/reviewed/handoff-018d-6/README.md`). Nothing further is open in this handoff.
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 8, and its 018d row. **From.** The scope of 0.15, authorized by the owner on 2026-11-30. The owner's answer on publishing: not only at release tags. The owner configured Pages to build from a workflow.
 
@@ -166,7 +166,7 @@ Each PR is based on the one below it. **When a lower PR changes after review, br
 
 ## After review: 018d-6
 
-**Status (2026-12-03): ready.** Two fixtures, one PR; the check's code changes only if a fixture shows it must. §22.3 is amended first: it now names what the check refuses because it cannot read it (018d-5's question 1).
+**Status (2026-12-04): done** (landed at `cac5f8b`). Two fixtures, one PR; the check's code changes only if a fixture shows it must. §22.3 is amended first: it now names what the check refuses because it cannot read it (018d-5's question 1).
 
 1. **`<pre>` with attributes** (the architect's mutation survived). In `check-book-blocks.sh`, the pattern `<pre([ \t\/>]|$)` narrowed to `<pre>`: every verdict stayed as written, because `read-pre.md` holds a bare `<pre>`. So `<pre class="language-ksh">`, which mdbook renders as a block the runner never runs, would pass unseen. Add a fixture with an attribute, and one with `<PRE>` in capitals if the check folds case there (it does: `tolower`).
 2. **A widely spaced thematic break** (the lead's survivor). With the thematic-break line of `content()` removed, every verdict stayed as written. The line is what keeps `*     *     *` from being refused as indented code. Add a passing fixture holding such a rule, followed by a marked block, so that removing the line fails the test.

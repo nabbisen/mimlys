@@ -1,6 +1,6 @@
 # Handoff 018b — `mimlys demo` and `mimlys init` (release 0.15, phase 2)
 
-**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 landed at `a9a52e0`** (`.git-exclude/reviewed/handoff-018b-5/README.md`); **018b-6 is ready** (below).
+**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 landed at `a9a52e0`** (`.git-exclude/reviewed/handoff-018b-5/README.md`); **018b-6 landed at `3fe8f1d`** (`.git-exclude/reviewed/handoff-018b-6/README.md`); **018b-7 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 5 and 6, with the note of 2026-12-02 on decision 5. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
@@ -153,7 +153,7 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 
 ## After review: 018b-6
 
-**Status (2026-12-02): ready.** One item, from the lead's mutation in the review of 018b-5 (it survived). §10.1 is amended first.
+**Status (2026-12-04): done** (landed at `3fe8f1d`). One item, from the lead's mutation in the review of 018b-5 (it survived). §10.1 is amended first.
 
 1. **The card for a task whose profile the configuration no longer has.**
    - **Today:** `ReadApp::on_reject_of` and `App::on_reject_of` read such a profile as `continue`, and the card says `[r]eject (the model proposes again)`. That is a promise the runtime does not keep: a rejection of that task, `r` or `h`, is refused (`reject_action` reads `profile_of` before anything else: `invalid_request`, "profile … is not in the policy"), and its next step cannot run (`loop_.rs`, `profile_of`).
@@ -171,3 +171,36 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 **No book or CHANGELOG entry** (the wording is new in this release). **Return:** `.git-exclude/review-requests/018b-6-after-review/README.md`.
 
 **Sign-off (added 2026-12-03):** from 018e, landed at `ee6036d`, CI's `dco` job refuses a pull-request commit without its author's `Signed-off-by:`. PR #261's commit `c6d4766` has none. When you rebase it on `main`, sign it off (`git rebase --signoff origin/main`), and force-push your own branch.
+
+## After review: 018b-7
+
+**Status (2026-12-04): ready.** One PR. §10.1 is amended first: "Every decision that would set such a task running is refused the same way", and "A step that nevertheless cannot read its task's profile halts the task".
+
+**The finding** (018b-6's question 1, confirmed in the code). A task waits at its card, and its profile is then taken out of the configuration.
+- **What happens:** `approve` records the approval and sets the task running. Only the next step reads the profile, and fails with `invalid_request`.
+  - **Embedded,** the task is left `running` with nothing running it.
+  - **Served,** `approve` does not return.
+- **Why:** `approve_action` (`mimlys-core/src/runtime/control.rs`) checks `ensure_backend_configured`, but never the profile. `resume_task` does the same. `reject_action` reads the profile before recording, which is why a rejection is refused cleanly.
+
+1. **One check before every decision that sets a task running.**
+   - **What it checks:** the backend and the profile are both configured, and it reads them as the step will.
+   - **Where it runs:** `approve` of an action or of a plan, `answer`, and `task resume`.
+   - **What it does:** it runs before anything is recorded. A missing profile is `invalid_request` with today's words ("profile … is not in the policy"), and the task stays as it was, at its card.
+   - **The name:** say what you call it. If any other command sets a task running, name it and give it the same check.
+2. **A step that cannot read its task's profile halts the task `policy`,** naming the profile, and answers whoever follows the task. This is the defence behind item 1, for a configuration that changes under a running task (a daemon reloads none today, so say whether it can happen at all). Never leave a task `running` because a step failed before it ran anything.
+3. **The served hang.** Find why the served `approve` did not return.
+   - **What to look for:** what the daemon's driver does with the step's error, and what the follower waits for. Say it in the request, from the code.
+   - **What to fix:** whatever item 2 does not already fix. A follower must always be answered when its task stops moving.
+
+**Question 2 of 018b-6** (a configuration that does not resolve gives `None`): right. The card makes no claim.
+
+**Tests** (embedded and served, each through `run_bounded`):
+- **`approve`, `answer`, `task resume` and a plan's `approve`:** for a task whose profile is gone, each is refused with `invalid_request`. The task stays `waiting_user` with its approval or question pending, and `task show` still shows the card. Once the profile is back, `approve` goes through and the task runs.
+- **The served `approve` returns** within its test's bound. This is the test that would have hung.
+- **Item 2:** through a test seam, or in a core unit test of the step, a step whose profile cannot be read halts the task `policy`, naming the profile.
+
+**Mutations:**
+1. the check removed from `approve_action`: the approve test fails, and the served one fails by its bound, not by hanging forever;
+2. item 2's halt removed: its test fails.
+
+**Return:** `.git-exclude/review-requests/018b-7-after-review/README.md`, with CI's skips against the baseline. A CHANGELOG entry under `### Fixed`.

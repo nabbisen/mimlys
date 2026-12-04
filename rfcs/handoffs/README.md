@@ -100,6 +100,8 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 13 | [018d-6 After review: fixtures for `<pre>` with attributes and a spaced thematic break](./018d-the-book/implementation-handoff.md#after-review-018d-6) | RFC 018 | 018d-5 |
 | 14 | [018e-2 After review: a question form; updating a branch without a merge commit](./018e-the-projects-face/implementation-handoff.md#after-review-018e-2) | RFC 018 | 018e |
 | 15 | [018g The daemon's socket appears whole (a defect found on `main`)](./018g-the-socket-appears-whole/implementation-handoff.md) | REQ-SEC-016 | — |
+| 16 | [018b-7 After review: no decision sets a task running whose profile is gone; the served approve returns](./018b-demo-and-init/implementation-handoff.md#after-review-018b-7) | RFC 018 | 018b-6 |
+| 17 | [018g-2 After review: a dead socket removed under the store's lock; the daemon's removal tested; daemon stop tells the truth](./018g-the-socket-appears-whole/implementation-handoff.md#after-review-018g-2) | REQ-SEC-016 | 018g |
 
 ## Release 0.14
 
