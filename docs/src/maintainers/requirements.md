@@ -836,7 +836,7 @@ Each release tag shall have ready-made archives for the platforms CI tests, buil
 The book shall be published as one site: at its root the book of the latest release, at `/dev/` the book of `main` under a banner, every page naming its version, rebuilt on every push to `main` and at every published release. (RFC 018 decision 8; external design §22.2)
 
 ### REQ-ENG-009 Tested blocks — M10 · T
-Every command block in the pages for new users shall be run in CI on the platforms it is written for, or carry a reason from a fixed set why it is not; a block with neither, or a Unix block without its PowerShell twin, shall fail CI. (RFC 018 decision 8; external design §22.3)
+Every command block in the pages for new users shall be run in CI on the platforms it is written for, or carry a reason from a fixed set why it is not; a block with neither, or a Unix block that is neither run in both shells nor followed by its PowerShell twin, shall fail CI. A command that is the same in both shells shall be shown once, and twins that differ shall each be labelled with their platform, so that a reader never sees one command twice or has to guess which block is theirs. (RFC 018 decision 8; external design §22.3)
 
 ### REQ-ENG-010 Contributions — M10 · T
 A contribution shall be accepted under the Developer Certificate of Origin, with no CLA, Apache-2.0 inbound and outbound. Every commit of a pull request shall carry a `Signed-off-by:` trailer naming its author, checked in CI. A vulnerability shall be reported privately through GitHub's private vulnerability reporting, and no project file shall give a personal address. (RFC 018 decision 9)

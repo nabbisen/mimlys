@@ -1,6 +1,6 @@
 # Handoff 018d — The book, published and rewritten for a newcomer (release 0.15, phase 4)
 
-**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 landed at `038036d`** (`.git-exclude/reviewed/handoff-018d-5/README.md`); **018d-6 landed at `cac5f8b`** (`.git-exclude/reviewed/handoff-018d-6/README.md`). Nothing further is open in this handoff.
+**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 landed at `038036d`** (`.git-exclude/reviewed/handoff-018d-5/README.md`); **018d-6 landed at `cac5f8b`** (`.git-exclude/reviewed/handoff-018d-6/README.md`); **018d-7 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 8, and its 018d row. **From.** The scope of 0.15, authorized by the owner on 2026-11-30. The owner's answer on publishing: not only at release tags. The owner configured Pages to build from a workflow.
 
@@ -183,3 +183,51 @@ Each PR is based on the one below it. **When a lower PR changes after review, br
 2. the thematic-break line of `content()` removed: the new fixture fails.
 
 **Return:** `.git-exclude/review-requests/018d-6-after-review/README.md`, with CI's skips against the baseline. Every commit is signed off (`git commit -s`): the `dco` job is on `main` from 018e.
+
+## After review: 018d-7
+
+**Status (2026-12-04): ready.** One PR, on `main` at or after the commit that carries this section. **From:** the owner's finding of 2026-12-04, that the README shows `mimlys demo --yes` and `mimlys init` twice. **Specification:** §22.3, "Which shell, at a glance", and REQ-ENG-009, amended first.
+
+**Today** (as read on `main` at `8780dc0`; check it). Neither GitHub nor the book shows a block's language, and no twin carries a label:
+- **28 of the 37 pairs** on the 13 pages for new users are the same text in both shells. The reader sees each command twice: in the README, all four steps (`cargo install mimlys --locked`, `mimlys demo --yes`, `mimlys init`, `mimlys run …`).
+- **The 9 pairs that differ** (`getting-started.md` 114, 164, 212, 235, 259; `install.md` 27, 63; `uninstalling.md` 39, 61) do not say which block is for which platform. A Windows reader meets the `sh` block first.
+
+**Items:**
+1. **The check** (`check-book-blocks.sh`) admits `both-shells` and refuses, each with its own reason:
+   - twins of the same text, byte for byte (the reason says to write the command once, `both-shells`);
+   - a twin, or a block for one platform, without its label; a `both-shells` block under a label;
+   - `both-shells` on a `powershell` block, or beside `unix-only` or `windows-only`.
+
+   The label is the last paragraph before the block, and is exactly `On Linux and macOS:` or `On Windows:`. A `<!-- tested -->` marker may stand between the label and the fence. The header comment states the rule.
+2. **The runner** (`tests/book_blocks.rs`) runs a `both-shells` block with `sh -e` on Linux and macOS and as a `powershell` block on Windows. Its counts stay equal to the check's. `tests/book_examples.rs` reads a `both-shells` block after its marker as it reads a `sh` one today. Say what, if anything, it needed.
+3. **The pages:**
+   - every identical pair becomes one `both-shells` block;
+   - every differing pair gets its two labels.
+
+   Change no command. Where the prose before a pair said "in another terminal" or the like, it still reads right before one block. The README's four steps then show each command once.
+4. **`repository-guards.md`'s row** for the `book-blocks` jobs names the new refusals and `both-shells`.
+5. **The CHANGELOG:** 0.15 is not released, so amend 018d's entry under `[Unreleased]`, `### Changed`, and add none. Today it says "with PowerShell beside every `sh` block". It should say instead that a command the same in both shells is shown once, and a command that differs is labelled `On Linux and macOS:` and `On Windows:`. Its list of what the check refuses names the new refusals.
+
+**Tests:**
+- **One fixture for each new refusal:**
+  - identical twins;
+  - a `sh` twin with no label;
+  - a `powershell` twin with no label;
+  - `On Windows:` before a `sh` twin;
+  - a `both-shells` block under a label;
+  - `both-shells` on a `powershell` block;
+  - `both-shells` with `unix-only`.
+- **The control page** holds a `both-shells` block, a labelled pair with a `<!-- tested -->` marker between label and fence, and a labelled `unix-only` block.
+- **A runner unit test:** a `both-shells` block is run on this platform, whichever it is.
+- **After the change,** a scan of the pages finds no identical pair and no unlabelled twin. Paste its output, before and after.
+
+**Mutations:**
+1. the identical-twins refusal removed: its fixture fails;
+2. the label compared without its colon, or case-insensitively: a fixture fails (add one if none does);
+3. the runner skipping `both-shells` blocks on Windows: the check's and the runner's counts differ, and the test fails.
+
+**Return:** `.git-exclude/review-requests/018d-7-after-review/README.md`, with:
+- the README's "Four steps" as rendered, before and after;
+- CI's skips against the baseline (28, 28, 21, 25; 0, 0, 0, 2; 0, 0, 0, 2).
+
+Every commit is signed off (`git commit -s`).

@@ -1342,12 +1342,19 @@ Every task records the decision, event and action schema versions, the policy ha
 
 Anything else is refused, naming the line and the language, and so is a block with no language. The spelling is exact: `Bash`, `SH` or `PowerShell` is refused with the spelling to use. A new output language is added to the list on purpose, in the check and its fixtures together.
 
-**Pairs.** A `sh` block is followed by its `powershell` twin, and the reverse, unless it carries `unix-only` or `windows-only` (`sh,tested,unix-only`). Output and configuration blocks (`text`, `toml`, `json`) are not command blocks.
+**Which shell, at a glance** (from 0.15; the owner's finding of 2026-12-04, that the README showed `mimlys demo --yes` and `mimlys init` twice). Neither GitHub nor the book shows a block's language. So a reader sees two identical blocks as the same command written twice, and cannot tell which of two different blocks is theirs. A command block is therefore exactly one of these:
+- **One block for both shells,** when the command is the same in both: a `sh` block marked `both-shells`, written last (`sh,tested,both-shells`), with no twin and no label. The runner runs it with `sh` on Linux and macOS and with `powershell` on Windows. RFC 018's "PowerShell beside `sh` for every command a user types" is met by this one block, run in both.
+- **Twins,** when the command differs: a `sh` block followed by its `powershell` twin, each under its label. The label is a paragraph of its own, the last one before the block: exactly `On Linux and macOS:` before the `sh` twin, and exactly `On Windows:` before the `powershell` one. A `<!-- tested -->` marker of `tests/book_examples.rs` may stand between the label and the fence.
+- **A block for one platform:** `unix-only` on a `sh` block, under `On Linux and macOS:`; `windows-only` on a `powershell` block, under `On Windows:`.
+
+`unix-only`, `windows-only` and `both-shells` exclude one another, and `both-shells` is written on a `sh` block only, so that a command has one spelling. Output and configuration blocks (`text`, `toml`, `json`, `diff`) are not command blocks and carry no label.
 
 **The check,** `scripts/check-book-blocks.sh`, is a job of its own in `ci.yml`. The same job runs its committed test: fixture pages for every refusal below and a control page that passes. It fails on:
 - a command block with no mark, or two marks;
 - a reason outside the set;
 - a missing twin;
+- **twins whose text is the same,** byte for byte: the refusal says to write the command once, `both-shells`;
+- **a missing or wrong label:** a twin, or a block for one platform, without its label; a `both-shells` block under either label; `both-shells` on a `powershell` block, or beside `unix-only` or `windows-only`;
 - a block whose language is not on the list, or that has none;
 - a page the check cannot read as the book's structure (`README.md` missing, no "For new users" part in `SUMMARY.md`, a line of that part that is not one link to a `.md` page, a linked page that is not a file);
 - **what it cannot read as mdbook renders it.** The check reads a page line by line, so a block it might misread is refused, never passed:
@@ -1362,7 +1369,7 @@ Anything else is refused, naming the line and the language, and so is a block wi
   Such a page is written another way: a command under a nested list item, or inside a note, is moved out of it.
 
 **The runner,** a test of `crates/mimlys` (`tests/book_blocks.rs`), runs the `tested` blocks:
-- **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows (`powershell -NoProfile`, `$ErrorActionPreference = 'Stop'`).
+- **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows (`powershell -NoProfile`, `$ErrorActionPreference = 'Stop'`). A `both-shells` block runs in both: with `sh -e` on Linux and macOS, and as a `powershell` block on Windows.
 - **In what world:** a page's blocks run in order, in one world of their own: a temporary home and data directory, with the built `mimlys` and `mimlys-worker` first on `PATH`, and nothing of the runner's.
 - **What passes:** a block passes when it exits 0.
 - **What fails:** a block that needs something the world lacks fails, and says which page and block failed.
