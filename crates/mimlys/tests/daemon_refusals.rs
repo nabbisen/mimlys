@@ -79,7 +79,12 @@ impl Env {
                 .unwrap()
                 .flatten()
                 .map(|e| e.path())
-                .find(|p| p.extension().is_some_and(|e| e == "sock"))
+                // The final name alone (external design §19.5): not the one it is bound as.
+                .find(|p| {
+                    p.extension().is_some_and(|e| e == "sock")
+                        && p.file_name()
+                            .is_some_and(|n| n.to_string_lossy().starts_with("d-"))
+                })
                 .expect("the daemon's socket");
             let stream = Stream::connect(path).unwrap();
             stream

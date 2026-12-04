@@ -81,7 +81,7 @@ impl Socket {
     }
 
     fn attempt(&self) -> Attempt {
-        match connect::reach(&self.run_dir, &self.data_dir, &self.loaded, false) {
+        match connect::reach(&self.run_dir, &self.data_dir, &self.loaded) {
             Ok(Reach::Daemon(daemon)) if daemon.usable() => Attempt::Usable(daemon),
             Ok(Reach::Daemon(daemon)) => Attempt::Refused(daemon.refusal()),
             Ok(_) => Attempt::Broken("no daemon answers".to_owned()),
@@ -259,7 +259,7 @@ impl Socket {
                 // the follower's poll covers the moments between.
                 while !ended.load(Ordering::SeqCst) {
                     let Ok(Reach::Daemon(mut daemon)) =
-                        connect::reach(&run_dir, &data_dir, &loaded, false)
+                        connect::reach(&run_dir, &data_dir, &loaded)
                     else {
                         std::thread::sleep(std::time::Duration::from_millis(250));
                         continue;

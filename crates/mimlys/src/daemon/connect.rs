@@ -8,9 +8,11 @@
 //! after it, with the keyed hash of each secret under the daemon's salt, and the daemon's answer.
 //!
 //! **A dead daemon.** A socket that refuses the connection, or does not answer within LIM-O14,
-//! while the store's lock is free, is a daemon that is gone: the client removes the socket and
-//! says so once. With the lock held the daemon is starting, or is another runtime, and nothing
-//! is removed.
+//! while the store's lock is free, is a daemon that is gone, and the client says so once. With
+//! the lock held the daemon is starting, or is another runtime. **Looking removes nothing:** the
+//! lock was only looked at, and a daemon that takes it a moment later places its socket at the
+//! same path. The stale socket is removed by who holds the store's lock: the next daemon, or an
+//! embedded command that writes ([`remove_stale_socket`]).
 
 use crate::app::AppError;
 use crate::config::Loaded;
@@ -68,11 +70,11 @@ impl Daemon {
 pub enum Reach {
     /// There is none: no directory, no socket.
     None,
-    /// There was a socket and no daemon behind it: the socket was removed (when the caller asked
-    /// for that), and the client says `daemon not running` once.
+    /// There was a socket and no daemon behind it, the store's lock free: the client says
+    /// `daemon not running` once. The socket is left where it is.
     Dead,
     /// A socket that does not answer, the store's lock held: a daemon that is starting, or
-    /// another runtime. Nothing was removed.
+    /// another runtime.
     Unready,
     /// A daemon, greeted.
     Daemon(Box<Daemon>),
@@ -131,6 +133,10 @@ enum Connected {
     Stream(Stream, Peer),
     /// Refused, or not answered within LIM-O14: nobody is there.
     Silent,
+    /// Connected, and the peer had closed before its credentials could be read (macOS; Linux
+    /// gives them still, and reads the end of the stream at the greeting). Nothing was sent.
+    #[cfg(unix)]
+    Gone,
     /// There is no pipe of that name (Windows: a pipe lasts as long as its process, so a name that
     /// is not there is no daemon, and there is no stale socket to remove).
     #[cfg(windows)]
@@ -160,65 +166,82 @@ fn connect(path: &Path) -> Connected {
     }
 }
 
+/// The test seam of a peer that has closed before its credentials are read (handoff 018g-2):
+/// with `MIMLYS_CONNECT_AWAITS_PEER=<file>`, a client, **in a build with `debug_assertions` on
+/// only**, writes the file once it is connected and then waits until the other end has sent
+/// something or closed (at most 60 s), so that a daemon that refuses it has closed by the time
+/// it looks. Nothing is read.
+#[cfg(unix)]
+pub const AWAITS_PEER_ENV: &str = "MIMLYS_CONNECT_AWAITS_PEER";
+
 /// Connects to the socket within LIM-O14 and reads the peer's credentials. The tokio runtime of
 /// one thread makes the connection, so that the call is made from anywhere (inside an executor,
 /// or none).
 #[cfg(unix)]
 fn connect(path: &Path) -> Connected {
     let path = path.to_owned();
-    let work =
-        std::thread::Builder::new()
-            .name("daemon-connect".into())
-            .spawn(move || {
-                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    return Connected::Silent;
-                };
-                runtime.block_on(async {
-                    let wait = Duration::from_millis(LIM_O14_DAEMON_CONNECT_MS);
-                    let stream =
-                        match tokio::time::timeout(wait, tokio::net::UnixStream::connect(&path))
-                            .await
-                        {
-                            Ok(Ok(stream)) => stream,
-                            Ok(Err(e)) => {
-                                return match e.kind() {
-                                    std::io::ErrorKind::ConnectionRefused
-                                    | std::io::ErrorKind::NotFound => Connected::Silent,
-                                    kind => Connected::Refused(SocketError::Io {
-                                        what: "connecting to the daemon",
-                                        kind,
-                                    }),
-                                };
-                            }
-                            Err(_) => return Connected::Silent,
+    let work = std::thread::Builder::new()
+        .name("daemon-connect".into())
+        .spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return Connected::Silent;
+            };
+            runtime.block_on(async {
+                let wait = Duration::from_millis(LIM_O14_DAEMON_CONNECT_MS);
+                let stream = match tokio::time::timeout(
+                    wait,
+                    tokio::net::UnixStream::connect(&path),
+                )
+                .await
+                {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(e)) => {
+                        return match e.kind() {
+                            std::io::ErrorKind::ConnectionRefused
+                            | std::io::ErrorKind::NotFound => Connected::Silent,
+                            kind => Connected::Refused(SocketError::Io {
+                                what: "connecting to the daemon",
+                                kind,
+                            }),
                         };
-                    let cred = match stream.peer_cred() {
-                        Ok(cred) => cred,
-                        // A daemon that has gone already (macOS answers `EINVAL`) is not there.
-                        Err(e) if plat::is_peer_gone(&e) => return Connected::Silent,
-                        Err(e) => {
-                            return Connected::Refused(SocketError::Io {
-                                what: "reading the daemon's credentials",
-                                kind: e.kind(),
-                            });
-                        }
-                    };
-                    // The client sends nothing to a daemon of another user.
-                    let peer = match Peer::admit(&cred) {
-                        Ok(peer) => peer,
-                        Err(e) => return Connected::Refused(e),
-                    };
-                    match stream.into_std() {
-                        Ok(std) if plat::set_nonblocking(&std, false).is_ok() => {
-                            Connected::Stream(std, peer)
-                        }
-                        _ => Connected::Silent,
                     }
-                })
-            });
+                    Err(_) => return Connected::Silent,
+                };
+                if cfg!(debug_assertions)
+                    && let Some(marker) = std::env::var_os(AWAITS_PEER_ENV)
+                    && std::fs::write(marker, b"connected").is_ok()
+                {
+                    let _ = tokio::time::timeout(Duration::from_secs(60), stream.readable()).await;
+                }
+                let cred = match stream.peer_cred() {
+                    Ok(cred) => cred,
+                    // Closed already: it cannot be checked, so nothing is sent to it.
+                    Err(e) if plat::is_peer_gone_before_its_credentials(&e) => {
+                        return Connected::Gone;
+                    }
+                    Err(e) => {
+                        return Connected::Refused(SocketError::Io {
+                            what: "reading the daemon's credentials",
+                            kind: e.kind(),
+                        });
+                    }
+                };
+                // The client sends nothing to a daemon of another user.
+                let peer = match Peer::admit(&cred) {
+                    Ok(peer) => peer,
+                    Err(e) => return Connected::Refused(e),
+                };
+                match stream.into_std() {
+                    Ok(std) if plat::set_nonblocking(&std, false).is_ok() => {
+                        Connected::Stream(std, peer)
+                    }
+                    _ => Connected::Silent,
+                }
+            })
+        });
     match work.map(std::thread::JoinHandle::join) {
         Ok(Ok(connected)) => connected,
         _ => Connected::Silent,
@@ -315,14 +338,9 @@ fn locate(_run_dir: &Path, data_dir: &Path) -> Result<Option<PathBuf>, ReachErro
         .map_err(ReachError::Socket)
 }
 
-/// Looks for the daemon of `data_dir` in the registry's directory `run_dir`, and greets it. With
-/// `remove_dead`, the socket of a dead daemon is removed.
-pub fn reach(
-    run_dir: &Path,
-    data_dir: &Path,
-    loaded: &Loaded,
-    remove_dead: bool,
-) -> Result<Reach, ReachError> {
+/// Looks for the daemon of `data_dir` in the registry's directory `run_dir`, and greets it. It
+/// removes nothing (external design §19.5).
+pub fn reach(run_dir: &Path, data_dir: &Path, loaded: &Loaded) -> Result<Reach, ReachError> {
     let Some(path) = locate(run_dir, data_dir)? else {
         return Ok(Reach::None);
     };
@@ -331,6 +349,10 @@ pub fn reach(
             greet(stream, peer, path, loaded).map(|d| Reach::Daemon(Box::new(d)))
         }
         Connected::Refused(e) => Err(ReachError::Socket(e)),
+        // One event, one outcome (external design §19.5): what Linux reads of a daemon that
+        // closed without a word is the end of the stream where its hello should be.
+        #[cfg(unix)]
+        Connected::Gone => Err(hello_error(&FrameError::Eof)),
         #[cfg(windows)]
         Connected::Absent => Ok(Reach::None),
         Connected::Silent => {
@@ -341,17 +363,28 @@ pub fn reach(
             if !free {
                 return Ok(Reach::Unready);
             }
-            // (A pipe lasts as long as its process: there is no file of a dead daemon to remove.)
-            #[cfg(unix)]
-            if remove_dead {
-                let _ = std::fs::remove_file(&path);
-            }
-            #[cfg(windows)]
-            let _ = remove_dead;
             Ok(Reach::Dead)
         }
     }
 }
+
+/// Removes the socket a dead daemon left. **Only for a caller that holds the store's lock:** no
+/// daemon of this store lives then, and none can place its socket until the lock is released, so
+/// what is at the socket's path is nobody's (external design §19.5). A directory that fails the
+/// client's check is not used. A failure leaves the file for the next one; the command goes on.
+#[cfg(unix)]
+pub fn remove_stale_socket(run_dir: &Path, data_dir: &Path) {
+    let Ok(Some(path)) = plat::socket_path(run_dir, data_dir) else {
+        return;
+    };
+    if plat::check_directory(run_dir).is_ok() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// A pipe lasts as long as its process: a dead daemon leaves nothing to remove.
+#[cfg(windows)]
+pub fn remove_stale_socket(_run_dir: &Path, _data_dir: &Path) {}
 
 #[cfg(all(test, unix))]
 mod tests;

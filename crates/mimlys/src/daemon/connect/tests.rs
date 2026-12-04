@@ -19,16 +19,10 @@ fn req_cli_008_without_a_socket_there_is_no_daemon() {
     let data = base.path().join("data");
     std::fs::create_dir(&data).unwrap();
     let run = base.path().join("run");
-    assert!(matches!(
-        reach(&run, &data, &loaded(), true),
-        Ok(Reach::None)
-    ));
+    assert!(matches!(reach(&run, &data, &loaded()), Ok(Reach::None)));
     std::fs::create_dir(&run).unwrap();
     private(&run);
-    assert!(matches!(
-        reach(&run, &data, &loaded(), true),
-        Ok(Reach::None)
-    ));
+    assert!(matches!(reach(&run, &data, &loaded()), Ok(Reach::None)));
 }
 
 /// REQ-SEC-016: a registry directory that is not 0700 is refused before anything is sent, when a
@@ -42,14 +36,11 @@ fn req_sec_016_a_client_refuses_a_directory_that_is_not_0700() {
     let run = base.path().join("run");
     std::fs::create_dir(&run).unwrap();
     std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(matches!(
-        reach(&run, &data, &loaded(), true),
-        Ok(Reach::None)
-    ));
+    assert!(matches!(reach(&run, &data, &loaded()), Ok(Reach::None)));
     let path = socket::socket_path(&run, &data).unwrap().unwrap();
     let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let refused = reach(&run, &data, &loaded(), true).err().unwrap();
+    let refused = reach(&run, &data, &loaded()).err().unwrap();
     assert!(matches!(
         &refused,
         ReachError::Socket(SocketError::Directory {
@@ -124,10 +115,13 @@ fn req_sec_016_what_a_client_refuses_of_a_socket_is_a_place_or_a_daemon_it_canno
     }
 }
 
-/// REQ-CLI-008, external design §20: a socket whose daemon is gone, with the store's lock free,
-/// is removed, and the client says that the daemon is not running.
+/// REQ-CLI-008, external design §19.5 (handoff 018g-2): **looking for a daemon removes nothing.**
+/// A socket whose daemon is gone is `Dead` with the store's lock free and `Unready` with the lock
+/// held (by the test), and it is there after either: the one who takes the store's lock removes it
+/// ([`remove_stale_socket`]), because a daemon may take the lock the moment after this client has
+/// looked at it. (`mutation: the removal back before the lock is taken`)
 #[test]
-fn req_cli_008_a_dead_daemons_socket_is_removed() {
+fn req_cli_008_looking_for_a_daemon_never_removes_a_stale_socket() {
     let base = tempfile::tempdir().unwrap();
     let data = base.path().join("data");
     std::fs::create_dir(&data).unwrap();
@@ -138,22 +132,24 @@ fn req_cli_008_a_dead_daemons_socket_is_removed() {
     // A socket file that nobody listens on: bound and dropped.
     drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(path.exists());
-    // Asked not to remove it, the client leaves it.
-    assert!(matches!(
-        reach(&run, &data, &loaded(), false),
-        Ok(Reach::Dead)
-    ));
-    assert!(path.exists(), "not removed when not asked");
-    assert!(matches!(
-        reach(&run, &data, &loaded(), true),
-        Ok(Reach::Dead)
-    ));
+    for _ in 0..2 {
+        assert!(matches!(reach(&run, &data, &loaded()), Ok(Reach::Dead)));
+        assert!(path.exists(), "left where it is");
+    }
+    {
+        let _store = mimlys_persist::open(&data).unwrap();
+        assert!(matches!(reach(&run, &data, &loaded()), Ok(Reach::Unready)));
+        assert!(path.exists(), "left while another holds the store");
+    }
+    // The holder of the lock removes it, and only from a directory that passes the check.
+    let _store = mimlys_persist::open(&data).unwrap();
+    std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
+    remove_stale_socket(&run, &data);
+    assert!(path.exists(), "a directory that is not 0700 is not used");
+    private(&run);
+    remove_stale_socket(&run, &data);
     assert!(!path.exists(), "the stale socket was removed");
-    assert!(matches!(
-        reach(&run, &data, &loaded(), true),
-        Ok(Reach::None)
-    ));
+    assert!(matches!(reach(&run, &data, &loaded()), Ok(Reach::None)));
 }
 
 /// REQ-SEC-016, external design §19.5 (014c-6): **a client reads the answer of a daemon that
@@ -197,7 +193,7 @@ fn req_sec_016_a_client_reads_a_refusal_in_a_word_it_does_not_know_from_a_daemon
         }
     });
     for _ in 0..TIMES {
-        let Ok(Reach::Daemon(daemon)) = reach(&run, &data, &loaded(), false) else {
+        let Ok(Reach::Daemon(daemon)) = reach(&run, &data, &loaded()) else {
             panic!("a daemon that refused: its answer is read")
         };
         assert!(!daemon.usable());
@@ -228,7 +224,7 @@ fn req_sec_016_a_client_refuses_a_socket_that_is_not_0600() {
     let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).unwrap();
     assert!(matches!(
-        reach(&run, &data, &loaded(), true).err().unwrap(),
+        reach(&run, &data, &loaded()).err().unwrap(),
         ReachError::Socket(SocketError::File {
             fault: socket::Fault::Mode(0o660),
             ..

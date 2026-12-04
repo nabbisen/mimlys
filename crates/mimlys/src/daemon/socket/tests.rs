@@ -339,3 +339,29 @@ fn ed_19_5_a_peer_that_went_without_a_word_is_the_end_of_the_stream() {
         ));
     }
 }
+
+/// External design §19.5 (handoff 018g-2): **of the credentials of a peer**, `ENOTCONN` and
+/// `EINVAL` mean that it has closed; of a socket's option, `ENOTCONN` stays an error; and no other
+/// error of either is read as a peer that has gone.
+#[test]
+fn ed_19_5_the_credentials_of_a_peer_that_closed_are_not_a_fault_of_the_socket() {
+    let error = |errno: rustix::io::Errno| std::io::Error::from_raw_os_error(errno.raw_os_error());
+    for gone in [rustix::io::Errno::INVAL, rustix::io::Errno::NOTCONN] {
+        assert!(
+            is_peer_gone_before_its_credentials(&error(gone)),
+            "{gone:?}"
+        );
+    }
+    assert!(!is_peer_gone(&error(rustix::io::Errno::NOTCONN)));
+    for other in [
+        rustix::io::Errno::BADF,
+        rustix::io::Errno::PERM,
+        rustix::io::Errno::NOTSOCK,
+        rustix::io::Errno::NOMEM,
+    ] {
+        assert!(
+            !is_peer_gone_before_its_credentials(&error(other)),
+            "{other:?}"
+        );
+    }
+}

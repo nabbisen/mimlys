@@ -722,6 +722,16 @@ pub fn store_in_use(data_dir: &Path) -> AppError {
 }
 
 impl App {
+    /// Removes the socket a daemon that died left for this data directory (external design
+    /// §19.5). **For an embedded command's app, which holds the store's lock**, and for no other:
+    /// an app served by a daemon holds no lock, and the daemon removes the stale socket itself as
+    /// it binds its own.
+    pub fn remove_stale_socket(&self) {
+        if let Ok(run_dir) = &self.registry_dir {
+            crate::daemon::connect::remove_stale_socket(run_dir, &self.data_dir);
+        }
+    }
+
     /// Opens the data directory, recovers, checks consistency and builds
     /// the runtime (REQ-PERS-006, REQ-PERS-007).
     pub fn open(loaded: Loaded) -> Result<Self, AppError> {

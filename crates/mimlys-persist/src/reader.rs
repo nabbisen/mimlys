@@ -135,8 +135,10 @@ fn schema_version(conn: &Connection) -> Result<u32, PersistenceError> {
 }
 
 /// Tests the lock without keeping it: a shared try-lock on the lock file,
-/// released at once. A lock file that does not exist was never taken.
-fn lock_state(data_dir: &Path) -> LockState {
+/// released at once. A lock file that does not exist was never taken. The
+/// database is not opened, so the answer is the lock's own whatever the
+/// database's schema is.
+pub fn lock_state(data_dir: &Path) -> LockState {
     let Ok(file) = File::open(data_dir.join("mimlys.lock")) else {
         return LockState::Free;
     };

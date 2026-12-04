@@ -770,7 +770,13 @@ async fn run(cli: Cli, out: &Output) -> Result<(), AppError> {
     // refusal is made where the store is opened (`App::open`), by one function.
     let mut app = match served {
         Some(transport) => App::open_served(loaded, transport, None)?,
-        None => App::open(loaded)?,
+        None => {
+            let app = App::open(loaded)?;
+            // The store's lock is ours: a dead daemon's socket can be removed (§19.5). A command
+            // that fails to take the lock leaves it.
+            app.remove_stale_socket();
+            app
+        }
     };
     app.detach = detach;
     // A task runs on the backend named `default`, and no command picks another when there is
@@ -898,15 +904,19 @@ fn route(
     command: &Command,
 ) -> Result<Option<std::sync::Arc<dyn mimlys::client::Transport>>, AppError> {
     use mimlys::daemon::command as lifecycle;
-    let daemon = match lifecycle::find(loaded, false)? {
+    let on_demand = loaded.config.runtime.serve == mimlys::config::ServeMode::OnDemand
+        && starts_a_daemon(command);
+    // A dead daemon's socket is said, with "runs embedded" only for a command that goes on so.
+    let gone = if on_demand || detach_of(command) {
+        lifecycle::Gone::Say
+    } else {
+        lifecycle::Gone::SayRunsEmbedded
+    };
+    let daemon = match lifecycle::find(loaded, gone)? {
         Some(daemon) => daemon,
         // No daemon: `manual` (the default) runs embedded; `on_demand` starts one, and a start
         // that fails is the command's failure, never a silent run of another mode (§19.5).
-        None if loaded.config.runtime.serve == mimlys::config::ServeMode::OnDemand
-            && starts_a_daemon(command) =>
-        {
-            lifecycle::start_on_demand(loaded)?
-        }
+        None if on_demand => lifecycle::start_on_demand(loaded)?,
         None => return Ok(None),
     };
     if !daemon.usable() {

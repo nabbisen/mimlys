@@ -658,6 +658,8 @@ async fn follow_up(
             return ("skipped", "skipped".to_owned());
         }
     };
+    // The store's lock is ours, as for any embedded command that writes (§19.5).
+    app.remove_stale_socket();
     let interpreter = if answers.install_interpreter {
         install_interpreter(&app, shown)
     } else {

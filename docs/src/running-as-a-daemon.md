@@ -48,7 +48,10 @@ mimlys daemon stop                               # pause what runs, list it, end
   seconds; an action that cannot be undone, such as a call to an external tool that writes, is
   waited for, and the command says which one and until when at the latest). It lists every task it
   paused and every task that waited in line, with how to resume each, and ends the daemon.
-  **Nothing resumes by itself.**
+  **Nothing resumes by itself.** It says that the daemon stopped only when the store is free
+  again: a second daemon that was waiting for the store (two commands that started one at once)
+  is stopped too, and named. If another process still holds the store two minutes later, the
+  command fails and names it.
 - **`daemon restart`** is a stop, a start, and the resumption of exactly the tasks that the stop
   paused, then the tasks that waited in line, put back in it in their order. Each is said by name.
 - **`daemon status`** shows the daemon's process, version, uptime and where it listens (a socket

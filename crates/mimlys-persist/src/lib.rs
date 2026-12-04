@@ -15,5 +15,5 @@ pub mod snapshots;
 pub mod sqlite;
 pub mod store;
 
-pub use reader::{LockState, ReadStore, open_read_only};
+pub use reader::{LockState, ReadStore, lock_state, open_read_only};
 pub use sqlite::{SCHEMA_VERSION, Store, open};

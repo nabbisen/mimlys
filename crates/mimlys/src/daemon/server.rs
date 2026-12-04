@@ -1337,6 +1337,12 @@ async fn accept_until_stopped(served: &Arc<Served>, listener: tokio::net::UnixLi
                             continue;
                         }
                     },
+                    // A client that closed already: on macOS its credentials are not given
+                    // then, and there is nobody to serve (external design §19.5).
+                    Err(e) if plat::is_peer_gone_before_its_credentials(&e) => {
+                        tracing::debug!("a client closed before it could be checked");
+                        continue;
+                    }
                     Err(e) => {
                         tracing::warn!("the credentials of a client could not be read ({e}): refused");
                         continue;

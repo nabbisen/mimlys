@@ -167,6 +167,15 @@ pub fn is_peer_gone(error: &std::io::Error) -> bool {
     error.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error())
 }
 
+/// Whether `error` is what reading the credentials of a peer that has closed answers (external
+/// design §19.5). Linux still gives them. macOS does not: reading the peer's pid
+/// (`LOCAL_PEEREPID`, the first of tokio's two calls) answers `ENOTCONN`, whether the peer had
+/// accepted the connection or never did, and `EINVAL` has been seen too (handoff 014c-6). Only
+/// for the credentials: of a socket option, `ENOTCONN` is not read this way.
+pub fn is_peer_gone_before_its_credentials(error: &std::io::Error) -> bool {
+    is_peer_gone(error) || error.raw_os_error() == Some(rustix::io::Errno::NOTCONN.raw_os_error())
+}
+
 /// The outcome of setting an option of a socket, with the peer's end read as no fault: an option
 /// that macOS refuses with `EINVAL` because the peer has closed is `Ok`. What the peer sent
 /// before it went is still there to read, as it is on Linux; a peer that sent nothing is read as

@@ -144,9 +144,13 @@ pub fn daemon_unusable(detail: &str) -> String {
     }
 }
 
-/// A socket whose daemon is gone: removed, and the command runs embedded (§20); said once.
-pub const DAEMON_NOT_RUNNING: &str =
-    "daemon not running (a stale socket was removed); this command runs embedded";
+/// A socket whose daemon is gone (§19.5, §20); said once per command. It does not say that the
+/// socket was removed: only who holds the store's lock removes it.
+pub const DAEMON_NOT_RUNNING: &str = "daemon not running (it left its socket behind)";
+
+/// [`DAEMON_NOT_RUNNING`], for a command that runs tasks and goes on without a daemon.
+pub const DAEMON_NOT_RUNNING_RUNS_EMBEDDED: &str =
+    "daemon not running (it left its socket behind); this command runs embedded";
 
 /// What answered at the socket did not greet as a daemon does.
 pub fn daemon_hello_failed(why: &str) -> String {
@@ -217,6 +221,30 @@ pub fn daemon_start_timed_out(ms: u64, log: &std::path::Path) -> String {
 /// `daemon stop`: the daemon ended.
 pub fn daemon_stopped(pid: u32) -> String {
     format!("the daemon (pid {pid}) stopped")
+}
+
+/// `daemon stop`: a daemon that took the store while the first one was stopping, stopped too.
+pub fn daemon_also_stopped(pid: u32) -> String {
+    format!(
+        "the daemon (pid {pid}) had taken the store while that one was stopping, and is stopped too"
+    )
+}
+
+/// `daemon stop`: the store's lock was still held when the wait for it ran out (§19.5): the
+/// daemons that answered `stop`, and who holds the store, where that can be read.
+pub fn daemon_store_still_held(answered: &[u32], holder: Option<u32>) -> String {
+    let answered = answered
+        .iter()
+        .map(|pid| format!("pid {pid}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let holder = holder.map_or_else(
+        || "a process whose id cannot be read".to_owned(),
+        |pid| format!("process {pid}"),
+    );
+    format!(
+        "the store is still held by {holder} after `stop` was answered ({answered}), so mimlys does not say that no daemon runs: wait for that process to end, or end it, and run `mimlys daemon status`"
+    )
 }
 
 /// `daemon stop`: a task it paused, and how to resume it.
