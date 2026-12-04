@@ -3,7 +3,8 @@
 //!
 //! - **The socket** is `d-<hash>.sock` in the registry's directory, mode 0600. The hash is of the
 //!   data directory's canonical path, so that a user with two stores has two daemons and the path
-//!   fits the platform's limit for a socket.
+//!   fits the platform's limit for a socket. It appears at that path whole: the daemon binds it
+//!   as `n-<hash>.sock`, sets its mode, and renames it ([`temporary_path`]).
 //! - **The directory is checked by both ends** before use: owned by the user, mode 0700, not a
 //!   link. So is the socket's own file.
 //! - **The peer is checked by both ends:** the daemon refuses every uid but its own, and the
@@ -148,6 +149,15 @@ pub fn socket_path(run_dir: &Path, data_dir: &Path) -> Result<Option<PathBuf>, S
         return Err(SocketError::PathTooLong { path, len });
     }
     Ok(Some(path))
+}
+
+/// The name the daemon binds its socket under, before it renames it to `socket` (external design
+/// §19.5): `n-<hash>.sock` for `d-<hash>.sock`, in the same directory. It is of the same length,
+/// so a path that [`socket_path`] accepted fits the platform's limit under this name too. No client
+/// looks for it.
+pub fn temporary_path(socket: &Path) -> PathBuf {
+    let name = socket.file_name().unwrap_or_default().to_string_lossy();
+    socket.with_file_name(name.replacen("d-", "n-", 1))
 }
 
 /// Whether `error` is what macOS answers to a socket option of a socket whose peer has gone

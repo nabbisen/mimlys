@@ -33,6 +33,18 @@ fn ed_19_5_the_socket_is_named_from_the_data_directorys_canonical_path() {
     assert_eq!(socket_path(&run, &base.path().join("none")).unwrap(), None);
 }
 
+/// External design §19.5 (handoff 018g): the name the socket is bound under before its rename is
+/// beside it and of its length, so that the platform's limit holds for it as for the socket; only
+/// the file's name differs, whatever the directory is called.
+#[test]
+fn ed_19_5_the_temporary_name_is_beside_the_sockets_and_of_its_length() {
+    let run = Path::new("/run/d-here");
+    let socket = run.join("d-0123456789ab.sock");
+    let temporary = temporary_path(&socket);
+    assert_eq!(temporary, run.join("n-0123456789ab.sock"));
+    assert_eq!(temporary.as_os_str().len(), socket.as_os_str().len());
+}
+
 /// External design §19.5, §20: a path past the platform's limit for a socket is refused, saying
 /// why, and never truncated.
 #[test]
