@@ -79,7 +79,8 @@ impl Block {
         let runs = |shell| match shell {
             Lang::Sh => self.lang == Lang::Sh && !self.windows_only,
             Lang::PowerShell => {
-                self.both_shells || (self.lang == Lang::PowerShell && !self.unix_only)
+                // THROWAWAY (018d-7, mutation 3): the runner skips both-shells blocks on Windows.
+                self.lang == Lang::PowerShell && !self.unix_only
             }
         };
         let shell = match platform {
