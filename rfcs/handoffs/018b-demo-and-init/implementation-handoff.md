@@ -169,3 +169,5 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 2. the unknown profile read as `halt` (the lead's).
 
 **No book or CHANGELOG entry** (the wording is new in this release). **Return:** `.git-exclude/review-requests/018b-6-after-review/README.md`.
+
+**Sign-off (added 2026-12-03):** from 018e, landed at `ee6036d`, CI's `dco` job refuses a pull-request commit without its author's `Signed-off-by:`. PR #261's commit `c6d4766` has none. When you rebase it on `main`, sign it off (`git rebase --signoff origin/main`), and force-push your own branch.

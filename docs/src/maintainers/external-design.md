@@ -1349,7 +1349,17 @@ Anything else is refused, naming the line and the language, and so is a block wi
 - a reason outside the set;
 - a missing twin;
 - a block whose language is not on the list, or that has none;
-- a page the check cannot read as the book's structure (`README.md` missing, no "For new users" part in `SUMMARY.md`, a linked page that is not a file).
+- a page the check cannot read as the book's structure (`README.md` missing, no "For new users" part in `SUMMARY.md`, a line of that part that is not one link to a `.md` page, a linked page that is not a file);
+- **what it cannot read as mdbook renders it.** The check reads a page line by line, so a block it might misread is refused, never passed:
+  - an indented code block;
+  - a fence in a block quote, on a list marker's line, or indented four columns or more;
+  - a closing fence, or a line of a block, out of step with its opening fence;
+  - a fence inside a comment or raw HTML;
+  - `<pre>`, `<script>`, `<style>` and `<textarea>`;
+  - an mdbook `{{#…}}` directive other than `{{#title …}}`;
+  - a byte order mark, or a bare carriage return.
+
+  Such a page is written another way: a command under a nested list item, or inside a note, is moved out of it.
 
 **The runner,** a test of `crates/mimlys` (`tests/book_blocks.rs`), runs the `tested` blocks:
 - **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows (`powershell -NoProfile`, `$ErrorActionPreference = 'Stop'`).
@@ -1364,7 +1374,7 @@ Anything else is refused, naming the line and the language, and so is a block wi
 - **A vulnerability** is reported through GitHub's private vulnerability reporting, and nowhere else (`SECURITY.md`). No project file gives a personal address; GitHub's no-reply address of a commit's author is not personal in this sense.
 - **A contribution** is accepted under the Developer Certificate of Origin 1.1, with no CLA, Apache-2.0 inbound and outbound (`CONTRIBUTING.md`).
 - **The sign-off check,** `scripts/check-dco.sh`, is a job of its own in `ci.yml`, on pull requests only, with `contents: read` alone. Every commit between the pull request's base and its head carries, in its trailer block, the line `Signed-off-by: <author name> <author email>`, equal to the commit's own author as recorded (no mailmap, no case folding, the whole line). A merge commit is refused. A range the check cannot read, or an empty one, is refused. Its output names commits by id only.
-- **The issue forms** ask a bug for `mimlys --version`, the platform and `mimlys status --json`, and point a vulnerability to private reporting.
+- **The issue forms** are a bug, a feature and a question; blank issues are off. A bug asks for `mimlys --version`, the platform and `mimlys status --json`. Each form, and the chooser, points a vulnerability to private reporting.
 
 ---
 

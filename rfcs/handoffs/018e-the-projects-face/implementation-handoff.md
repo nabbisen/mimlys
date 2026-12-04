@@ -1,6 +1,6 @@
 # Handoff 018e — The project's face (release 0.15, phase 5)
 
-**Status (2026-12-03): ready.**
+**Status (2026-12-03): landed at `ee6036d`** (`.git-exclude/reviewed/handoff-018e/README.md`); **018e-2 landed at `8471c1b`** (`.git-exclude/reviewed/handoff-018e-2/README.md`). Nothing further is open in this handoff.
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 9. **From.** The scope of 0.15, authorized by the owner on 2026-11-30:
 - contributions accepted, under the DCO;
@@ -86,3 +86,26 @@ These are as found on `main` at `c67c855`; check them.
 - **The review request** at `.git-exclude/review-requests/018e-the-projects-face/README.md`, citing RFC 018 decision 9 and REQ-ENG-010.
 - **What it holds:** each file's full text, the check's test output, the mutations, and CI's run, with every skip against its baseline (28, 28, 21, 25; 0, 0, 0, 2; 0, 0, 0, 2).
 - **Questions expected:** a promise in `SECURITY.md` that one maintainer could not keep. Say so, rather than soften it yourself.
+
+## After review: 018e-2
+
+**Status (2026-12-04): done**, landed at `8471c1b` with the review's wording of item 2. Small, one PR. External design §22.4 is written (it was missing, and turned `main`'s documentation job red from `4fb8ace` until `a8a214f`).
+
+1. **A place for a question** (question 5). With blank issues off, a newcomer who has a question, neither a bug nor a feature, has nowhere to go and may be confused. Add `.github/ISSUE_TEMPLATE/question.yml`:
+   - what you are trying to do;
+   - what you have read (a page of the book, if any);
+   - `mimlys --version`, not required.
+
+   The chooser then offers a bug, a feature, a question, private reporting and the book. Validate the form as you did the others.
+2. **Updating a branch on GitHub** (question 4). In `CONTRIBUTING.md`, after the sign-off commands, one line: GitHub's "Update branch" merges, and the check refuses a merge commit; choose "Update with rebase", or rebase locally. A suggestion committed from a review has no sign-off either; the same commands add it. **This was wrong** (the dev team's finding): only the commit's author can add the sign-off the check wants. The landed wording is: make the change in a commit of your own instead. No repository setting is used for this: the owner keeps the repository's configuration plain.
+
+**Answered:**
+- **Question 1:** the architect reworded "What happens next" in `SECURITY.md`, in the landed commit `ee6036d`. A fix is prepared in private where it can be, and tested on `main` before its release, because GitHub runs no CI on a temporary private fork. A report with no fix is published with what is known.
+- **Question 2:** accepted. A reporter without a GitHub account has no private channel. REQ-ENG-010 allows no address in project files.
+- **Question 3:** right. A no-reply address is not personal; §22.4 says so.
+- **Question 6:** the README's links to new pages answer 404 until 0.15.0 is published. That is expected, and checked at the publication.
+- **Decisions 1 to 11:** accepted, the Rust test `dco_rule.rs` included.
+
+**Tests:** the issue forms validated, as before, and the chooser seen on GitHub after landing (by the architect).
+
+**Return:** `.git-exclude/review-requests/018e-2-after-review/README.md`.

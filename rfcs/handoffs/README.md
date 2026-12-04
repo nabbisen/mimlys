@@ -97,6 +97,9 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 10 | [018d-4 After review: a release rebuilds the book by dispatch, mdbook with no cache, the block check's refusals tested, links checked](./018d-the-book/implementation-handoff.md#after-review-018d-4) | RFC 018 | 018d |
 | 11 | [018d-5 After review: the block check admits a list of languages; structural fixtures](./018d-the-book/implementation-handoff.md#after-review-018d-5) | RFC 018 | 018d-4 |
 | 12 | [018e The project's face: SECURITY.md, CONTRIBUTING.md under the DCO, the sign-off check, the templates](./018e-the-projects-face/implementation-handoff.md) | RFC 018 | — |
+| 13 | [018d-6 After review: fixtures for `<pre>` with attributes and a spaced thematic break](./018d-the-book/implementation-handoff.md#after-review-018d-6) | RFC 018 | 018d-5 |
+| 14 | [018e-2 After review: a question form; updating a branch without a merge commit](./018e-the-projects-face/implementation-handoff.md#after-review-018e-2) | RFC 018 | 018e |
+| 15 | [018g The daemon's socket appears whole (a defect found on `main`)](./018g-the-socket-appears-whole/implementation-handoff.md) | REQ-SEC-016 | — |
 
 ## Release 0.14
 

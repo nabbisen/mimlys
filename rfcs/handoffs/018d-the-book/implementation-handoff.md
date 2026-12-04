@@ -1,6 +1,6 @@
 # Handoff 018d — The book, published and rewritten for a newcomer (release 0.15, phase 4)
 
-**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 is ready** (below).
+**Status (2026-12-03): PRs 1 to 3 landed at `abb1c15`** (`.git-exclude/reviewed/handoff-018d/README.md`); **018d-4 landed at `b98ba4e`** (`.git-exclude/reviewed/handoff-018d-4/README.md`); **018d-5 landed at `038036d`** (`.git-exclude/reviewed/handoff-018d-5/README.md`); **018d-6 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 8, and its 018d row. **From.** The scope of 0.15, authorized by the owner on 2026-11-30. The owner's answer on publishing: not only at release tags. The owner configured Pages to build from a workflow.
 
@@ -141,7 +141,7 @@ Each PR is based on the one below it. **When a lower PR changes after review, br
 
 ## After review: 018d-5
 
-**Status (2026-12-03): ready.** Small, one PR. §22.3 is amended first.
+**Status (2026-12-03): done** (landed at `038036d`, rebased by the architect on 018e). Small, one PR. §22.3 is amended first.
 
 1. **The block check admits a list of languages and refuses the rest** (018d-4's question 1; the lead confirmed it in the code).
    - **Today:** `check-book-blocks.sh` refuses a fixed list of shell names, case-sensitively, and takes any other language for an output block. So `Bash`, `SH`, `PowerShell`, `ksh`, `dash`, `csh` or `nu` passes unmarked and untested.
@@ -163,3 +163,23 @@ Each PR is based on the one below it. **When a lower PR changes after review, br
 2. a case-insensitive comparison: `SH` passes, and its fixture fails.
 
 **Return:** `.git-exclude/review-requests/018d-5-after-review/README.md`, with CI's skips against the baseline.
+
+## After review: 018d-6
+
+**Status (2026-12-03): ready.** Two fixtures, one PR; the check's code changes only if a fixture shows it must. §22.3 is amended first: it now names what the check refuses because it cannot read it (018d-5's question 1).
+
+1. **`<pre>` with attributes** (the architect's mutation survived). In `check-book-blocks.sh`, the pattern `<pre([ \t\/>]|$)` narrowed to `<pre>`: every verdict stayed as written, because `read-pre.md` holds a bare `<pre>`. So `<pre class="language-ksh">`, which mdbook renders as a block the runner never runs, would pass unseen. Add a fixture with an attribute, and one with `<PRE>` in capitals if the check folds case there (it does: `tolower`).
+2. **A widely spaced thematic break** (the lead's survivor). With the thematic-break line of `content()` removed, every verdict stayed as written. The line is what keeps `*     *     *` from being refused as indented code. Add a passing fixture holding such a rule, followed by a marked block, so that removing the line fails the test.
+
+**Answered with no change:**
+- **Question 1:** yes, §22.3 names them now, as a class with its members.
+- **Question 2 (a Markdown parser):** not in 0.15. The awk reader with its fixtures, and the runner held to the check's counts, are enough for the pages we have. Raise it again if a third round of reading fixes is needed.
+- **Decision 2** (free words after an output language): right.
+- **Decision 3** (no CHANGELOG entry): right.
+- **The awk:** gawk only, which is what CI has. A script that relies on gawk says so in its header, if it does not already.
+
+**Mutations:**
+1. the `<pre` pattern narrowed to `<pre>`: the new fixture fails;
+2. the thematic-break line of `content()` removed: the new fixture fails.
+
+**Return:** `.git-exclude/review-requests/018d-6-after-review/README.md`, with CI's skips against the baseline. Every commit is signed off (`git commit -s`): the `dco` job is on `main` from 018e.
