@@ -1113,8 +1113,41 @@ pub async fn serve(app: App, options: Options, ready: impl FnOnce()) -> Result<(
     closed
 }
 
+/// The test seam of handoff 018g: `MIMLYS_HOLD_BEFORE_SOCKET_RENAME=<file>` holds the daemon, in
+/// a build with `debug_assertions` on only (as `MIMLYS_RUN_DIR` is; nothing in a release build),
+/// once its socket is bound under its temporary name and its mode set, and before it is renamed.
+/// The daemon writes the file the variable names and goes on when that file is removed, so that a
+/// test looks while the window is open and judges by state, not by a delay.
+pub const HOLD_BEFORE_SOCKET_RENAME_ENV: &str = "MIMLYS_HOLD_BEFORE_SOCKET_RENAME";
+
+/// How long the seam waits at most: a test that never removes the file ends by itself.
+#[cfg(unix)]
+const SEAM_WAIT: Duration = Duration::from_secs(60);
+
+/// The seam: see [`HOLD_BEFORE_SOCKET_RENAME_ENV`].
+#[cfg(unix)]
+fn hold_before_socket_rename() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let Some(marker) = std::env::var_os(HOLD_BEFORE_SOCKET_RENAME_ENV).filter(|v| !v.is_empty())
+    else {
+        return;
+    };
+    let marker = PathBuf::from(marker);
+    if std::fs::write(&marker, b"held").is_err() {
+        return;
+    }
+    let until = Instant::now() + SEAM_WAIT;
+    while marker.exists() && Instant::now() < until {
+        std::thread::sleep(WAIT_POLL);
+    }
+}
+
 /// Makes the daemon's listener: the socket, in the registry's directory, mode 0600, after the
-/// directory is checked (Unix); and its path.
+/// directory is checked (Unix); and its path. The socket appears at that path whole (external
+/// design §19.5): it is bound under a temporary name beside it, and renamed once its mode is set
+/// ([`place_socket`]).
 #[cfg(unix)]
 fn bind(
     run_dir: &std::path::Path,
@@ -1127,32 +1160,81 @@ fn bind(
             detail: "the data directory is not there".to_owned(),
             fault: Fault::Internal,
         })?;
-    // The store's lock is ours: no daemon of this store lives, and what is at the socket's path
-    // is what a daemon that was killed left.
-    if std::fs::symlink_metadata(&path).is_ok() {
-        std::fs::remove_file(&path).map_err(|e| AppError::Io {
-            detail: format!(
-                "cannot remove the stale socket {}: {}",
-                path.display(),
-                e.kind()
-            ),
-            fault: Fault::Internal,
-        })?;
-    }
-    let listener = tokio::net::UnixListener::bind(&path).map_err(|e| AppError::Io {
-        detail: format!("cannot bind the socket {}: {}", path.display(), e.kind()),
-        fault: Fault::Internal,
-    })?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(plat::SOCKET_MODE))
-            .map_err(|e| AppError::Io {
-                detail: format!("cannot set the mode of {}: {}", path.display(), e.kind()),
+    let temporary = plat::temporary_path(&path);
+    // The store's lock is ours: no daemon of this store lives, and what is at the socket's path,
+    // or at the name it is bound under, is what a daemon that was killed left.
+    for left in [&path, &temporary] {
+        if std::fs::symlink_metadata(left).is_ok() {
+            std::fs::remove_file(left).map_err(|e| AppError::Io {
+                detail: format!(
+                    "cannot remove the stale socket {}: {}",
+                    left.display(),
+                    e.kind()
+                ),
                 fault: Fault::Internal,
             })?;
+        }
     }
-    plat::check_socket_file(&path).map_err(socket_fault)?;
-    Ok((listener, path))
+    match place_socket(&temporary, &path) {
+        Ok(listener) => Ok((listener, path)),
+        Err(error) => {
+            // Whichever step failed, nothing is left under the temporary name.
+            let _ = std::fs::remove_file(&temporary);
+            Err(error)
+        }
+    }
+}
+
+/// Binds the socket at `temporary`, gives it its mode, checks it, and renames it to `path`, so that
+/// no client meets it at `path` in another mode. A Unix socket stays bound to its file when the
+/// file is renamed. The error names the step that failed.
+#[cfg(unix)]
+fn place_socket(
+    temporary: &std::path::Path,
+    path: &std::path::Path,
+) -> Result<tokio::net::UnixListener, AppError> {
+    use std::os::unix::fs::PermissionsExt;
+    let step = |detail: String| AppError::Io {
+        detail,
+        fault: Fault::Internal,
+    };
+    let listener = tokio::net::UnixListener::bind(temporary).map_err(|e| {
+        step(format!(
+            "cannot bind the socket {}: {}",
+            temporary.display(),
+            e.kind()
+        ))
+    })?;
+    std::fs::set_permissions(
+        temporary,
+        std::fs::Permissions::from_mode(plat::SOCKET_MODE),
+    )
+    .map_err(|e| {
+        step(format!(
+            "cannot set the mode of {}: {}",
+            temporary.display(),
+            e.kind()
+        ))
+    })?;
+    plat::check_socket_file(temporary).map_err(socket_fault)?;
+    hold_before_socket_rename();
+    let not_renamed = |why: String| {
+        step(format!(
+            "cannot rename the socket {} to {}: {why}",
+            temporary.display(),
+            path.display()
+        ))
+    };
+    // A bind at `path` would fail on a name that holds something; a rename replaces it. What
+    // appeared there since the stale socket was removed is no daemon's of this store (the lock is
+    // ours) and is not taken away: the name is looked at again, just before the rename.
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => return Err(not_renamed("something is already there".to_owned())),
+        Err(e) => return Err(not_renamed(e.kind().to_string())),
+    }
+    std::fs::rename(temporary, path).map_err(|e| not_renamed(e.kind().to_string()))?;
+    Ok(listener)
 }
 
 /// What the daemon's own check of its registry directory or its socket's file says when it

@@ -346,6 +346,187 @@ fn req_cli_008_a_dead_daemons_socket_is_removed_and_said_once() {
     );
 }
 
+/// A daemon of `env`, in the foreground, held between the mode of its socket and the rename to the
+/// socket's path (the debug seam of handoff 018g): it goes on when [`Held::release`] removes the
+/// file it wrote. It is killed when this is dropped, if it still runs.
+#[cfg(unix)]
+struct Held {
+    child: std::process::Child,
+    marker: PathBuf,
+    errors: PathBuf,
+}
+
+#[cfg(unix)]
+impl Held {
+    /// Starts it, and returns once it is held.
+    fn start(env: &Env) -> Self {
+        let marker = env.data.path().join("held-before-the-rename");
+        let errors = env.data.path().join("held-daemon.err");
+        let mut command = env.command(&["daemon", "start", "--foreground"]);
+        command
+            .env("MIMLYS_HOLD_BEFORE_SOCKET_RENAME", &marker)
+            .env("MIMLYS_DAEMON_IDLE_MS", "60000")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::fs::File::create(&errors).unwrap());
+        let mut daemon = Self {
+            child: command.spawn().unwrap(),
+            marker,
+            errors,
+        };
+        wait_for(Duration::from_secs(60), || {
+            daemon.marker.exists() || daemon.child.try_wait().unwrap().is_some()
+        });
+        assert!(daemon.marker.exists(), "not held: {}", daemon.said());
+        daemon
+    }
+
+    fn release(&self) {
+        std::fs::remove_file(&self.marker).unwrap();
+    }
+
+    /// What it wrote to its standard error.
+    fn said(&self) -> String {
+        std::fs::read_to_string(&self.errors).unwrap_or_default()
+    }
+
+    /// Its exit code, once it has ended.
+    fn ended(&mut self) -> Option<i32> {
+        assert!(
+            wait_for(Duration::from_secs(60), || self
+                .child
+                .try_wait()
+                .unwrap()
+                .is_some()),
+            "the daemon did not end: {}",
+            self.said()
+        );
+        self.child.wait().unwrap().code()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The socket's path beside the temporary one a held daemon bound: `d-<hash>.sock` for
+/// `n-<hash>.sock`; and the temporary one, the only socket in the directory.
+#[cfg(unix)]
+fn held_names(env: &Env) -> (PathBuf, PathBuf) {
+    let held = env.sockets();
+    assert_eq!(held.len(), 1, "{held:?}");
+    let name = held[0].file_name().unwrap().to_string_lossy().into_owned();
+    assert!(name.starts_with("n-") && name.len() == 19, "{name}");
+    let socket = held[0].with_file_name(name.replacen("n-", "d-", 1));
+    (held[0].clone(), socket)
+}
+
+/// REQ-SEC-016, REQ-CLI-008, external design §19.5 (handoff 018g; seen on `main`, where a client
+/// met the socket between its bind and its mode and said to remove it): **the socket appears at its
+/// path whole.** Held before the rename, the daemon has nothing at the socket's path and its socket,
+/// of mode 0600, under a temporary name; a client that looks then finds no daemon, and refuses
+/// nothing. Renamed, the socket is at its path in mode 0600, and a client connects through that
+/// name. (`mutation: the mode set after the rename`)
+#[cfg(unix)]
+#[test]
+fn req_sec_016_the_socket_appears_at_its_path_whole() {
+    let env = Env::new();
+    let mut daemon = Held::start(&env);
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let (temporary, socket) = held_names(&env);
+    assert!(
+        std::fs::symlink_metadata(&socket).is_err(),
+        "nothing is at the socket's path before the rename"
+    );
+    assert_eq!(mode(&temporary), 0o600, "{}", temporary.display());
+    // (`status` asserts that the command exits 0: nothing was refused.)
+    assert_eq!(env.status()["running"], false);
+
+    daemon.release();
+    assert!(
+        wait_for(Duration::from_secs(60), || socket.exists()),
+        "{}",
+        daemon.said()
+    );
+    assert_eq!(env.sockets(), vec![socket.clone()]);
+    assert_eq!(mode(&socket), 0o600);
+    // A client connects through the final name: the socket stayed bound to its file. (The
+    // daemon may be a moment from accepting when the name appears.)
+    let mut status = Value::Null;
+    assert!(
+        wait_for(Duration::from_secs(30), || {
+            let out = env.run(&["--json", "daemon", "status"]);
+            status = serde_json::from_str::<Value>(out.stdout.trim())
+                .map(|v| v["daemon"].clone())
+                .unwrap_or_default();
+            status["running"] == true
+        }),
+        "{status}\n{}",
+        daemon.said()
+    );
+    assert_eq!(status["pid"].as_u64(), Some(u64::from(daemon.child.id())));
+    assert_eq!(status["socket"].as_str(), socket.to_str(), "{status}");
+
+    let stopped = env.run(&["daemon", "stop"]);
+    assert_eq!(stopped.code(), 0, "{}\n{}", stopped.stdout, stopped.stderr);
+    assert_eq!(daemon.ended(), Some(0), "{}", daemon.said());
+    assert!(env.sockets().is_empty(), "{:?}", env.sockets());
+}
+
+/// REQ-CLI-008, external design §19.5 (handoff 018g): **a daemon that was killed before its rename
+/// leaves its socket under the temporary name, and the next daemon removes it** and starts.
+/// (`mutation: the stale temporary file not removed`)
+#[cfg(unix)]
+#[test]
+fn req_cli_008_a_temporary_socket_a_killed_daemon_left_is_removed_by_the_next() {
+    let env = Env::new();
+    let daemon = Held::start(&env);
+    let (temporary, socket) = held_names(&env);
+    drop(daemon);
+    assert_eq!(env.sockets(), vec![temporary], "it is left");
+
+    let started = env.run_with(
+        &["--json", "daemon", "start"],
+        &[("MIMLYS_DAEMON_IDLE_MS", "60000")],
+    );
+    assert_eq!(started.code(), 0, "{}\n{}", started.stdout, started.stderr);
+    assert_eq!(env.sockets(), vec![socket]);
+    assert_eq!(env.status()["running"], true);
+}
+
+/// REQ-SEC-016, external design §19.5 (handoff 018g): a bind at the socket's path would fail on a
+/// name that holds something, and a rename would replace it. **What appears there while the socket
+/// is made is left as it is**: the daemon fails, saying which step, and leaves nothing under the
+/// temporary name. (`mutation: the socket's path not looked at before the rename`; `mutation: the
+/// temporary socket not removed when a step fails`)
+#[cfg(unix)]
+#[test]
+fn req_sec_016_what_appears_at_the_sockets_path_before_the_rename_is_not_replaced() {
+    let env = Env::new();
+    let mut daemon = Held::start(&env);
+    let (temporary, socket) = held_names(&env);
+    std::fs::write(&socket, "not the daemon's").unwrap();
+    daemon.release();
+    assert_eq!(daemon.ended(), Some(1), "{}", daemon.said());
+    let said = daemon.said();
+    assert!(
+        said.contains("cannot rename the socket") && said.contains("something is already there"),
+        "{said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&socket).unwrap(),
+        "not the daemon's"
+    );
+    assert!(
+        std::fs::symlink_metadata(&temporary).is_err(),
+        "the temporary socket was removed"
+    );
+}
+
 /// REQ-SEC-016, external design §20: a directory that is not the user's own, mode 0700, is
 /// refused before anything is sent: a registry directory of mode 0755.
 #[cfg(unix)]
