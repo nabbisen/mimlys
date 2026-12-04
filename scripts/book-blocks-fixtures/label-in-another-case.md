@@ -1,5 +1,5 @@
-<!-- refuse: 6: a `sh` twin without its label: write `On Linux and macOS:` as a paragraph of its own right before it (after an empty line, indented as the fence) -->
-<!-- refuse: 12: a `powershell` twin without its label: write `On Windows:` as a paragraph of its own right before it (after an empty line, indented as the fence) -->
+<!-- refuse: 6: a `sh` twin under `on Linux and MacOS:`, which is not a label: write exactly `On Linux and macOS:` -->
+<!-- refuse: 12: a `powershell` twin under `On windows:`, which is not a label: write exactly `On Windows:` -->
 
 on Linux and MacOS:
 

@@ -7,7 +7,9 @@
 # check is seen. The fixtures are in scripts/book-blocks-fixtures/, of two kinds.
 #
 # Pages (*.md): each is made the one page (docs/src/page.md) of a small repository of its own,
-# the check is run on it, and the verdict is compared with the page's first lines:
+# the check is run on it, and the verdict is compared with the page's verdict lines. These are
+# its first lines, or, where a page needs its first line for itself, its last (they are found
+# anywhere):
 #
 #   <!-- pass: <the check's last line, whole> -->     the check passes, and says exactly that;
 #   <!-- refuse: <line>: <reason> -->                 the check fails and refuses that line of
@@ -108,7 +110,7 @@ verdict() { # verdict <name> <page> <fixture whose header says what to expect>
       ok "$name: refused (exit 1), with its own reason: $(printf '%s' "$fails" | sed 's/^FAIL: docs\/src\/page\.md://' | tr '\n' ';')"
     fi
   else
-    bad "$name: the first lines say neither '<!-- pass: ... -->' nor '<!-- refuse: ... -->' (or both)"
+    bad "$name: its verdict lines say neither '<!-- pass: ... -->' nor '<!-- refuse: ... -->' (or both)"
   fi
 }
 

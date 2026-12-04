@@ -663,16 +663,23 @@ fn req_eng_009_the_runner_reads_the_passing_fixtures_as_the_check_does() {
         if path.extension().is_none_or(|e| e != "md") {
             continue;
         }
-        let text = std::fs::read_to_string(&path).unwrap();
+        let name = path.display().to_string();
+        // Read as bytes: a page that is refused may hold what is no UTF-8. The verdict is a line
+        // anywhere in the page, since a page may need its first line for itself.
+        let bytes = std::fs::read(&path).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
         let Some(said) = text
             .lines()
-            .next()
-            .and_then(|l| l.strip_prefix("<!-- pass: ok: 3 pages, "))
+            .find_map(|l| l.strip_prefix("<!-- pass: ok: 3 pages, "))
         else {
+            assert!(
+                text.contains("<!-- refuse: "),
+                "{name}: a fixture with neither verdict"
+            );
             continue;
         };
-        let name = path.display().to_string();
-        let blocks = command_blocks(&name, &text).unwrap_or_else(|e| panic!("{e}"));
+        let text = std::str::from_utf8(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let blocks = command_blocks(&name, text).unwrap_or_else(|e| panic!("{e}"));
         let tested = blocks.iter().filter(|b| b.tested).count();
         let read = format!(
             "{} command blocks ({tested} tested, {} untested)",
