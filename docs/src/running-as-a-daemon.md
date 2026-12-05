@@ -68,7 +68,7 @@ mimlys daemon stop                               # pause what runs, list it, end
 Under `manual` it waits for the daemon to let the store go, saying so, and then runs embedded;
 under `on_demand` it starts a new one. `daemon status` waits likewise and then says that none
 runs. The wait is two minutes at most: a daemon that still holds the store then is said as the
-error it is. A command whose request had already reached the daemon is never sent again.
+error it is. The command waits before it sends its request, so the wait never repeats one.
 
 A command can still fail beside a `daemon stop` that comes after a daemon has answered it: run it
 again, after looking at what was done. Under `on_demand`, a stop that is still waiting also ends a
