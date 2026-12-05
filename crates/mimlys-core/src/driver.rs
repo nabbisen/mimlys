@@ -43,8 +43,19 @@ pub enum Turn {
     /// driver let it go and ran nothing.
     Released(TaskId),
     /// The step failed, and the driver no longer owns the task: its error is kept for
-    /// [`Driver::take_failure`].
+    /// [`Driver::failure`].
     Failed(TaskId),
+}
+
+/// A task that no step runs: its step failed, and nothing has handed it over since. It is
+/// `running` in the store; the next start's recovery finds it (external design §4, "A step that
+/// fails answers every follower").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stalled {
+    /// The task.
+    pub task_id: TaskId,
+    /// The failure of its step.
+    pub error: RuntimeError,
 }
 
 /// The driver of the tasks one runtime owns.
@@ -52,7 +63,9 @@ pub struct Driver {
     runtime: Arc<Runtime>,
     /// The tasks in line, the next to step first.
     owned: Mutex<VecDeque<TaskId>>,
-    /// The errors of steps that failed, until their task's follower takes them.
+    /// The errors of steps that failed. **Kept for the task until a decision hands it over again**
+    /// (handoff 018b-8): every follower of the task is answered with it, those that wait and those
+    /// that attach later, and none of them takes it away from the others.
     failures: Mutex<HashMap<TaskId, RuntimeError>>,
     /// The tasks whose step failed and that nothing has handed over since: they are `running` in
     /// the store, and nothing runs them (handoff 018b-7). A follower is answered with the failure;
@@ -392,6 +405,8 @@ impl Driver {
         }
         drop(waiting);
         if joins {
+            // A decision that sets the task going again ends what an earlier refusal of it left.
+            self.failures().remove(task_id);
             self.begin_wait(*task_id, line.behind, envelope);
         }
         Some(Response {
@@ -403,7 +418,8 @@ impl Driver {
         })
     }
 
-    /// Takes the task over, if it is not owned already.
+    /// Takes the task over, if it is not owned already: **a decision handed the task over**, and
+    /// what a failed step of it left (its failure, its stall) is over.
     pub fn hand_over(&self, task_id: TaskId) {
         if let Some(mut line) = self.line() {
             let now = self.runtime.now();
@@ -417,6 +433,17 @@ impl Driver {
         }
     }
 
+    /// A follower of the task begins (handoff 018b-8): the driver takes the task if it is running,
+    /// **unless a step of it failed and nothing has handed it over since.** Such a task is
+    /// stalled: the follower is answered with the kept failure ([`Driver::failure`]), and no step
+    /// of the task is run again for it, which would fail the same way and take the failure from
+    /// the followers that wait.
+    pub fn attach(&self, task_id: TaskId) {
+        if !self.stalled().contains(&task_id) {
+            self.hand_over(task_id);
+        }
+    }
+
     /// Whether the driver owns the task.
     #[must_use]
     pub fn owns(&self, task_id: TaskId) -> bool {
@@ -424,17 +451,37 @@ impl Driver {
     }
 
     /// The tasks the driver gave up on: their step failed (a turn [`Turn::Failed`]) and nothing has
-    /// handed them over since. Each is `running` in the store with nothing to run it, so a stop
-    /// that waits for running tasks to pause does not wait for these: no step will take the pause.
-    /// What recovery finds at the next start is theirs.
+    /// handed them over since, each with its failure. Each is `running` in the store with nothing
+    /// to run it, so a stop that waits for running tasks to pause does not wait for these: no step
+    /// will take the pause. What recovery finds at the next start is theirs. **A task that is no
+    /// longer `running` in the store** (a cancel ended it, it was deleted) **is not named.**
     #[must_use]
-    pub fn stalled_tasks(&self) -> Vec<TaskId> {
-        self.stalled().iter().copied().collect()
+    pub fn stalled_tasks(&self) -> Vec<Stalled> {
+        let ids: Vec<TaskId> = self.stalled().iter().copied().collect();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let running = self.runtime.running_tasks().unwrap_or_default();
+        let failures = self.failures();
+        let mut stalled: Vec<Stalled> = ids
+            .into_iter()
+            .filter(|id| running.contains(id))
+            .filter_map(|task_id| {
+                failures.get(&task_id).map(|error| Stalled {
+                    task_id,
+                    error: error.clone(),
+                })
+            })
+            .collect();
+        stalled.sort_by_key(|s| s.task_id.to_string());
+        stalled
     }
 
-    /// The error of the step that failed for this task, once.
-    pub fn take_failure(&self, task_id: TaskId) -> Option<RuntimeError> {
-        self.failures().remove(&task_id)
+    /// The error of the step that failed for this task, **kept** until a decision hands the task
+    /// over again ([`Driver::hand_over`]): every follower of the task reads it, none takes it.
+    #[must_use]
+    pub fn failure(&self, task_id: TaskId) -> Option<RuntimeError> {
+        self.failures().get(&task_id).cloned()
     }
 
     /// Runs one step of the task at the head of the line. A task that is no longer `running`

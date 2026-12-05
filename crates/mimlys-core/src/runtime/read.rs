@@ -196,6 +196,7 @@ fn view_of(
         unreadable_kind,
         rollback_failed,
         waiting: None,
+        stalled: None,
         effort,
         cost,
     })

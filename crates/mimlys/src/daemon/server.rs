@@ -100,7 +100,7 @@ pub struct Served {
     seen: (Mutex<u64>, Condvar),
     shutdown: tokio::sync::Notify,
     /// What the first `stop` answered, for the ones after it.
-    stopped: Mutex<Option<(Vec<String>, Vec<String>)>>,
+    stopped: Mutex<Option<StopReport>>,
     /// The stop handles of the probes that run now (`model probe` through the daemon): a stop of
     /// the daemon signals each, as a stop signal ends a probe of a command.
     probes: Mutex<Vec<Arc<Stop>>>,
@@ -109,6 +109,42 @@ pub struct Served {
     /// The test seam of the repeat after a break ([`CUT_ANSWER_ENV`]): the request whose first
     /// answer is not sent. Always none in a release.
     cut_answer: Mutex<Option<String>>,
+}
+
+/// What a stop did, by task: the tasks it paused, the tasks that waited in line, and the tasks it
+/// could not pause because no step ran them (handoff 018b-8).
+#[derive(Clone)]
+struct StopReport {
+    paused: Vec<String>,
+    queued: Vec<String>,
+    stalled: Vec<wire::StalledTask>,
+}
+
+/// The tasks a stop asks to pause: the tasks `running` in the store that are not stalled. A stalled
+/// task has no step to take the pause: asking it would only hand the task to the driver again, and
+/// whether that ends in a pause or in the same failure is not the stop's to depend on (handoff
+/// 018b-8, item 4).
+fn to_pause(running: Vec<TaskId>, stalled: &[TaskId]) -> Vec<TaskId> {
+    running
+        .into_iter()
+        .filter(|id| !stalled.contains(id))
+        .collect()
+}
+
+/// The tasks a stop still waits for: those it asked to pause (`asked`) that are `running` still and
+/// that no step has failed for **by now.** A step that was in flight when the stop began and then
+/// fails leaves its task `running` with nothing to take the pause: it is stalled from then on, and
+/// the stop leaves it too, whichever side of the stop's first look the failure came (handoff
+/// 018b-8, item 4).
+fn still_to_wait_for(
+    running_now: Vec<TaskId>,
+    asked: &[TaskId],
+    stalled: &[TaskId],
+) -> Vec<TaskId> {
+    running_now
+        .into_iter()
+        .filter(|id| asked.contains(id) && !stalled.contains(id))
+        .collect()
 }
 
 /// The requests being handled now, each from its frame read to its reply written (external design
@@ -494,13 +530,14 @@ impl Served {
             }
             match request {
                 Request::Stop => {
-                    let (paused, queued) = self.stop();
+                    let report = self.stop();
                     wire::write(
                         stream,
                         &Reply::Stopped {
                             pid: std::process::id(),
-                            paused,
-                            queued,
+                            paused: report.paused,
+                            queued: report.queued,
+                            stalled: report.stalled,
                         },
                     )?;
                     self.shutdown.notify_one();
@@ -727,6 +764,7 @@ impl Served {
             running: runtime.running_tasks().unwrap_or_default(),
             queued: self.transport.driver().waiting(),
             waiting_user,
+            stalled: self.stalled_report(),
             log: self.options.log.to_string_lossy().into_owned(),
             idle_secs: self.options.idle.map(|d| d.as_secs()),
         }
@@ -764,7 +802,13 @@ impl Served {
     /// cannot be undone waited for to its own deadline), and the daemon lists what it paused and
     /// what waited in line. **Nothing resumes**: that is the user's, or `restart`'s, for exactly
     /// the tasks this paused. Called by a second stop, it waits for the first and answers the same.
-    fn stop(&self) -> (Vec<String>, Vec<String>) {
+    ///
+    /// **A task no step runs** (its step failed and nothing handed it over since: stalled) **is not
+    /// paused and not waited for**: it stays `running` for the next start's recovery, and the report
+    /// lists it apart, with its failure (handoff 018b-8). Which side of the stop a task is on does
+    /// not depend on when its step failed: one that failed before the stop is left out of the pause
+    /// requests, and one that fails while the stop waits is left out of the wait.
+    fn stop(&self) -> StopReport {
         let mut done = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(answer) = done.as_ref() {
             return answer.clone();
@@ -785,13 +829,15 @@ impl Served {
         // A task whose step failed is `running` in the store with nothing to run it: no step will
         // take a pause for it, so the stop does not wait for one (handoff 018b-7). It stays as it
         // is, and the next start's recovery finds it.
-        let stalled = self.transport.driver().stalled_tasks();
-        let running: Vec<TaskId> = runtime
-            .running_tasks()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|id| !stalled.contains(id))
-            .collect();
+        let stalled_now = || -> Vec<TaskId> {
+            self.transport
+                .driver()
+                .stalled_tasks()
+                .into_iter()
+                .map(|s| s.task_id)
+                .collect()
+        };
+        let running = to_pause(runtime.running_tasks().unwrap_or_default(), &stalled_now());
         let session = self.session();
         let send = |request: mimlys_core::api::Request| {
             let _ = crate::client::Transport::send(
@@ -815,12 +861,13 @@ impl Served {
         let cap = Duration::from_millis(LIM_O24_DAEMON_STOP_MS);
         let mut interrupted = false;
         loop {
-            let still: Vec<TaskId> = runtime
-                .running_tasks()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|id| running.contains(id))
-                .collect();
+            // A step that fails during the wait leaves its task `running` with nothing to take
+            // the pause: it is not waited for either.
+            let still = still_to_wait_for(
+                runtime.running_tasks().unwrap_or_default(),
+                &running,
+                &stalled_now(),
+            );
             if still.is_empty() || begun.elapsed() >= cap {
                 break;
             }
@@ -842,13 +889,31 @@ impl Served {
             })
             .map(ToString::to_string)
             .collect();
+        let stalled = self.stalled_report();
         tracing::info!(
             paused = paused.len(),
             queued = queued.len(),
+            stalled = stalled.len(),
             "the daemon stops"
         );
-        *done = Some((paused.clone(), queued.clone()));
-        (paused, queued)
+        let report = StopReport {
+            paused,
+            queued,
+            stalled,
+        };
+        *done = Some(report.clone());
+        report
+    }
+
+    /// The tasks no step runs, with their failures, as the wire says them: still `running` in the
+    /// store, their step failed, and nothing has handed them over since.
+    fn stalled_report(&self) -> Vec<wire::StalledTask> {
+        self.transport
+            .driver()
+            .stalled_tasks()
+            .into_iter()
+            .map(wire::StalledTask::from)
+            .collect()
     }
 
     /// `mimlys model probe` for one backend, run here: the probe builds a runtime of its own over
@@ -986,11 +1051,12 @@ impl Served {
         let ends = matches!(request, wire::ToolchainRequest::RevokeAll)
             && self.app.container.lock().is_ok_and(|c| c.is_some());
         let stopped = ends.then(|| {
-            let (paused, queued) = self.stop();
+            let report = self.stop();
             wire::DaemonStopped {
                 pid: std::process::id(),
-                paused,
-                queued,
+                paused: report.paused,
+                queued: report.queued,
+                stalled: report.stalled,
             }
         });
         let result = self.toolchain_done.answer(id, || {

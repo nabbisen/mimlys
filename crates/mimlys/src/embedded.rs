@@ -142,7 +142,7 @@ impl Transport for InProcess {
     }
 
     fn attach(&self, task_id: TaskId) {
-        self.driver.hand_over(task_id);
+        self.driver.attach(task_id);
         self.ensure_driving();
         self.notify();
     }
@@ -157,7 +157,7 @@ impl Transport for InProcess {
     }
 
     fn failure(&self, task_id: TaskId) -> Option<RuntimeError> {
-        self.driver.take_failure(task_id)
+        self.driver.failure(task_id)
     }
 }
 

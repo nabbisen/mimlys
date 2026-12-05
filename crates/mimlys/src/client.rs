@@ -58,7 +58,8 @@ pub trait Transport: Send + Sync {
         None
     }
 
-    /// The error of the step that failed for this task, once.
+    /// The error of the step that failed for this task, kept until a decision hands the task over
+    /// again: every follower is answered with it (handoff 018b-8).
     fn failure(&self, _task_id: TaskId) -> Option<RuntimeError> {
         None
     }
@@ -442,7 +443,8 @@ impl Client {
         }
     }
 
-    /// The error of the step that failed for this task, once.
+    /// The error of the step that failed for this task, kept until a decision hands the task over
+    /// again: every follower is answered with it (handoff 018b-8).
     pub fn failure(&self, task_id: TaskId) -> Option<RuntimeError> {
         self.transport.failure(task_id)
     }

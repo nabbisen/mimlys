@@ -97,12 +97,25 @@ pub struct TaskView {
     /// the registry fills it in. The task is `running` meanwhile.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting: Option<Waiting>,
+    /// Set while a daemon says that no step runs the task: its step failed, it is `running` in the
+    /// store, and the next start recovers it (external design §4, "A step that fails answers every
+    /// follower"; handoff 018b-8). The store does not say it, and nothing is written for it: the
+    /// host that asks the daemon fills it in, as it does `waiting`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<Stall>,
     /// The task's level, who chose it and its envelope (REQ-TASK-013): a record written before
     /// 0.13 reads as `standard`, chosen by default, with the envelope of its own budgets.
     pub effort: crate::effort::Effort,
     /// What the task cost so far (REQ-OBS-010): steps against the envelope, time against the
     /// deadline, the model's time, tokens where reported, and the backends and models used.
     pub cost: crate::effort::Cost,
+}
+
+/// Why no step runs a `running` task that a daemon serves: the failure of its step.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Stall {
+    /// The failure of the step, in words.
+    pub error: String,
 }
 
 /// What a `running` task waits for among the user's runtimes (external design §19.3).

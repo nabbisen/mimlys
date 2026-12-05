@@ -137,6 +137,7 @@ fn req_sec_016_stop_and_its_answer_have_a_fixed_shape() {
             pid: 4242,
             paused: vec!["task-a".into()],
             queued: vec![],
+            stalled: vec![],
         },
         json!({
             "version": 1,
@@ -442,6 +443,7 @@ fn req_cli_008_the_status_counts_processes_and_connections_apart() {
         running: vec![],
         queued: vec![],
         waiting_user: vec![],
+        stalled: vec![],
         log: "/data/logs/daemon.log".into(),
         idle_secs: None,
     };
@@ -451,6 +453,63 @@ fn req_cli_008_the_status_counts_processes_and_connections_apart() {
     value.as_object_mut().unwrap().remove("connections");
     let older: DaemonStatus = serde_json::from_value(value).unwrap();
     assert_eq!(older.connections, 0);
+}
+
+/// Handoff 018b-8: the stalled tasks are an additive field of `stop`'s answer and of the status.
+/// `stop`'s answer has none of it when no task is stalled (the frame is what it always was); one of
+/// an earlier daemon, without the field, reads as none; and an earlier client, which does not know
+/// the field, reads the answer of this daemon all the same.
+#[test]
+fn req_sec_016_the_stalled_tasks_are_an_additive_field() {
+    let stalled = StalledTask {
+        task_id: "task-s".into(),
+        error: "no workspace for the task".into(),
+    };
+    same_on_the_wire(
+        &Reply::Stopped {
+            pid: 7,
+            paused: vec![],
+            queued: vec![],
+            stalled: vec![stalled.clone()],
+        },
+        json!({
+            "version": 1, "response": "stopped", "pid": 7, "paused": [], "queued": [],
+            "stalled": [{"task_id": "task-s", "error": "no workspace for the task"}],
+        }),
+    );
+    // An earlier daemon's answer.
+    let older: Reply = serde_json::from_value(
+        json!({"response": "stopped", "pid": 7, "paused": ["a"], "queued": []}),
+    )
+    .unwrap();
+    assert_eq!(
+        older,
+        Reply::Stopped {
+            pid: 7,
+            paused: vec!["a".into()],
+            queued: vec![],
+            stalled: vec![],
+        }
+    );
+    // An earlier client's reading: the fields it knows, with the new one beside them.
+    #[derive(serde::Deserialize)]
+    struct EarlierStopped {
+        pid: u32,
+        paused: Vec<String>,
+        queued: Vec<String>,
+    }
+    let value = serde_json::to_value(Reply::Stopped {
+        pid: 7,
+        paused: vec!["a".into()],
+        queued: vec![],
+        stalled: vec![stalled],
+    })
+    .unwrap();
+    let earlier: EarlierStopped = serde_json::from_value(value).unwrap();
+    assert_eq!(
+        (earlier.pid, earlier.paused, earlier.queued.len()),
+        (7, vec!["a".to_owned()], 0)
+    );
 }
 
 /// REQ-CONF-008 (014d-5): `toolchain grant|revoke` through the daemon is one additive request and

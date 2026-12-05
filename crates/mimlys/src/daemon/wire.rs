@@ -226,7 +226,8 @@ pub enum Request {
         /// The task.
         task_id: TaskId,
     },
-    /// The error of the step that failed for this task, once.
+    /// The error of the step that failed for this task, kept until a decision hands the task over
+    /// again (every follower reads it).
     Failure {
         /// The task.
         task_id: TaskId,
@@ -321,6 +322,27 @@ pub enum ToolchainAnswer {
     },
 }
 
+/// A task that no step runs under a daemon: its step failed, it is `running` in the store, and the
+/// next start of the daemon recovers it (external design §4, "A step that fails answers every
+/// follower"; handoff 018b-8). **Additive:** a field of `stop`'s answer and of the daemon's status
+/// that an earlier build neither wrote nor reads, read as none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StalledTask {
+    /// The task.
+    pub task_id: String,
+    /// The failure of its step, in words.
+    pub error: String,
+}
+
+impl From<mimlys_core::driver::Stalled> for StalledTask {
+    fn from(stalled: mimlys_core::driver::Stalled) -> Self {
+        Self {
+            task_id: stalled.task_id.to_string(),
+            error: stalled.error.to_string(),
+        }
+    }
+}
+
 /// What the stop that a daemon makes before `revoke --all` did, as `daemon stop` says it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonStopped {
@@ -330,6 +352,9 @@ pub struct DaemonStopped {
     pub paused: Vec<String>,
     /// The tasks that waited in line and did not start.
     pub queued: Vec<String>,
+    /// The tasks it could not pause: no step ran them (additive).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stalled: Vec<StalledTask>,
 }
 
 /// Why a `toolchain` request failed, as the daemon says it.
@@ -379,6 +404,11 @@ pub enum Reply {
         paused: Vec<String>,
         /// The tasks that waited in line and did not start.
         queued: Vec<String>,
+        /// The tasks it could not pause, because no step ran them (handoff 018b-8). **Additive,
+        /// and absent when there are none**, so that the frame is what it always was then; an
+        /// earlier client ignores it, and an earlier daemon's answer reads as none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stalled: Vec<StalledTask>,
     },
     /// What a request waiting for the step in flight tells the user, before its answer.
     Notice {
@@ -394,7 +424,7 @@ pub enum Reply {
     Attached,
     /// The answer to `failure`.
     Failure {
-        /// The step's error, once.
+        /// The step's error, as kept.
         error: Option<RuntimeError>,
     },
     /// The answer to `queue`.
@@ -491,6 +521,11 @@ pub struct DaemonStatus {
     pub queued: Vec<(TaskId, Line)>,
     /// Tasks waiting for the user.
     pub waiting_user: Vec<TaskId>,
+    /// Tasks `running` in the store that no step runs: their step failed (handoff 018b-8). How
+    /// `task show` and `task list` learn that a task is stalled, which the store does not say.
+    /// Additive: absent in what an earlier build wrote, read as none.
+    #[serde(default)]
+    pub stalled: Vec<StalledTask>,
     /// The log file.
     pub log: String,
     /// The idle time after which it exits, in seconds; none for `never`.

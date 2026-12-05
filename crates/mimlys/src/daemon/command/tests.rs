@@ -16,16 +16,46 @@ fn req_cli_008_two_stops_list_each_task_once_and_paused_before_queued() {
         also: Vec::new(),
         paused: ids(&["a"]),
         queued: ids(&["b", "c"]),
+        stalled: vec![stalled("s", "no workspace for the task")],
         held: None,
     };
     stopped.add(Answered {
         pid: 2,
         paused: ids(&["b", "a"]),
         queued: ids(&["a", "c", "d"]),
+        // Listed once, as the first daemon said it; one that the other daemon paused is paused.
+        stalled: vec![
+            stalled("s", "no workspace for the task"),
+            stalled("b", "gone"),
+        ],
     });
     assert_eq!(stopped.also, [2]);
     assert_eq!(stopped.paused, ids(&["a", "b"]));
     assert_eq!(stopped.queued, ids(&["c", "d"]));
+    assert_eq!(
+        stopped.stalled,
+        vec![stalled("s", "no workspace for the task")]
+    );
+}
+
+fn stalled(task_id: &str, error: &str) -> crate::daemon::wire::StalledTask {
+    crate::daemon::wire::StalledTask {
+        task_id: task_id.to_owned(),
+        error: error.to_owned(),
+    }
+}
+
+/// Handoff 018b-8: the report names the stalled tasks, each with its failure, and has no `stalled`
+/// when there are none (the document is what it was).
+#[test]
+fn ed_19_stopped_report_lists_the_stalled_tasks_only_when_there_are_some() {
+    let mut stopped = two_stopped(None);
+    assert!(stopped.report().get("stalled").is_none());
+    stopped.stalled = vec![stalled("s", "no workspace for the task")];
+    assert_eq!(
+        stopped.report()["stalled"],
+        serde_json::json!([{"task_id": "s", "error": "no workspace for the task"}])
+    );
 }
 
 fn two_stopped(held: Option<super::stop_wait::StillHeld>) -> Stopped {
@@ -34,6 +64,7 @@ fn two_stopped(held: Option<super::stop_wait::StillHeld>) -> Stopped {
         also: vec![2],
         paused: ids(&["a"]),
         queued: ids(&["b"]),
+        stalled: Vec::new(),
         held,
     }
 }

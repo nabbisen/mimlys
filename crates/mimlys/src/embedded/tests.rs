@@ -190,3 +190,81 @@ fn req_arch_009_without_an_executor_a_request_is_handled_and_no_loop_starts() {
         TaskState::Running
     );
 }
+
+/// Handoff 018b-8, item 1 (embedded): **a step that fails answers every follower of its task.** Two
+/// followers wait on the task when its step fails (a store that cannot be written), and both are
+/// answered with the failure; a third that attaches later is answered with the kept failure, and
+/// the driver does not take the task over again for it. (`mutation: the failure taken by the first
+/// follower` leaves the second waiting; `mutation: attach hands the task over` steps it again.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn req_sched_002_a_failed_step_answers_every_follower_waiting_or_attaching() {
+    let persistence = Arc::new(FakePersistence::default());
+    let runtime = Arc::new(
+        Runtime::new(RuntimeDeps {
+            persistence: persistence.clone(),
+            backend: Arc::new(ScriptedBackend::with_decisions(vec![])),
+            backend_name: "default".to_owned(),
+            workspaces: Arc::new(FakeWorkspaces::new(Arc::new(FakeToolProvider::new(vec![])))),
+            policy: Policy::shipped(),
+            ids: Arc::new(ScriptedIds::default()),
+            clock: Arc::new(FakeClock::default()),
+            runtime_version: "0.1.0-test".into(),
+            rules: PlatformRules::Posix,
+            probe: mimlys_core::confine::Probe::unavailable("no backend in tests"),
+            secrets: vec![],
+            context_chars: mimlys_core::limits::LIM_C1_CONTEXT_CHARS,
+            output_bytes: mimlys_core::limits::LIM_S4_OUTPUT_BYTES as usize,
+        })
+        .unwrap(),
+    );
+    let transport = InProcess::new(Arc::clone(&runtime));
+    let client = || {
+        Client::over(
+            transport.clone(),
+            Session {
+                id: "pid:1".into(),
+                os_user: "tester".into(),
+            },
+        )
+    };
+    let starter = client();
+    let id = starter.create_task(create(true)).unwrap().task_id;
+    persistence.fail_write("step_started");
+
+    // Two followers wait for an answer, each as a command's follower does.
+    let follow = |follower: Client| {
+        tokio::spawn(async move {
+            for _ in 0..600 {
+                follower.changed().await;
+                if let Some(error) = follower.failure(id) {
+                    return Some(error);
+                }
+            }
+            None
+        })
+    };
+    let (first, second) = (follow(client()), follow(client()));
+    starter.resume_task(id, None).unwrap();
+    let first = first
+        .await
+        .unwrap()
+        .expect("the first follower is answered");
+    let second = second
+        .await
+        .unwrap()
+        .expect("the second follower is answered, not left waiting");
+    assert_eq!(first, second);
+    assert_eq!(first.kind(), "internal");
+
+    // A third attaches later: the kept failure answers it, and nothing steps the task again.
+    let third = client();
+    third.attach(id);
+    assert_eq!(third.failure(id), Some(first.clone()));
+    assert!(!transport.driver().owns(id), "not taken over again");
+    assert_eq!(
+        runtime.get_task(id).unwrap().task.state,
+        TaskState::Running,
+        "the store is as the failed step left it"
+    );
+    assert_eq!(starter.failure(id), Some(first), "and kept for any other");
+}

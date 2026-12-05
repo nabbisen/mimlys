@@ -227,7 +227,7 @@ fn req_sched_002_the_driver_lets_go_of_a_task_halted_for_its_profile_and_refuses
     };
     assert_eq!(outcome, StepOutcome::Halted);
     assert!(matches!(state, TaskState::Halted { .. }), "{state:?}");
-    assert!(driver.take_failure(id).is_none(), "no step failed");
+    assert!(driver.failure(id).is_none(), "no step failed");
     assert!(!driver.owns(id));
     assert!(matches!(h.state(id), TaskState::Halted { .. }));
 

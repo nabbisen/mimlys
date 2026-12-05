@@ -1674,6 +1674,20 @@ pub fn waiting_line(waiting: &mimlys_core::runtime::Waiting) -> String {
     )
 }
 
+/// `task show`, `task list`: the task is `running` in the store and the daemon that serves it has no
+/// step to run it, because its step failed (handoff 018b-8). The next start of the daemon recovers
+/// the task.
+pub fn stalled_line(error: &str) -> String {
+    format!(
+        "stalled   no step runs this task: {error}; it stays `running`, and the next start of the daemon recovers it"
+    )
+}
+
+/// `task list`: the row of a stalled task says it, with the failure.
+pub fn stalled_in_list(error: &str) -> String {
+    format!("stalled: {error}")
+}
+
 /// `status`: the machine view (external design §19.3, REQ-OBS-009).
 pub fn machine_lines(machine: &crate::machine::Machine) -> Vec<String> {
     use crate::machine::{Admission, Holds, RowState};
@@ -2370,6 +2384,9 @@ pub fn show_lines(
     lines.extend(cost_lines(view, backend_context_chars));
     if let Some(waiting) = &view.waiting {
         lines.push(waiting_line(waiting));
+    }
+    if let Some(stalled) = &view.stalled {
+        lines.push(stalled_line(&stalled.error));
     }
     // The plan in force of every task, with when it was made (REQ-TASK-015); a plan-first task
     // says whether a plan is approved and which version.

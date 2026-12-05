@@ -17,8 +17,8 @@ mod steps;
 mod storage;
 
 pub use control::{
-    CreateTask, EffortPlan, ModelChange, RuntimeStatus, StartRefusal, TaskView, UnknownAction,
-    Waiting,
+    CreateTask, EffortPlan, ModelChange, RuntimeStatus, Stall, StartRefusal, TaskView,
+    UnknownAction, Waiting,
 };
 pub use loop_::{PROMPT_LOG_TARGET, StepResultView};
 pub use read::{Activity, Reader, TaskShown, WaitWord, readable_footprint_records};

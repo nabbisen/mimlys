@@ -283,6 +283,14 @@ pub fn daemon_queued_not_started(task_id: &str) -> String {
     )
 }
 
+/// `daemon stop`: a task that no step ran, which the stop could not pause (external design §19;
+/// handoff 018b-8). It is `running` in the store, with the failure of its step.
+pub fn daemon_stalled(task_id: &str, error: &str) -> String {
+    format!(
+        "task {task_id} is stalled: no step runs it ({error}); it stays `running`, and the next start recovers it"
+    )
+}
+
 /// `daemon stop` waits for an action that cannot be undone (external design §19.5): which action
 /// of which task, why it is waited for, and until when at the latest (its own deadline, within the
 /// stop's own limit).

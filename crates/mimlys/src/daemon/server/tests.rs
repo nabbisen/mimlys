@@ -192,6 +192,41 @@ fn req_cli_010_a_failure_in_words_carries_its_kind_beside_them() {
     }
 }
 
+/// Handoff 018b-8, item 4 (the stop must hold in **both orders**): a stop does not ask a stalled
+/// task to pause, and does not wait for one, **whichever side of its first look the step failed.**
+/// - The step failed before the stop looked: the task is in the stop's first list of `running`
+///   tasks and in the stalled ones, and is left out of the tasks it asks (`to_pause`).
+/// - The step was in flight when the stop looked, was asked, and failed after: the task is in
+///   what the stop asked, is `running` still, and is stalled by now: it is left out of the wait
+///   (`still_to_wait_for`).
+///
+/// Mutations: asking the stalled task, and waiting for it, each fail one assertion below.
+#[test]
+fn req_cli_005_a_stop_leaves_a_stalled_task_out_whichever_side_of_its_first_look_it_stalled() {
+    use mimlys_core::ids::{ScriptedIds, TaskId};
+    let ids = ScriptedIds::default();
+    let (a, b, c) = (TaskId::new(&ids), TaskId::new(&ids), TaskId::new(&ids));
+    // Before: `b` is stalled when the stop looks; `a` and `c` are paused as they always were.
+    assert_eq!(to_pause(vec![a, b, c], &[b]), vec![a, c]);
+    assert_eq!(to_pause(vec![a, b, c], &[]), vec![a, b, c]);
+    // After: asked (`a`, `b`, `c`), `b`'s step fails while the stop waits.
+    let asked = [a, b, c];
+    assert_eq!(
+        still_to_wait_for(vec![a, b, c], &asked, &[]),
+        vec![a, b, c],
+        "before it failed, `b` is waited for"
+    );
+    assert_eq!(
+        still_to_wait_for(vec![a, b, c], &asked, &[b]),
+        vec![a, c],
+        "once it failed, it is not"
+    );
+    // A task that is running and was not asked (it started after the stop's look) is never waited
+    // for, and one that paused is gone from `running`.
+    assert_eq!(still_to_wait_for(vec![a, b], &[a], &[]), vec![a]);
+    assert_eq!(still_to_wait_for(vec![b], &asked, &[]), vec![b]);
+}
+
 /// External design §18 (handoff 018a-4), Linux and macOS: the daemon's own check of its registry
 /// directory is a place that mimlys refuses on purpose: `denied`, `untrusted_place`, naming the
 /// directory, and the daemon makes no socket in it. What the daemon process itself fails at (a

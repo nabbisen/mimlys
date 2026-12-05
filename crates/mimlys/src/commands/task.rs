@@ -46,6 +46,13 @@ pub fn show(app: &ReadApp, task: &str, arguments: bool, out: &Output) -> Result<
             &app.data_dir.to_string_lossy(),
             &id.to_string(),
         );
+        // A daemon that has no step to run the task says so; the store says `running` all the
+        // same, and nothing is written for it (handoff 018b-8).
+        let id_text = id.to_string();
+        view.stalled = crate::daemon::command::stalled_in(&app.loaded)
+            .into_iter()
+            .find(|s| s.task_id == id_text)
+            .map(|s| mimlys_core::runtime::Stall { error: s.error });
     }
     // The backend's `context_chars` as the configuration has it now: the task's budget follows it
     // (external design §19.4).
@@ -118,6 +125,13 @@ pub fn list(app: &ReadApp, out: &Output) -> Result<(), AppError> {
         out.line(messages::LIST_HEADER);
     }
     let mut rows = Vec::new();
+    // What a daemon says no step runs, asked once, and only when a task is `running` (handoff
+    // 018b-8): the store says `running` of it all the same.
+    let stalled = if tasks.iter().any(|t| t.state == "running") {
+        crate::daemon::command::stalled_in(&app.loaded)
+    } else {
+        Vec::new()
+    };
     for t in &tasks {
         // A snapshot or a promotion of a newer release is left out of the footprint, not a
         // failure of the listing (REQ-MAIN-006).
@@ -128,17 +142,25 @@ pub fn list(app: &ReadApp, out: &Output) -> Result<(), AppError> {
             "task_id": t.task_id, "goal": t.goal, "state": t.state, "created_at": t.created_at, "updated_at": t.updated_at,
             "footprint": footprint,
         });
+        let task_text = t.task_id.to_string();
+        let stall = stalled.iter().find(|s| s.task_id == task_text);
+        if let Some(stall) = stall {
+            row["stalled"] = serde_json::json!({ "error": stall.error });
+        }
         mimlys_core::newer::mark(&mut row, &t.unknown);
         rows.push(row);
         // The state, marked when it is the word that is not known; any other word of the record
         // that is not known follows the state.
         let state_unknown = t.unknown.iter().any(|w| w.field == "state");
-        let others: Vec<String> = t
+        let mut others: Vec<String> = t
             .unknown
             .iter()
             .filter(|w| w.field != "state")
             .map(|w| format!("{} `{}` {}", w.field, w.word, messages::UNKNOWN_MARKER))
             .collect();
+        if let Some(stall) = stall {
+            others.push(messages::stalled_in_list(&stall.error));
+        }
         let state = messages::marked(&t.state, state_unknown);
         out.line(format!(
             "{}  {:<20}  {}  {:>10} B  {}{}",

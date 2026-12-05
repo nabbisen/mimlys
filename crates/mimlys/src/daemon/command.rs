@@ -832,6 +832,9 @@ pub struct Stopped {
     pub paused: Vec<String>,
     /// The tasks that waited in line and did not start.
     pub queued: Vec<String>,
+    /// The tasks it could not pause, because no step ran them: each with its failure (handoff
+    /// 018b-8). They stay `running`, and the next start recovers them.
+    pub stalled: Vec<wire::StalledTask>,
     /// Set when the store's lock was still held at the end of the wait: nothing is said to have
     /// stopped, and the command fails.
     held: Option<stop_wait::StillHeld>,
@@ -842,6 +845,7 @@ struct Answered {
     pid: u32,
     paused: Vec<String>,
     queued: Vec<String>,
+    stalled: Vec<wire::StalledTask>,
 }
 
 impl Stopped {
@@ -852,6 +856,7 @@ impl Stopped {
             also: Vec::new(),
             paused: answered.paused,
             queued: answered.queued,
+            stalled: answered.stalled,
             held: None,
         }
     }
@@ -871,15 +876,29 @@ impl Stopped {
                 self.queued.push(id);
             }
         }
+        // A task another daemon paused is not stalled; each stalled task is listed once.
+        for task in next.stalled {
+            if !self.paused.contains(&task.task_id)
+                && !self.stalled.iter().any(|s| s.task_id == task.task_id)
+            {
+                self.stalled.push(task);
+            }
+        }
+        let paused = &self.paused;
+        self.stalled.retain(|s| !paused.contains(&s.task_id));
     }
 
-    /// The `daemon` object of a report: the processes and the tasks, never `running`.
+    /// The `daemon` object of a report: the processes and the tasks, never `running`. `stalled`
+    /// is there only when a task could not be paused (handoff 018b-8).
     fn report(&self) -> serde_json::Value {
         let mut daemon = json!({
             "pid": self.pid,
             "paused": self.paused,
             "queued": self.queued,
         });
+        if !self.stalled.is_empty() {
+            daemon["stalled"] = json!(self.stalled);
+        }
         if !self.also.is_empty() {
             daemon["also_stopped"] = json!(self.also);
         }
@@ -1017,6 +1036,7 @@ fn send_stop(
         pid,
         paused,
         queued,
+        stalled,
     } = reply
     else {
         return Err(unusable(format!("the daemon answered {reply:?} to stop")));
@@ -1025,6 +1045,7 @@ fn send_stop(
         pid,
         paused,
         queued,
+        stalled,
     })
 }
 
@@ -1224,6 +1245,9 @@ fn say_tasks(out: &Output, stopped: &Stopped) {
     for id in &stopped.queued {
         out.line(messages::daemon_queued_not_started(id));
     }
+    for task in &stopped.stalled {
+        out.line(messages::daemon_stalled(&task.task_id, &task.error));
+    }
 }
 
 /// The lines of a stop, without its JSON: `restart` prints one JSON value at its end.
@@ -1327,6 +1351,7 @@ pub fn wait_for_stopped(
             pid: answered.pid,
             paused: answered.paused.clone(),
             queued: answered.queued.clone(),
+            stalled: answered.stalled.clone(),
         },
     )?;
     if stopped.held.is_some() {
@@ -1507,6 +1532,20 @@ fn ask_status(daemon: &mut Box<Daemon>) -> Option<Box<DaemonStatus>> {
     match wire::read::<Reply>(&mut daemon.stream) {
         Ok(Reply::Status { status }) => Some(status),
         _ => None,
+    }
+}
+
+/// The tasks a daemon of this data directory says no step runs (handoff 018b-8): how `task show`
+/// and `task list` learn that a `running` task is stalled, which the store does not say. One look
+/// (the status, bounded as `status`'s is), asked of a daemon this client can use. **Never a
+/// failure and never a word on the standard error:** with no daemon, one that cannot be reached,
+/// one that refuses this client (another version), or one of an earlier build that says nothing of
+/// it, there is nothing to add to what the store says.
+#[must_use]
+pub fn stalled_in(loaded: &Loaded) -> Vec<wire::StalledTask> {
+    match look_once(loaded, Gone::Quiet) {
+        Ok(Looked::Serves(_, status)) => status.stalled,
+        _ => Vec::new(),
     }
 }
 
