@@ -2162,82 +2162,141 @@ fn ed_19_5_daemon_status_waits_one_look_for_a_status_that_does_not_come() {
     assert_reports_a_daemon_that_does_not_answer(&env, std::process::id());
 }
 
+/// A daemon that the test plays, holding the store (Unix: the test makes the socket): it greets
+/// each client, takes as many as the test said it would, and refuses the others in its hello
+/// because it is ending. It lives until [`PlayedDaemon::goes`].
+#[cfg(unix)]
+struct PlayedDaemon {
+    takes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    go: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    daemon: std::thread::JoinHandle<()>,
+}
+
+#[cfg(unix)]
+impl PlayedDaemon {
+    /// It takes the next client, and no other until [`PlayedDaemon::takes_one`].
+    fn new(env: &Env) -> Self {
+        use mimlys::daemon::wire;
+        use std::os::unix::net::UnixListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        first_daemon(env);
+        let socket = env.sockets()[0].clone();
+        assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+        let data = env.data.path().join("data");
+        let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let takes = std::sync::Arc::new(AtomicUsize::new(1));
+        let go = std::sync::Arc::new(AtomicBool::new(false));
+        let (left, gone) = (std::sync::Arc::clone(&takes), std::sync::Arc::clone(&go));
+        let daemon = std::thread::spawn(move || {
+            while !gone.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let hello = wire::DaemonHello {
+                    protocol: wire::PROTOCOL.to_owned(),
+                    hello_version: wire::HELLO_VERSION,
+                    runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    config_hash: String::new(),
+                    salt: wire::new_salt().unwrap(),
+                };
+                if wire::write(&mut stream, &hello).is_err()
+                    || wire::read::<wire::ClientHello>(&mut stream).is_err()
+                {
+                    continue;
+                }
+                let taken = left
+                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok();
+                let refusal = (!taken).then(|| wire::Refusal {
+                    kind: wire::RefusalKind::Stopping,
+                    message: "the daemon is stopping".to_owned(),
+                    reference: None,
+                });
+                let _ = wire::write(
+                    &mut stream,
+                    &wire::HelloAnswer {
+                        accepted: taken,
+                        refusal,
+                        writes_refused: None,
+                    },
+                );
+            }
+            std::fs::remove_file(&socket).unwrap();
+            drop(listener);
+            drop(holding);
+        });
+        Self { takes, go, daemon }
+    }
+
+    fn takes_one(&self) {
+        self.takes.store(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn goes(self) {
+        self.go.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.daemon.join().unwrap();
+    }
+}
+
+/// How often `command` has said that it waits for a daemon.
+#[cfg(unix)]
+fn times_it_waited(command: &Spawned) -> usize {
+    command.stderr().matches("waiting for it").count()
+}
+
 /// External design §19.5 (item 4): **a command that meets a daemon as it ends between finding it
 /// and sending its request runs as with no daemon:** the daemon's refusal in its hello, because
-/// it is ending, sends nothing. The test plays the daemon: it takes the command's first look,
-/// refuses every later one as ending, and goes once the command waits for it. (Unix: the test
-/// makes the socket.) (`mutation: an ending daemon's refusal taken for the answer`)
+/// it is ending, sends nothing. The played daemon takes the command's first look, refuses what
+/// follows as ending, and goes once the command waits for it. (`mutation: an ending daemon's
+/// refusal taken for the answer`)
 #[cfg(unix)]
 #[test]
 fn ed_19_5_a_daemon_that_begins_to_end_before_the_request_is_sent_is_waited_out() {
-    use mimlys::daemon::wire;
-    use std::os::unix::net::UnixListener;
-    use std::sync::atomic::{AtomicBool, Ordering};
     let env = Env::new();
-    first_daemon(&env);
-    let socket = env.sockets()[0].clone();
-    assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
-    let data = env.data.path().join("data");
-    let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
-    let listener = UnixListener::bind(&socket).unwrap();
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let go = std::sync::Arc::new(AtomicBool::new(false));
-    let gone = std::sync::Arc::clone(&go);
-    let path = socket.clone();
-    let daemon = std::thread::spawn(move || {
-        let mut taken = 0;
-        while !gone.load(Ordering::SeqCst) {
-            let Ok((mut stream, _)) = listener.accept() else {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            };
-            stream.set_nonblocking(false).unwrap();
-            let hello = wire::DaemonHello {
-                protocol: wire::PROTOCOL.to_owned(),
-                hello_version: wire::HELLO_VERSION,
-                runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
-                config_hash: String::new(),
-                salt: wire::new_salt().unwrap(),
-            };
-            if wire::write(&mut stream, &hello).is_err()
-                || wire::read::<wire::ClientHello>(&mut stream).is_err()
-            {
-                continue;
-            }
-            let refusal = (taken > 0).then(|| wire::Refusal {
-                kind: wire::RefusalKind::Stopping,
-                message: "the daemon is stopping".to_owned(),
-                reference: None,
-            });
-            taken += 1;
-            let _ = wire::write(
-                &mut stream,
-                &wire::HelloAnswer {
-                    accepted: refusal.is_none(),
-                    refusal,
-                    writes_refused: None,
-                },
-            );
-        }
-        std::fs::remove_file(&path).unwrap();
-        drop(listener);
-        drop(holding);
-    });
+    let daemon = PlayedDaemon::new(&env);
     let mut command = started_new_task(&env, &[]);
-    let waiting = |c: &Spawned| c.stderr().contains("waiting for it");
     wait_for(Duration::from_secs(120), || {
-        waiting(&command) || command.child.try_wait().unwrap().is_some()
+        times_it_waited(&command) > 0 || command.child.try_wait().unwrap().is_some()
     });
-    go.store(true, Ordering::SeqCst);
-    daemon.join().unwrap();
+    daemon.goes();
     assert!(
-        waiting(&command),
+        times_it_waited(&command) > 0,
         "{}\n{}",
         command.stdout(),
         command.stderr()
     );
     assert_made_one_task(&env, &mut command);
+}
+
+/// External design §19.5 (item 4): **a command is run again once for a request that was not
+/// sent, and no more.** The played daemon takes the command's first look and refuses what follows
+/// as ending; when the command, run again, waits for it, it takes that look too and refuses what
+/// follows. The command fails `not_sent`, with no task made. (`mutation: a command run again
+/// without end`)
+#[cfg(unix)]
+#[test]
+fn ed_19_5_a_request_refused_twice_as_ending_is_not_run_a_third_time() {
+    let env = Env::new();
+    let daemon = PlayedDaemon::new(&env);
+    let mut command = started_new_task(&env, &[]);
+    wait_for(Duration::from_secs(60), || {
+        times_it_waited(&command) > 0 || command.child.try_wait().unwrap().is_some()
+    });
+    assert_eq!(times_it_waited(&command), 1, "{}", command.stderr());
+    daemon.takes_one();
+    let ended = wait_for(Duration::from_secs(60), || {
+        command.child.try_wait().unwrap().is_some()
+    });
+    let said = command.stderr();
+    daemon.goes();
+    assert!(ended, "{said}");
+    assert_lost(&mut command, "not_sent");
+    assert_eq!(task_count(&env), 0);
 }
 
 /// REQ-SEC-016, external design §20: a directory that is not the user's own, mode 0700, is
