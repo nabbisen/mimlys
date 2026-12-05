@@ -453,6 +453,14 @@ fn req_cli_008_the_status_counts_processes_and_connections_apart() {
     value.as_object_mut().unwrap().remove("connections");
     let older: DaemonStatus = serde_json::from_value(value).unwrap();
     assert_eq!(older.connections, 0);
+
+    // Handoff 018b-8: a status written by a build that had no `stalled` reads as none stalled, and
+    // the one of this build names them.
+    let mut value = serde_json::to_value(&status).unwrap();
+    assert_eq!(value["stalled"], json!([]));
+    value.as_object_mut().unwrap().remove("stalled");
+    let older: DaemonStatus = serde_json::from_value(value).unwrap();
+    assert!(older.stalled.is_empty());
 }
 
 /// Handoff 018b-8: the stalled tasks are an additive field of `stop`'s answer and of the status.
