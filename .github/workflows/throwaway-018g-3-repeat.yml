@@ -1,0 +1,63 @@
+# Throwaway (handoff 018g-3, repeated runs): never to be merged.
+name: throwaway 018g-3 repeat
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    name: repeat (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: uname -a
+      - name: the new race tests, 30 times (branch)
+        shell: bash
+        run: |
+          cargo test -p mimlys --features test-bins --test daemon_lifecycle --test daemon_on_demand --no-run
+          pass=0
+          fail=0
+          for i in $(seq 1 30); do
+            if cargo test -q -p mimlys --features test-bins --no-fail-fast --test daemon_lifecycle --test daemon_on_demand -- \
+                ed_19_5_ req_cli_008_a_daemon_beside req_cli_008_a_daemon_waits req_cli_008_a_client_whose \
+                req_cli_008_the_daemon_that_loses req_cli_008_a_start req_cli_008_stop req_cli_008_a_later \
+                req_cli_008_two_clients req_cli_008_a_second_daemon req_sec_016_a_daemon req_cli_008_a_dead \
+                > run.log 2>&1; then
+              pass=$((pass + 1))
+            else
+              fail=$((fail + 1))
+              echo "--- run $i failed"
+              cat run.log
+            fi
+            grep 'test result' run.log
+          done
+          echo "REPEATED on ${{ matrix.os }}: $pass of 30 runs passed, $fail failed"
+          [ "$fail" -eq 0 ]
+      - name: commands against a daemon that starts or ends (branch)
+        if: ${{ !cancelled() }}
+        run: cargo test -p mimlys --test zz_race_rounds -- --nocapture --test-threads=1
+        env:
+          ZZ_ROUNDS: "100"
+      - name: the same against main at ec3e446
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          git checkout ec3e446d0dba0918fab94db0de241c92ca453308 -- crates Cargo.toml Cargo.lock
+          git status --short | head -40
+          cargo test -p mimlys --test zz_race_rounds -- --nocapture --test-threads=1
+        env:
+          ZZ_ROUNDS: "100"
