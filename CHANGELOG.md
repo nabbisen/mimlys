@@ -9,6 +9,14 @@ announced here under "Changed".
 
 ## [Unreleased]
 
+### Security
+
+- `mimlys-exec` (REQ-ARCH-007; THR-17): **the WebAssembly engine is Wasmtime 50.0.4.** 0.14.0 pinned 50.0.3 exactly, so every install of it has the issues below. Only Wasmtime's own packages move, all by one patch version.
+  - **Fifteen advisories were published on 2026-12-04** (RUSTSEC-2026-0633 to -0644, -0646 to -0648). Eleven concern features mimlys does not build (the component model, garbage collection), call hooks, which it does not install, or a host that re-enters WebAssembly on another stack, which it does not do.
+  - **Two critical ones apply to any module Cranelift compiles** (RUSTSEC-2026-0634 and -0637). A very large function, or code near 2 GiB, could be compiled wrongly, and the guest could reach memory outside its own. `run_wasm` compiles a module the model wrote, up to 64 MiB (LIM-S5). The engine runs inside the confined worker, so such a module reached at most what that worker may, as for 0.11.1's advisories: its task's tree and temporary folder, and the read set. It never reached another task's tree or the user's other files.
+  - **Fuel amplification** (RUSTSEC-2026-0638). A module could do much more work than the fuel it was charged. Its execution's deadline (LIM-S2, by epoch) still ended it.
+  - **`memory.copy` and `memory.fill` without Spectre guards** (RUSTSEC-2026-0639). They apply only where the engine checks bounds explicitly; mimlys uses Wasmtime's default, guard pages on 64-bit hosts.
+
 ### Added
 
 - `mimlys` (handoff 018b-1; REQ-CLI-011; RFC 018 decision 5; external design §19.6; **a new command**): **`mimlys demo [--yes] [--keep]` shows mimlys working in a minute, with no model.** It makes a store and a sample project of one file with a spelling mistake in a directory of its own, `demo/` under your data directory, and runs one task from start to finish through the code every task runs through: a plan, a read, and a write that stops at the real approval card (with `--yes`, mimlys approves for you and says `(approved by --yes)`), then the completed task, `promote --patch`, the confirmation of `promote` into the demo's own `project/`, and the file read back. A script of decisions stands in for the model. **Nothing of yours is read or changed:** it uses no engine of your configuration (it reads that file only for the data directory it names), none of your tasks, and none of your files; a daemon of yours neither serves nor sees it. It asks twice, so without a terminal, or with `--json`, it needs `--yes` and is otherwise refused before anything is made (`invalid_request`). `--keep` keeps the directory and prints the commands that look at it; otherwise it is removed and said. **A demo that was killed leaves its directory: the next demo removes it and says so, and `status --storage` lists it (`demos_left`, in `--json`) while it is there.** `--json` is one document: `demo_dir`, `kept`, `task_id`, `outcome`, `promoted`, `patch`.
