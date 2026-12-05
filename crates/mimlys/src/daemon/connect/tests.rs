@@ -231,3 +231,98 @@ fn req_sec_016_a_client_refuses_a_socket_that_is_not_0600() {
         })
     ));
 }
+
+/// Which of the things a look can come to this is, in a word.
+fn came_to(found: &Result<Reach, ReachError>) -> &'static str {
+    match found {
+        Ok(Reach::None) => "none",
+        Ok(Reach::Dead) => "dead",
+        Ok(Reach::Unready) => "unready",
+        Ok(Reach::Daemon(_)) => "daemon",
+        Err(ReachError::Socket(_)) => "socket",
+        Err(ReachError::Hello(_)) => "hello",
+    }
+}
+
+/// External design §19.5, "A daemon met while it ends" (handoff 018g-3, item 5): **a look that
+/// failed, with the daemon's socket gone from its path, met a daemon that ended, and there is no
+/// daemon:** a connection ended or reset before the hello, a socket that cannot be used, a refused
+/// connection read as a dead or a starting daemon. With the socket still there each stays as it
+/// was found; a refusal made on purpose stays, whatever became of the socket.
+/// (`mutation: an ended connection is read as did not greet`; `mutation: a dead socket that is
+/// gone is still said`; `mutation: a refusal on purpose is forgotten with the socket`)
+#[test]
+fn ed_19_5_a_look_that_failed_with_the_socket_gone_met_no_daemon() {
+    let failures: [fn() -> Result<Reach, ReachError>; 4] = [
+        || Err(ReachError::Hello("end of stream".into())),
+        || {
+            Err(ReachError::Socket(SocketError::Io {
+                what: "connecting to the daemon",
+                kind: std::io::ErrorKind::ConnectionReset,
+            }))
+        },
+        || Ok(Reach::Dead),
+        || Ok(Reach::Unready),
+    ];
+    for failure in failures {
+        assert!(matches!(
+            unless_it_has_gone(failure(), || true),
+            Ok(Reach::None)
+        ));
+        let kept = unless_it_has_gone(failure(), || false);
+        assert_eq!(came_to(&kept), came_to(&failure()));
+    }
+    let on_purpose = [
+        SocketError::Peer { uid: 1 },
+        SocketError::File {
+            path: "/x".into(),
+            fault: socket::Fault::Mode(0o660),
+        },
+    ];
+    for refusal in on_purpose {
+        assert!(matches!(
+            unless_it_has_gone(Err(ReachError::Socket(refusal)), || true),
+            Err(ReachError::Socket(_))
+        ));
+    }
+}
+
+/// External design §19.5 (handoff 018g-3, item 5): **a socket removed between the look for it and
+/// its check is no daemon,** not a file that mimlys will not use; one that fails the check is
+/// refused as before. (`mutation: a socket that went is refused`)
+#[test]
+fn ed_19_5_a_socket_removed_before_its_check_is_no_daemon() {
+    let base = tempfile::tempdir().unwrap();
+    let path = base.path().join("gone.sock");
+    assert!(matches!(
+        still_there(socket::check_socket_file(&path), path.clone()),
+        Ok(None)
+    ));
+    std::fs::write(&path, "not a socket").unwrap();
+    assert!(matches!(
+        still_there(socket::check_socket_file(&path), path.clone()),
+        Err(ReachError::Socket(SocketError::File { .. }))
+    ));
+}
+
+/// External design §19.5 (handoff 018g-3, item 5): **another socket placed at the path is not the
+/// one that was met:** the daemon that was starting there is not asked to answer for the one that
+/// ended. (`mutation: any file at the path is the same socket`)
+#[test]
+fn ed_19_5_a_socket_placed_anew_is_not_the_one_that_was_met() {
+    let base = tempfile::tempdir().unwrap();
+    let path = base.path().join("d.sock");
+    let _first = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let was = socket_file(&path);
+    assert_eq!(socket_file(&path), was);
+    // Placed as a daemon places it: bound beside, then renamed over the path, while the first is
+    // held, so that its inode is not given again.
+    let beside = base.path().join("n.sock");
+    let _second = std::os::unix::net::UnixListener::bind(&beside).unwrap();
+    let kept = base.path().join("kept.sock");
+    std::fs::hard_link(&path, &kept).unwrap();
+    std::fs::rename(&beside, &path).unwrap();
+    assert!(socket_file(&path).is_some() && socket_file(&path) != was);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(socket_file(&path), None);
+}

@@ -27,3 +27,111 @@ fn req_cli_008_two_stops_list_each_task_once_and_paused_before_queued() {
     assert_eq!(stopped.paused, ids(&["a", "b"]));
     assert_eq!(stopped.queued, ids(&["c", "d"]));
 }
+
+fn two_stopped(held: Option<super::stop_wait::StillHeld>) -> Stopped {
+    Stopped {
+        pid: 1,
+        also: vec![2],
+        paused: ids(&["a"]),
+        queued: ids(&["b"]),
+        held,
+    }
+}
+
+/// External design §19.5: a stop made for another request reports what `daemon stop` reports:
+/// **stopped only with the store free,** and otherwise the holder's process, no `stopped`, and
+/// the words of the failure. (`mutation: a held store reported as stopped`)
+#[test]
+fn ed_19_5_a_stop_made_for_a_request_says_stopped_only_with_the_store_free() {
+    let free = super::stopped_for_request(&two_stopped(None));
+    assert_eq!(
+        free.daemon,
+        serde_json::json!({
+            "stopped": true, "pid": 1, "also_stopped": [2], "paused": ["a"], "queued": ["b"],
+        })
+    );
+    assert!(free.still_held.is_none());
+    let held = super::stop_wait::StillHeld { holder: Some(9) };
+    let held = super::stopped_for_request(&two_stopped(Some(held)));
+    assert_eq!(
+        held.daemon,
+        serde_json::json!({
+            "pid": 1, "also_stopped": [2], "paused": ["a"], "queued": ["b"], "holder_pid": 9,
+        })
+    );
+    let words = held.still_held.expect("a failure");
+    assert!(words.contains("process 9"), "{words}");
+    assert!(words.contains("(pid 1, pid 2)"), "{words}");
+}
+
+/// External design §19.5: a stop that no daemon answered, with the store held to the end, lists
+/// no task and no daemon, names the holder, and says that none answered.
+#[test]
+fn ed_19_5_a_stop_no_daemon_answered_names_the_holder_and_lists_nothing() {
+    let held = super::stop_wait::StillHeld { holder: Some(9) };
+    assert_eq!(
+        super::still_held_object(None, held),
+        serde_json::json!({"paused": [], "queued": [], "holder_pid": 9})
+    );
+    let words = super::still_held_words(None, held);
+    assert!(
+        words.contains("process 9") && words.contains("no daemon answered"),
+        "{words}"
+    );
+}
+
+/// External design §19.5: **a process that lost the store to another did not fail to start,**
+/// and is told by the refusal every writer is given (`conflict` naming the holder's process, or
+/// saying that it is not known), never by its words. Another `conflict`, and the same detail
+/// under another kind, are not it. (`mutation: any conflict counts`; `mutation: any end counts`)
+#[test]
+fn ed_19_5_a_process_that_lost_the_store_is_told_by_what_it_said() {
+    let said = |kind: &str, detail: serde_json::Value| {
+        let document = serde_json::json!({
+            "error": {"kind": kind, "message": "words", "detail": detail},
+        });
+        super::said_by_process(&document.to_string())
+            .expect("said")
+            .1
+    };
+    for pid in [serde_json::json!(7), serde_json::Value::Null] {
+        assert!(super::lost_the_store(&said(
+            "conflict",
+            serde_json::json!({ "holder_pid": pid })
+        )));
+    }
+    assert!(!super::lost_the_store(&said(
+        "conflict",
+        serde_json::json!({})
+    )));
+    assert!(!super::lost_the_store(&said(
+        "internal",
+        serde_json::json!({ "holder_pid": 7 })
+    )));
+}
+
+/// External design §19.5, "A daemon met while it ends" (handoff 018g-3, item 5): **a command waits
+/// for a daemon that refuses because it is ending,** and one that would go on without a daemon
+/// also for a daemon that holds the store and answers nobody. A daemon that answers otherwise, a
+/// store that is free or held by something else, is not waited for. (`mutation: an ending daemon
+/// is not waited for`; `mutation: any holder is waited for`; `mutation: status waits for a daemon
+/// that is starting`; `mutation: any daemon that answers is waited for`)
+#[test]
+fn ed_19_5_what_a_command_waits_for_before_it_goes_on_without_a_daemon() {
+    use crate::daemon::holder::Held;
+    let not_looked = || -> Held { panic!("a daemon answered: the holder is not looked at") };
+    for goes_on in [false, true] {
+        assert!(super::waits(Some(true), not_looked, goes_on));
+        assert!(!super::waits(Some(false), not_looked, goes_on));
+    }
+    assert!(super::waits(None, || Held::Daemon(7), true));
+    assert!(!super::waits(None, || Held::Daemon(7), false));
+    for held in [
+        Held::Free,
+        Held::Other(Some(7)),
+        Held::Other(None),
+        Held::Unknown,
+    ] {
+        assert!(!super::waits(None, || held, true), "{held:?}");
+    }
+}

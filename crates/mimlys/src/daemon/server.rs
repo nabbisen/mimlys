@@ -15,6 +15,7 @@
 use crate::app::{App, AppError, Fault, os_user};
 use crate::backends::Backend;
 use crate::client::Transport as _;
+use crate::config::Loaded;
 use crate::daemon::plat::{self, Peer};
 use crate::daemon::wire::{
     self, ClientHello, DaemonHello, DaemonStatus, HelloAnswer, ProbeFailure, Refusal, RefusalKind,
@@ -24,7 +25,7 @@ use crate::embedded::InProcess;
 use crate::probe;
 use crate::probe::drive::Stop;
 use crate::probe::run::probe_backend;
-use crate::registry::{Bounds, DaemonEntry, Registry};
+use crate::registry::{Bounds, DaemonEntry, Handle, Registry};
 use mimlys_core::api::{Envelope, Outcome, Response};
 use mimlys_core::clock::{Clock, SystemClock};
 use mimlys_core::event::Event;
@@ -33,9 +34,10 @@ use mimlys_core::limits::{LIM_O1_STOP_MS, LIM_O14_DAEMON_CONNECT_MS, LIM_O24_DAE
 use mimlys_core::runtime::{RuntimeError, Session};
 use mimlys_core::task::TaskState;
 use mimlys_exec::frame::FrameError;
+use mimlys_persist::sqlite::LIM_O3_LOCK_WAIT_MS;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -177,6 +179,20 @@ impl Connections {
             .entry(pid)
             .or_insert(0) += 1;
         OpenConnection { of: self, pid }
+    }
+
+    /// Marks `ending` when no connection is open and `quiet` still holds, under the lock that a
+    /// connection is opened under, and says whether it did. So a connection that is opened after
+    /// this finds the mark, and one that was open before keeps the daemon: **no request is taken
+    /// by a daemon that is about to end for having nothing to do** (external design §19.5, "A
+    /// daemon met while it ends").
+    fn end_if_none(&self, ending: &AtomicBool, quiet: impl FnOnce() -> bool) -> bool {
+        let open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let end = open.is_empty() && quiet();
+        if end {
+            ending.store(true, Ordering::SeqCst);
+        }
+        end
     }
 
     /// How many processes hold a connection, and how many connections they hold.
@@ -969,10 +985,170 @@ impl Served {
     }
 }
 
-/// Runs the daemon until it is stopped: opens nothing itself (the app holds the store's lock),
-/// binds the socket, records itself in the registry, serves, and ends by `stop`, by its idle
-/// time, or by a stop signal, each of which pauses what runs first.
-pub async fn serve(app: App, options: Options, ready: impl FnOnce()) -> Result<(), AppError> {
+/// The test seam of the daemon's wait for the store's lock (handoff 018g-3):
+/// `MIMLYS_DAEMON_LOCK_WAIT_MS=<ms>`, **in a build with `debug_assertions` on only**, in place
+/// of LIM-O3, so that a daemon that waits where it should not is still waiting when a test looks.
+pub const LOCK_WAIT_ENV: &str = "MIMLYS_DAEMON_LOCK_WAIT_MS";
+
+/// How long a daemon waits for a store that no daemon holds.
+fn lock_wait() -> Duration {
+    let seam = if cfg!(debug_assertions) {
+        std::env::var(LOCK_WAIT_ENV)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+    } else {
+        None
+    };
+    Duration::from_millis(seam.unwrap_or(LIM_O3_LOCK_WAIT_MS))
+}
+
+/// Opens the daemon's app (external design §19.5; REQ-CLI-008). **A store that a daemon holds is
+/// not waited for:** this process ends, naming it, so that no daemon is left waiting to take the
+/// store after that one ends. A store that anything else holds is waited for, LIM-O3, as an
+/// embedded command waits; a lock taken for an instant by a command that reads has no record of
+/// a daemon behind it, and is tried again until it is free.
+///
+/// **The daemon records itself as soon as the store is its own,** before it recovers, builds its
+/// runtime and binds its socket, so that another daemon, and a `daemon stop`, can tell whose the
+/// lock is for all that time. Returns the record, `None` when it could not be made yet: [`serve`]
+/// makes it then, and says why it cannot.
+pub fn open_the_store(loaded: Loaded) -> Result<(App, Option<Handle>), AppError> {
+    let run_dir = crate::registry::default_dir().ok();
+    let wait = lock_wait();
+    let mut record = None;
+    let mut gave_up = false;
+    hold_at_the_store("before");
+    let app = App::open_by(loaded, None, None, |data_dir| {
+        mimlys_persist::sqlite::open_unless(
+            data_dir,
+            wait,
+            &mut |holder| {
+                gave_up = matches!(
+                    (&run_dir, holder),
+                    (Some(run_dir), Some(holder))
+                        if crate::daemon::holder::is_daemon(run_dir, data_dir, holder)
+                );
+                gave_up
+            },
+            &mut || {
+                record = run_dir
+                    .as_deref()
+                    .and_then(|run_dir| record_early(run_dir, data_dir));
+            },
+        )
+    });
+    if gave_up {
+        hold_at_the_store("gave-up");
+    }
+    Ok((app?, record))
+}
+
+/// The test seam of the daemon's way to the store (handoff 018g-3):
+/// `MIMLYS_DAEMON_HOLD_AT_THE_STORE=<directory>` makes the daemon process, **in a build with
+/// `debug_assertions` on only**, stop at a step: `before` it tries the store's lock, and once it
+/// has `gave-up` the wait for a store that a daemon holds. It writes its process id to the file of
+/// the step's name in the directory and goes on once the file `go-<step>` is there (at most
+/// 60 s). A step whose `go-` file is there already is not stopped at.
+pub const HOLD_AT_THE_STORE_ENV: &str = "MIMLYS_DAEMON_HOLD_AT_THE_STORE";
+
+/// The test seam of a daemon's end (handoff 018g-3): `MIMLYS_DAEMON_HOLD_AT_THE_END=<directory>`
+/// makes the daemon, **in a build with `debug_assertions` on only**, stop at a step of its end, as
+/// [`HOLD_AT_THE_STORE_ENV`] does on its way to the store: `refusing` (it has decided to exit for
+/// having nothing to do, and still accepts, to refuse), `listening` (it accepts no more, and its
+/// socket and listener are there), `unlinked` (its socket is gone, its listener not yet closed),
+/// `holding` (both gone, the store still its own). The two between are Unix's.
+pub const HOLD_AT_THE_END_ENV: &str = "MIMLYS_DAEMON_HOLD_AT_THE_END";
+
+/// The seam: see [`HOLD_AT_THE_END_ENV`].
+fn hold_at_the_end(step: &str) {
+    hold_at(HOLD_AT_THE_END_ENV, step);
+}
+
+/// The seam: see [`HOLD_AT_THE_STORE_ENV`].
+fn hold_at_the_store(step: &str) {
+    hold_at(HOLD_AT_THE_STORE_ENV, step);
+}
+
+/// Stops at `step` when the variable `env` names a directory (a debug build only).
+fn hold_at(env: &str, step: &str) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let Some(dir) = std::env::var_os(env).filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let go = dir.join(format!("go-{step}"));
+    if go.exists() {
+        return;
+    }
+    // Written whole, so that a test never reads half a process id.
+    let part = dir.join(format!("{step}.part"));
+    if std::fs::write(&part, std::process::id().to_string()).is_err()
+        || std::fs::rename(&part, dir.join(step)).is_err()
+    {
+        return;
+    }
+    let until = Instant::now() + HOLD_SEAM_WAIT;
+    while !go.exists() && Instant::now() < until {
+        std::thread::sleep(WAIT_POLL);
+    }
+}
+
+/// How long [`hold_at`] waits at most: a test that does not go on ends by itself.
+const HOLD_SEAM_WAIT: Duration = Duration::from_secs(60);
+
+/// Where the daemon of `data_dir` is to be.
+#[cfg(unix)]
+fn socket_at(run_dir: &Path, data_dir: &Path) -> Option<PathBuf> {
+    plat::socket_path(run_dir, data_dir).ok().flatten()
+}
+
+/// Where the daemon of `data_dir` is to be: its pipe's name.
+#[cfg(windows)]
+fn socket_at(_run_dir: &Path, data_dir: &Path) -> Option<PathBuf> {
+    plat::pipe_name(data_dir).ok().flatten().map(PathBuf::from)
+}
+
+/// The daemon's record, made before its socket is bound: only in a directory that the daemon
+/// would use (what [`bind`] checks), and only for an address it can have. Whatever is wrong is
+/// left for [`serve`] to meet and say.
+fn record_early(run_dir: &Path, data_dir: &Path) -> Option<Handle> {
+    mimlys_exec::confine::create_private_dir(run_dir).ok()?;
+    #[cfg(unix)]
+    plat::check_directory(run_dir).ok()?;
+    let socket = socket_at(run_dir, data_dir)?;
+    register(run_dir, data_dir, &socket).ok()
+}
+
+/// Records this process in the registry as the daemon of `data_dir`.
+fn register(run_dir: &Path, data_dir: &Path, socket: &Path) -> Result<Handle, String> {
+    Registry::new(
+        run_dir.to_path_buf(),
+        Bounds::default(),
+        Arc::new(SystemClock),
+    )
+    .register_daemon(DaemonEntry {
+        v: crate::registry::DAEMON_ENTRY_VERSION,
+        pid: std::process::id(),
+        data_dir: data_dir.to_string_lossy().into_owned(),
+        socket: socket.to_string_lossy().into_owned(),
+        version: crate::daemon::wire::runtime_version().to_owned(),
+        since: SystemClock.now(),
+    })
+}
+
+/// Runs the daemon until it is stopped: opens nothing itself (the app holds the store's lock,
+/// [`open_the_store`]), binds the socket, records itself in the registry if it has not yet,
+/// serves, and ends by `stop`, by its idle time, or by a stop signal, each of which pauses what
+/// runs first. Its record is the last thing it takes away: it is known as the store's holder
+/// until it has closed what it held.
+pub async fn serve(
+    app: App,
+    record: Option<Handle>,
+    options: Options,
+    ready: impl FnOnce(),
+) -> Result<(), AppError> {
     let data_dir = app.data_dir.clone();
     let run_dir = app.registry_dir.clone().map_err(|detail| AppError::Io {
         detail,
@@ -987,21 +1163,14 @@ pub async fn serve(app: App, options: Options, ready: impl FnOnce()) -> Result<(
         fault: Fault::Internal,
     })?;
     let (listener, path) = bind(&run_dir, &data_dir)?;
-    let registry = Registry::new(run_dir, Bounds::default(), Arc::new(SystemClock));
     let started_at = SystemClock.now();
-    let registered = registry
-        .register_daemon(DaemonEntry {
-            v: crate::registry::DAEMON_ENTRY_VERSION,
-            pid: std::process::id(),
-            data_dir: data_dir.to_string_lossy().into_owned(),
-            socket: path.to_string_lossy().into_owned(),
-            version: crate::daemon::wire::runtime_version().to_owned(),
-            since: started_at,
-        })
-        .map_err(|detail| AppError::Io {
+    let registered = match record {
+        Some(record) => record,
+        None => register(&run_dir, &data_dir, &path).map_err(|detail| AppError::Io {
             detail: format!("the daemon cannot be recorded in the registry: {detail}"),
             fault: Fault::Internal,
-        })?;
+        })?,
+    };
     let runtime = Arc::clone(app.runtime()?);
     let transport = InProcess::with_line(Arc::clone(&runtime));
     transport.start_driving();
@@ -1050,23 +1219,34 @@ pub async fn serve(app: App, options: Options, ready: impl FnOnce()) -> Result<(
             // the state a reader (and a test) waits for, rather than a time chosen to be long
             // enough (handoff 014d, item 0).
             let mut said_busy = false;
-            loop {
-                tokio::time::sleep(tick).await;
-                let quiet = served
+            let quiet = |served: &Served| {
+                served
                     .last_activity
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .elapsed();
-                if quiet < idle {
+                    .elapsed()
+                    >= idle
+            };
+            loop {
+                tokio::time::sleep(tick).await;
+                if !quiet(&served) {
                     said_busy = false;
                     continue;
                 }
                 match served.busy_reason() {
                     None => {
+                        // A client that came since is served.
+                        if !served
+                            .connections
+                            .end_if_none(&served.stopping, || quiet(&served))
+                        {
+                            continue;
+                        }
                         tracing::info!(
                             idle_secs = idle.as_secs(),
                             "the daemon has had nothing to do for its idle time and exits"
                         );
+                        let _ = tokio::task::spawn_blocking(|| hold_at_the_end("refusing")).await;
                         served.shutdown.notify_one();
                         return;
                     }
@@ -1103,12 +1283,22 @@ pub async fn serve(app: App, options: Options, ready: impl FnOnce()) -> Result<(
     );
     // Listening and recorded: whoever started the daemon may now reach it.
     ready();
-    accept_until_stopped(&served, listener).await;
-    // (A socket's file is the daemon's to remove; a pipe goes with the process.)
     #[cfg(unix)]
-    let _ = std::fs::remove_file(&path);
-    drop(registered);
+    {
+        let listener = accept_until_stopped(&served, listener).await;
+        hold_at_the_end("listening");
+        // **The socket goes before the listener closes** (external design §19.5, "A daemon met
+        // while it ends"): a client that the closing drops finds no socket, and knows that the
+        // daemon ended and did not refuse it. (A pipe goes with the process.)
+        let _ = std::fs::remove_file(&path);
+        hold_at_the_end("unlinked");
+        drop(listener);
+    }
+    #[cfg(windows)]
+    accept_until_stopped(&served, listener).await;
+    hold_at_the_end("holding");
     let closed = served.app.close();
+    drop(registered);
     tracing::info!("the daemon has ended");
     closed
 }
@@ -1319,9 +1509,13 @@ fn start_connection(served: &Arc<Served>, stream: plat::Stream, peer: Peer) {
     }
 }
 
-/// Serves the clients that connect, until the daemon is stopped.
+/// Serves the clients that connect, until the daemon is stopped. The listener comes back, still
+/// open: the caller removes the socket before it closes it.
 #[cfg(unix)]
-async fn accept_until_stopped(served: &Arc<Served>, listener: tokio::net::UnixListener) {
+async fn accept_until_stopped(
+    served: &Arc<Served>,
+    listener: tokio::net::UnixListener,
+) -> tokio::net::UnixListener {
     loop {
         tokio::select! {
             () = served.shutdown.notified() => break,
@@ -1356,7 +1550,7 @@ async fn accept_until_stopped(served: &Arc<Served>, listener: tokio::net::UnixLi
             }
         }
     }
-    drop(listener);
+    listener
 }
 
 /// Serves the clients that connect, until the daemon is stopped: a thread accepts (a blocking

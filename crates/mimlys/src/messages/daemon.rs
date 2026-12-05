@@ -230,20 +230,44 @@ pub fn daemon_also_stopped(pid: u32) -> String {
     )
 }
 
-/// `daemon stop`: the store's lock was still held when the wait for it ran out (§19.5): the
-/// daemons that answered `stop`, and who holds the store, where that can be read.
-pub fn daemon_store_still_held(answered: &[u32], holder: Option<u32>) -> String {
-    let answered = answered
-        .iter()
-        .map(|pid| format!("pid {pid}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let holder = holder.map_or_else(
+/// The process that holds the store, as a stop names it.
+fn the_holder(holder: Option<u32>) -> String {
+    holder.map_or_else(
         || "a process whose id cannot be read".to_owned(),
         |pid| format!("process {pid}"),
-    );
+    )
+}
+
+/// `daemon stop`: the store's lock was still held when the wait for it ran out (§19.5): the
+/// daemons that answered `stop`, none when no daemon answered, and who holds the store, where
+/// that can be read.
+pub fn daemon_store_still_held(answered: &[u32], holder: Option<u32>) -> String {
+    let holder = the_holder(holder);
+    let after = if answered.is_empty() {
+        "and no daemon answered `stop`".to_owned()
+    } else {
+        let answered = answered
+            .iter()
+            .map(|pid| format!("pid {pid}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("after `stop` was answered ({answered})")
+    };
     format!(
-        "the store is still held by {holder} after `stop` was answered ({answered}), so mimlys does not say that no daemon runs: wait for that process to end, or end it, and run `mimlys daemon status`"
+        "the store is still held by {holder} {after}, so mimlys does not say that no daemon runs: wait for that process to end, or end it, and run `mimlys daemon status`"
+    )
+}
+
+/// A command that met a daemon as it ends, or one that holds the store and answers nobody yet,
+/// and waits for it (§19.5).
+pub const DAEMON_WAITED_FOR: &str =
+    "a daemon holds the store and takes no request now (it is starting or ending): waiting for it";
+
+/// `daemon stop`: no daemon runs, and the store is held by something that is none (§19.5).
+pub fn daemon_none_to_stop_store_held(holder: Option<u32>) -> String {
+    format!(
+        "{DAEMON_NONE_TO_STOP}; the store is held by {}, a command that runs embedded, which `daemon stop` does not end",
+        the_holder(holder)
     )
 }
 

@@ -15,6 +15,7 @@ use mimlys_persist::recovery::{
     LeftAsIs, Recovered, RecoveredPromotion, RecoveryContext, recover_all_reporting,
     recover_blob_files, recover_deletions, recover_promotions, recover_snapshot_journals,
 };
+use mimlys_persist::sqlite::Store;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -753,6 +754,17 @@ impl App {
         backend: Option<Arc<dyn ModelBackend>>,
         registry: Option<PathBuf>,
     ) -> Result<Self, AppError> {
+        Self::open_by(loaded, backend, registry, mimlys_persist::sqlite::open)
+    }
+
+    /// As [`App::open_in`], the store of the data directory opened by `open_store`: the daemon
+    /// does not wait for a store that another daemon holds (`daemon::server::open_the_store`).
+    pub fn open_by(
+        loaded: Loaded,
+        backend: Option<Arc<dyn ModelBackend>>,
+        registry: Option<PathBuf>,
+        open_store: impl FnOnce(&Path) -> Result<Store, PersistenceError>,
+    ) -> Result<Self, AppError> {
         let confinement = mimlys_exec::confine::platform();
         let config = loaded.config.clone();
         let data_dir = config.data_dir()?;
@@ -764,8 +776,8 @@ impl App {
         let policy = config.resolve_policy()?;
         // Every writer opens the store here; while another process holds it, each is refused with
         // the holder named (LIM-O3), by the one function (`store_in_use`).
-        let store = mimlys_persist::sqlite::open(&data_dir).map_err(|e| match e {
-            mimlys_core::spi::PersistenceError::Locked => store_in_use(&data_dir),
+        let store = open_store(&data_dir).map_err(|e| match e {
+            PersistenceError::Locked => store_in_use(&data_dir),
             other => AppError::from(other),
         })?;
         let ids = SystemIds;

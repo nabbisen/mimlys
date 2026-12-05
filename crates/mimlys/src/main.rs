@@ -912,7 +912,15 @@ fn route(
     } else {
         lifecycle::Gone::SayRunsEmbedded
     };
-    let daemon = match lifecycle::find(loaded, gone)? {
+    // A daemon met while it ends is no failure (§19.5): under `on_demand` another is started,
+    // whose start waits for the store; otherwise this command waits for it to end, and goes on as
+    // with no daemon.
+    let found = if on_demand {
+        lifecycle::find(loaded, gone)?.filter(|daemon| !lifecycle::is_ending(daemon))
+    } else {
+        lifecycle::find_past_an_ending_one(loaded, gone, true)?
+    };
+    let daemon = match found {
         Some(daemon) => daemon,
         // No daemon: `manual` (the default) runs embedded; `on_demand` starts one, and a start
         // that fails is the command's failure, never a silent run of another mode (§19.5).

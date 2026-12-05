@@ -1809,6 +1809,65 @@ fn req_conf_008_revoke_all_through_a_daemon_stops_it_first_and_says_so() {
     }
 }
 
+/// External design §19.5 (handoff 018g-3, item 4): **`toolchain revoke --all` waits for the store
+/// as `daemon stop` does.** The command is held once the daemon that ran it has answered (the
+/// debug seam of the stop's wait), the test takes the store as another process does, and the
+/// shortened wait runs out: the command fails as `daemon stop` fails, with its words and its
+/// fields (`holder_pid`, no `stopped`), and still reports what it removed. (Windows: elsewhere
+/// nothing is removed and no daemon stops. A debug build: the seams.)
+/// (`mutation: revoke --all does not wait for the store`)
+#[cfg(all(windows, debug_assertions))]
+#[test]
+fn req_conf_008_revoke_all_through_a_daemon_waits_for_the_store_as_daemon_stop_does() {
+    let env = Env::new(&[complete()]);
+    env.start_daemon();
+    let pid = env.daemon_pid().expect("a daemon runs");
+    let held = env.data.path().join("stop-held");
+    let mut revoke = env.command(&["--json", "toolchain", "revoke", "--all", "--yes"]);
+    revoke
+        .env("MIMLYS_HOLD_STOP_BEFORE_WAIT", &held)
+        .env("MIMLYS_DAEMON_STOP_WAIT_MS", "1000");
+    let out = std::thread::scope(|s| {
+        let running = s.spawn(|| run_bounded(&mut revoke, env.data.path()));
+        assert!(
+            wait_for(Duration::from_secs(120), || held.exists()
+                || running.is_finished()),
+            "no answer from the daemon:\n{}",
+            env.daemon_log()
+        );
+        // Taken once the daemon has released it, and kept past the command's wait.
+        let _store = held
+            .exists()
+            .then(|| common::holding::Holding::embedded(&env.data.path().join("data")));
+        let _ = std::fs::remove_file(&held);
+        running.join().expect("the command ran")
+    });
+    assert_eq!(
+        out.code(),
+        1,
+        "{}\n{}\n{}",
+        out.stdout,
+        out.stderr,
+        env.daemon_log()
+    );
+    let report: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(report["daemon"]["pid"], pid, "{report}");
+    assert_eq!(
+        report["daemon"]["holder_pid"],
+        std::process::id(),
+        "{report}"
+    );
+    assert!(report["daemon"].get("stopped").is_none(), "{report}");
+    assert_eq!(report["error"]["kind"], "unavailable", "{report}");
+    assert_eq!(report["error"]["detail"]["component"], "daemon", "{report}");
+    let message = report["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("process {}", std::process::id())),
+        "{message}"
+    );
+    assert_eq!(report["profile_deleted"], true, "{report}");
+}
+
 /// REQ-CONF-008 (014d-5), external design §4: **a `toolchain revoke` sent once more after the
 /// connection broke is answered with what the first one did.** The daemon applies it and cuts the
 /// connection before the answer (the seam of the repeat); the client sends it again under the same

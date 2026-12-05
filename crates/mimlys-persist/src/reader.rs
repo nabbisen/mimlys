@@ -152,7 +152,7 @@ pub fn lock_state(data_dir: &Path) -> LockState {
     }
 }
 
-fn read_holder(data_dir: &Path) -> Option<Holder> {
+pub(crate) fn read_holder(data_dir: &Path) -> Option<Holder> {
     let text = std::fs::read_to_string(data_dir.join(HOLDER_FILE)).ok()?;
     serde_json::from_str(&text).ok()
 }

@@ -300,6 +300,189 @@ fn req_cli_008_a_second_daemon_started_beside_the_first_ends_and_its_client_uses
     assert!(wait_for(Duration::from_secs(60), || env.tasks().len() == 2));
 }
 
+/// The directory of a daemon held on its way to the store (the debug seam of handoff 018g-3):
+/// the daemon writes its pid to `<step>` and goes on once `go-<step>` is there, for the steps
+/// `before` (the lock is not yet tried) and `gave-up` (it saw a daemon hold the store, and
+/// ends). A daemon whose `go-` file is there already is not held.
+struct AtTheStore(PathBuf);
+
+impl AtTheStore {
+    fn new(env: &Env) -> Self {
+        let dir = env.data.path().join("at-the-store");
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    /// What a command is given so that the daemon it starts is held. The daemon's wait for the
+    /// lock is longer than a test waits: only giving up ends it in time.
+    fn envs(&self) -> [(&str, &str); 2] {
+        [
+            ("MIMLYS_DAEMON_HOLD_AT_THE_STORE", self.0.to_str().unwrap()),
+            ("MIMLYS_DAEMON_LOCK_WAIT_MS", "600000"),
+        ]
+    }
+
+    /// The pid of the daemon that has reached `step`.
+    fn reached(&self, step: &str) -> u32 {
+        let file = self.0.join(step);
+        assert!(
+            wait_for(Duration::from_secs(120), || file.exists()),
+            "no daemon reached `{step}`"
+        );
+        std::fs::read_to_string(file).unwrap().parse().unwrap()
+    }
+
+    fn go(&self, step: &str) {
+        std::fs::write(self.0.join(format!("go-{step}")), b"go").unwrap();
+    }
+}
+
+impl Drop for AtTheStore {
+    /// A test that fails leaves no daemon held.
+    fn drop(&mut self) {
+        self.go("before");
+        self.go("gave-up");
+    }
+}
+
+/// REQ-CLI-008, external design §19.5 (handoff 018g-3, item 1): **of two starts at once, the
+/// daemon that loses ends at once and is not there to take the store after the first is
+/// stopped.** One command's daemon is held before it tries the lock; another command starts the
+/// daemon that gets it, and both commands go through that one. The held daemon, let go, gives up
+/// while the first still serves, and has ended before the first is stopped. (`mutation: a daemon
+/// waits for a store a daemon holds`)
+#[test]
+fn req_cli_008_the_daemon_that_loses_has_ended_before_the_first_is_stopped() {
+    let env = Env::new(Some("on_demand"));
+    let held = AtTheStore::new(&env);
+    let (one, two) = (env.scope("one"), env.scope("two"));
+    let (loser, first) = std::thread::scope(|s| {
+        let waiting = s.spawn(|| {
+            env.run_with(
+                &["--json", "run", "goal", "--detach", "--scope", &one],
+                &held.envs(),
+            )
+        });
+        let loser = held.reached("before");
+        let first = env.run(&["--json", "run", "goal", "--detach", "--scope", &two]);
+        assert_eq!(first.code(), 0, "{}\n{}", first.stdout, first.stderr);
+        // The command whose daemon is held goes through the one that serves.
+        let waiting = waiting.join().unwrap();
+        assert_eq!(waiting.code(), 0, "{}\n{}", waiting.stdout, waiting.stderr);
+        assert!(started_pid(&waiting.stderr).is_none(), "{}", waiting.stderr);
+        (loser, started_pid(&first.stderr).expect("it started one"))
+    });
+    assert!(wait_for(Duration::from_secs(60), || env.tasks().len() == 2));
+    held.go("before");
+    assert_eq!(held.reached("gave-up"), loser);
+    assert_eq!(env.status()["pid"].as_u64(), Some(first), "it still serves");
+    held.go("gave-up");
+    assert!(
+        wait_for(Duration::from_secs(60), || !common::pid_alive(loser)),
+        "the daemon that lost did not end"
+    );
+    let stopped = env.run(&["--json", "daemon", "stop"]);
+    assert_eq!(stopped.code(), 0, "{}\n{}", stopped.stdout, stopped.stderr);
+    assert_eq!(
+        mimlys_persist::lock_state(&env.data.path().join("data")),
+        mimlys_persist::LockState::Free
+    );
+}
+
+/// REQ-CLI-008, external design §19.5 (item 1): **a client whose daemon gave up for a daemon
+/// that has ended meanwhile starts another, and is served by it:** nobody else will. The test is
+/// the holder: it takes the store before the client's daemon tries it, and releases it before
+/// that daemon has ended, so that the client finds the store free and its daemon gone. For a
+/// command that runs a task under `on_demand`, and for `daemon start`. (`mutation: a daemon that
+/// lost the store taken for a start that failed`)
+#[test]
+fn req_cli_008_a_client_whose_daemon_lost_to_one_that_ended_starts_another() {
+    for explicit in [false, true] {
+        let env = Env::new((!explicit).then_some("on_demand"));
+        let held = AtTheStore::new(&env);
+        let data = env.data.path().join("data");
+        let scope = env.scope("work");
+        let args: &[&str] = if explicit {
+            &["--json", "daemon", "start"]
+        } else {
+            &["--json", "run", "goal", "--detach", "--scope", &scope]
+        };
+        let (out, loser) = std::thread::scope(|s| {
+            let client = s.spawn(|| env.run_with(args, &held.envs()));
+            held.reached("before");
+            let holding = common::holding::Holding::daemon(&env.registry.path(), &data);
+            held.go("before");
+            let loser = held.reached("gave-up");
+            drop(holding);
+            held.go("gave-up");
+            (client.join().unwrap(), loser)
+        });
+        assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+        let status = env.status();
+        assert_eq!(status["running"], true, "{status}\n{}", out.stderr);
+        assert_ne!(status["pid"].as_u64(), Some(u64::from(loser)));
+        if explicit {
+            let value: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+            assert_eq!(value["daemon"]["already_running"], false, "{value}");
+            assert_eq!(value["daemon"]["pid"], status["pid"], "{value}");
+        } else {
+            assert!(wait_for(Duration::from_secs(60), || env.tasks().len() == 1));
+        }
+    }
+}
+
+/// REQ-CLI-008, external design §19.5 (item 1): **`daemon start` whose daemon lost to one that
+/// does not answer yet waits for it:** here it never does, and releases the store while the
+/// command waits, which then starts one. (`mutation: a start fails while a daemon holds the
+/// store`)
+#[test]
+fn req_cli_008_a_start_waits_while_a_daemon_holds_the_store_without_answering() {
+    let env = Env::new(None);
+    let held = AtTheStore::new(&env);
+    let data = env.data.path().join("data");
+    held.go("before");
+    let holding = common::holding::Holding::daemon(&env.registry.path(), &data);
+    let out = std::thread::scope(|s| {
+        let client = s.spawn(|| env.run_with(&["--json", "daemon", "start"], &held.envs()));
+        held.reached("gave-up");
+        held.go("gave-up");
+        // The command has the time to see its daemon gone while the store is held; one that
+        // does not wait has ended by then. A machine too slow passes the test, never fails it.
+        std::thread::sleep(Duration::from_secs(2));
+        drop(holding);
+        client.join().unwrap()
+    });
+    assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(env.status()["running"], true);
+}
+
+/// REQ-CLI-008 (item 1): **`daemon start` beside a command that runs embedded fails,** as it
+/// did, naming the holder, and does not wait for it beyond the daemon's own wait for the lock
+/// (LIM-O3). (`mutation: a start waits for a store that no daemon holds`)
+#[test]
+fn req_cli_008_a_start_beside_an_embedded_command_fails_naming_it() {
+    let env = Env::new(None);
+    let data = env.data.path().join("data");
+    let holding = common::holding::Holding::embedded(&data);
+    let begun = std::time::Instant::now();
+    let out = env.run(&["--json", "daemon", "start"]);
+    assert_eq!(out.code(), 1, "{}\n{}", out.stdout, out.stderr);
+    let value: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(value["error"]["kind"], "conflict", "{value}");
+    assert_eq!(
+        value["error"]["detail"]["holder_pid"].as_u64(),
+        Some(u64::from(std::process::id())),
+        "{value}"
+    );
+    // Far less than the wait for a daemon to answer (LIM-O23), with room for a loaded machine.
+    assert!(
+        begun.elapsed() < Duration::from_secs(90),
+        "{:?}",
+        begun.elapsed()
+    );
+    drop(holding);
+}
+
 /// REQ-CLI-008, external design §19.5, §20: **a start that fails is said, and the command does not
 /// run embedded**: it exits 1 with the daemon's own reason, no task was made (an embedded run
 /// would have made one), and no daemon runs. (`mutation: on-demand falling back to embedded after
