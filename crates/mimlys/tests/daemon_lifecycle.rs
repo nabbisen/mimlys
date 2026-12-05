@@ -1485,6 +1485,34 @@ fn ed_19_5_daemon_start_beside_an_ending_daemon_starts_another() {
     assert_eq!(env.status()["running"], true);
 }
 
+/// REQ-CLI-008, external design §19.5: **a `daemon start` whose own process another daemon is
+/// ahead of says "already running",** naming that daemon: it did not start the one that serves.
+/// The process it made is held before it tries the store (the debug seam) while another start
+/// succeeds. (`mutation: a start that lost says it started`)
+#[test]
+fn req_cli_008_a_start_that_another_daemon_is_ahead_of_says_already_running() {
+    let env = Env::new();
+    let at_the_store = env.data.path().join("at-the-store");
+    std::fs::create_dir_all(&at_the_store).unwrap();
+    let mut start = Spawned::start(
+        &env,
+        "start",
+        &["--json", "daemon", "start"],
+        &[("MIMLYS_DAEMON_HOLD_AT_THE_STORE", at_the_store.as_os_str())],
+    );
+    start.wait_for_marker(&at_the_store.join("before"));
+    let other = env.run(&["--json", "daemon", "start"]);
+    assert_eq!(other.code(), 0, "{}\n{}", other.stdout, other.stderr);
+    let other: Value = serde_json::from_str(other.stdout.trim()).unwrap();
+    assert_eq!(start.ended(), Some(0), "{}", start.stderr());
+    // The held process goes on, finds a daemon holding the store, and ends.
+    std::fs::write(at_the_store.join("go-gave-up"), "").unwrap();
+    std::fs::write(at_the_store.join("go-before"), "").unwrap();
+    let value: Value = serde_json::from_str(start.stdout().trim()).unwrap();
+    assert_eq!(value["daemon"]["already_running"], true, "{value}");
+    assert_eq!(value["daemon"]["pid"], other["daemon"]["pid"], "{value}");
+}
+
 /// External design §19.5 (handoff 018g-3, item 5): **`daemon status` that meets an ending daemon
 /// waits for it and says that none runs.** (`mutation: daemon status refused by an ending daemon`)
 #[test]

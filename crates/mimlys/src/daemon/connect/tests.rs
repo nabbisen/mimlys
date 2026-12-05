@@ -315,6 +315,7 @@ fn ed_19_5_a_socket_placed_anew_is_not_the_one_that_was_met() {
     let _first = std::os::unix::net::UnixListener::bind(&path).unwrap();
     let was = socket_file(&path);
     assert_eq!(socket_file(&path), was);
+    assert!(!has_gone(socket_file(&path), &was));
     // Placed as a daemon places it: bound beside, then renamed over the path, while the first is
     // held, so that its inode is not given again.
     let beside = base.path().join("n.sock");
@@ -323,6 +324,10 @@ fn ed_19_5_a_socket_placed_anew_is_not_the_one_that_was_met() {
     std::fs::hard_link(&path, &kept).unwrap();
     std::fs::rename(&beside, &path).unwrap();
     assert!(socket_file(&path).is_some() && socket_file(&path) != was);
+    // So the one that was met has gone, with another in its place as with none.
+    // (`mutation: only a missing socket has gone`)
+    assert!(has_gone(socket_file(&path), &was));
     std::fs::remove_file(&path).unwrap();
     assert_eq!(socket_file(&path), None);
+    assert!(has_gone(socket_file(&path), &was));
 }

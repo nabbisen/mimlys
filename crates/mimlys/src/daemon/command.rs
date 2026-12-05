@@ -1159,14 +1159,21 @@ fn stop_unanswered(loaded: &Loaded) -> Result<Unanswered, AppError> {
     let until = Instant::now() + stop_wait_limit();
     hold_stop_seam();
     let held = stop_wait::until_free(&mut looks, until).err();
-    Ok(match (looks.stopped, held) {
+    Ok(after_unanswered(looks.stopped, held))
+}
+
+/// What the wait of a stop that no daemon had answered came to: a daemon that answered during it
+/// and was stopped, **with what holds the store still**; else the holder that never answered; else
+/// no daemon at all.
+fn after_unanswered(stopped: Option<Stopped>, held: Option<stop_wait::StillHeld>) -> Unanswered {
+    match (stopped, held) {
         (Some(mut stopped), held) => {
             stopped.held = held;
             Unanswered::Stopped(stopped)
         }
         (None, Some(held)) => Unanswered::Held(held),
         (None, None) => Unanswered::None { holder: None },
-    })
+    }
 }
 
 /// Stops what a `stop` (or `restart`) found: the daemon that answered; with none, what

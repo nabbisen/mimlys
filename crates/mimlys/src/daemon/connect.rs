@@ -411,9 +411,13 @@ pub fn reach(run_dir: &Path, data_dir: &Path, loaded: &Loaded) -> Result<Reach, 
     };
     let was = socket_file(&path);
     let found = reach_at(path.clone(), data_dir, loaded);
-    unless_it_has_gone(found, || {
-        socket_file(&path).is_none_or(|now| Some(now) != was)
-    })
+    unless_it_has_gone(found, || has_gone(socket_file(&path), &was))
+}
+
+/// Whether the socket that was met (`was`) is no longer at its path: nothing is there (`now`), or
+/// another file.
+fn has_gone<F: PartialEq>(now: Option<F>, was: &Option<F>) -> bool {
+    now.is_none_or(|now| was.as_ref() != Some(&now))
 }
 
 /// Connects to the daemon at `path` and greets it.

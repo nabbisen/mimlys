@@ -254,3 +254,25 @@ fn ed_19_5_a_look_that_fails_for_good_while_a_daemon_is_waited_out_is_said() {
     assert!(matches!(end, Err(ReachError::Socket(_))), "{end:?}");
     assert_eq!(made, 1);
 }
+
+/// REQ-CLI-008, external design §19.5: a stop that no daemon had answered, and that stopped one
+/// during its wait, **keeps what holds the store still,** so that it says no daemon stopped.
+/// (`mutation: a daemon stopped late forgets the held store`)
+#[test]
+fn req_cli_008_a_daemon_stopped_late_with_the_store_held_is_not_a_stop() {
+    use super::Unanswered;
+    let held = super::stop_wait::StillHeld { holder: Some(9) };
+    let Unanswered::Stopped(stopped) = super::after_unanswered(Some(two_stopped(None)), Some(held))
+    else {
+        panic!("a daemon answered and was stopped");
+    };
+    assert_eq!(stopped.held, Some(held));
+    assert!(matches!(
+        super::after_unanswered(None, Some(held)),
+        Unanswered::Held(h) if h == held
+    ));
+    assert!(matches!(
+        super::after_unanswered(None, None),
+        Unanswered::None { holder: None }
+    ));
+}
