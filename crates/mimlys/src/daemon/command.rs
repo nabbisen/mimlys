@@ -75,8 +75,14 @@ pub enum Gone {
 /// removed here: this command holds no lock (external design §19.5).
 pub fn find(loaded: &Loaded, gone: Gone) -> Result<Option<Box<Daemon>>, AppError> {
     let (run_dir, data_dir) = places(loaded)?;
-    match connect::reach(&run_dir, &data_dir, loaded).map_err(AppError::from)? {
-        Reach::Daemon(daemon) => Ok(Some(daemon)),
+    let reached = connect::reach(&run_dir, &data_dir, loaded).map_err(AppError::from)?;
+    Ok(daemon_in(reached, gone))
+}
+
+/// The daemon of what a look came to, saying what `gone` asks of a dead one's socket.
+fn daemon_in(reached: Reach, gone: Gone) -> Option<Box<Daemon>> {
+    match reached {
+        Reach::Daemon(daemon) => Some(daemon),
         Reach::Dead => {
             match gone {
                 Gone::Quiet => {}
@@ -85,9 +91,35 @@ pub fn find(loaded: &Loaded, gone: Gone) -> Result<Option<Box<Daemon>>, AppError
                     crate::output::diag(messages::DAEMON_NOT_RUNNING_RUNS_EMBEDDED);
                 }
             }
-            Ok(None)
+            None
         }
-        Reach::None | Reach::Unready => Ok(None),
+        Reach::None | Reach::Unready => None,
+    }
+}
+
+/// The looks that fail while a command waits out a daemon (§19.5, "A daemon met while it ends").
+/// A look can meet that daemon as it closes, and on Windows nothing then tells it from a refusal:
+/// a pipe has no file whose removal says that its daemon ended. Such a failure is not the answer.
+/// It is looked at again while a daemon holds the store, and once more after the store is seen
+/// with none, so that what fails for good is said as soon as no daemon is there to be leaving.
+#[derive(Default)]
+struct Failing {
+    /// The last look failed, with no daemon holding the store.
+    without_a_daemon: bool,
+}
+
+impl Failing {
+    /// Whether to look again after a look that failed, `held` being whose the store then is.
+    fn look_again(&mut self, held: Held) -> bool {
+        let daemon = matches!(held, Held::Daemon(_));
+        let again = daemon || !self.without_a_daemon;
+        self.without_a_daemon = !daemon;
+        again
+    }
+
+    /// A look came to something: a later failure is a new one.
+    fn answered(&mut self) {
+        self.without_a_daemon = false;
     }
 }
 
@@ -113,23 +145,64 @@ pub fn find_past_an_ending_one(
     goes_on_without: bool,
 ) -> Result<Option<Box<Daemon>>, AppError> {
     let (run_dir, data_dir) = places(loaded)?;
-    let mut found = find(loaded, gone)?;
+    let found = find(loaded, gone)?;
     let until = Instant::now() + stop_wait_limit();
     let mut said = false;
-    while waits(
-        found.as_deref().map(is_ending),
+    wait_out(
+        found,
+        || {
+            connect::reach(&run_dir, &data_dir, loaded)
+                .map(|reached| daemon_in(reached, Gone::Quiet))
+        },
         || holder::who_holds(&run_dir, &data_dir),
+        |daemon| is_ending(daemon),
         goes_on_without,
-    ) && Instant::now() < until
+        || {
+            if Instant::now() >= until {
+                return false;
+            }
+            if !said {
+                said = true;
+                crate::output::diag(messages::DAEMON_WAITED_FOR);
+            }
+            std::thread::sleep(POLL);
+            true
+        },
+    )
+    .map_err(AppError::from)
+}
+
+/// The wait of [`find_past_an_ending_one`], over what it looks at (the tests give their own).
+/// `found` is what the first look found; `pause` lets a moment pass, and says `false` once the
+/// bound is reached. A look that fails during the wait is looked at again ([`Failing`]), unless
+/// mimlys refused on purpose; at the bound, it is the answer.
+fn wait_out<D>(
+    mut found: Option<D>,
+    mut look: impl FnMut() -> Result<Option<D>, connect::ReachError>,
+    mut held: impl FnMut() -> Held,
+    ending: impl Fn(&D) -> bool,
+    goes_on_without: bool,
+    mut pause: impl FnMut() -> bool,
+) -> Result<Option<D>, connect::ReachError> {
+    let mut failing = Failing::default();
+    let mut failed = None;
+    while (failed.is_some() || waits(found.as_ref().map(&ending), &mut held, goes_on_without))
+        && pause()
     {
-        if !said {
-            said = true;
-            crate::output::diag(messages::DAEMON_WAITED_FOR);
+        match look() {
+            Ok(next) => {
+                found = next;
+                failed = None;
+                failing.answered();
+            }
+            Err(e) if !e.is_refusal() && failing.look_again(held()) => failed = Some(e),
+            Err(e) => return Err(e),
         }
-        std::thread::sleep(POLL);
-        found = find(loaded, Gone::Quiet)?;
     }
-    Ok(found)
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(found),
+    }
 }
 
 /// Sends one control request over a greeted connection and reads its answer, passing the notices
@@ -567,13 +640,14 @@ fn store_is_free(data_dir: &std::path::Path) -> bool {
 /// - **A start that fails says why** (what the process said, or its exit code), when the store is
 ///   free: there is no other holder to wait for. The command then **does not run embedded**: a user
 ///   who asked for a daemon is not given another mode without being told.
-pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
+pub fn start_on_demand(loaded: &Loaded, mut met_ending: bool) -> Result<Box<Daemon>, AppError> {
     let (run_dir, data_dir) = places(loaded)?;
     let begun = Instant::now();
     let limit = Duration::from_millis(LIM_O23_DAEMON_START_MS);
     let mut spawned: Option<Spawned> = None;
     let mut failure: Option<AppError> = None;
     let mut said_waiting = false;
+    let mut failing = Failing::default();
     loop {
         // A daemon that answers: the one this client started, or the one another client did.
         match connect::reach(&run_dir, &data_dir, loaded) {
@@ -597,7 +671,17 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
                 }
                 return Ok(daemon);
             }
-            Ok(_) => {}
+            // None yet, or one that is ending.
+            Ok(reached) => {
+                met_ending |= matches!(reached, Reach::Daemon(_));
+                failing.answered();
+            }
+            // Once an ending daemon has been met, a look that fails can have met it as it
+            // closed ([`Failing`]).
+            Err(e)
+                if met_ending
+                    && !e.is_refusal()
+                    && failing.look_again(holder::who_holds(&run_dir, &data_dir)) => {}
             Err(e) => {
                 if let Some(mut s) = spawned.take() {
                     let _ = s.child.kill();
