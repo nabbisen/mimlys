@@ -977,6 +977,9 @@ fn req_cli_008_a_daemon_beside_a_daemon_ends_at_once_naming_it() {
     );
     #[cfg(unix)]
     {
+        // The second ended while the first had no socket yet: it was told by the record that the
+        // first made when the store became its own, not by one made after the seam gave up.
+        assert!(!env.serving(), "the first is still held: {}", first.said());
         first.release();
         assert!(
             wait_for(Duration::from_secs(60), || env.serving()),
