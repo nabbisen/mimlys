@@ -62,18 +62,31 @@ mimlys daemon stop                               # pause what runs, list it, end
 - **`daemon status`** shows the daemon's process, version, uptime and where it listens (a socket
   on Linux and macOS, a named pipe on Windows), whether your configuration file differs from the
   one it read, its clients (counted as processes, with their connections beside them), the tasks
-  it runs and those in line. `--log` adds the tail of its log.
+  it runs and those in line. `--log` adds the tail of its log. **It looks once and waits for
+  nothing:** a daemon that holds the store and does not answer is named, with its process id, as
+  starting or ending. `status` says the same.
 
-**A command that meets a daemon as it ends** (its idle time, or a `stop`) does not fail for it.
-Under `manual` it waits for the daemon to let the store go, saying so, and then runs embedded;
-under `on_demand` it starts a new one. `daemon status` waits likewise and then says that none
-runs. The wait is two minutes at most: a daemon that still holds the store then is said as the
-error it is. The command waits before it sends its request, so the wait never repeats one.
+**A command that meets a daemon as it ends** (its idle time, or a `stop`) before it has sent its
+request runs as it would have with no daemon. Under `manual` it waits for the daemon to let the
+store go, saying so, and then runs embedded; under `on_demand` it starts a new one. The wait is
+two minutes at most: a daemon that still holds the store then is said as the error it is. A daemon
+that ends answers the requests it had taken first.
 
-A command can still fail beside a `daemon stop` that comes after a daemon has answered it: run it
-again, after looking at what was done. Under `on_demand`, a stop that is still waiting also ends a
-daemon that a command has just started, and that command fails. On Windows, a command that first
-connects in the instant a daemon closes can be told that what answered did not greet.
+### When a command fails beside a `daemon stop`
+
+A command beside a `daemon stop` can still fail. It says whether it acted:
+
+- **`not_sent`: nothing was done.** Under `on_demand`, a stop in progress also ends a daemon that
+  the command has just started, so there is no daemon to send to. Run the command again.
+- **`answer_lost`: it may have taken effect.** The request was sent and its answer never came. The
+  message names the command that shows whether it did (`mimlys task list`, `mimlys task show
+  <task>`). mimlys never runs it again by itself: look first.
+
+Both are `unavailable` with `detail.component: "daemon"`, and `--json` carries the word in
+`detail.reason`. A request is called not sent only when it is certain that none of it left.
+
+One limit is known (on Windows): a command whose first connection meets a daemon in the instant it
+closes can be told that what answered did not greet. It has sent nothing.
 
 ### Starting one without asking: `serve = "on_demand"`
 
@@ -180,8 +193,9 @@ command that starts each. `daemon stop` lists them, and `daemon restart` puts th
 
 A request can reach the daemon and its answer be lost: the connection breaks. The command makes
 the connection again and sends the same request once more, under the same request id, and answers
-with **what the store recorded**; it never says that it does not know whether the request took
-effect. A request that was applied is applied once.
+with **what the store recorded**. A request that was applied is applied once. Only when that
+second sending gets no answer either, because the daemon is gone, does the command say that the
+request may have taken effect (`answer_lost`, [above](#when-a-command-fails-beside-a-daemon-stop)).
 
 One thing follows from that. A repeated creation finds its task as long as the task's record
 stays, deleted or not. After `mimlys task delete --audit` nothing of the task is left, so a repeat
