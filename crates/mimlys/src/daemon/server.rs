@@ -92,6 +92,8 @@ pub struct Served {
     /// The open connections, by the pid of the peer's process (none for a peer the system gave
     /// no pid for, which is refused at once): how many each process holds.
     connections: Connections,
+    /// The requests being handled now, which the daemon answers before it gives the store up.
+    in_flight: InFlight,
     stopping: AtomicBool,
     last_activity: Mutex<Instant>,
     /// Counts what the driver's host said changed; each subscriber waits for it to move.
@@ -107,6 +109,48 @@ pub struct Served {
     /// The test seam of the repeat after a break ([`CUT_ANSWER_ENV`]): the request whose first
     /// answer is not sent. Always none in a release.
     cut_answer: Mutex<Option<String>>,
+}
+
+/// The requests being handled now, each from its frame read to its reply written (external design
+/// §19.5, the daemon's end). A request that passed the check of `stopping` before the daemon was
+/// told to stop is still being applied when the daemon stops accepting: were the process to end
+/// then, the request would have taken effect and its answer be lost, and were the store released
+/// then, another process would write beside it.
+#[derive(Default)]
+struct InFlight {
+    count: Mutex<usize>,
+    none: Condvar,
+}
+
+impl InFlight {
+    /// A request is being handled until the returned guard is dropped.
+    fn begin(&self) -> Handling<'_> {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Handling(self)
+    }
+
+    /// Waits until no request is being handled, at most `within`; says whether none is.
+    fn wait_for_none(&self, within: Duration) -> bool {
+        let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        let (count, _) = self
+            .none
+            .wait_timeout_while(count, within, |count| *count > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        *count == 0
+    }
+}
+
+/// One request being handled, counted until it is dropped.
+struct Handling<'a>(&'a InFlight);
+
+impl Drop for Handling<'_> {
+    fn drop(&mut self) {
+        let mut count = self.0.count.lock().unwrap_or_else(PoisonError::into_inner);
+        *count -= 1;
+        if *count == 0 {
+            self.0.none.notify_all();
+        }
+    }
 }
 
 /// The answers to the last `toolchain` requests that took effect, by the id each came under: a
@@ -435,6 +479,10 @@ impl Served {
                 Err(FrameError::Eof) => return Ok(()),
                 Err(e) => return Err(e),
             };
+            // Counted until its reply is written, so that the daemon's end waits for it. A
+            // subscription is not: it lasts as long as its client, and nothing is lost with it.
+            let _handling =
+                (!matches!(request, Request::Subscribe)).then(|| self.in_flight.begin());
             if let (Some(refusal), false) = (&refusal, matches!(request, Request::Stop)) {
                 wire::write(
                     stream,
@@ -460,6 +508,7 @@ impl Served {
                 }
                 Request::Control { envelope } => {
                     let name = envelope.request.name();
+                    let changes = envelope.request.changes_state();
                     let task_of_request = envelope.request.task_id();
                     let answer = {
                         let cell = RefCell::new(&mut *stream);
@@ -468,6 +517,10 @@ impl Served {
                                 wire::write(&mut **cell.borrow_mut(), &Reply::Notice { notice });
                         })
                     };
+                    // The seam: applied, and not answered yet.
+                    if changes {
+                        hold_the_answer(name);
+                    }
                     // The seam: the request was applied, and the connection ends before the answer.
                     if self.cut_answer_of(name) {
                         // With `MIMLYS_DAEMON_DELETE_AFTER_CUT`, the task is deleted before the
@@ -1056,7 +1109,9 @@ pub const HOLD_AT_THE_STORE_ENV: &str = "MIMLYS_DAEMON_HOLD_AT_THE_STORE";
 /// [`HOLD_AT_THE_STORE_ENV`] does on its way to the store: `refusing` (it has decided to exit for
 /// having nothing to do, and still accepts, to refuse), `listening` (it accepts no more, and its
 /// socket and listener are there), `unlinked` (its socket is gone, its listener not yet closed),
-/// `holding` (both gone, the store still its own). The two between are Unix's.
+/// `holding` (both gone, the store still its own, the requests taken not yet waited for),
+/// `closed` (they are answered and the app closed, the store still its own), `released` (the
+/// store's lock is free, the record still there). `listening` and `unlinked` are Unix's.
 pub const HOLD_AT_THE_END_ENV: &str = "MIMLYS_DAEMON_HOLD_AT_THE_END";
 
 /// The seam: see [`HOLD_AT_THE_END_ENV`].
@@ -1141,8 +1196,8 @@ fn register(run_dir: &Path, data_dir: &Path, socket: &Path) -> Result<Handle, St
 /// Runs the daemon until it is stopped: opens nothing itself (the app holds the store's lock,
 /// [`open_the_store`]), binds the socket, records itself in the registry if it has not yet,
 /// serves, and ends by `stop`, by its idle time, or by a stop signal, each of which pauses what
-/// runs first. Its record is the last thing it takes away: it is known as the store's holder
-/// until it has closed what it held.
+/// runs first. It answers what it had taken, closes what it held, releases the store's lock and
+/// takes its record away last: it is known as the store's holder for as long as it is one.
 pub async fn serve(
     app: App,
     record: Option<Handle>,
@@ -1184,6 +1239,7 @@ pub async fn serve(
         started_at: started_at.to_rfc3339(),
         options,
         connections: Connections::default(),
+        in_flight: InFlight::default(),
         stopping: AtomicBool::new(false),
         last_activity: Mutex::new(Instant::now()),
         seen: (Mutex::new(0), Condvar::new()),
@@ -1297,10 +1353,71 @@ pub async fn serve(
     #[cfg(windows)]
     accept_until_stopped(&served, listener).await;
     hold_at_the_end("holding");
+    // **Nothing is given up under a request** (§19.5): what the daemon took before it was told to
+    // stop is applied and answered first.
+    let answered = {
+        let served = Arc::clone(&served);
+        tokio::task::spawn_blocking(move || served.in_flight.wait_for_none(answer_wait()))
+            .await
+            .unwrap_or(false)
+    };
     let closed = served.app.close();
-    drop(registered);
+    hold_at_the_end("closed");
+    // **The store goes first, and the record last** (§19.5): while the store is this daemon's, it
+    // is known for a daemon's. The release is said outright: threads that outlive this function
+    // share the app, and its lock would otherwise go only with the process.
+    let released = answered
+        && match served.app.release_store() {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("the store could not be released before the daemon's end: {e}");
+                false
+            }
+        };
+    if released {
+        hold_at_the_end("released");
+        drop(registered);
+    } else {
+        if !answered {
+            tracing::warn!(
+                "a request is still being handled: the daemon ends without releasing the store first"
+            );
+        }
+        // The process's end releases both, the store and the record's own lock: the record is not
+        // taken away while the store is held. What is left of it is a stale one.
+        std::mem::forget(registered);
+    }
     tracing::info!("the daemon has ended");
     closed
+}
+
+/// The test seam of the daemon's wait for the requests it still handles (handoff 018g-4):
+/// `MIMLYS_DAEMON_ANSWER_WAIT_MS=<ms>`, **in a build with `debug_assertions` on only**, in place
+/// of LIM-O1.
+pub const ANSWER_WAIT_ENV: &str = "MIMLYS_DAEMON_ANSWER_WAIT_MS";
+
+/// How long a daemon that ends waits for the requests it still handles: LIM-O1, as for a stop
+/// signal.
+fn answer_wait() -> Duration {
+    let seam = if cfg!(debug_assertions) {
+        std::env::var(ANSWER_WAIT_ENV)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+    } else {
+        None
+    };
+    Duration::from_millis(seam.unwrap_or(LIM_O1_STOP_MS.unsigned_abs()))
+}
+
+/// The test seam of an answer that is not written yet (handoff 018g-4):
+/// `MIMLYS_DAEMON_HOLD_THE_ANSWER=<directory>` makes the daemon, **in a build with
+/// `debug_assertions` on only**, stop once it has applied a control request that changes state and
+/// before it answers, as [`HOLD_AT_THE_STORE_ENV`] stops: the step is the request's name.
+pub const HOLD_THE_ANSWER_ENV: &str = "MIMLYS_DAEMON_HOLD_THE_ANSWER";
+
+/// The seam: see [`HOLD_THE_ANSWER_ENV`].
+fn hold_the_answer(request: &str) {
+    hold_at(HOLD_THE_ANSWER_ENV, request);
 }
 
 /// The test seam of handoff 018g: `MIMLYS_HOLD_BEFORE_SOCKET_RENAME=<file>` holds the daemon, in

@@ -3437,6 +3437,15 @@ pub trait Persistence: PersistenceRead {
         event: &EventRecord,
     ) -> Result<DeletedRows, PersistenceError>;
 
+    /// Gives the store up while this handle still lives: what holds it for this process, a lock,
+    /// is free from here, so that another process can take it, and nothing more is read or written
+    /// through this handle (external design §19.5: a daemon releases the store, then takes its
+    /// record away). A second call does nothing. The default does nothing: a persistence that
+    /// holds nothing for its process has nothing to give up.
+    fn release(&self) -> Result<(), PersistenceError> {
+        Ok(())
+    }
+
     /// Appends an event that belongs to no record transition (runtime start and stop, tool pinning, recovery dispositions).
     fn append_event(&self, event: &EventRecord) -> Result<(), PersistenceError>;
 

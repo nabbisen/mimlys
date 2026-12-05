@@ -546,6 +546,44 @@ fn ed_19_5_a_wait_for_the_lock_is_given_up_when_the_caller_says_so() {
     drop(store);
 }
 
+/// External design §19.5 (handoff 018g-4, item 2): **a store can be given up while its handle still
+/// lives.** From then its lock is free and its holder record gone, another opens it, and the first
+/// handle neither reads nor writes; dropping it leaves the new holder's record alone.
+/// (`mutation: release leaves the lock held`; `mutation: release leaves the record`;
+/// `mutation: the database kept after release`; `mutation: a released store removes the record
+/// when dropped`)
+#[test]
+fn ed_19_5_a_store_given_up_is_free_while_its_handle_lives() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let record = data.join(HOLDER_FILE);
+    let store = open(&data).unwrap();
+    assert!(matches!(
+        crate::lock_state(&data),
+        crate::LockState::Held(Some(_))
+    ));
+    assert!(store.list_tasks().unwrap().is_empty());
+
+    store.release().unwrap();
+    assert_eq!(crate::lock_state(&data), crate::LockState::Free);
+    assert!(!record.exists());
+    assert!(store.list_tasks().is_err(), "nothing is read through it");
+    assert!(store.schema_version().is_err());
+    store.release().unwrap();
+
+    let next = open(&data).unwrap();
+    store.release().unwrap();
+    assert!(
+        matches!(crate::lock_state(&data), crate::LockState::Held(Some(_))),
+        "a second release takes nothing from the next holder"
+    );
+    drop(store);
+    assert!(record.exists(), "the next holder's record is left");
+    assert!(next.list_tasks().unwrap().is_empty());
+    drop(next);
+    assert_eq!(crate::lock_state(&data), crate::LockState::Free);
+}
+
 /// External design §19.5: **the holder is recorded before the database is touched**, after what
 /// the caller does once the lock is its own, so that who holds the store is known while it opens
 /// and migrates; and a database that is refused leaves no record. (`mutation: the holder recorded

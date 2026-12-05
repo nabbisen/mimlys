@@ -8,6 +8,7 @@ use rusqlite::Connection;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The schema version this runtime writes and understands.
@@ -39,11 +40,14 @@ const MIGRATIONS: [(u32, &str); 4] = [
     (4, include_str!("migrations/004_promotion_state.sql")),
 ];
 
-/// The SQLite store. One per data directory; holds the runtime lock for its lifetime.
+/// The SQLite store. One per data directory; holds the runtime lock for its lifetime, or until it
+/// is [released](Store::release_the_lock).
 pub struct Store {
     pub(crate) conn: Mutex<Connection>,
     pub(crate) data_dir: PathBuf,
-    _lock: File,
+    lock: File,
+    /// The store was given up ([`Store::release_the_lock`]).
+    released: AtomicBool,
     /// Transactions committed through `Store::transaction`, for tests of REQ-PERS-003.
     #[cfg(test)]
     pub(crate) transactions: std::sync::atomic::AtomicUsize,
@@ -111,7 +115,8 @@ pub(crate) fn open_through(
     Ok(Store {
         conn: Mutex::new(conn),
         data_dir: data_dir.to_path_buf(),
-        _lock: lock,
+        lock,
+        released: AtomicBool::new(false),
         #[cfg(test)]
         transactions: std::sync::atomic::AtomicUsize::new(0),
     })
@@ -136,9 +141,12 @@ pub(crate) fn open_database(data_dir: &Path) -> Result<Connection, PersistenceEr
 
 impl Drop for Store {
     /// The holder record goes while the lock is still held (the field is
-    /// released after this runs), so a new holder's record is never removed.
+    /// released after this runs), so a new holder's record is never removed. A store that was
+    /// released removed it then: what is there now is another's.
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.data_dir.join(HOLDER_FILE));
+        if !self.released.load(Ordering::SeqCst) {
+            let _ = fs::remove_file(self.data_dir.join(HOLDER_FILE));
+        }
     }
 }
 
@@ -163,6 +171,26 @@ impl Store {
     /// The data directory.
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// Gives the store up while this handle still lives, for a process whose handle is shared
+    /// with threads that outlive what it was opened for (external design §19.5, the daemon's end):
+    /// the database is closed, the holder record removed and the lock released, in that order, and
+    /// every later call that needs the database fails. Waits for the call that has the connection
+    /// now, so that no transaction is cut. A second call does nothing.
+    pub fn release_the_lock(&self) -> Result<(), PersistenceError> {
+        // Held for all of it: nothing uses the database between its close and the lock's release.
+        let mut conn = self.conn.lock().map_err(|_| poisoned())?;
+        if self.released.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        // In its place, one with nothing in it; the store's own closes, still under the lock.
+        *conn = Connection::open_in_memory().map_err(storage("release"))?;
+        let _ = fs::remove_file(self.data_dir.join(HOLDER_FILE));
+        self.released.store(true, Ordering::SeqCst);
+        self.lock.unlock().map_err(|e| PersistenceError::Storage {
+            detail: format!("cannot release the store's lock: {}", e.kind()),
+        })
     }
 
     /// The journal mode and synchronous setting in force, for tests and `status`.

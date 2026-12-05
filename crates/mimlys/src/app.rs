@@ -1300,6 +1300,16 @@ impl App {
         Ok(())
     }
 
+    /// Gives the store up while this app still lives (external design §19.5, the daemon's end):
+    /// its lock is free from here, and nothing more is read or written through it. A client of a
+    /// daemon holds none.
+    pub fn release_store(&self) -> Result<(), AppError> {
+        if let Some(store) = &self.store {
+            store.release()?;
+        }
+        Ok(())
+    }
+
     /// The runtime of this process: its owner's (embedded mode, the daemon). A client of a
     /// daemon has none: what it needs of the store it reads (`reader`) or asks of the daemon
     /// (`client`), and a command that needs the runtime itself is not one a daemon serves.

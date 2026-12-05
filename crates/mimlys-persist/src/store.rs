@@ -744,6 +744,10 @@ persistence_read!(Store);
 persistence_read!(crate::reader::ReadStore);
 
 impl Persistence for Store {
+    fn release(&self) -> Result<(), PersistenceError> {
+        self.release_the_lock()
+    }
+
     fn create_task(
         &self,
         task: &Task,

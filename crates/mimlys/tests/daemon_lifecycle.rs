@@ -1222,7 +1222,14 @@ struct Ending {
 }
 
 impl Ending {
-    const STEPS: [&'static str; 4] = ["refusing", "listening", "unlinked", "holding"];
+    const STEPS: [&'static str; 6] = [
+        "refusing",
+        "listening",
+        "unlinked",
+        "holding",
+        "closed",
+        "released",
+    ];
 
     fn start(env: &Env) -> Self {
         let dir = env.data.path().join("at-the-end");
@@ -1676,6 +1683,152 @@ fn ed_19_5_the_wait_for_a_daemon_that_does_not_go_is_bounded() {
         "{value}"
     );
     assert_eq!(said_once(&command), 1, "{}", command.stderr());
+}
+
+/// The process ids of the daemons recorded as living.
+fn recorded_daemons(env: &Env) -> Vec<u32> {
+    mimlys::registry::Registry::new(
+        env.registry.path(),
+        mimlys::registry::Bounds::default(),
+        std::sync::Arc::new(mimlys_core::clock::SystemClock),
+    )
+    .daemons()
+    .unwrap()
+    .iter()
+    .map(|d| d.pid)
+    .collect()
+}
+
+/// External design §19.5 (handoff 018g-4, item 2): **the store goes first, and the record last.**
+/// With the app closed and the store still the daemon's, a second daemon names it and exits: it
+/// does not wait for the lock, which it would for a holder that is no daemon. Then the store is
+/// free, while the daemon lives and its record is there; then the record goes. (`mutation: the
+/// record dropped before the store`; `mutation: the store released by the process's end alone`)
+#[test]
+fn ed_19_5_the_record_outlasts_the_stores_lock() {
+    let env = Env::new();
+    let data = env.data.path().join("data");
+    let ending = Ending::start(&env);
+    for step in ["refusing", "listening", "unlinked", "holding"] {
+        ending.go(step);
+    }
+    ending.wait("closed");
+    let first: u32 = std::fs::read_to_string(ending.dir.join("closed"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(matches!(
+        store_lock(&env),
+        mimlys_persist::LockState::Held(_)
+    ));
+    let mut second = second_daemon(&env);
+    assert_eq!(second.ended(), Some(1), "{}", second.stderr());
+    assert!(
+        second.stderr().contains(&format!("pid {first}")),
+        "{}",
+        second.stderr()
+    );
+    ending.go("closed");
+    ending.wait("released");
+    assert_eq!(store_lock(&env), mimlys_persist::LockState::Free);
+    assert_eq!(recorded_daemons(&env), vec![first], "the record goes last");
+    // Another process takes the store while this one still lives.
+    drop(mimlys_persist::sqlite::open(&data).unwrap());
+    ending.go("released");
+    assert!(wait_for(Duration::from_secs(60), || recorded_daemons(&env)
+        .is_empty()));
+}
+
+/// A daemon of `env` that serves, in the foreground, for the test to stop: held at each step of
+/// its end, and before it answers a control request (the directory returned, a file there named
+/// for the request).
+fn held_daemon(env: &Env, answer_wait_ms: &str) -> (Ending, PathBuf) {
+    let dir = env.data.path().join("at-the-end");
+    let answering = env.data.path().join("answering");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&answering).unwrap();
+    let daemon = Spawned::start(
+        env,
+        "held",
+        &["daemon", "start", "--foreground"],
+        &[
+            ("MIMLYS_DAEMON_HOLD_AT_THE_END", dir.as_os_str()),
+            ("MIMLYS_DAEMON_HOLD_THE_ANSWER", answering.as_os_str()),
+            (
+                "MIMLYS_DAEMON_ANSWER_WAIT_MS",
+                std::ffi::OsStr::new(answer_wait_ms),
+            ),
+        ],
+    );
+    assert!(wait_for(Duration::from_secs(120), || env.serving()));
+    (
+        Ending {
+            dir,
+            _daemon: daemon,
+        },
+        answering,
+    )
+}
+
+/// External design §19.5 (handoff 018g-4): **a daemon that is stopped answers what it had taken
+/// before it gives the store up.** A `task new` that the daemon has applied and not answered is
+/// answered although `daemon stop` came meanwhile: the command succeeds and its task is there once.
+/// (`mutation: the daemon does not wait for the requests it handles`; `mutation: a request not
+/// counted`)
+#[test]
+fn ed_19_5_a_request_taken_before_the_stop_is_answered() {
+    let env = Env::new();
+    let (ending, answering) = held_daemon(&env, "60000");
+    let mut command = started_new_task(&env, &[]);
+    command.wait_for_marker(&answering.join("create_task"));
+    let mut stop = Spawned::start(&env, "stop", &["daemon", "stop"], &[]);
+    for step in ["listening", "unlinked"] {
+        ending.go(step);
+    }
+    ending.wait("holding");
+    ending.go("holding");
+    // A daemon that does not wait is at its next step at once; one that waits is not, however
+    // long this looks.
+    assert!(
+        !wait_for(Duration::from_secs(2), || ending
+            .dir
+            .join("closed")
+            .exists()),
+        "it went on with a request unanswered"
+    );
+    std::fs::write(answering.join("go-create_task"), "").unwrap();
+    assert_made_one_task(&env, &mut command);
+    ending.go_all();
+    assert_eq!(stop.ended(), Some(0), "{}", stop.stderr());
+}
+
+/// External design §19.5 (handoff 018g-4): **the wait for what was taken is bounded** (LIM-O1,
+/// shortened by the debug seam). A daemon whose request does not finish ends without releasing the
+/// store itself: its process's end releases the store, and the record is not taken away first.
+/// (`mutation: the wait for requests has no bound`; `mutation: the store released under a
+/// request`)
+#[test]
+fn ed_19_5_a_request_that_does_not_finish_leaves_the_store_to_the_processs_end() {
+    let env = Env::new();
+    let (ending, answering) = held_daemon(&env, "200");
+    let mut command = started_new_task(&env, &[]);
+    command.wait_for_marker(&answering.join("create_task"));
+    let mut stop = Spawned::start(&env, "stop", &["daemon", "stop"], &[]);
+    for step in ["listening", "unlinked", "holding"] {
+        ending.go(step);
+    }
+    ending.wait("closed");
+    ending.go("closed");
+    assert_eq!(stop.ended(), Some(0), "{}", stop.stderr());
+    assert!(
+        !ending.dir.join("released").exists(),
+        "the store was not released under a request"
+    );
+    assert_eq!(store_lock(&env), mimlys_persist::LockState::Free);
+    assert!(recorded_daemons(&env).is_empty());
+    assert_eq!(command.ended(), Some(1), "{}", command.stdout());
+    let log = std::fs::read_to_string(env.data.path().join("data/logs/daemon.log")).unwrap();
+    assert!(log.contains("a request is still being handled"), "{log}");
 }
 
 /// REQ-SEC-016, external design §20: a directory that is not the user's own, mode 0700, is

@@ -6,8 +6,8 @@
 //! record that a killed daemon left, and a process id that another process has since been given,
 //! match nothing. A daemon records itself as soon as it holds the store's lock, before it
 //! recovers, builds its runtime or binds its socket, and takes its record away last, once it has
-//! closed what it held ([`crate::daemon::server`]), so that for as long as it holds the store it
-//! can be told from an embedded command.
+//! released the store's lock ([`crate::daemon::server`]), so that for as long as it holds the
+//! store it can be told from an embedded command.
 
 use crate::config::canonical_lenient;
 use crate::registry::{Bounds, DaemonEntry, Registry};
