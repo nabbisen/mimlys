@@ -105,6 +105,14 @@ impl std::fmt::Display for ReachError {
 
 impl std::error::Error for ReachError {}
 
+impl ReachError {
+    /// Whether mimlys refused on purpose: a place or a peer that is not the user's own.
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, ReachError::Socket(e)
+            if e.refused_place().is_some() || e.refused_peer().is_some())
+    }
+}
+
 /// What a daemon that cannot be reached is to a command (handoff 018a-4): the registry's
 /// directory or the socket's file that fails the client's own check is a place that mimlys refuses
 /// on purpose (`denied`, `untrusted_place`, naming it), recognized by the type of the refusal;
@@ -376,8 +384,8 @@ fn unless_it_has_gone(
     gone: impl FnOnce() -> bool,
 ) -> Result<Reach, ReachError> {
     let failed = match &found {
-        Ok(Reach::Dead | Reach::Unready) | Err(ReachError::Hello(_)) => true,
-        Err(ReachError::Socket(e)) => e.refused_place().is_none() && e.refused_peer().is_none(),
+        Ok(Reach::Dead | Reach::Unready) => true,
+        Err(e) => !e.is_refusal(),
         Ok(Reach::None | Reach::Daemon(_)) => false,
     };
     if failed && gone() {

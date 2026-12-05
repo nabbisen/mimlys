@@ -135,3 +135,122 @@ fn ed_19_5_what_a_command_waits_for_before_it_goes_on_without_a_daemon() {
         assert!(!super::waits(None, || held, true), "{held:?}");
     }
 }
+
+/// A wait over scripted looks: the daemon first met is ending (`true` is a daemon that is), each
+/// look comes to the next of `looks` with the store held as it says, and the bound is reached
+/// after the last. Returns what the wait came to and how many looks it made.
+fn waited_out(
+    looks: Vec<(
+        Result<Option<bool>, crate::daemon::connect::ReachError>,
+        crate::daemon::holder::Held,
+    )>,
+    goes_on_without: bool,
+) -> (
+    Result<Option<bool>, crate::daemon::connect::ReachError>,
+    usize,
+) {
+    let all = looks.len();
+    let looks = std::cell::RefCell::new(std::collections::VecDeque::from(looks));
+    // The holder as the last look left it.
+    let held = std::cell::Cell::new(crate::daemon::holder::Held::Free);
+    let end = super::wait_out(
+        Some(true),
+        || {
+            let (look, holder) = looks.borrow_mut().pop_front().expect("a look");
+            held.set(holder);
+            look
+        },
+        || held.get(),
+        |ending| *ending,
+        goes_on_without,
+        || !looks.borrow().is_empty(),
+    );
+    let made = all - looks.borrow().len();
+    (end, made)
+}
+
+fn did_not_greet() -> Result<Option<bool>, crate::daemon::connect::ReachError> {
+    Err(crate::daemon::connect::ReachError::Hello(
+        "end of stream".into(),
+    ))
+}
+
+/// External design §19.5, "A daemon met while it ends" (handoff 018g-3, item 5; seen on Windows,
+/// where a pipe has no file whose removal says that its daemon ended): **a look that fails while
+/// an ending daemon is waited out is that daemon closing, and is looked at again:** as long as a
+/// daemon holds the store, and once more when the store is seen with none. (`mutation: a failed
+/// look is the answer`; `mutation: no look after the store is seen free`; `mutation: the failures
+/// counted across an answer`)
+#[test]
+fn ed_19_5_a_look_that_fails_while_a_daemon_is_waited_out_is_looked_at_again() {
+    use crate::daemon::holder::Held;
+    let daemon = Held::Daemon(7);
+    for goes_on in [false, true] {
+        let (end, made) = waited_out(
+            vec![
+                (did_not_greet(), daemon),
+                (did_not_greet(), daemon),
+                (Ok(None), Held::Free),
+            ],
+            goes_on,
+        );
+        assert!(matches!(end, Ok(None)), "{end:?}");
+        assert_eq!(made, 3);
+        // The daemon is gone between the look that failed and the look at the holder.
+        let (end, made) = waited_out(
+            vec![(did_not_greet(), Held::Free), (Ok(None), Held::Free)],
+            goes_on,
+        );
+        assert!(matches!(end, Ok(None)), "{end:?}");
+        assert_eq!(made, 2);
+    }
+    // A failure after an answer is a new one.
+    let (end, made) = waited_out(
+        vec![
+            (did_not_greet(), Held::Other(None)),
+            (Ok(Some(true)), daemon),
+            (did_not_greet(), Held::Free),
+            (Ok(None), Held::Free),
+        ],
+        true,
+    );
+    assert!(matches!(end, Ok(None)), "{end:?}");
+    assert_eq!(made, 4);
+}
+
+/// External design §19.5 (handoff 018g-3, item 5): **what fails for good is still said:** twice
+/// with no daemon holding the store, at the bound, and at once when mimlys refuses on purpose.
+/// (`mutation: a failure looked at again for good`; `mutation: a refused peer looked at again`;
+/// `mutation: a failure at the bound is no daemon`)
+#[test]
+fn ed_19_5_a_look_that_fails_for_good_while_a_daemon_is_waited_out_is_said() {
+    use crate::daemon::connect::ReachError;
+    use crate::daemon::holder::Held;
+    use crate::daemon::plat::SocketError;
+    let never = || (Ok(None), Held::Free);
+    let (end, made) = waited_out(
+        vec![
+            (did_not_greet(), Held::Other(Some(9))),
+            (did_not_greet(), Held::Free),
+            never(),
+        ],
+        true,
+    );
+    assert!(matches!(end, Err(ReachError::Hello(_))), "{end:?}");
+    assert_eq!(made, 2);
+    let (end, made) = waited_out(vec![(did_not_greet(), Held::Daemon(7))], true);
+    assert!(matches!(end, Err(ReachError::Hello(_))), "{end:?}");
+    assert_eq!(made, 1);
+    #[cfg(unix)]
+    let peer = SocketError::Peer { uid: 4242 };
+    #[cfg(windows)]
+    let peer = SocketError::Peer {
+        user: "S-1-5-21-0".into(),
+    };
+    let (end, made) = waited_out(
+        vec![(Err(ReachError::Socket(peer)), Held::Daemon(7)), never()],
+        true,
+    );
+    assert!(matches!(end, Err(ReachError::Socket(_))), "{end:?}");
+    assert_eq!(made, 1);
+}

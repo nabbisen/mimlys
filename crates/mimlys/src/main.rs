@@ -915,8 +915,12 @@ fn route(
     // A daemon met while it ends is no failure (§19.5): under `on_demand` another is started,
     // whose start waits for the store; otherwise this command waits for it to end, and goes on as
     // with no daemon.
+    let mut met_ending = false;
     let found = if on_demand {
-        lifecycle::find(loaded, gone)?.filter(|daemon| !lifecycle::is_ending(daemon))
+        lifecycle::find(loaded, gone)?.filter(|daemon| {
+            met_ending = lifecycle::is_ending(daemon);
+            !met_ending
+        })
     } else {
         lifecycle::find_past_an_ending_one(loaded, gone, true)?
     };
@@ -924,7 +928,7 @@ fn route(
         Some(daemon) => daemon,
         // No daemon: `manual` (the default) runs embedded; `on_demand` starts one, and a start
         // that fails is the command's failure, never a silent run of another mode (§19.5).
-        None if on_demand => lifecycle::start_on_demand(loaded)?,
+        None if on_demand => lifecycle::start_on_demand(loaded, met_ending)?,
         None => return Ok(None),
     };
     if !daemon.usable() {
