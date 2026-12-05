@@ -48,7 +48,12 @@ mimlys daemon stop                               # pause what runs, list it, end
   seconds; an action that cannot be undone, such as a call to an external tool that writes, is
   waited for, and the command says which one and until when at the latest). It lists every task it
   paused and every task that waited in line, with how to resume each, and ends the daemon.
-  **Nothing resumes by itself.** It says that the daemon stopped only when the store is free
+  **A task that no step ran** (its step failed for a fault, a workspace that is gone for one, and
+  nothing has handed the task over since) **is stalled:** it is `running` in the store, and no
+  step will take a pause for it, so the command does not wait for one. It lists it apart from
+  the paused ones, with the failure of its step and that the next start of the daemon recovers
+  it (`stalled` in `--json`). Until then `task show` and `task list` say that it is stalled,
+  with the failure, while a daemon runs. **Nothing resumes by itself.** It says that the daemon stopped only when the store is free
   again: a daemon that took the store meanwhile is stopped too, and named. It waits for that two
   minutes at most, counted from the first daemon's answer; if a process still holds the store
   then, the command fails and names it.
