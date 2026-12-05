@@ -1415,6 +1415,44 @@ fn ed_19_5_under_on_demand_a_command_that_meets_an_ending_daemon_starts_another(
     );
 }
 
+/// External design §19.5 (handoff 018g-3, item 5): **a look that fails while an ending daemon is
+/// waited out is not the command's failure,** under `manual` and under `on_demand`. The daemon
+/// refuses the command as it exits, then accepts no more with its socket still there (the debug
+/// seam), so that the command's next look is not greeted. It stays so for longer than a look
+/// waits for a hello (LIM-O14), so that at least one fails; the command goes on all the same.
+/// (`mutation: a failed look is the answer`; `mutation: on_demand does not know it met an ending
+/// daemon`)
+#[cfg(unix)]
+#[test]
+fn ed_19_5_a_look_that_is_not_greeted_while_an_ending_daemon_is_waited_out_is_no_failure() {
+    for on_demand in [false, true] {
+        let env = Env::new();
+        if on_demand {
+            let config = std::fs::read_to_string(&env.config).unwrap();
+            let config = config.replace("[runtime]\n", "[runtime]\nserve = \"on_demand\"\n");
+            std::fs::write(&env.config, config).unwrap();
+        }
+        let ending = Ending::start(&env);
+        ending.wait("refusing");
+        let mut command = started_new_task(&env, &[]);
+        wait_until_it_says(
+            &mut command,
+            if on_demand {
+                "waiting for the store"
+            } else {
+                "waiting for it"
+            },
+        );
+        ending.go("refusing");
+        ending.wait("listening");
+        std::thread::sleep(Duration::from_millis(
+            3 * mimlys_core::limits::LIM_O14_DAEMON_CONNECT_MS,
+        ));
+        ending.go_all();
+        assert_made_one_task(&env, &mut command);
+    }
+}
+
 /// External design §19.5 (handoff 018g-3, item 5): **`daemon start` that meets an ending daemon
 /// starts another** once the store is free: the ending one is not "already running", and its
 /// refusal is not the command's. The process that the start made has ended, having lost the store
