@@ -1457,6 +1457,34 @@ fn ed_19_5_daemon_stop_stops_an_ending_daemon() {
 #[cfg(unix)]
 #[test]
 fn ed_19_5_a_stop_that_an_ending_daemon_never_answers_is_no_failure() {
+    let (out, asked) =
+        stop_that_is_never_answered(Some(mimlys::daemon::wire::RefusalKind::Stopping));
+    assert!(asked, "it was asked to stop");
+    assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+    let value: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(value["daemon"]["running"], false, "{value}");
+}
+
+/// External design §19.5: **a daemon that was not ending and ends a `stop` without answering it
+/// fails the command,** as before 018g-3: what it paused is not known.
+/// (`mutation: any unanswered stop is no failure`)
+#[cfg(unix)]
+#[test]
+fn req_cli_008_a_stop_that_a_serving_daemon_never_answers_fails() {
+    let (out, asked) = stop_that_is_never_answered(None);
+    assert!(asked, "it was asked to stop");
+    assert_eq!(out.code(), 1, "{}\n{}", out.stdout, out.stderr);
+    let value: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(value["error"]["detail"]["component"], "daemon", "{value}");
+}
+
+/// `daemon stop --json` against a daemon that is the test: it holds the store, accepts the client
+/// or refuses it with `refused`, reads the `stop` and goes without a word. With it, whether `stop`
+/// was what it read.
+#[cfg(unix)]
+fn stop_that_is_never_answered(
+    refused: Option<mimlys::daemon::wire::RefusalKind>,
+) -> (common::Bounded, bool) {
     use mimlys::daemon::wire;
     use std::os::unix::net::UnixListener;
     let env = Env::new();
@@ -1485,9 +1513,9 @@ fn ed_19_5_a_stop_that_an_ending_daemon_never_answers_is_no_failure() {
         wire::write(
             &mut stream,
             &wire::HelloAnswer {
-                accepted: false,
-                refusal: Some(wire::Refusal {
-                    kind: wire::RefusalKind::Stopping,
+                accepted: refused.is_none(),
+                refusal: refused.map(|kind| wire::Refusal {
+                    kind,
                     message: "the daemon is stopping".to_owned(),
                     reference: None,
                 }),
@@ -1503,10 +1531,50 @@ fn ed_19_5_a_stop_that_an_ending_daemon_never_answers_is_no_failure() {
         matches!(request, wire::Request::Stop)
     });
     let out = env.run(&["--json", "daemon", "stop"]);
-    assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
-    let value: Value = serde_json::from_str(out.stdout.trim()).unwrap();
-    assert_eq!(value["daemon"]["running"], false, "{value}");
-    assert!(daemon.join().unwrap(), "it was asked to stop");
+    (out, daemon.join().unwrap())
+}
+
+/// External design §19.5 (handoff 018g-3, item 5): **the wait for a daemon that is met while it
+/// ends is bounded** (as a stop's, here shortened by the debug seam): one that does not go is then
+/// said as what it is, its own refusal; a daemon that holds the store and never answers leaves the
+/// command to the store's refusal. The line that says it waits is said once. (`mutation: the wait
+/// has no bound`; `mutation: the waiting line at every look`)
+#[test]
+fn ed_19_5_the_wait_for_a_daemon_that_does_not_go_is_bounded() {
+    let env = Env::new();
+    let wait = [("MIMLYS_DAEMON_STOP_WAIT_MS", std::ffi::OsStr::new("1000"))];
+    let said_once = |command: &Spawned| command.stderr().matches("waiting for it").count();
+    {
+        let ending = Ending::start(&env);
+        ending.wait("refusing");
+        let mut command = started_new_task(&env, &wait);
+        assert_eq!(command.ended(), Some(1), "{}", command.stdout());
+        let value: Value = serde_json::from_str(command.stdout().trim()).unwrap();
+        assert_eq!(value["error"]["detail"]["component"], "daemon", "{value}");
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("stopping"),
+            "{value}"
+        );
+        assert_eq!(said_once(&command), 1, "{}", command.stderr());
+        ending.go_all();
+        assert!(wait_for(Duration::from_secs(60), || store_lock(&env)
+            == mimlys_persist::LockState::Free));
+    }
+    let _holding =
+        common::holding::Holding::daemon(&env.socket_dir(), &env.data.path().join("data"));
+    let mut command = started_new_task(&env, &wait);
+    assert_eq!(command.ended(), Some(1), "{}", command.stdout());
+    let value: Value = serde_json::from_str(command.stdout().trim()).unwrap();
+    assert_eq!(value["error"]["kind"], "conflict", "{value}");
+    assert_eq!(
+        value["error"]["detail"]["holder_pid"],
+        std::process::id(),
+        "{value}"
+    );
+    assert_eq!(said_once(&command), 1, "{}", command.stderr());
 }
 
 /// REQ-SEC-016, external design §20: a directory that is not the user's own, mode 0700, is
