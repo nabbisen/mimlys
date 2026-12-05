@@ -335,10 +335,12 @@ fn beside_an_idle_exit(serve: &str) {
     let mut sum = Sum::default();
     for round in 0..rounds() {
         let world = World::new(serve);
-        let idle = [("MIMLYS_DAEMON_IDLE_MS", "150")];
+        // One second: with a shorter one a slow runner's daemon exits before `daemon start`
+        // has greeted it.
+        let idle = [("MIMLYS_DAEMON_IDLE_MS", "1000")];
         assert_eq!(world.run(&["daemon", "start"], &idle).code, Some(0));
         // `daemon start` returns after its last look, which began the idle time again.
-        std::thread::sleep(Duration::from_millis(100 + (round as u64 * 7) % 120));
+        std::thread::sleep(Duration::from_millis(940 + (round as u64 * 7) % 120));
         let scope = world.scope();
         let begun = Instant::now();
         let done = world.run(

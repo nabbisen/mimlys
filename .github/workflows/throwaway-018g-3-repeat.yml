@@ -25,9 +25,10 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: uname -a
-      - name: the new race tests, 30 times (branch)
+      - name: the new race tests, 30 times (6e819a7)
         shell: bash
         run: |
+          git checkout 6e819a7f7a4d8db2592000f84b279c8b62519f1d -- crates
           cargo test -p mimlys --features test-bins --test daemon_lifecycle --test daemon_on_demand --no-run
           pass=0
           fail=0
@@ -47,17 +48,16 @@ jobs:
           done
           echo "REPEATED on ${{ matrix.os }}: $pass of 30 runs passed, $fail failed"
           [ "$fail" -eq 0 ]
-      - name: commands against a daemon that starts or ends (branch)
+      - name: commands against a daemon that starts or ends (6e819a7)
         if: ${{ !cancelled() }}
         run: cargo test -p mimlys --test zz_race_rounds -- --nocapture --test-threads=1
         env:
           ZZ_ROUNDS: "100"
-      - name: the same against main at ec3e446
+      - name: the idle scenarios against main at ec3e446
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           git checkout ec3e446d0dba0918fab94db0de241c92ca453308 -- crates Cargo.toml Cargo.lock
-          git status --short | head -40
-          cargo test -p mimlys --test zz_race_rounds -- --nocapture --test-threads=1
+          cargo test -p mimlys --test zz_race_rounds zz_beside_an_idle -- --nocapture --test-threads=1
         env:
           ZZ_ROUNDS: "100"
