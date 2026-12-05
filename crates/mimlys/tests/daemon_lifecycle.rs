@@ -1887,7 +1887,7 @@ fn ed_19_5_a_request_taken_before_the_stop_is_answered() {
 /// shortened by the debug seam). A daemon whose request does not finish ends without releasing the
 /// store itself: its process's end releases the store, and the record is not taken away first.
 /// (`mutation: the wait for requests has no bound`; `mutation: the store released under a
-/// request`)
+/// request`; `mutation: the record taken away though the store was not released`)
 #[test]
 fn ed_19_5_a_request_that_does_not_finish_leaves_the_store_to_the_processs_end() {
     let env = Env::new();
@@ -1900,6 +1900,11 @@ fn ed_19_5_a_request_that_does_not_finish_leaves_the_store_to_the_processs_end()
     }
     ending.wait("closed");
     ending.go("closed");
+    // The daemon keeps both, and says so by its record, until its process ends.
+    ending.wait("kept");
+    assert_ne!(store_lock(&env), mimlys_persist::LockState::Free);
+    assert_eq!(recorded_daemons(&env), [ending._daemon.child.id()]);
+    ending.go("kept");
     assert_eq!(stop.ended(), Some(0), "{}", stop.stderr());
     assert!(
         !ending.dir.join("released").exists(),

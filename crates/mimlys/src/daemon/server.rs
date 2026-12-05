@@ -1111,7 +1111,9 @@ pub const HOLD_AT_THE_STORE_ENV: &str = "MIMLYS_DAEMON_HOLD_AT_THE_STORE";
 /// socket and listener are there), `unlinked` (its socket is gone, its listener not yet closed),
 /// `holding` (both gone, the store still its own, the requests taken not yet waited for),
 /// `closed` (they are answered and the app closed, the store still its own), `released` (the
-/// store's lock is free, the record still there). `listening` and `unlinked` are Unix's.
+/// store's lock is free, the record still there), or in its place `kept` (the store could not be
+/// released: it and the record stay until the process ends). `listening` and `unlinked` are
+/// Unix's.
 pub const HOLD_AT_THE_END_ENV: &str = "MIMLYS_DAEMON_HOLD_AT_THE_END";
 
 /// The seam: see [`HOLD_AT_THE_END_ENV`].
@@ -1386,6 +1388,7 @@ pub async fn serve(
         // The process's end releases both, the store and the record's own lock: the record is not
         // taken away while the store is held. What is left of it is a stale one.
         std::mem::forget(registered);
+        hold_at_the_end("kept");
     }
     tracing::info!("the daemon has ended");
     closed
