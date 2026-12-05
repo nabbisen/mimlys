@@ -99,7 +99,7 @@ pub(crate) fn interrupted(result: Result<(), mimlys_core::runtime::RuntimeError>
         Err(e @ (RuntimeError::State(_) | RuntimeError::NotFound { .. })) => {
             tracing::debug!("no step to interrupt: {e}");
         }
-        Err(e) => tracing::warn!("a request to interrupt the step was not made: {e}"),
+        Err(e) => tracing::warn!("a request to interrupt the step failed: {e}"),
     }
 }
 
