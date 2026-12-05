@@ -221,3 +221,27 @@ fn req_sched_002_the_error_of_a_step_is_kept_for_the_task_s_follower() {
     assert_eq!(error.kind(), "internal");
     assert!(driver.take_failure(id).is_none(), "once");
 }
+
+/// A task whose step failed is `running` in the store with nothing to run it (handoff 018b-7): the
+/// driver names it as stalled, so that a host that stops does not wait for a pause no step will
+/// take, until something hands the task over again.
+#[test]
+fn req_sched_002_a_task_whose_step_failed_is_stalled_until_it_is_handed_over() {
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let id = task_of(
+        driver
+            .handle(request(&h, create(false)))
+            .into_result()
+            .unwrap(),
+    );
+    assert!(driver.stalled_tasks().is_empty());
+    h.persistence.fail_write("step_started");
+    assert_eq!(futures_block(driver.step_once()), Turn::Failed(id));
+    assert_eq!(h.state(id), TaskState::Running, "the store says running");
+    assert_eq!(driver.stalled_tasks(), vec![id]);
+    assert!(!driver.owns(id));
+    // Handed over again, it is the driver's again.
+    driver.hand_over(id);
+    assert!(driver.stalled_tasks().is_empty());
+    assert!(driver.owns(id));
+}

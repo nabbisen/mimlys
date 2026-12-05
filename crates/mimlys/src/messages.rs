@@ -1300,6 +1300,15 @@ pub fn backend_unusable_halt(task: &str, backend: &str, reason: &str) -> String 
         backend_halt_remedies(task, backend)
     )
 }
+/// A task found `running` whose profile the configuration does not have was halted `policy`
+/// (`halt_detail` `profile_not_in_policy`; external design §10.1): nothing was sent. The profile
+/// is named, and the way on is to put it back and resume the task: until then `resume`, `approve`
+/// and `answer` refuse it, naming the profile.
+pub fn profile_not_in_policy_halt(task: &str, profile: &str) -> String {
+    format!(
+        "nothing was sent: the task's profile `{profile}` is not in the configuration, so the task was halted `policy`. Put `[policy.profiles.{profile}]` back in the configuration and resume the task (`mimlys task resume {task}`)"
+    )
+}
 /// The two ways on from a halt `backend_unavailable`: fix the configuration and resume the task,
 /// or fork it onto another level (external design §19.4).
 fn backend_halt_remedies(task: &str, backend: &str) -> String {

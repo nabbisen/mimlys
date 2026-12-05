@@ -319,7 +319,10 @@ whether you gave the task a completion check:
   `policy`, and `task show --json` says which rule stopped it: `halt_detail` is
   `{"rule": "completion_check_refused"}`. (The same reason is given when a task would start on a `remote`
   backend under a profile that forbids it, with the rule `remote_backend_forbidden`, the backend and the
-  profile; see [Configuration](./reference/configuration.md#where-a-backend-is-locality).)
+  profile; see [Configuration](./reference/configuration.md#where-a-backend-is-locality). A task
+  whose profile you took out of the configuration while it ran halts `policy` too, with the rule
+  `profile_not_in_policy` and the profile; a decision that would set such a task running is
+  refused instead, and the task stays as it was.)
 - **A check that fails** does not complete the task. Its failed result goes to
   the model like any observation and the task goes on (it counts as a failed
   action toward the limit of five in a row).

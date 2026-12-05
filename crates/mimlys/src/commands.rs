@@ -97,6 +97,9 @@ pub async fn finish_from(
             HaltDetail::BackendUnusable { backend, reason } => {
                 messages::backend_unusable_halt(&view.task.task_id.to_string(), backend, reason)
             }
+            HaltDetail::ProfileNotInPolicy { profile } => {
+                messages::profile_not_in_policy_halt(&view.task.task_id.to_string(), profile)
+            }
         });
     }
     Ok(())

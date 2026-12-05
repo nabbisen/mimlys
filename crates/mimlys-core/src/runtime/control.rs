@@ -1103,10 +1103,25 @@ impl Runtime {
         })
     }
 
-    /// Refuses the start of `task` when its backend is no longer configured (RFC 015, Amendment 1,
-    /// item 4): before any state changes, so the task stays as it was. Nothing is contacted.
-    fn ensure_backend_configured(&self, task: &Task) -> Result<(), RuntimeError> {
-        self.backend_of(task).map(|_| ())
+    /// **The start check** (external design §10.1; handoff 018b-7): refuses the start of `task`
+    /// when the configuration no longer has what its next step reads, before any state changes, so
+    /// the task stays as it was. It reads both as the step reads them: the task's backend by its
+    /// name ([`Runtime::backend_of`], RFC 015 Amendment 1, item 4: a name no longer configured, or
+    /// a backend that cannot be made, is `invalid_request`) and the task's profile
+    /// ([`Runtime::profile_of`]: `invalid_request`, "profile … is not in the policy"). Nothing is
+    /// contacted.
+    ///
+    /// Every decision that sets a task running asks it first, and before it records anything:
+    /// [`Runtime::resume_task`], [`Runtime::approve_action`] (of an action and of a plan),
+    /// [`Runtime::answer_question`] and a rejection that does not halt ([`Runtime::reject_action`]).
+    /// The daemon's line asks it before a resume waits there. A creation reads the same two things
+    /// from the configuration in force when it makes the task. A revocation is not given it, and
+    /// recovery cannot be: see [`Runtime::profile_halt_for`], the step that halts what the check
+    /// did not stop.
+    pub(crate) fn ensure_startable(&self, task: &Task) -> Result<(), RuntimeError> {
+        self.backend_of(task)?;
+        self.profile_of(task)?;
+        Ok(())
     }
 
     /// Resumes from `created`, `paused` or `halted` (REQ-TASK-005).
@@ -1117,8 +1132,9 @@ impl Runtime {
         extend: Option<Extension>,
     ) -> Result<Task, RuntimeError> {
         let task = self.writable(task_id)?;
-        // A task whose backend is no longer configured is not started, and stays as it was.
-        self.ensure_backend_configured(&task)?;
+        // A task whose backend or profile the configuration no longer has is not started, and
+        // stays as it was.
+        self.ensure_startable(&task)?;
         // At most LIM-X1 tasks run at once (REQ-SCHED-001).
         let running = self.deps.persistence.tasks_in_state("running")?;
         if running.len() >= LIM_X1_RUNNING_TASKS && !running.contains(&task_id) {
@@ -1324,9 +1340,10 @@ impl Runtime {
         note: Option<String>,
     ) -> Result<Task, RuntimeError> {
         let task = self.writable(task_id)?;
-        // Approving sets the task running again: a task whose backend is no longer configured
-        // is not started, and stays as it was (the approval stays pending).
-        self.ensure_backend_configured(&task)?;
+        // Approving sets the task running again: a task whose backend or profile the
+        // configuration no longer has is not started, and stays as it was (the approval, or the
+        // plan, stays pending).
+        self.ensure_startable(&task)?;
         if matches!(
             task.state,
             TaskState::WaitingUser {
@@ -1380,12 +1397,14 @@ impl Runtime {
         halt: Option<bool>,
     ) -> Result<Task, RuntimeError> {
         let task = self.writable(task_id)?;
-        // A rejection that does not halt sets the task running again: a task whose backend is no
-        // longer configured is not started, and stays as it was.
+        // A rejection that does not halt sets the task running again: a task whose backend the
+        // configuration no longer has is not started, and stays as it was. The profile is read
+        // first, whatever `halt` says: a rejection of a task whose profile is gone is refused,
+        // `h` as well as `r`, as it always was (handoff 018b-6).
         let halting =
             halt.unwrap_or(self.profile_of(&task)?.on_reject == crate::policy::OnReject::Halt);
         if !halting {
-            self.ensure_backend_configured(&task)?;
+            self.ensure_startable(&task)?;
         }
         if matches!(
             task.state,
@@ -1454,9 +1473,10 @@ impl Runtime {
         answer: &str,
     ) -> Result<Task, RuntimeError> {
         let task = self.writable(task_id)?;
-        // Answering sets the task running again: a task whose backend is no longer configured is
-        // not started, and stays as it was (the question stays pending).
-        self.ensure_backend_configured(&task)?;
+        // Answering sets the task running again: a task whose backend or profile the
+        // configuration no longer has is not started, and stays as it was (the question stays
+        // pending).
+        self.ensure_startable(&task)?;
         if !matches!(
             task.state,
             TaskState::WaitingUser {

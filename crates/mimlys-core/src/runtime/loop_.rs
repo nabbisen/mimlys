@@ -263,6 +263,26 @@ impl Runtime {
                 state: halted.state,
             });
         }
+        // A task found `running` whose profile the configuration does not have is halted
+        // `policy`, naming the profile: every decision that sets a task running is refused first
+        // (`ensure_startable`), so this is a task a revocation set running, or one recovery
+        // resumed after the file changed. The step reads the profile below, and a step that fails
+        // there leaves the task `running` with nothing to run it, and whoever follows it waiting.
+        // Nothing is sent. `resume` after the file is fixed goes on.
+        if let Some(detail) = self.profile_halt_for(&task) {
+            tracing::warn!(
+                target: "mimlys_core",
+                task = %task_id,
+                profile = %task.profile,
+                "the task's profile is not in the policy: the task is halted before anything is sent"
+            );
+            let halted = task.transition(TaskInput::HaltPolicy(detail), now)?;
+            self.persist_task(&task, &halted)?;
+            return Ok(StepResultView {
+                outcome: StepOutcome::Halted,
+                state: halted.state,
+            });
+        }
         // REQ-SEC-010 at every start, before anything is sent. Every start of a task (a creation
         // that runs, `resume_task`, an approval, a rejection or an answer that sets it running
         // again, a recovered task under `recovery.auto_resume`) ends in this function for its

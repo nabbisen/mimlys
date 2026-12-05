@@ -33,6 +33,7 @@ mod native;
 mod native_context;
 mod newer_records;
 mod plan_first;
+mod profile_gone;
 mod refused_creation;
 mod rejection_feedback;
 mod request_ids;

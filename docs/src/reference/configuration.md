@@ -368,10 +368,23 @@ go on, make the backend local again, or set `external = true` in the profile (wi
 `policy.remote_backend_allowed = true`) and resume. The halt says which rule stopped
 the task, for a script as for a person: `task show --json` has `halt_detail` beside
 `halt_reason` (`{"rule": "remote_backend_forbidden", "backend": "default", "profile":
-"workspace"}`), and so does the halt's `task.state_changed` event. A halt `policy` has one
-other cause, a completion check that the policy did not allow to run, and its `rule` is
-`completion_check_refused`. A halt for any other reason has no `halt_detail`, and neither has a
+"workspace"}`), and so does the halt's `task.state_changed` event. A halt `policy` has two
+other causes: a completion check that the policy did not allow to run, whose `rule` is
+`completion_check_refused`, and a task found `running` whose profile is not in the file (see
+below), whose `rule` is `profile_not_in_policy` and which names the profile
+(`{"rule": "profile_not_in_policy", "profile": "scribe"}`). A halt for any other reason has no `halt_detail`, and neither has a
 task recorded before 0.13.
+
+**A task keeps the profile it was made under.** If you
+take that profile out of the file, a task that waits at its card or for its answer keeps waiting,
+and `task show` still shows the card, with `[r]eject` and nothing of what it does. Every decision
+that would set the task running is refused before anything is recorded, `invalid_request` with
+`profile <name> is not in the policy`: `approve` (of an action and of a plan), `answer`, `reject`
+(including `--halt`) and `task resume`. The task stays as it was; put the profile back and the
+same command goes through. A task that is running anyway under a profile that is gone (a `revoke`
+that rejected its pending action, or a task a restart recovered under `recovery.auto_resume` after
+you edited the file) is halted `policy` at its next step, with a line that names the profile, and
+nothing is sent. `resume` it once the profile is back.
 
 **A redirect is never followed.** A backend that answers a request with a redirect (`301`,
 `302`, `303`, `307` or `308`) is treated as a backend that did not answer: mimlys does not go to

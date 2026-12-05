@@ -54,6 +54,10 @@ pub struct Driver {
     owned: Mutex<VecDeque<TaskId>>,
     /// The errors of steps that failed, until their task's follower takes them.
     failures: Mutex<HashMap<TaskId, RuntimeError>>,
+    /// The tasks whose step failed and that nothing has handed over since: they are `running` in
+    /// the store, and nothing runs them (handoff 018b-7). A follower is answered with the failure;
+    /// a stop of the host does not wait for a pause that no step will take.
+    stalled: Mutex<std::collections::HashSet<TaskId>>,
     /// The daemon's line (external design §19.5): a resume that LIM-X1 does not allow yet waits
     /// here and starts when the task ahead leaves `running`. Embedded mode has none: a command
     /// drives one task, and a second `running` task is refused `conflict`, as it always was.
@@ -79,6 +83,7 @@ impl Driver {
             runtime,
             owned: Mutex::new(VecDeque::new()),
             failures: Mutex::new(HashMap::new()),
+            stalled: Mutex::new(std::collections::HashSet::new()),
             line: None,
         }
     }
@@ -370,6 +375,12 @@ impl Driver {
         ) {
             return None;
         }
+        // A resume the start check refuses (the backend or the profile is gone from the
+        // configuration) does not wait for its turn to be refused: it is the runtime's to answer
+        // now, and it does, as it does without a line.
+        if self.runtime.ensure_startable(&task).is_err() {
+            return None;
+        }
         let mut waiting = self.line()?;
         // The same request sent again (after a broken connection) is the one that waits.
         let joins = !waiting
@@ -399,6 +410,7 @@ impl Driver {
             line.since.entry(task_id).or_insert(now);
         }
         self.failures().remove(&task_id);
+        self.stalled().remove(&task_id);
         let mut owned = self.owned();
         if !owned.contains(&task_id) {
             owned.push_back(task_id);
@@ -409,6 +421,15 @@ impl Driver {
     #[must_use]
     pub fn owns(&self, task_id: TaskId) -> bool {
         self.owned().contains(&task_id)
+    }
+
+    /// The tasks the driver gave up on: their step failed (a turn [`Turn::Failed`]) and nothing has
+    /// handed them over since. Each is `running` in the store with nothing to run it, so a stop
+    /// that waits for running tasks to pause does not wait for these: no step will take the pause.
+    /// What recovery finds at the next start is theirs.
+    #[must_use]
+    pub fn stalled_tasks(&self) -> Vec<TaskId> {
+        self.stalled().iter().copied().collect()
     }
 
     /// The error of the step that failed for this task, once.
@@ -466,6 +487,7 @@ impl Driver {
             Err(RuntimeError::State(_) | RuntimeError::NotFound { .. }) => Turn::Released(task_id),
             Err(error) => {
                 self.failures().insert(task_id, error);
+                self.stalled().insert(task_id);
                 Turn::Failed(task_id)
             }
         }
@@ -477,5 +499,9 @@ impl Driver {
 
     fn failures(&self) -> std::sync::MutexGuard<'_, HashMap<TaskId, RuntimeError>> {
         self.failures.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn stalled(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<TaskId>> {
+        self.stalled.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

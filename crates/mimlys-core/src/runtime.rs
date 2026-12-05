@@ -576,6 +576,21 @@ impl Runtime {
         }
     }
 
+    /// The halt a task found `running` is given when the configuration does not have its profile,
+    /// and `None` when it has it (external design §10.1; handoff 018b-7): a step reads the profile
+    /// before anything else, and a step that cannot never fails with the task left `running`.
+    /// It is the defence behind [`Runtime::ensure_startable`], which refuses every decision that
+    /// would set such a task running: what reaches a step all the same is a task a revocation set
+    /// running (a revocation is never refused), or one recovery resumed under `auto_resume` after
+    /// the file changed. Nothing is contacted.
+    pub(crate) fn profile_halt_for(&self, task: &Task) -> Option<HaltDetail> {
+        self.profile_of(task)
+            .is_err()
+            .then(|| HaltDetail::ProfileNotInPolicy {
+                profile: task.profile.clone(),
+            })
+    }
+
     /// The backend a task runs on: the one its envelope names, or, for a task written before
     /// 0.13, the runtime's own.
     pub(crate) fn backend_of(&self, task: &Task) -> Result<TaskBackend, RuntimeError> {

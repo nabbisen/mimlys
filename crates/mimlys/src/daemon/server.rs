@@ -782,7 +782,16 @@ impl Served {
             .map(|id| id.to_string())
             .collect();
         let runtime = &self.runtime;
-        let running = runtime.running_tasks().unwrap_or_default();
+        // A task whose step failed is `running` in the store with nothing to run it: no step will
+        // take a pause for it, so the stop does not wait for one (handoff 018b-7). It stays as it
+        // is, and the next start's recovery finds it.
+        let stalled = self.transport.driver().stalled_tasks();
+        let running: Vec<TaskId> = runtime
+            .running_tasks()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| !stalled.contains(id))
+            .collect();
         let session = self.session();
         let send = |request: mimlys_core::api::Request| {
             let _ = crate::client::Transport::send(

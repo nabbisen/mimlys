@@ -124,6 +124,15 @@ pub enum HaltDetail {
         /// Why it cannot be made.
         reason: String,
     },
+    /// A task found `running` whose profile the configuration does not have (a revocation set it
+    /// running under a file that no longer has the profile, or recovery resumed it after the file
+    /// changed): halted `policy` before anything was sent, naming the profile (external design
+    /// §10.1; from 0.15). A decision that would set such a task running is refused instead
+    /// (`invalid_request`), so this is the defence behind that refusal.
+    ProfileNotInPolicy {
+        /// The profile's name, as the task has it.
+        profile: String,
+    },
 }
 
 /// How a task completed (external design §5.3, REQ-TASK-010).
