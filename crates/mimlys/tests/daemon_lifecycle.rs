@@ -593,8 +593,11 @@ fn req_sec_016_the_socket_appears_at_its_path_whole() {
         "nothing is at the socket's path before the rename"
     );
     assert_eq!(mode(&temporary), 0o600, "{}", temporary.display());
-    // (`status` asserts that the command exits 0: nothing was refused.)
-    assert_eq!(env.status()["running"], false);
+    // (`status` asserts that the command exits 0: nothing was refused.) The daemon holds the
+    // store and does not answer yet: it is named as starting or ending (§19.5).
+    let held = env.status();
+    assert_eq!(held["running"], true, "{held}");
+    assert_eq!(held["state"], "starting_or_ending", "{held}");
 
     daemon.release();
     assert!(
@@ -613,7 +616,7 @@ fn req_sec_016_the_socket_appears_at_its_path_whole() {
             status = serde_json::from_str::<Value>(out.stdout.trim())
                 .map(|v| v["daemon"].clone())
                 .unwrap_or_default();
-            status["running"] == true
+            status["running"] == true && status["answers"] != false
         }),
         "{status}\n{}",
         daemon.said()
@@ -1021,7 +1024,10 @@ fn req_cli_008_a_daemon_waits_for_a_store_that_no_daemon_holds() {
         );
         drop((runtime, bare));
         assert!(
-            wait_for(Duration::from_secs(60), || env.status()["running"] == true),
+            wait_for(Duration::from_secs(60), || {
+                let status = env.status();
+                status["running"] == true && status["answers"] != false
+            }),
             "{}",
             daemon.stderr()
         );
@@ -1520,19 +1526,94 @@ fn req_cli_008_a_start_that_another_daemon_is_ahead_of_says_already_running() {
     assert_eq!(value["daemon"]["pid"], other["daemon"]["pid"], "{value}");
 }
 
-/// External design §19.5 (handoff 018g-3, item 5): **`daemon status` that meets an ending daemon
-/// waits for it and says that none runs.** (`mutation: daemon status refused by an ending daemon`)
+/// `daemon status` and `status` beside a daemon that holds the store and does not answer:
+/// `daemon status` returns within one look (LIM-O14) and a second, waiting for nothing; both name
+/// it, as starting or ending, with `pid`, in text and in `--json`.
+fn assert_reports_a_daemon_that_does_not_answer(env: &Env, pid: u32) {
+    let one_look = Duration::from_millis(mimlys_core::limits::LIM_O14_DAEMON_CONNECT_MS + 1_000);
+    let json = |out: &common::Bounded| -> Value {
+        assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+        serde_json::from_str(out.stdout.trim()).unwrap()
+    };
+    let started = std::time::Instant::now();
+    let out = env.run(&["--json", "daemon", "status"]);
+    let took = started.elapsed();
+    assert!(took <= one_look, "{took:?}\n{}", out.stderr);
+    assert!(!out.stderr.contains("waiting for it"), "{}", out.stderr);
+    let daemon = json(&out)["daemon"].clone();
+    assert_eq!(daemon["running"], true, "{daemon}");
+    assert_eq!(daemon["answers"], false, "{daemon}");
+    assert_eq!(daemon["state"], "starting_or_ending", "{daemon}");
+    assert_eq!(daemon["pid"], pid, "{daemon}");
+    let text = env.run(&["daemon", "status"]);
+    assert_eq!(text.code(), 0, "{}", text.stderr);
+    for words in [
+        format!("a daemon (pid {pid}) holds "),
+        "does not answer: it is starting or ending".to_owned(),
+    ] {
+        assert!(text.stdout.contains(&words), "{words}: {}", text.stdout);
+    }
+    let status = json(&env.run(&["--json", "status"]));
+    assert_eq!(status["mode"], "served", "{status}");
+    assert_eq!(status["daemon"]["pid"], pid, "{status}");
+    assert_eq!(status["daemon"]["answers"], false, "{status}");
+    let status = env.run(&["status"]);
+    let line = format!("mode: served by a daemon (pid {pid}) that does not answer");
+    assert!(status.stdout.contains(&line), "{}", status.stdout);
+}
+
+/// External design §19.5, "What reports, never waits" (handoff 018g-4, item 3): **a daemon that
+/// is ending is reported, not waited for,** whether it still refuses a hello or has its socket
+/// gone. It is held there until the test lets it go, so a report that waited would not return in
+/// time. (`mutation: daemon status waits as before`; `mutation: an ending daemon refused`)
 #[test]
-fn ed_19_5_daemon_status_waits_for_an_ending_daemon() {
+fn ed_19_5_daemon_status_does_not_wait_for_an_ending_daemon() {
     let env = Env::new();
     let ending = Ending::start(&env);
     ending.wait("refusing");
-    let mut status = Spawned::start(&env, "status", &["--json", "daemon", "status"], &[]);
-    wait_until_it_waits(&mut status);
-    ending.go_all();
-    assert_eq!(status.ended(), Some(0), "{}", status.stderr());
-    let value: Value = serde_json::from_str(status.stdout().trim()).unwrap();
-    assert_eq!(value["daemon"]["running"], false, "{value}");
+    let pid: u32 = std::fs::read_to_string(ending.dir.join("refusing"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_reports_a_daemon_that_does_not_answer(&env, pid);
+    for step in ["refusing", "listening", "unlinked"] {
+        ending.go(step);
+    }
+    ending.wait("holding");
+    assert_reports_a_daemon_that_does_not_answer(&env, pid);
+}
+
+/// External design §19.5 (handoff 018g-4, item 3): **a daemon held at the store that answers
+/// nothing** is reported so. The test holds the store as a daemon, with nothing at its address.
+/// (`mutation: a silent daemon reported as none`)
+#[test]
+fn ed_19_5_daemon_status_names_a_holder_with_nothing_at_its_address() {
+    let env = Env::new();
+    // The registry's directory and the data directory, as a daemon leaves them.
+    first_daemon(&env);
+    assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+    let data = env.data.path().join("data");
+    let _holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+    assert_reports_a_daemon_that_does_not_answer(&env, std::process::id());
+}
+
+/// External design §19.5 (handoff 018g-4, item 3): **a daemon that takes a connection and never
+/// greets** costs a report one look, no more: here the test holds the store and a socket at the
+/// daemon's address that accepts nothing. (Unix: the test makes the socket.) (`mutation: a
+/// greeting not answered in time is the report's error`)
+#[cfg(unix)]
+#[test]
+fn ed_19_5_daemon_status_waits_one_look_for_a_daemon_that_never_greets() {
+    use std::os::unix::net::UnixListener;
+    let env = Env::new();
+    first_daemon(&env);
+    let socket = env.sockets()[0].clone();
+    assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+    let data = env.data.path().join("data");
+    let _holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+    let _listener = UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_reports_a_daemon_that_does_not_answer(&env, std::process::id());
 }
 
 /// External design §19.5 (handoff 018g-3, item 5): **`daemon stop` that meets a daemon that is

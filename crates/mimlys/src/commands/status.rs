@@ -342,6 +342,7 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     // Which mode is in force, and, when served, what `daemon status` says first.
     let crate::daemon::command::Mode {
         daemon,
+        silent: daemon_silent,
         trouble: daemon_trouble,
         differs: daemon_differs,
     } = daemon_mode(&app.loaded);
@@ -404,7 +405,9 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
                 out.line(first);
             }
         }
-        None => out.line(messages::MODE_EMBEDDED),
+        None => out.line(
+            daemon_silent.map_or_else(|| messages::MODE_EMBEDDED.to_owned(), messages::mode_silent),
+        ),
     }
     if let Some(trouble) = &daemon_trouble {
         out.line(messages::daemon_unreachable(trouble));
@@ -555,16 +558,8 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
         backend: backend_view,
         backends: views,
         effort,
-        mode: if daemon.is_some() { "served" } else { "embedded" },
-        daemon: daemon.as_ref().map(|d| {
-            serde_json::json!({
-                "pid": d.pid,
-                "version": d.runtime_version,
-                "socket": d.socket,
-                "started_at": d.started_at,
-                "uptime_secs": d.uptime_secs,
-            })
-        }),
+        mode: mode_word(daemon.is_some(), daemon_silent),
+        daemon: daemon_object(daemon.as_ref(), daemon_silent),
         data_dir: app.data_dir.to_string_lossy().into_owned(),
         data_dir_in_temporary_directory: data_dir_in_temp,
         xcrun_cache_missing: xcrun_missing,
@@ -658,6 +653,39 @@ fn mark_function_name_unavailable(servers: &mut [mimlys_mcp::ServerStatus]) {
     }
 }
 
+/// The word of `mode`: a daemon that holds the store and gives no status is the store's all the
+/// same.
+fn mode_word(served: bool, silent: Option<u32>) -> &'static str {
+    if served || silent.is_some() {
+        "served"
+    } else {
+        "embedded"
+    }
+}
+
+/// The `daemon` object of `status --json`.
+fn daemon_object(
+    daemon: Option<&crate::daemon::wire::DaemonStatus>,
+    silent: Option<u32>,
+) -> Option<serde_json::Value> {
+    match daemon {
+        Some(d) => Some(serde_json::json!({
+            "pid": d.pid,
+            "version": d.runtime_version,
+            "socket": d.socket,
+            "started_at": d.started_at,
+            "uptime_secs": d.uptime_secs,
+        })),
+        None => silent.map(|pid| {
+            serde_json::json!({
+                "pid": pid,
+                "answers": false,
+                "state": crate::daemon::command::STARTING_OR_ENDING,
+            })
+        }),
+    }
+}
+
 /// The daemon of this store, and why it could not be reached when it could not.
 fn daemon_mode(loaded: &crate::config::Loaded) -> crate::daemon::command::Mode {
     crate::daemon::command::mode(loaded)
@@ -736,5 +764,24 @@ mod tests {
             assert!(!line.contains('\u{202e}'), "{line:?}");
             assert!(line.contains("x[2J]0;titley z"), "{line:?}");
         }
+    }
+
+    /// External design §19.5, "What reports, never waits" (handoff 018g-4, item 3): **`status`
+    /// reports a daemon that gives no status as the store's,** with its pid: `mode` is `served`,
+    /// and `daemon` says it does not answer. (`mutation: status calls a silent daemon embedded`;
+    /// `mutation: status leaves a silent daemon out of --json`)
+    #[test]
+    fn ed_19_5_status_names_a_daemon_that_gives_no_status() {
+        assert_eq!(mode_word(false, Some(7)), "served");
+        assert_eq!(mode_word(false, None), "embedded");
+        assert_eq!(
+            daemon_object(None, Some(7)),
+            Some(serde_json::json!({
+                "pid": 7,
+                "answers": false,
+                "state": "starting_or_ending",
+            }))
+        );
+        assert_eq!(daemon_object(None, None), None);
     }
 }

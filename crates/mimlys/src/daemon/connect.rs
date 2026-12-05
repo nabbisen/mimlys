@@ -92,13 +92,18 @@ pub enum ReachError {
     Socket(SocketError),
     /// What answered did not greet as a mimlys daemon does.
     Hello(String),
+    /// What was connected to said nothing of its greeting within LIM-O14: it is there and does
+    /// not answer, which is not to answer otherwise.
+    NoAnswer(String),
 }
 
 impl std::fmt::Display for ReachError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ReachError::Socket(e) => write!(f, "{e}"),
-            ReachError::Hello(why) => write!(f, "{}", crate::messages::daemon_hello_failed(why)),
+            ReachError::Hello(why) | ReachError::NoAnswer(why) => {
+                write!(f, "{}", crate::messages::daemon_hello_failed(why))
+            }
         }
     }
 }
@@ -262,7 +267,14 @@ fn connect(path: &Path) -> Connected {
 }
 
 fn hello_error(error: &FrameError) -> ReachError {
-    ReachError::Hello(error.to_string())
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    match error {
+        // A read or write that its timeout ended: `WouldBlock` on Unix, `TimedOut` of a pipe.
+        FrameError::Io(e) if matches!(e.kind(), TimedOut | WouldBlock) => {
+            ReachError::NoAnswer(error.to_string())
+        }
+        _ => ReachError::Hello(error.to_string()),
+    }
 }
 
 /// The greeting, on a connection that was checked: the daemon's hello, the client's, the answer.

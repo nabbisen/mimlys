@@ -379,8 +379,11 @@ pub fn skip(test: &str, reason: &str) {
 }
 
 /// Ends the process `pid` at once (a daemon a test left, or one the test kills to see what its end
-/// leaves).
+/// leaves). Never the test's own process, which a test that holds a store as a daemon is named as.
 pub fn kill_pid(pid: u32) {
+    if pid == std::process::id() {
+        return;
+    }
     #[cfg(unix)]
     if let Some(pid) = i32::try_from(pid)
         .ok()

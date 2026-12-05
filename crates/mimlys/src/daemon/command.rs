@@ -9,7 +9,8 @@
 //!   and ends the daemon. It resumes nothing. It says the daemon stopped only when the store's
 //!   lock is free ([`stop_wait`]).
 //! - **`restart`** is a stop, a start, and the resumption of exactly the tasks the stop paused.
-//! - **`status`** says what the daemon is, and, on request, the tail of its log.
+//! - **`status`** says what the daemon is, and, on request, the tail of its log. It looks once and
+//!   waits for nothing ([`look_once`]).
 
 mod stop_wait;
 
@@ -24,7 +25,9 @@ use crate::output::Output;
 use crate::readiness::{DaemonDiffers, Difference};
 use mimlys_core::api::{Envelope, Outcome, Reply as ControlReply, Request as Control};
 use mimlys_core::ids::{RequestId, SystemIds, TaskId};
-use mimlys_core::limits::{LIM_O23_DAEMON_START_MS, LIM_O24_DAEMON_STOP_MS};
+use mimlys_core::limits::{
+    LIM_O14_DAEMON_CONNECT_MS, LIM_O23_DAEMON_START_MS, LIM_O24_DAEMON_STOP_MS,
+};
 use mimlys_core::runtime::Session;
 use serde_json::json;
 use std::path::PathBuf;
@@ -123,26 +126,25 @@ impl Failing {
     }
 }
 
-/// Whether a command waits before it takes what it found for an answer (external design §19.5,
-/// "A daemon met while it ends"): for a daemon that refuses because it is ending (`ending`; one
-/// that answers otherwise is not waited for); and, for a command that would go on without a daemon
-/// (`goes_on_without`), with no daemon answering while a daemon holds the store, as one does that
-/// has removed its socket and not yet released the store, and one that is starting.
-fn waits(ending: Option<bool>, held: impl FnOnce() -> Held, goes_on_without: bool) -> bool {
+/// Whether a command that acts waits before it takes what it found for an answer (external design
+/// §19.5, "A daemon met while it ends"): for a daemon that refuses because it is ending (`ending`;
+/// one that answers otherwise is not waited for); and with no daemon answering while a daemon
+/// holds the store, as one does that has removed its socket and not yet released the store, and
+/// one that is starting.
+fn waits(ending: Option<bool>, held: impl FnOnce() -> Held) -> bool {
     match ending {
         Some(ending) => ending,
-        None => goes_on_without && matches!(held(), Held::Daemon(_)),
+        None => matches!(held(), Held::Daemon(_)),
     }
 }
 
-/// [`find`], past a daemon that is met while it ends: **such a command never fails for it** (§19.5).
-/// It waits, saying so once, until the daemon is gone and the store free, or a daemon answers, and
-/// no longer than a stop waits (LIM-O23): what is found then is the caller's to say, a refusal
-/// included. Nothing of the command's request has been sent when it waits.
+/// [`find`], for a command that goes on without a daemon, past a daemon that is met while it ends
+/// (§19.5). It waits, saying so once, until the daemon is gone and the store free, or a daemon
+/// answers, and no longer than a stop waits (LIM-O23): what is found then is the caller's to say,
+/// a refusal included. Nothing of the command's request has been sent when it waits.
 pub fn find_past_an_ending_one(
     loaded: &Loaded,
     gone: Gone,
-    goes_on_without: bool,
 ) -> Result<Option<Box<Daemon>>, AppError> {
     let (run_dir, data_dir) = places(loaded)?;
     let found = find(loaded, gone)?;
@@ -156,7 +158,6 @@ pub fn find_past_an_ending_one(
         },
         || holder::who_holds(&run_dir, &data_dir),
         |daemon| is_ending(daemon),
-        goes_on_without,
         || {
             if Instant::now() >= until {
                 return false;
@@ -181,14 +182,11 @@ fn wait_out<D>(
     mut look: impl FnMut() -> Result<Option<D>, connect::ReachError>,
     mut held: impl FnMut() -> Held,
     ending: impl Fn(&D) -> bool,
-    goes_on_without: bool,
     mut pause: impl FnMut() -> bool,
 ) -> Result<Option<D>, connect::ReachError> {
     let mut failing = Failing::default();
     let mut failed = None;
-    while (failed.is_some() || waits(found.as_ref().map(&ending), &mut held, goes_on_without))
-        && pause()
-    {
+    while (failed.is_some() || waits(found.as_ref().map(&ending), &mut held)) && pause() {
         match look() {
             Ok(next) => {
                 found = next;
@@ -1426,24 +1424,131 @@ pub fn restart(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
     Ok(())
 }
 
+/// What a report finds of the daemon, in one look (external design §19.5, "What reports, never
+/// waits"). `D` is a greeted daemon and `S` its status (the tests give their own).
+#[derive(Debug)]
+pub enum Looked<D, S> {
+    /// No daemon.
+    None,
+    /// A daemon, by its process, that holds the store, or was greeted, and gives no status: it is
+    /// starting or ending, or it hangs.
+    Silent(u32),
+    /// A greeted daemon that refuses this client for good, and not because it is ending.
+    Refuses(D),
+    /// A greeted daemon and what it says of itself.
+    Serves(D, S),
+}
+
+/// What one look came to, from what it met: `ending` and `usable` of a greeted daemon, `ask` for
+/// its status, and `silent`, the process of a daemon that holds the store (or, of one that was
+/// greeted, its own). **Silent is what does not answer:** nothing at the address, or no greeting
+/// within LIM-O14, while a daemon holds the store. What answered and not as a daemon greets (a
+/// connection closed without a word among it) stays the error, as does what mimlys refuses on
+/// purpose. An ending daemon that closes a look has removed its socket, and so is met as nothing
+/// at the address (§19.5; on Windows, the known limit).
+fn looked<D, S>(
+    met: Result<Option<D>, connect::ReachError>,
+    ending: impl Fn(&D) -> bool,
+    usable: impl Fn(&D) -> bool,
+    ask: impl FnOnce(&mut D) -> Option<S>,
+    silent: impl FnOnce(Option<&D>) -> Option<u32>,
+) -> Result<Looked<D, S>, connect::ReachError> {
+    let none_or_silent = |pid: Option<u32>| pid.map_or(Looked::None, Looked::Silent);
+    Ok(match met {
+        Ok(Some(daemon)) if ending(&daemon) => none_or_silent(silent(Some(&daemon))),
+        Ok(Some(daemon)) if !usable(&daemon) => Looked::Refuses(daemon),
+        Ok(Some(mut daemon)) => match ask(&mut daemon) {
+            Some(status) => Looked::Serves(daemon, status),
+            None => none_or_silent(silent(Some(&daemon))),
+        },
+        Ok(None) => none_or_silent(silent(None)),
+        Err(e @ connect::ReachError::NoAnswer(_)) => match silent(None) {
+            Some(pid) => Looked::Silent(pid),
+            None => return Err(e),
+        },
+        Err(e) => return Err(e),
+    })
+}
+
+/// A greeted daemon's status, waited for no longer than a hello is (LIM-O14).
+fn ask_status(daemon: &mut Box<Daemon>) -> Option<Box<DaemonStatus>> {
+    let within = Some(Duration::from_millis(LIM_O14_DAEMON_CONNECT_MS));
+    plat::set_timeouts(&daemon.stream, within, within).ok()?;
+    wire::write(&mut daemon.stream, &Request::Status).ok()?;
+    match wire::read::<Reply>(&mut daemon.stream) {
+        Ok(Reply::Status { status }) => Some(status),
+        _ => None,
+    }
+}
+
+/// The look of `status` and `daemon status`: **once**, each step of it bounded by LIM-O14, and
+/// never a wait for a daemon to start or to end.
+pub fn look_once(
+    loaded: &Loaded,
+    gone: Gone,
+) -> Result<Looked<Box<Daemon>, Box<DaemonStatus>>, AppError> {
+    let (run_dir, data_dir) = places(loaded)?;
+    let met = connect::reach(&run_dir, &data_dir, loaded).map(|reached| daemon_in(reached, gone));
+    looked(
+        met,
+        |daemon| is_ending(daemon),
+        |daemon| daemon.usable(),
+        ask_status,
+        |greeted| match holder::who_holds(&run_dir, &data_dir) {
+            Held::Daemon(pid) => Some(pid),
+            _ => greeted.and_then(|daemon| daemon.peer.pid),
+        },
+    )
+    .map_err(AppError::from)
+}
+
+/// `daemon status` of a daemon that gives none: its lines (the tail of its log with them) and its
+/// `daemon` object.
+fn silent_report(
+    pid: u32,
+    data_dir: &str,
+    log: &std::path::Path,
+    tail: Option<Vec<String>>,
+) -> (Vec<String>, serde_json::Value) {
+    let mut lines = vec![messages::daemon_silent(pid, data_dir)];
+    lines.extend(tail.iter().flatten().cloned());
+    let object = json!({
+        "running": true,
+        "answers": false,
+        "state": STARTING_OR_ENDING,
+        "pid": pid,
+        "log": log.to_string_lossy(),
+        "log_tail": tail,
+    });
+    (lines, object)
+}
+
+/// The word `--json` carries for a daemon that gives no status.
+pub const STARTING_OR_ENDING: &str = "starting_or_ending";
+
 /// `daemon status`: what the daemon is, and, with `log`, the tail of its log.
 pub fn status(loaded: &Loaded, log: Option<usize>, out: &Output) -> Result<(), AppError> {
-    let Some(mut daemon) = find_past_an_ending_one(loaded, Gone::Say, false)? else {
-        out.line(messages::daemon_none_for(
-            &places(loaded)?.1.to_string_lossy(),
-        ));
-        out.value(&json!({ "daemon": { "running": false } }));
-        return Ok(());
+    let data_dir = places(loaded)?.1;
+    let (daemon, status) = match look_once(loaded, Gone::Say)? {
+        Looked::None => {
+            out.line(messages::daemon_none_for(&data_dir.to_string_lossy()));
+            out.value(&json!({ "daemon": { "running": false } }));
+            return Ok(());
+        }
+        Looked::Silent(pid) => {
+            let path = crate::daemon::log::log_path(&data_dir);
+            let tail = log.map(|n| crate::daemon::log::tail(&path, n));
+            let (lines, object) = silent_report(pid, &data_dir.to_string_lossy(), &path, tail);
+            for line in lines {
+                out.line(line);
+            }
+            out.value(&json!({ "daemon": object }));
+            return Ok(());
+        }
+        Looked::Refuses(daemon) => return Err(daemon.refusal().error()),
+        Looked::Serves(daemon, status) => (daemon, status),
     };
-    if !daemon.usable() {
-        return Err(daemon.refusal().error());
-    }
-    wire::write(&mut daemon.stream, &Request::Status).map_err(|e| unusable(e.to_string()))?;
-    let Reply::Status { status } =
-        wire::read(&mut daemon.stream).map_err(|e| unusable(e.to_string()))?
-    else {
-        return Err(unusable("the daemon did not answer with its status"));
-    };
+    drop(daemon);
     let mine = wire::config_hash(loaded.path.as_deref());
     for line in messages::daemon_status_lines(&status, mine == status.config_hash) {
         out.line(line);
@@ -1490,8 +1595,11 @@ pub fn daemon_json(
 #[derive(Clone, Debug, Default)]
 pub struct Mode {
     /// The daemon that serves this data directory, with what `daemon status` says first; `None`:
-    /// embedded.
+    /// embedded, or [`Mode::silent`].
     pub daemon: Option<DaemonStatus>,
+    /// The process of a daemon that holds this data directory and gives no status: it is
+    /// starting or ending.
+    pub silent: Option<u32>,
     /// Why a daemon that is there could not be reached, when that is not "there is none".
     pub trouble: Option<String>,
     /// A daemon that serves this data directory and would refuse this client's requests that
@@ -1535,39 +1643,24 @@ fn difference(daemon: &Daemon) -> Option<DaemonDiffers> {
 /// A daemon that would refuse this client's requests that change state is named in
 /// [`Mode::differs`], whether or not what only reads is served.
 pub fn mode(loaded: &Loaded) -> Mode {
-    let daemon = match find(loaded, Gone::Say) {
-        Ok(Some(daemon)) => daemon,
-        Ok(None) => return Mode::default(),
-        Err(e) => {
-            return Mode {
-                trouble: Some(e.to_string()),
-                ..Mode::default()
-            };
-        }
-    };
-    let mut daemon = daemon;
-    let differs = difference(&daemon);
-    if !daemon.usable() {
-        return Mode {
-            trouble: Some(daemon.refusal().shown()),
-            differs,
-            ..Mode::default()
-        };
-    }
-    if wire::write(&mut daemon.stream, &Request::Status).is_err() {
-        return Mode {
-            differs,
-            ..Mode::default()
-        };
-    }
-    match wire::read::<Reply>(&mut daemon.stream) {
-        Ok(Reply::Status { status }) => Mode {
-            daemon: Some(*status),
-            differs,
+    match look_once(loaded, Gone::Say) {
+        Ok(Looked::None) => Mode::default(),
+        Ok(Looked::Silent(pid)) => Mode {
+            silent: Some(pid),
             ..Mode::default()
         },
-        _ => Mode {
-            differs,
+        Ok(Looked::Refuses(daemon)) => Mode {
+            trouble: Some(daemon.refusal().shown()),
+            differs: difference(&daemon),
+            ..Mode::default()
+        },
+        Ok(Looked::Serves(daemon, status)) => Mode {
+            differs: difference(&daemon),
+            daemon: Some(*status),
+            ..Mode::default()
+        },
+        Err(e) => Mode {
+            trouble: Some(e.to_string()),
             ..Mode::default()
         },
     }

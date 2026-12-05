@@ -353,6 +353,17 @@ pub fn daemon_none_for(data_dir: &str) -> String {
     format!("no daemon is running for {data_dir}")
 }
 
+/// `daemon status` beside a daemon that holds the store and gives no status (§19.5, "What
+/// reports, never waits").
+pub fn daemon_silent(pid: u32, data_dir: &str) -> String {
+    format!("a daemon (pid {pid}) holds {data_dir} and does not answer: it is starting or ending")
+}
+
+/// `status`'s mode line for the same.
+pub fn mode_silent(pid: u32) -> String {
+    format!("mode: served by a daemon (pid {pid}) that does not answer: it is starting or ending")
+}
+
 /// `daemon status`: the lines, and, in `status`, the first of them.
 pub fn daemon_status_lines(
     status: &crate::daemon::wire::DaemonStatus,

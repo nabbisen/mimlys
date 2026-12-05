@@ -110,29 +110,25 @@ fn ed_19_5_a_process_that_lost_the_store_is_told_by_what_it_said() {
     )));
 }
 
-/// External design §19.5, "A daemon met while it ends" (handoff 018g-3, item 5): **a command waits
-/// for a daemon that refuses because it is ending,** and one that would go on without a daemon
-/// also for a daemon that holds the store and answers nobody. A daemon that answers otherwise, a
-/// store that is free or held by something else, is not waited for. (`mutation: an ending daemon
-/// is not waited for`; `mutation: any holder is waited for`; `mutation: status waits for a daemon
-/// that is starting`; `mutation: any daemon that answers is waited for`)
+/// External design §19.5, "A daemon met while it ends" (handoff 018g-3, item 5): **a command that
+/// acts waits for a daemon that refuses because it is ending,** and for a daemon that holds the
+/// store and answers nobody. A daemon that answers otherwise, a store that is free or held by
+/// something else, is not waited for. (`mutation: an ending daemon is not waited for`;
+/// `mutation: any holder is waited for`; `mutation: any daemon that answers is waited for`)
 #[test]
 fn ed_19_5_what_a_command_waits_for_before_it_goes_on_without_a_daemon() {
     use crate::daemon::holder::Held;
     let not_looked = || -> Held { panic!("a daemon answered: the holder is not looked at") };
-    for goes_on in [false, true] {
-        assert!(super::waits(Some(true), not_looked, goes_on));
-        assert!(!super::waits(Some(false), not_looked, goes_on));
-    }
-    assert!(super::waits(None, || Held::Daemon(7), true));
-    assert!(!super::waits(None, || Held::Daemon(7), false));
+    assert!(super::waits(Some(true), not_looked));
+    assert!(!super::waits(Some(false), not_looked));
+    assert!(super::waits(None, || Held::Daemon(7)));
     for held in [
         Held::Free,
         Held::Other(Some(7)),
         Held::Other(None),
         Held::Unknown,
     ] {
-        assert!(!super::waits(None, || held, true), "{held:?}");
+        assert!(!super::waits(None, || held), "{held:?}");
     }
 }
 
@@ -144,7 +140,6 @@ fn waited_out(
         Result<Option<bool>, crate::daemon::connect::ReachError>,
         crate::daemon::holder::Held,
     )>,
-    goes_on_without: bool,
 ) -> (
     Result<Option<bool>, crate::daemon::connect::ReachError>,
     usize,
@@ -162,7 +157,6 @@ fn waited_out(
         },
         || held.get(),
         |ending| *ending,
-        goes_on_without,
         || !looks.borrow().is_empty(),
     );
     let made = all - looks.borrow().len();
@@ -185,35 +179,24 @@ fn did_not_greet() -> Result<Option<bool>, crate::daemon::connect::ReachError> {
 fn ed_19_5_a_look_that_fails_while_a_daemon_is_waited_out_is_looked_at_again() {
     use crate::daemon::holder::Held;
     let daemon = Held::Daemon(7);
-    for goes_on in [false, true] {
-        let (end, made) = waited_out(
-            vec![
-                (did_not_greet(), daemon),
-                (did_not_greet(), daemon),
-                (Ok(None), Held::Free),
-            ],
-            goes_on,
-        );
-        assert!(matches!(end, Ok(None)), "{end:?}");
-        assert_eq!(made, 3);
-        // The daemon is gone between the look that failed and the look at the holder.
-        let (end, made) = waited_out(
-            vec![(did_not_greet(), Held::Free), (Ok(None), Held::Free)],
-            goes_on,
-        );
-        assert!(matches!(end, Ok(None)), "{end:?}");
-        assert_eq!(made, 2);
-    }
+    let (end, made) = waited_out(vec![
+        (did_not_greet(), daemon),
+        (did_not_greet(), daemon),
+        (Ok(None), Held::Free),
+    ]);
+    assert!(matches!(end, Ok(None)), "{end:?}");
+    assert_eq!(made, 3);
+    // The daemon is gone between the look that failed and the look at the holder.
+    let (end, made) = waited_out(vec![(did_not_greet(), Held::Free), (Ok(None), Held::Free)]);
+    assert!(matches!(end, Ok(None)), "{end:?}");
+    assert_eq!(made, 2);
     // A failure after an answer is a new one.
-    let (end, made) = waited_out(
-        vec![
-            (did_not_greet(), Held::Other(None)),
-            (Ok(Some(true)), daemon),
-            (did_not_greet(), Held::Free),
-            (Ok(None), Held::Free),
-        ],
-        true,
-    );
+    let (end, made) = waited_out(vec![
+        (did_not_greet(), Held::Other(None)),
+        (Ok(Some(true)), daemon),
+        (did_not_greet(), Held::Free),
+        (Ok(None), Held::Free),
+    ]);
     assert!(matches!(end, Ok(None)), "{end:?}");
     assert_eq!(made, 4);
 }
@@ -228,17 +211,14 @@ fn ed_19_5_a_look_that_fails_for_good_while_a_daemon_is_waited_out_is_said() {
     use crate::daemon::holder::Held;
     use crate::daemon::plat::SocketError;
     let never = || (Ok(None), Held::Free);
-    let (end, made) = waited_out(
-        vec![
-            (did_not_greet(), Held::Other(Some(9))),
-            (did_not_greet(), Held::Free),
-            never(),
-        ],
-        true,
-    );
+    let (end, made) = waited_out(vec![
+        (did_not_greet(), Held::Other(Some(9))),
+        (did_not_greet(), Held::Free),
+        never(),
+    ]);
     assert!(matches!(end, Err(ReachError::Hello(_))), "{end:?}");
     assert_eq!(made, 2);
-    let (end, made) = waited_out(vec![(did_not_greet(), Held::Daemon(7))], true);
+    let (end, made) = waited_out(vec![(did_not_greet(), Held::Daemon(7))]);
     assert!(matches!(end, Err(ReachError::Hello(_))), "{end:?}");
     assert_eq!(made, 1);
     #[cfg(unix)]
@@ -247,10 +227,10 @@ fn ed_19_5_a_look_that_fails_for_good_while_a_daemon_is_waited_out_is_said() {
     let peer = SocketError::Peer {
         user: "S-1-5-21-0".into(),
     };
-    let (end, made) = waited_out(
-        vec![(Err(ReachError::Socket(peer)), Held::Daemon(7)), never()],
-        true,
-    );
+    let (end, made) = waited_out(vec![
+        (Err(ReachError::Socket(peer)), Held::Daemon(7)),
+        never(),
+    ]);
     assert!(matches!(end, Err(ReachError::Socket(_))), "{end:?}");
     assert_eq!(made, 1);
 }
@@ -275,4 +255,131 @@ fn req_cli_008_a_daemon_stopped_late_with_the_store_held_is_not_a_stop() {
         super::after_unanswered(None, None),
         Unanswered::None { holder: None }
     ));
+}
+
+/// A greeted daemon of a look: whether it is ending, whether this client may use it, and the
+/// status it gives when asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Greeted {
+    ending: bool,
+    usable: bool,
+    status: Option<u8>,
+}
+
+/// One look over what it met, with `holder` the process of the daemon that holds the store.
+fn one_look(
+    met: Result<Option<Greeted>, crate::daemon::connect::ReachError>,
+    holder: Option<u32>,
+) -> Result<super::Looked<Greeted, u8>, crate::daemon::connect::ReachError> {
+    super::looked(
+        met,
+        |d| d.ending,
+        |d| d.usable,
+        |d| d.status,
+        // The greeted daemon's own process stands in where the store names none.
+        |greeted| holder.or(greeted.map(|_| 99)),
+    )
+}
+
+/// External design §19.5, "What reports, never waits" (handoff 018g-4, item 3): **each report of
+/// one look.** None; a daemon that serves, with its status; a refusal for good; and a daemon that
+/// is named without a status: an ending one, one that gives none, one that holds the store with
+/// nothing at its address, and one that does not greet in time. A greeting that failed otherwise,
+/// no greeting with no daemon behind it, and what mimlys refuses on purpose stay errors.
+/// (`mutation: a silent daemon reported as none`; `mutation: an ending daemon refused`;
+/// `mutation: a refusal on purpose reported as starting`; `mutation: a closed greeting reported
+/// as starting`)
+#[test]
+fn ed_19_5_each_report_of_one_look() {
+    use super::Looked;
+    use crate::daemon::connect::ReachError;
+    let serving = Greeted {
+        ending: false,
+        usable: true,
+        status: Some(1),
+    };
+    for holder in [None, Some(7)] {
+        let looked = one_look(Ok(Some(serving)), holder);
+        assert!(
+            matches!(looked, Ok(Looked::Serves(d, 1)) if d == serving),
+            "{looked:?}"
+        );
+        let refusing = Greeted {
+            usable: false,
+            ..serving
+        };
+        let looked = one_look(Ok(Some(refusing)), holder);
+        assert!(
+            matches!(looked, Ok(Looked::Refuses(d)) if d == refusing),
+            "{looked:?}"
+        );
+    }
+    let ending = Greeted {
+        ending: true,
+        usable: false,
+        status: None,
+    };
+    let silent = Greeted {
+        status: None,
+        ..serving
+    };
+    for greeted in [ending, silent] {
+        let looked = one_look(Ok(Some(greeted)), Some(7));
+        assert!(matches!(looked, Ok(Looked::Silent(7))), "{looked:?}");
+        let looked = one_look(Ok(Some(greeted)), None);
+        assert!(matches!(looked, Ok(Looked::Silent(99))), "{looked:?}");
+    }
+    assert!(matches!(one_look(Ok(None), None), Ok(Looked::None)));
+    assert!(matches!(one_look(Ok(None), Some(7)), Ok(Looked::Silent(7))));
+    let quiet = || Err(ReachError::NoAnswer("timed out".into()));
+    assert!(matches!(one_look(quiet(), Some(7)), Ok(Looked::Silent(7))));
+    assert!(matches!(
+        one_look(quiet(), None),
+        Err(ReachError::NoAnswer(_))
+    ));
+    let looked = one_look(Err(ReachError::Hello("end of stream".into())), Some(7));
+    assert!(matches!(looked, Err(ReachError::Hello(_))), "{looked:?}");
+    #[cfg(unix)]
+    let peer = crate::daemon::plat::SocketError::Peer { uid: 4242 };
+    #[cfg(windows)]
+    let peer = crate::daemon::plat::SocketError::Peer {
+        user: "S-1-5-21-0".into(),
+    };
+    let looked = one_look(Err(ReachError::Socket(peer)), Some(7));
+    assert!(matches!(looked, Err(ReachError::Socket(_))), "{looked:?}");
+}
+
+/// External design §19.5 (item 3): **a daemon that gives no status is named, as starting or
+/// ending, with its pid,** in the lines (the log's tail after them) and in the `daemon` object;
+/// `status` says the same in its mode line, its `mode` and its `daemon`. (`mutation: the pid left
+/// out of the report`; `mutation: status calls a silent daemon embedded`)
+#[test]
+fn ed_19_5_a_daemon_that_gives_no_status_is_named_in_text_and_json() {
+    let log = std::path::Path::new("logs/daemon.log");
+    let (lines, object) = super::silent_report(7, "/data", log, Some(vec!["a line".into()]));
+    assert_eq!(
+        lines,
+        [
+            "a daemon (pid 7) holds /data and does not answer: it is starting or ending",
+            "a line",
+        ]
+    );
+    assert_eq!(
+        object,
+        serde_json::json!({
+            "running": true,
+            "answers": false,
+            "state": "starting_or_ending",
+            "pid": 7,
+            "log": "logs/daemon.log",
+            "log_tail": ["a line"],
+        })
+    );
+    let (lines, object) = super::silent_report(7, "/data", log, None);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(object["log_tail"], serde_json::Value::Null);
+    assert_eq!(
+        crate::messages::mode_silent(7),
+        "mode: served by a daemon (pid 7) that does not answer: it is starting or ending"
+    );
 }

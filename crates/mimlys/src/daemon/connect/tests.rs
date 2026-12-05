@@ -241,6 +241,7 @@ fn came_to(found: &Result<Reach, ReachError>) -> &'static str {
         Ok(Reach::Daemon(_)) => "daemon",
         Err(ReachError::Socket(_)) => "socket",
         Err(ReachError::Hello(_)) => "hello",
+        Err(ReachError::NoAnswer(_)) => "no answer",
     }
 }
 

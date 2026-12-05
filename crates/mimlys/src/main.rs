@@ -922,7 +922,7 @@ fn route(
             !met_ending
         })
     } else {
-        lifecycle::find_past_an_ending_one(loaded, gone, true)?
+        lifecycle::find_past_an_ending_one(loaded, gone)?
     };
     let daemon = match found {
         Some(daemon) => daemon,
