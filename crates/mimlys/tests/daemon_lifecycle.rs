@@ -2106,6 +2106,140 @@ fn ed_19_5_a_lost_answer_is_said_and_the_command_is_not_run_again() {
     }
 }
 
+/// A file that is removed when the test is done with it, however it ends.
+#[cfg(unix)]
+struct RemovedOnDrop(PathBuf);
+
+#[cfg(unix)]
+impl Drop for RemovedOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// External design §19.5 (handoff 018g-4, item 3): **a daemon that greets and never gives its
+/// status** costs a report one look, no more. The test holds the store and plays the daemon: it
+/// greets each client and then says nothing. (Unix: the test makes the socket.) (`mutation: a
+/// status is waited for without a bound`)
+#[cfg(unix)]
+#[test]
+fn ed_19_5_daemon_status_waits_one_look_for_a_status_that_does_not_come() {
+    use mimlys::daemon::wire;
+    use std::os::unix::net::UnixListener;
+    let env = Env::new();
+    first_daemon(&env);
+    let socket = env.sockets()[0].clone();
+    assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+    let data = env.data.path().join("data");
+    let _holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    // Removed before the test's environment is, whose cleanup would ask this daemon to stop.
+    let _socket = RemovedOnDrop(socket.clone());
+    std::thread::spawn(move || {
+        // Kept open: a connection that closed would end the client's wait.
+        let mut open = Vec::new();
+        while let Ok((mut stream, _)) = listener.accept() {
+            let hello = wire::DaemonHello {
+                protocol: wire::PROTOCOL.to_owned(),
+                hello_version: wire::HELLO_VERSION,
+                runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
+                config_hash: String::new(),
+                salt: wire::new_salt().unwrap(),
+            };
+            let greeted = wire::write(&mut stream, &hello).is_ok()
+                && wire::read::<wire::ClientHello>(&mut stream).is_ok();
+            let answer = wire::HelloAnswer {
+                accepted: true,
+                refusal: None,
+                writes_refused: None,
+            };
+            if greeted && wire::write(&mut stream, &answer).is_ok() {
+                open.push(stream);
+            }
+        }
+    });
+    assert_reports_a_daemon_that_does_not_answer(&env, std::process::id());
+}
+
+/// External design §19.5 (item 4): **a command that meets a daemon as it ends between finding it
+/// and sending its request runs as with no daemon:** the daemon's refusal in its hello, because
+/// it is ending, sends nothing. The test plays the daemon: it takes the command's first look,
+/// refuses every later one as ending, and goes once the command waits for it. (Unix: the test
+/// makes the socket.) (`mutation: an ending daemon's refusal taken for the answer`)
+#[cfg(unix)]
+#[test]
+fn ed_19_5_a_daemon_that_begins_to_end_before_the_request_is_sent_is_waited_out() {
+    use mimlys::daemon::wire;
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let env = Env::new();
+    first_daemon(&env);
+    let socket = env.sockets()[0].clone();
+    assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+    let data = env.data.path().join("data");
+    let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let go = std::sync::Arc::new(AtomicBool::new(false));
+    let gone = std::sync::Arc::clone(&go);
+    let path = socket.clone();
+    let daemon = std::thread::spawn(move || {
+        let mut taken = 0;
+        while !gone.load(Ordering::SeqCst) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            let hello = wire::DaemonHello {
+                protocol: wire::PROTOCOL.to_owned(),
+                hello_version: wire::HELLO_VERSION,
+                runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
+                config_hash: String::new(),
+                salt: wire::new_salt().unwrap(),
+            };
+            if wire::write(&mut stream, &hello).is_err()
+                || wire::read::<wire::ClientHello>(&mut stream).is_err()
+            {
+                continue;
+            }
+            let refusal = (taken > 0).then(|| wire::Refusal {
+                kind: wire::RefusalKind::Stopping,
+                message: "the daemon is stopping".to_owned(),
+                reference: None,
+            });
+            taken += 1;
+            let _ = wire::write(
+                &mut stream,
+                &wire::HelloAnswer {
+                    accepted: refusal.is_none(),
+                    refusal,
+                    writes_refused: None,
+                },
+            );
+        }
+        std::fs::remove_file(&path).unwrap();
+        drop(listener);
+        drop(holding);
+    });
+    let mut command = started_new_task(&env, &[]);
+    let waiting = |c: &Spawned| c.stderr().contains("waiting for it");
+    wait_for(Duration::from_secs(120), || {
+        waiting(&command) || command.child.try_wait().unwrap().is_some()
+    });
+    go.store(true, Ordering::SeqCst);
+    daemon.join().unwrap();
+    assert!(
+        waiting(&command),
+        "{}\n{}",
+        command.stdout(),
+        command.stderr()
+    );
+    assert_made_one_task(&env, &mut command);
+}
+
 /// REQ-SEC-016, external design §20: a directory that is not the user's own, mode 0700, is
 /// refused before anything is sent: a registry directory of mode 0755.
 #[cfg(unix)]

@@ -406,6 +406,74 @@ fn req_arch_009_a_task_started_in_one_terminal_is_approved_from_another() {
     assert_ne!(created, decided, "two clients, two sessions");
 }
 
+/// A child process that is killed with the test if it still runs.
+#[cfg(unix)]
+struct KillOnDrop(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// External design §19.5 (handoff 018g-4, item 4): **a command that had made a change is not run
+/// again** when a later request of it is not sent. `run` creates its task and follows it to an
+/// approval; the daemon is stopped; the answer typed then goes to no daemon. The command fails
+/// `not_sent`, saying that what it had done stands, and no second task is made. (Unix: a
+/// pseudo-terminal.) (`mutation: a command run again after a change left`; `mutation: a change
+/// that left is not noted`)
+#[cfg(unix)]
+#[test]
+fn ed_19_5_a_command_that_had_made_a_change_is_not_run_again() {
+    use std::process::Stdio;
+    let env = Env::new(&[write_file(), complete()]);
+    env.start_daemon();
+    let scope = env.scope();
+    let terminal = common::pty::Terminal::open();
+    let err = env.data.path().join("run.err");
+    let mut command = env.command(&["run", "goal", "--scope", scope.to_str().unwrap()]);
+    command
+        .stdin(Stdio::from(terminal.slave.try_clone().unwrap()))
+        .stdout(Stdio::from(terminal.slave.try_clone().unwrap()))
+        .stderr(Stdio::from(std::fs::File::create(&err).unwrap()));
+    let mut child = KillOnDrop(command.spawn().unwrap());
+    let said = || std::fs::read_to_string(&err).unwrap_or_default();
+    wait_for(Duration::from_secs(120), || {
+        terminal.text().contains("[a]pprove") || child.0.try_wait().unwrap().is_some()
+    });
+    assert!(
+        terminal.text().contains("[a]pprove"),
+        "{}\n{}",
+        terminal.text(),
+        said()
+    );
+    let stopped = env.run(&["daemon", "stop"]);
+    assert_eq!(stopped.code(), 0, "{}", stopped.stderr);
+    terminal.type_line("a");
+    assert!(
+        wait_for(Duration::from_secs(120), || child
+            .0
+            .try_wait()
+            .unwrap()
+            .is_some()),
+        "{}\n{}",
+        terminal.text(),
+        said()
+    );
+    assert_eq!(child.0.wait().unwrap().code(), Some(1), "{}", said());
+    for words in [
+        "the request was not sent to the daemon",
+        "what the command had done before that request stands",
+    ] {
+        assert!(said().contains(words), "{words}: {}", said());
+    }
+    let (code, tasks) = env.json(&["task", "list"]);
+    assert_eq!(code, 0, "{tasks}");
+    assert_eq!(tasks.as_array().unwrap().len(), 1, "{tasks}");
+}
+
 /// REQ-ARCH-009: a question the task asks is answered from a second client.
 #[test]
 fn req_arch_009_a_question_is_answered_from_another_terminal() {
