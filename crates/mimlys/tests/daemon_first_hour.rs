@@ -32,6 +32,62 @@ fn start<'a>(world: &'a World, config: &Path) -> Daemon<'a> {
     }
 }
 
+/// External design §19.5 (handoff 018g-3, item 6): **`init` removes a dead daemon's socket once
+/// it holds the store's lock,** as an embedded command that writes does: its follow-up opens the
+/// runtime of the file it wrote. A daemon of the default data directory is killed first. The
+/// interpreter's download is pointed at nothing, so the follow-up installs nothing. (Unix: a
+/// socket is a file; a debug build: the download's address.) (`mutation: init leaves the dead
+/// daemon's socket`)
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn req_cli_008_init_removes_a_dead_daemons_socket() {
+    use std::time::{Duration, Instant};
+    let world = World::new();
+    let sockets = || -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(world.registry.path())
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "sock"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // No file: the daemon of the data directory that the file `init` writes names too.
+    let mut start = world.command(None, &["--json", "daemon", "start"]);
+    start.env("MIMLYS_DAEMON_IDLE_MS", "60000");
+    let started = common::run_bounded(&mut start, world.dir.path());
+    assert_eq!(started.code(), 0, "{}\n{}", started.stdout, started.stderr);
+    let value: serde_json::Value = serde_json::from_str(started.stdout.trim()).unwrap();
+    let pid = u32::try_from(value["daemon"]["pid"].as_u64().unwrap()).unwrap();
+    common::kill_pid(pid);
+    let begun = Instant::now();
+    while common::pid_alive(pid) {
+        assert!(begun.elapsed() < Duration::from_secs(30), "not killed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(sockets().len(), 1, "the socket is left");
+
+    let path = world.dir.path().join("init").join("config.toml");
+    let nowhere = common::world::closed_url();
+    let mut init = world.command(
+        Some(&path),
+        &[
+            "init", "--yes", "--engine", "other", "--url", &nowhere, "--model", "m",
+        ],
+    );
+    init.env("MIMLYS_DEBUG_INTERPRETER_URL", &nowhere);
+    let out = common::run_bounded(&mut init, world.dir.path());
+    assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        sockets().is_empty(),
+        "init removed it: {:?}\n{}\n{}",
+        sockets(),
+        out.stdout,
+        out.stderr
+    );
+}
+
 /// REQ-CLI-011: a daemon serves the person's data directory, and `demo --yes` runs beside it: it
 /// finishes, in its own embedded store, whose task the daemon does not see; the daemon's own tasks
 /// are as they were and it still answers (`mode: served`), with the same pid.

@@ -6,7 +6,9 @@ fn fake_workspaces() -> mimlys_core::spi::fake::FakeWorkspaces {
         mimlys_core::spi::fake::FakeToolProvider::new(vec![]),
     ))
 }
-use crate::sqlite::{LIM_O3_LOCK_WAIT_MS, open};
+use crate::sqlite::{
+    HOLDER_FILE, LIM_O3_LOCK_WAIT_MS, open, open_database, open_through, open_unless,
+};
 use mimlys_core::action::{
     Action, ActionInput, EffectKind, EffectView, Execution, ExecutionMetrics, Proposal, Termination,
 };
@@ -495,6 +497,89 @@ fn req_pers_002_newer_schema_refused() {
             supported: 4
         })
     );
+}
+
+/// External design §19.5 (a daemon does not wait for a store that a daemon holds): **a wait for
+/// the lock is given up as soon as the caller says so**, and the caller is told each time what the
+/// holder recorded of itself, or that there is no record. A caller that never says so waits the
+/// whole time it gave. (`mutation: what give_up says ignored`)
+#[test]
+fn ed_19_5_a_wait_for_the_lock_is_given_up_when_the_caller_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let store = open(&data).unwrap();
+    let long = std::time::Duration::from_secs(60);
+    let started = std::time::Instant::now();
+    let mut seen = Vec::new();
+    let given_up = open_unless(
+        &data,
+        long,
+        &mut |holder| {
+            seen.push(holder.map(|h| h.pid));
+            // The third look says so: the earlier ones go on waiting.
+            if seen.len() == 2 {
+                std::fs::remove_file(data.join(HOLDER_FILE)).unwrap();
+            }
+            seen.len() == 3
+        },
+        &mut || panic!("the lock was never had"),
+    );
+    assert_eq!(given_up.err(), Some(PersistenceError::Locked));
+    assert!(started.elapsed() < long);
+    let own = Some(std::process::id());
+    assert_eq!(seen, vec![own, own, None]);
+
+    let wait = std::time::Duration::from_millis(100);
+    let started = std::time::Instant::now();
+    let mut looks = 0;
+    let ran_out = open_unless(
+        &data,
+        wait,
+        &mut |_| {
+            looks += 1;
+            false
+        },
+        &mut || panic!("the lock was never had"),
+    );
+    assert_eq!(ran_out.err(), Some(PersistenceError::Locked));
+    assert!(started.elapsed() >= wait && looks > 1, "{looks}");
+    drop(store);
+}
+
+/// External design §19.5: **the holder is recorded before the database is touched**, after what
+/// the caller does once the lock is its own, so that who holds the store is known while it opens
+/// and migrates; and a database that is refused leaves no record. (`mutation: the holder recorded
+/// after the database`; `mutation: the record left by a refused open`; `mutation: the caller's
+/// step run after the record`)
+#[test]
+fn ed_19_5_the_holder_is_recorded_before_the_database_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let record = data.join(HOLDER_FILE);
+    let wait = std::time::Duration::from_millis(100);
+    let mut steps = Vec::new();
+    let store = open_through(
+        &data,
+        wait,
+        &mut |_| false,
+        &mut || steps.push(("locked", record.exists())),
+        |data| {
+            assert!(record.exists(), "the record is there as the database opens");
+            open_database(data)
+        },
+    )
+    .unwrap();
+    assert_eq!(steps, vec![("locked", false)]);
+    drop(store);
+
+    let refused = open_through(&data, wait, &mut |_| false, &mut || {}, |_| {
+        Err(PersistenceError::NewerSchema {
+            found: 99,
+            supported: 4,
+        })
+    });
+    assert!(matches!(refused, Err(PersistenceError::NewerSchema { .. })));
+    assert!(!record.exists(), "no record of a holder that is gone");
 }
 
 /// REQ-PERS-003 / REQ-PERS-004: the eight lines are eight transactions, each durable across a reopen, in order.

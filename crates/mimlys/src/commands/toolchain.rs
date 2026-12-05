@@ -4,8 +4,9 @@
 //! On Linux and macOS the kernel takes the paths from the specification, so
 //! `grant` and `revoke` have nothing to apply and say so.
 
-use crate::app::{App, AppError, Fault, ReadApp};
-use crate::daemon::wire::{DaemonStopped, ToolchainAnswer, ToolchainRequest};
+use crate::app::{App, AppError, Component, Fault, ReadApp};
+use crate::daemon::command::StoppedForRequest;
+use crate::daemon::wire::{ToolchainAnswer, ToolchainRequest};
 use crate::messages;
 use crate::output::Output;
 use crate::prompt::Interaction;
@@ -309,48 +310,59 @@ pub fn revoke_all(
         outcome.profile_deleted,
         outcome.record_deleted,
     ));
-    // The daemon that ran it ended: said as `daemon stop` says it.
-    if let Some(stopped) = &stopped {
-        out.line(messages::daemon_stopped(stopped.pid));
-        for id in &stopped.paused {
-            out.line(messages::daemon_paused(id));
+    // The daemon that ran it ends: waited for, and said, as `daemon stop` does it (§19.5).
+    let daemon = match &stopped {
+        Some(answered) => Some(crate::daemon::command::wait_for_stopped(
+            &app.loaded,
+            answered,
+            out,
+        )?),
+        None => None,
+    };
+    let failed = (!outcome.complete()).then(|| {
+        format!(
+            "{} permission(s) could not be removed; run `mimlys toolchain revoke --all` again to retry exactly those",
+            outcome.failed.len() + outcome.tasks.failed.len()
+        )
+    });
+    match revoke_all_end(&outcome, daemon, failed) {
+        (report, None) => {
+            out.value(&report);
+            Ok(())
         }
-        for id in &stopped.queued {
-            out.line(messages::daemon_queued_not_started(id));
-        }
-    }
-    let report = revoke_all_report(&outcome, stopped.as_ref());
-    if outcome.complete() {
-        out.value(&report);
-        Ok(())
-    } else {
-        Err(AppError::Partial {
-            message: format!(
-                "{} permission(s) could not be removed; run `mimlys toolchain revoke --all` again to retry exactly those",
-                outcome.failed.len() + outcome.tasks.failed.len()
-            ),
+        (report, Some((message, fault))) => Err(AppError::Partial {
+            message,
             report,
-            fault: Fault::Internal,
-        })
+            fault,
+        }),
     }
 }
 
 /// What `revoke --all` reports: the documented shape, and, when a daemon stopped to do it (it ran
-/// the request), `daemon` with its process and the tasks the stop paused or left in line.
-fn revoke_all_report(
+/// the request), `daemon` as the stop's wait left it. With it, why the command fails, when it
+/// does: a store still held after that stop, as `daemon stop` fails for it, and permissions that
+/// could not be removed, each said.
+fn revoke_all_end(
     outcome: &crate::toolchain::Outcome,
-    stopped: Option<&DaemonStopped>,
-) -> serde_json::Value {
+    daemon: Option<StoppedForRequest>,
+    failed: Option<String>,
+) -> (serde_json::Value, Option<(String, Fault)>) {
     let mut report = outcome.to_json();
-    if let Some(stopped) = stopped {
-        report["daemon"] = serde_json::json!({
-            "stopped": true,
-            "pid": stopped.pid,
-            "paused": stopped.paused,
-            "queued": stopped.queued,
-        });
+    let mut still_held = None;
+    if let Some(daemon) = daemon {
+        report["daemon"] = daemon.daemon;
+        still_held = daemon.still_held;
     }
-    report
+    let failure = match (still_held, failed) {
+        (None, None) => None,
+        (Some(held), None) => Some((held, Fault::Unavailable(Component::Daemon))),
+        (Some(held), Some(failed)) => Some((
+            format!("{held}; {failed}"),
+            Fault::Unavailable(Component::Daemon),
+        )),
+        (None, Some(failed)) => Some((failed, Fault::Internal)),
+    };
+    (report, failure)
 }
 
 /// The list of `revoke --all` over this process's own view of the machine, and the per-task

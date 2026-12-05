@@ -94,13 +94,20 @@ impl Env {
     }
 
     /// Whether a daemon's socket is at its final name, `d-<hash>.sock` (external design §19.5),
-    /// and not only under the name it is bound as, `n-<hash>.sock`; on Windows, its record.
+    /// and not only under the name it is bound as, `n-<hash>.sock`; on Windows, its record (made
+    /// before it has its pipe) and the line of its log that says it serves.
     fn serving(&self) -> bool {
+        let log = || {
+            std::fs::read_to_string(self.data.path().join("data/logs/daemon.log"))
+                .unwrap_or_default()
+        };
         self.sockets().iter().any(|path| {
-            cfg!(windows)
-                || path
-                    .file_name()
+            if cfg!(windows) {
+                log().contains("the daemon serves ")
+            } else {
+                path.file_name()
                     .is_some_and(|name| name.to_string_lossy().starts_with("d-"))
+            }
         })
     }
 }
@@ -396,6 +403,48 @@ fn req_cli_008_a_dead_daemons_socket_is_removed_by_who_holds_the_lock() {
     assert!(!socket.exists(), "the stale socket was removed");
     let after = env.run(&["daemon", "status"]);
     assert_eq!(said_not_running(&after.stderr), 0, "{}", after.stderr);
+}
+
+/// External design §19.5 (handoff 018g-3, item 6): **a command that does not go on embedded does
+/// not say that it does.** Of a dead daemon's socket, `--detach` (which needs a daemon) and a
+/// command that starts one under `serve = "on_demand"` say `daemon not running` and no more; an
+/// embedded command says that it runs embedded. (`mutation: runs embedded said under on_demand`;
+/// `mutation: runs embedded said under --detach`; `mutation: runs embedded never said`)
+#[cfg(unix)]
+#[test]
+fn req_cli_008_a_dead_daemons_socket_says_runs_embedded_only_for_a_command_that_does() {
+    const EMBEDDED: &str =
+        "daemon not running (it left its socket behind); this command runs embedded";
+    const ALONE: &str = "daemon not running (it left its socket behind)";
+    for (on_demand, detach) in [(false, false), (false, true), (true, false), (true, true)] {
+        let env = Env::new();
+        if on_demand {
+            let config = std::fs::read_to_string(&env.config).unwrap();
+            let config = config.replace("[runtime]\n", "[runtime]\nserve = \"on_demand\"\n");
+            std::fs::write(&env.config, config).unwrap();
+        }
+        killed_daemon(&env);
+        let scope = env.data.path().join("scope");
+        std::fs::create_dir_all(&scope).unwrap();
+        let mut args = vec!["run", "goal", "--scope", scope.to_str().unwrap()];
+        if detach {
+            args.push("--detach");
+        }
+        let out = env.run_with(&args, &[("MIMLYS_DAEMON_IDLE_MS", "60000")]);
+        let said: Vec<&str> = out
+            .stderr
+            .lines()
+            .filter(|line| line.contains("daemon not running"))
+            .collect();
+        let embedded = !on_demand && !detach;
+        assert_eq!(
+            said,
+            vec![if embedded { EMBEDDED } else { ALONE }],
+            "on_demand {on_demand}, --detach {detach}: {}\n{}",
+            out.stdout,
+            out.stderr
+        );
+    }
 }
 
 /// REQ-CLI-008, external design §19.5 (handoff 018g-2): `daemon restart` over a dead daemon's
@@ -888,6 +937,576 @@ fn req_cli_008_stop_fails_naming_a_second_daemon_that_does_not_serve_in_time() {
     second.wait_for_marker(&marker);
     release(&held);
     assert_still_held(&mut stop, first, second_pid, false);
+}
+
+/// The wait for the store of a daemon that a test does not want to see give up by time (the
+/// debug seam): longer than any wait of a test for it to end.
+const WAITS_LONG: (&str, &str) = ("MIMLYS_DAEMON_LOCK_WAIT_MS", "600000");
+
+/// A second daemon of the same store, in the foreground, that would wait [`WAITS_LONG`].
+fn second_daemon(env: &Env) -> Spawned {
+    Spawned::start(
+        env,
+        "beside",
+        &["daemon", "start", "--foreground"],
+        &[(WAITS_LONG.0, std::ffi::OsStr::new(WAITS_LONG.1))],
+    )
+}
+
+/// REQ-CLI-008, external design §19.5 (handoff 018g-3, item 1): **a daemon that finds the store
+/// held by a daemon ends at once,** naming it, and does not wait for the lock: it has ended while
+/// the first still serves, so a stop of the first leaves none to take the store. The first one
+/// recorded itself as soon as the store was its own, before it had its socket. (Held before its
+/// socket's rename on Unix, so that the second is made then.) (`mutation: a daemon waits for a
+/// store a daemon holds`; `mutation: the daemon recorded only once its socket is bound`)
+#[test]
+fn req_cli_008_a_daemon_beside_a_daemon_ends_at_once_naming_it() {
+    let env = Env::new();
+    #[cfg(unix)]
+    let mut first = Held::start(&env);
+    #[cfg(unix)]
+    let first_pid = u64::from(first.child.id());
+    #[cfg(windows)]
+    let first_pid = first_daemon(&env);
+    let mut second = second_daemon(&env);
+    assert_eq!(second.ended(), Some(1), "{}", second.stderr());
+    assert!(
+        second.stderr().contains(&format!("pid {first_pid}")),
+        "{}",
+        second.stderr()
+    );
+    #[cfg(unix)]
+    {
+        first.release();
+        assert!(
+            wait_for(Duration::from_secs(60), || env.serving()),
+            "{}",
+            first.said()
+        );
+    }
+    let stopped = env.run(&["daemon", "stop"]);
+    assert_eq!(stopped.code(), 0, "{}\n{}", stopped.stdout, stopped.stderr);
+    assert_eq!(store_lock(&env), mimlys_persist::LockState::Free);
+    #[cfg(unix)]
+    assert_eq!(first.ended(), Some(0), "{}", first.said());
+}
+
+/// External design §19.5 (item 1): **a store held by anything but a daemon is waited for:** a
+/// runtime that records no daemon (an embedded command), and a lock with nothing recorded beside
+/// it (a command that reads tests it so). The daemon is still there while the store is held, and
+/// serves once it is released. (`mutation: a daemon gives up for any holder`)
+#[test]
+fn req_cli_008_a_daemon_waits_for_a_store_that_no_daemon_holds() {
+    for recorded in [true, false] {
+        let env = Env::new();
+        let data = env.data.path().join("data");
+        let runtime = recorded.then(|| common::holding::Holding::embedded(&data));
+        let bare = (!recorded).then(|| {
+            std::fs::create_dir_all(&data).unwrap();
+            let lock = std::fs::File::create(data.join("mimlys.lock")).unwrap();
+            lock.try_lock().unwrap();
+            lock
+        });
+        let mut daemon = second_daemon(&env);
+        // Nothing says that it has tried the lock: it is given time to, and a daemon that gives
+        // up has then ended. A machine too slow for that passes the test, never fails it.
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(
+            daemon.child.try_wait().unwrap().is_none(),
+            "it did not wait: {}",
+            daemon.stderr()
+        );
+        drop((runtime, bare));
+        assert!(
+            wait_for(Duration::from_secs(60), || env.status()["running"] == true),
+            "{}",
+            daemon.stderr()
+        );
+    }
+}
+
+/// External design §19.5 (item 3): **a `stop` that finds no daemon answering while a daemon holds
+/// the store fails, naming it,** and never reports `running: false`; `restart` too, and it starts
+/// nothing. (`mutation: no daemon answering reported as none running`)
+#[test]
+fn req_cli_008_stop_with_no_daemon_answering_fails_naming_the_daemon_that_holds_the_store() {
+    let env = Env::new();
+    let data = env.data.path().join("data");
+    let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+    let me = std::process::id();
+    for verb in ["stop", "restart"] {
+        let out = env.run_with(
+            &["--json", "daemon", verb],
+            &[("MIMLYS_DAEMON_STOP_WAIT_MS", "1000")],
+        );
+        assert_eq!(out.code(), 1, "{}\n{}", out.stdout, out.stderr);
+        let value: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+        assert_eq!(value["error"]["kind"], "unavailable", "{value}");
+        assert_eq!(value["error"]["detail"]["component"], "daemon", "{value}");
+        let message = value["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("still held by process {me}"))
+                && message.contains("no daemon answered `stop`"),
+            "{message}"
+        );
+        let mut expected = serde_json::json!({"paused": [], "queued": [], "holder_pid": me});
+        if verb == "restart" {
+            expected["restarted"] = false.into();
+        }
+        assert_eq!(value["daemon"], expected, "{value}");
+    }
+    drop(holding);
+}
+
+/// External design §19.5 (item 3): a store held by a command that runs embedded is no daemon's:
+/// **`stop` says that no daemon runs, and names the command's process,** in text and in `--json`.
+/// (`mutation: an embedded command's hold waited for as a daemon's`; `mutation: the holder not
+/// named`)
+#[test]
+fn req_cli_008_stop_beside_an_embedded_command_says_no_daemon_runs_and_names_it() {
+    let env = Env::new();
+    let data = env.data.path().join("data");
+    let holding = common::holding::Holding::embedded(&data);
+    let me = std::process::id();
+    // A stop that waited would fail at the end of this wait.
+    let wait = [("MIMLYS_DAEMON_STOP_WAIT_MS", "1000")];
+    let out = env.run_with(&["--json", "daemon", "stop"], &wait);
+    assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(
+        serde_json::from_str::<Value>(out.stdout.trim()).unwrap(),
+        serde_json::json!({"daemon": {"running": false, "holder_pid": me}})
+    );
+    let out = env.run_with(&["daemon", "stop"], &wait);
+    assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("no daemon is running")
+            && out.stdout.contains(&format!("held by process {me}")),
+        "{}",
+        out.stdout
+    );
+    drop(holding);
+    // With the store free, nothing is said of a holder.
+    let out = env.run(&["--json", "daemon", "stop"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(out.stdout.trim()).unwrap(),
+        serde_json::json!({"daemon": {"running": false}})
+    );
+}
+
+/// External design §19.5 (item 3): a `stop` that found no daemon answering waits while a daemon
+/// holds the store; **one that releases it leaves none to stop,** and `restart` then starts one.
+/// (The seam holds the command once it has seen the daemon's hold.)
+#[test]
+fn req_cli_008_stop_with_no_daemon_answering_succeeds_once_the_store_is_released() {
+    for restart in [false, true] {
+        let env = Env::new();
+        let data = env.data.path().join("data");
+        let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+        let verb = if restart { "restart" } else { "stop" };
+        let (mut stop, held) = held_stop(&env, &["--json", "daemon", verb], None);
+        drop(holding);
+        release(&held);
+        assert_eq!(
+            stop.ended(),
+            Some(0),
+            "{}\n{}",
+            stop.stdout(),
+            stop.stderr()
+        );
+        let value: Value = serde_json::from_str(stop.stdout().trim()).unwrap();
+        if restart {
+            assert_eq!(value["daemon"]["running"], true, "{value}");
+            assert_eq!(env.status()["running"], true);
+        } else {
+            assert_eq!(value, serde_json::json!({"daemon": {"running": false}}));
+        }
+    }
+}
+
+/// External design §19.5 (item 3): a daemon that held the store without its socket when `stop`
+/// looked, and **comes to serve while the stop waits, is stopped,** and named as stopped. (Unix:
+/// the hold before the socket's rename.)
+#[cfg(unix)]
+#[test]
+fn req_cli_008_stop_stops_a_daemon_that_had_no_socket_yet_once_it_serves() {
+    let env = Env::new();
+    let mut daemon = Held::start(&env);
+    let pid = u64::from(daemon.child.id());
+    let (mut stop, held) = held_stop(&env, &["--json", "daemon", "stop"], None);
+    daemon.release();
+    assert!(
+        wait_for(Duration::from_secs(60), || env.serving()),
+        "{}",
+        daemon.said()
+    );
+    release(&held);
+    assert_eq!(
+        stop.ended(),
+        Some(0),
+        "{}\n{}",
+        stop.stdout(),
+        stop.stderr()
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(stop.stdout().trim()).unwrap(),
+        serde_json::json!({"daemon": {"running": false, "pid": pid, "paused": [], "queued": []}})
+    );
+    assert_eq!(store_lock(&env), mimlys_persist::LockState::Free);
+    assert_eq!(daemon.ended(), Some(0), "{}", daemon.said());
+}
+
+/// External design §19.5 (item 2): **a daemon that took the store and does not answer its `stop`
+/// is waited for no longer than what is left of the one wait,** and the command fails then,
+/// naming the holder, with what the first daemon paused. Here the second daemon is the test: it
+/// holds the store, greets, reads the `stop` and says nothing. (Unix: the test makes the socket.)
+/// (`mutation: a later daemon's answer waited for as long as the first's`)
+#[cfg(unix)]
+#[test]
+fn req_cli_008_a_later_daemon_s_answer_is_waited_for_within_the_one_wait() {
+    use mimlys::daemon::wire;
+    use std::os::unix::net::UnixListener;
+    let env = Env::new();
+    let first = first_daemon(&env);
+    let socket = env.sockets()[0].clone();
+    let (mut stop, held) = held_stop(&env, &["--json", "daemon", "stop"], Some("5000"));
+    let data = env.data.path().join("data");
+    let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+    // The first daemon released the store, so its socket is gone.
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let (asked, was_asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        wire::write(
+            &mut stream,
+            &wire::DaemonHello {
+                protocol: wire::PROTOCOL.to_owned(),
+                hello_version: wire::HELLO_VERSION,
+                runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
+                config_hash: String::new(),
+                salt: wire::new_salt().unwrap(),
+            },
+        )
+        .unwrap();
+        let _: wire::ClientHello = wire::read(&mut stream).unwrap();
+        wire::write(
+            &mut stream,
+            &wire::HelloAnswer {
+                accepted: true,
+                refusal: None,
+                writes_refused: None,
+            },
+        )
+        .unwrap();
+        let request: wire::Request = wire::read(&mut stream).unwrap();
+        let _ = asked.send(matches!(request, wire::Request::Stop));
+        // The stream stays open, unanswered, until the process of the test ends.
+        std::thread::sleep(Duration::from_secs(600));
+        drop(stream);
+    });
+    release(&held);
+    // Fails within the wait, long before the first daemon's own limit (LIM-O24).
+    assert_still_held(&mut stop, first, u64::from(std::process::id()), false);
+    assert_eq!(was_asked.recv_timeout(Duration::from_secs(1)), Ok(true));
+    drop(holding);
+}
+
+/// A daemon of `env`, in the foreground, that exits for having nothing to do and stops at each
+/// step of its end until the test lets it go (the debug seam). Dropped, it lets every step go.
+struct Ending {
+    dir: PathBuf,
+    _daemon: Spawned,
+}
+
+impl Ending {
+    const STEPS: [&'static str; 4] = ["refusing", "listening", "unlinked", "holding"];
+
+    fn start(env: &Env) -> Self {
+        let dir = env.data.path().join("at-the-end");
+        std::fs::create_dir_all(&dir).unwrap();
+        let daemon = Spawned::start(
+            env,
+            "ending",
+            &["daemon", "start", "--foreground"],
+            &[
+                ("MIMLYS_DAEMON_HOLD_AT_THE_END", dir.as_os_str()),
+                ("MIMLYS_DAEMON_IDLE_MS", std::ffi::OsStr::new("1000")),
+            ],
+        );
+        Self {
+            dir,
+            _daemon: daemon,
+        }
+    }
+
+    fn wait(&self, step: &str) {
+        let marker = self.dir.join(step);
+        assert!(
+            wait_for(Duration::from_secs(120), || marker.exists()),
+            "the daemon did not come to {step}"
+        );
+    }
+
+    fn go(&self, step: &str) {
+        std::fs::write(self.dir.join(format!("go-{step}")), "").unwrap();
+    }
+
+    fn go_all(&self) {
+        for step in Self::STEPS {
+            self.go(step);
+        }
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.go_all();
+    }
+}
+
+/// Returns once `command` has said that it waits for the daemon; it has not ended.
+fn wait_until_it_waits(command: &mut Spawned) {
+    wait_until_it_says(command, "waiting for it");
+}
+
+/// Returns once `command` has said `words` on standard error; it has not ended.
+fn wait_until_it_says(command: &mut Spawned, words: &str) {
+    let waiting = |c: &Spawned| c.stderr().contains(words);
+    wait_for(Duration::from_secs(120), || {
+        waiting(command) || command.child.try_wait().unwrap().is_some()
+    });
+    assert!(
+        waiting(command) && command.child.try_wait().unwrap().is_none(),
+        "it does not wait: {}\n{}",
+        command.stdout(),
+        command.stderr()
+    );
+}
+
+/// `task new --hold`, a command that writes and that a daemon serves when one runs.
+fn new_task(env: &Env) -> Vec<String> {
+    let scope = env.data.path().join("scope");
+    std::fs::create_dir_all(&scope).unwrap();
+    [
+        "--json",
+        "task",
+        "new",
+        "--hold",
+        "goal",
+        "--scope",
+        scope.to_str().unwrap(),
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+fn started_new_task(env: &Env, envs: &[(&str, &std::ffi::OsStr)]) -> Spawned {
+    let args = new_task(env);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    Spawned::start(env, "client", &args, envs)
+}
+
+/// The command ended in success and made its task, once.
+fn assert_made_one_task(env: &Env, command: &mut Spawned) {
+    assert_eq!(
+        command.ended(),
+        Some(0),
+        "{}\n{}",
+        command.stdout(),
+        command.stderr()
+    );
+    let tasks = env.run(&["--json", "task", "list"]);
+    let tasks: Value = serde_json::from_str(tasks.stdout.trim()).unwrap();
+    assert_eq!(tasks.as_array().unwrap().len(), 1, "{tasks}");
+}
+
+/// External design §19.5, "A daemon met while it ends" (handoff 018g-3, item 5; the event measured
+/// on `main`: `greeted, refused Stopping`): **a command that a daemon refuses because it is ending
+/// waits for it and runs embedded;** nothing of its request was sent, and its task is made once.
+/// The daemon has decided to exit for idleness and still accepts. (`mutation: an ending daemon
+/// fails the command`; `mutation: the daemon takes requests after it has decided to exit`)
+#[test]
+fn ed_19_5_a_command_refused_by_an_ending_daemon_waits_and_runs_embedded() {
+    let env = Env::new();
+    let ending = Ending::start(&env);
+    ending.wait("refusing");
+    let mut command = started_new_task(&env, &[]);
+    wait_until_it_waits(&mut command);
+    ending.go_all();
+    assert_made_one_task(&env, &mut command);
+}
+
+/// External design §19.5 (handoff 018g-3, item 5; measured: `no socket`, the store's lock held):
+/// **a command that finds no daemon while the one that ended still holds the store waits for the
+/// store** and runs embedded. (`mutation: a daemon that holds the store with no socket is not
+/// waited for`)
+#[test]
+fn ed_19_5_a_command_beside_a_daemon_that_has_closed_and_not_released_waits() {
+    let env = Env::new();
+    let ending = Ending::start(&env);
+    for step in ["refusing", "listening", "unlinked"] {
+        ending.go(step);
+    }
+    ending.wait("holding");
+    let mut command = started_new_task(&env, &[]);
+    wait_until_it_waits(&mut command);
+    ending.go_all();
+    assert_made_one_task(&env, &mut command);
+}
+
+/// External design §19.5 (handoff 018g-3, item 5; measured: `did not greet`, the connection ended
+/// or reset): **a client that a daemon's end dropped without a word is not told that it did not
+/// greet.** The client connects once the daemon accepts no more, and the daemon removes its socket
+/// **before** it closes the listener that drops the client; the client finds the socket gone,
+/// waits for the store and runs embedded. (Unix: a socket is a file.) (`mutation: a daemon met
+/// while it ends read as did not greet`; `mutation: the listener closed before the socket is
+/// removed`)
+#[cfg(unix)]
+#[test]
+fn ed_19_5_a_client_dropped_by_a_daemons_end_waits_and_runs_embedded() {
+    let env = Env::new();
+    let ending = Ending::start(&env);
+    ending.go("refusing");
+    ending.wait("listening");
+    let connected = env.data.path().join("connected");
+    let mut command = started_new_task(
+        &env,
+        &[("MIMLYS_CONNECT_AWAITS_PEER", connected.as_os_str())],
+    );
+    command.wait_for_marker(&connected);
+    ending.go("listening");
+    ending.wait("unlinked");
+    assert!(env.sockets().is_empty(), "the socket goes first");
+    assert!(
+        command.child.try_wait().unwrap().is_none() && command.stderr().is_empty(),
+        "the listener is still open: {}",
+        command.stderr()
+    );
+    ending.go("unlinked");
+    ending.wait("holding");
+    wait_until_it_waits(&mut command);
+    ending.go_all();
+    assert_made_one_task(&env, &mut command);
+}
+
+/// External design §19.5 (handoff 018g-3, item 5): **under `serve = "on_demand"` a command that
+/// meets an ending daemon starts another** once the store is free, and goes through it.
+/// (`mutation: an ending daemon fails a command under on_demand`)
+#[test]
+fn ed_19_5_under_on_demand_a_command_that_meets_an_ending_daemon_starts_another() {
+    let env = Env::new();
+    let config = std::fs::read_to_string(&env.config).unwrap();
+    let config = config.replace("[runtime]\n", "[runtime]\nserve = \"on_demand\"\n");
+    std::fs::write(&env.config, config).unwrap();
+    let ending = Ending::start(&env);
+    ending.wait("refusing");
+    let mut command = started_new_task(&env, &[]);
+    // It says so after LIM-O14 of finding the store held and no daemon that serves.
+    wait_until_it_says(&mut command, "waiting for the store");
+    ending.go_all();
+    assert_made_one_task(&env, &mut command);
+    assert!(
+        command.stderr().contains("started a daemon"),
+        "{}",
+        command.stderr()
+    );
+}
+
+/// External design §19.5 (handoff 018g-3, item 5): **`daemon status` that meets an ending daemon
+/// waits for it and says that none runs.** (`mutation: daemon status refused by an ending daemon`)
+#[test]
+fn ed_19_5_daemon_status_waits_for_an_ending_daemon() {
+    let env = Env::new();
+    let ending = Ending::start(&env);
+    ending.wait("refusing");
+    let mut status = Spawned::start(&env, "status", &["--json", "daemon", "status"], &[]);
+    wait_until_it_waits(&mut status);
+    ending.go_all();
+    assert_eq!(status.ended(), Some(0), "{}", status.stderr());
+    let value: Value = serde_json::from_str(status.stdout().trim()).unwrap();
+    assert_eq!(value["daemon"]["running"], false, "{value}");
+}
+
+/// External design §19.5 (handoff 018g-3, item 5): **`daemon stop` that meets a daemon that is
+/// ending for idleness stops it,** and says so with the store free.
+#[test]
+fn ed_19_5_daemon_stop_stops_an_ending_daemon() {
+    let env = Env::new();
+    let ending = Ending::start(&env);
+    ending.wait("refusing");
+    let (mut stop, held) = held_stop(&env, &["--json", "daemon", "stop"], None);
+    ending.go_all();
+    release(&held);
+    assert_eq!(
+        stop.ended(),
+        Some(0),
+        "{}\n{}",
+        stop.stdout(),
+        stop.stderr()
+    );
+    let value: Value = serde_json::from_str(stop.stdout().trim()).unwrap();
+    assert_eq!(value["daemon"]["running"], false, "{value}");
+    assert_eq!(store_lock(&env), mimlys_persist::LockState::Free);
+}
+
+/// External design §19.5 (handoff 018g-3, item 5): **an ending daemon that ends before it answers
+/// `stop` is no failure of the command:** `stop` may be asked again, and there is nothing left to
+/// ask. Here the ending daemon is the test: it holds the store, refuses as ending, reads the
+/// `stop` and goes. (Unix: the test makes the socket.) (`mutation: a stop unanswered by an ending
+/// daemon fails`)
+#[cfg(unix)]
+#[test]
+fn ed_19_5_a_stop_that_an_ending_daemon_never_answers_is_no_failure() {
+    use mimlys::daemon::wire;
+    use std::os::unix::net::UnixListener;
+    let env = Env::new();
+    // The registry's directory and the data directory, as a daemon leaves them, then its socket.
+    first_daemon(&env);
+    let socket = env.sockets()[0].clone();
+    assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+    let data = env.data.path().join("data");
+    let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let daemon = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        wire::write(
+            &mut stream,
+            &wire::DaemonHello {
+                protocol: wire::PROTOCOL.to_owned(),
+                hello_version: wire::HELLO_VERSION,
+                runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
+                config_hash: String::new(),
+                salt: wire::new_salt().unwrap(),
+            },
+        )
+        .unwrap();
+        let _: wire::ClientHello = wire::read(&mut stream).unwrap();
+        wire::write(
+            &mut stream,
+            &wire::HelloAnswer {
+                accepted: false,
+                refusal: Some(wire::Refusal {
+                    kind: wire::RefusalKind::Stopping,
+                    message: "the daemon is stopping".to_owned(),
+                    reference: None,
+                }),
+                writes_refused: None,
+            },
+        )
+        .unwrap();
+        let request: wire::Request = wire::read(&mut stream).unwrap();
+        std::fs::remove_file(&socket).unwrap();
+        drop(listener);
+        drop(holding);
+        drop(stream);
+        matches!(request, wire::Request::Stop)
+    });
+    let out = env.run(&["--json", "daemon", "stop"]);
+    assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+    let value: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+    assert_eq!(value["daemon"]["running"], false, "{value}");
+    assert!(daemon.join().unwrap(), "it was asked to stop");
 }
 
 /// REQ-SEC-016, external design §20: a directory that is not the user's own, mode 0700, is

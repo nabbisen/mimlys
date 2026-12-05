@@ -49,15 +49,26 @@ mimlys daemon stop                               # pause what runs, list it, end
   waited for, and the command says which one and until when at the latest). It lists every task it
   paused and every task that waited in line, with how to resume each, and ends the daemon.
   **Nothing resumes by itself.** It says that the daemon stopped only when the store is free
-  again: a second daemon that was waiting for the store (two commands that started one at once)
-  is stopped too, and named. If another process still holds the store two minutes later, the
-  command fails and names it.
+  again: a daemon that took the store meanwhile is stopped too, and named. It waits for that two
+  minutes at most, counted from the first daemon's answer; if a process still holds the store
+  then, the command fails and names it.
+  - **A daemon that holds the store but does not answer yet** (one that is starting) is waited for
+    in the same way, and stopped once it answers; if it never does, the command fails and names
+    it.
+  - **A command that runs embedded is no daemon.** If one holds the store, `daemon stop` says that
+    no daemon is running and names its process; it does not end it.
 - **`daemon restart`** is a stop, a start, and the resumption of exactly the tasks that the stop
   paused, then the tasks that waited in line, put back in it in their order. Each is said by name.
 - **`daemon status`** shows the daemon's process, version, uptime and where it listens (a socket
   on Linux and macOS, a named pipe on Windows), whether your configuration file differs from the
   one it read, its clients (counted as processes, with their connections beside them), the tasks
   it runs and those in line. `--log` adds the tail of its log.
+
+**A command that meets a daemon as it ends** (its idle time, or a `stop`) does not fail for it.
+Under `manual` it waits for the daemon to let the store go, saying so, and then runs embedded;
+under `on_demand` it starts a new one. `daemon status` waits likewise and then says that none
+runs. The wait is two minutes at most: a daemon that still holds the store then is said as the
+error it is. A command whose request had already reached the daemon is never sent again.
 
 ### Starting one without asking: `serve = "on_demand"`
 
@@ -71,8 +82,9 @@ waits for it to answer, **says once, on standard error, that it started one, wit
 and sends its request through it. The daemon outlives that command, and ends by itself after
 `daemon_idle`. The next commands find it and say nothing.
 
-- **Two commands at once** may each start one. The store's lock decides: the second daemon ends,
-  naming the first, and its command goes through the first.
+- **Two commands at once** may each start one. The store's lock decides: the second daemon ends
+  at once, naming the first, and its command goes through the first. Should the first one end
+  before that, the command starts another.
 - **A start that fails says why, and the command does not run embedded instead.** You asked for a
   daemon; mimlys does not give you another mode without telling you. The reason is the
   daemon's own (a configuration it cannot read, a store that something else holds, and so on).
@@ -83,7 +95,8 @@ and sends its request through it. The daemon outlives that command, and ends by 
 - `toolchain grant` and `toolchain revoke` go through a daemon that runs (they are never refused
   because a daemon holds the store), and never start one: with none running they run embedded.
   On Windows, `toolchain revoke --all` stops the daemon first, because the permissions it runs its
-  tasks under are what it removes; it says so before it asks.
+  tasks under are what it removes; it says so before it asks, and waits for the store to be free
+  as `daemon stop` does.
 
 ## What is different, plainly
 

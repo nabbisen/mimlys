@@ -7,6 +7,11 @@
 //! the client says a word). Then the hellos: the daemon's first, the client's
 //! after it, with the keyed hash of each secret under the daemon's salt, and the daemon's answer.
 //!
+//! **A daemon that ends.** A daemon that ends removes its socket before it closes its listener,
+//! so a client that it dropped without a word finds the socket gone from its path (or another in
+//! its place): there is no daemon there. A daemon that refused the client keeps its socket, and
+//! what answered there did not greet.
+//!
 //! **A dead daemon.** A socket that refuses the connection, or does not answer within LIM-O14,
 //! while the store's lock is free, is a daemon that is gone, and the client says so once. With
 //! the lock held the daemon is starting, or is another runtime. **Looking removes nothing:** the
@@ -325,8 +330,60 @@ fn locate(run_dir: &Path, data_dir: &Path) -> Result<Option<PathBuf>, ReachError
         }
     }
     plat::check_directory(run_dir).map_err(ReachError::Socket)?;
-    plat::check_socket_file(&path).map_err(ReachError::Socket)?;
-    Ok(Some(path))
+    let checked = plat::check_socket_file(&path);
+    still_there(checked, path)
+}
+
+/// The socket's file as its check left it. One that is missing was removed after it was seen, by
+/// a daemon that ended just then: there is no daemon (external design §19.5).
+#[cfg(unix)]
+fn still_there(
+    checked: Result<(), SocketError>,
+    path: PathBuf,
+) -> Result<Option<PathBuf>, ReachError> {
+    match checked {
+        Ok(()) => Ok(Some(path)),
+        Err(SocketError::File {
+            fault: crate::daemon::socket::Fault::Missing,
+            ..
+        }) => Ok(None),
+        Err(e) => Err(ReachError::Socket(e)),
+    }
+}
+
+/// Which file is at the socket's path: its inode and the time it was made.
+#[cfg(unix)]
+fn socket_file(path: &Path) -> Option<(u64, u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|m| (m.dev(), m.ino(), m.mtime(), m.mtime_nsec()))
+}
+
+/// A pipe has no file to look at: its name is taken to be there still.
+#[cfg(windows)]
+fn socket_file(_path: &Path) -> Option<()> {
+    Some(())
+}
+
+/// What a look came to, once it is known whether the daemon it met is still at its address
+/// (external design §19.5, "A daemon met while it ends"). **A look that failed, with the socket
+/// gone from the path or another in its place, met a daemon that ended:** there is none there.
+/// What mimlys refuses on purpose stays refused, and with the socket still there everything stays
+/// as it was found. Nothing of a request has been sent when this is asked.
+fn unless_it_has_gone(
+    found: Result<Reach, ReachError>,
+    gone: impl FnOnce() -> bool,
+) -> Result<Reach, ReachError> {
+    let failed = match &found {
+        Ok(Reach::Dead | Reach::Unready) | Err(ReachError::Hello(_)) => true,
+        Err(ReachError::Socket(e)) => e.refused_place().is_none() && e.refused_peer().is_none(),
+        Ok(Reach::None | Reach::Daemon(_)) => false,
+    };
+    if failed && gone() {
+        return Ok(Reach::None);
+    }
+    found
 }
 
 /// Where the daemon of `data_dir` would be: its pipe, named from the user's SID and the data
@@ -344,6 +401,15 @@ pub fn reach(run_dir: &Path, data_dir: &Path, loaded: &Loaded) -> Result<Reach, 
     let Some(path) = locate(run_dir, data_dir)? else {
         return Ok(Reach::None);
     };
+    let was = socket_file(&path);
+    let found = reach_at(path.clone(), data_dir, loaded);
+    unless_it_has_gone(found, || {
+        socket_file(&path).is_none_or(|now| Some(now) != was)
+    })
+}
+
+/// Connects to the daemon at `path` and greets it.
+fn reach_at(path: PathBuf, data_dir: &Path, loaded: &Loaded) -> Result<Reach, ReachError> {
     match connect(&path) {
         Connected::Stream(stream, peer) => {
             greet(stream, peer, path, loaded).map(|d| Reach::Daemon(Box::new(d)))

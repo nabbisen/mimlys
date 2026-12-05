@@ -57,11 +57,68 @@ impl std::fmt::Debug for Store {
     }
 }
 
-/// Opens or creates the store under `data_dir`.
+/// Opens or creates the store under `data_dir`, waiting up to LIM-O3 for its lock.
 pub fn open(data_dir: &Path) -> Result<Store, PersistenceError> {
+    open_unless(
+        data_dir,
+        Duration::from_millis(LIM_O3_LOCK_WAIT_MS),
+        &mut |_| false,
+        &mut || {},
+    )
+}
+
+/// As [`open`], waiting up to `wait` for the lock, and giving the wait up as soon as `give_up`
+/// says so (external design §19.5: a daemon does not wait for a store that a daemon holds).
+/// `give_up` is asked each time the lock is found held, and is given what the holder recorded
+/// about itself, `None` when there is no record to read. The record is information: a lock that
+/// a reader's test holds for an instant has none, or one that a holder that has gone left, so
+/// `give_up` decides on more than the record's presence. A wait given up is
+/// [`PersistenceError::Locked`], as a wait that ran out is.
+///
+/// `locked` runs once the lock is this process's, before it records itself as the holder and
+/// before the database is touched: what must be there whenever that record is.
+pub fn open_unless(
+    data_dir: &Path,
+    wait: Duration,
+    give_up: &mut dyn FnMut(Option<&Holder>) -> bool,
+    locked: &mut dyn FnMut(),
+) -> Result<Store, PersistenceError> {
+    open_through(data_dir, wait, give_up, locked, open_database)
+}
+
+/// [`open_unless`], with the step that opens the database given, so that a test looks at what is
+/// there when it runs.
+pub(crate) fn open_through(
+    data_dir: &Path,
+    wait: Duration,
+    give_up: &mut dyn FnMut(Option<&Holder>) -> bool,
+    locked: &mut dyn FnMut(),
+    database: impl FnOnce(&Path) -> Result<Connection, PersistenceError>,
+) -> Result<Store, PersistenceError> {
     create_private_dir(data_dir)?;
     create_private_dir(&data_dir.join("blobs"))?;
-    let lock = acquire_lock(&data_dir.join("mimlys.lock"))?;
+    let lock = acquire_lock(&data_dir.join("mimlys.lock"), wait, &mut || {
+        give_up(crate::reader::read_holder(data_dir).as_ref())
+    })?;
+    locked();
+    // Before the database: a migration takes what it takes, and who holds the store is known
+    // for all of it.
+    record_holder(data_dir);
+    let conn = database(data_dir).inspect_err(|_| {
+        // A refusal leaves no record of a holder that is gone. The lock is still held.
+        let _ = fs::remove_file(data_dir.join(HOLDER_FILE));
+    })?;
+    Ok(Store {
+        conn: Mutex::new(conn),
+        data_dir: data_dir.to_path_buf(),
+        _lock: lock,
+        #[cfg(test)]
+        transactions: std::sync::atomic::AtomicUsize::new(0),
+    })
+}
+
+/// The database of the store, opened and migrated. For the holder of the lock.
+pub(crate) fn open_database(data_dir: &Path) -> Result<Connection, PersistenceError> {
     let db_path = data_dir.join("mimlys.db");
     let conn = Connection::open(&db_path).map_err(storage("open"))?;
     restrict_file(&db_path)?;
@@ -74,15 +131,7 @@ pub fn open(data_dir: &Path) -> Result<Store, PersistenceError> {
     conn.busy_timeout(Duration::from_millis(LIM_O3_LOCK_WAIT_MS))
         .map_err(storage("busy_timeout"))?;
     migrate(&conn)?;
-    // Last, so that a refusal above leaves no record of a holder that is gone.
-    record_holder(data_dir);
-    Ok(Store {
-        conn: Mutex::new(conn),
-        data_dir: data_dir.to_path_buf(),
-        _lock: lock,
-        #[cfg(test)]
-        transactions: std::sync::atomic::AtomicUsize::new(0),
-    })
+    Ok(conn)
 }
 
 impl Drop for Store {
@@ -184,7 +233,14 @@ pub(crate) fn read_version(conn: &Connection) -> Result<u32, PersistenceError> {
     .map_err(storage("schema_version"))
 }
 
-fn acquire_lock(path: &Path) -> Result<File, PersistenceError> {
+/// How often a wait for the store's lock tries it again, in milliseconds.
+const LOCK_RETRY_MS: u64 = 25;
+
+fn acquire_lock(
+    path: &Path,
+    wait: Duration,
+    give_up: &mut dyn FnMut() -> bool,
+) -> Result<File, PersistenceError> {
     let file = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -192,15 +248,15 @@ fn acquire_lock(path: &Path) -> Result<File, PersistenceError> {
         .open(path)
         .map_err(io("lock_open"))?;
     restrict_file(path)?;
-    let deadline = Instant::now() + Duration::from_millis(LIM_O3_LOCK_WAIT_MS);
+    let deadline = Instant::now() + wait;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
             Err(std::fs::TryLockError::WouldBlock) => {
-                if Instant::now() >= deadline {
+                if give_up() || Instant::now() >= deadline {
                     return Err(PersistenceError::Locked);
                 }
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(Duration::from_millis(LOCK_RETRY_MS));
             }
             Err(std::fs::TryLockError::Error(_)) => return Err(PersistenceError::Locked),
         }

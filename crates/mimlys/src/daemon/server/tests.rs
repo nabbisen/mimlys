@@ -45,6 +45,23 @@ fn req_cli_008_connections_are_counted_under_the_process_that_holds_them() {
     assert_eq!(open.counts(), (0, 0));
 }
 
+/// External design §19.5, "A daemon met while it ends" (handoff 018g-3, item 5): **a daemon marks
+/// itself ending only with no client's connection open and still quiet,** looked at under the
+/// connections' lock. (`mutation: ends with a client connected`; `mutation: ends though a client
+/// came since`; `mutation: the end is not marked`)
+#[test]
+fn ed_19_5_a_daemon_ends_for_idleness_only_with_no_connection_and_still_quiet() {
+    let open = Connections::default();
+    let ending = AtomicBool::new(false);
+    let client = open.open(Some(100));
+    assert!(!open.end_if_none(&ending, || true));
+    drop(client);
+    assert!(!open.end_if_none(&ending, || false));
+    assert!(!ending.load(Ordering::SeqCst));
+    assert!(open.end_if_none(&ending, || true));
+    assert!(ending.load(Ordering::SeqCst));
+}
+
 /// REQ-CONF-008 (014d-5), external design §4: **a `toolchain` request sent once more under its id
 /// is answered with the first answer, and nothing is applied twice.** A request that failed took no
 /// effect that a repeat has to answer for: it is run again. Only the last few are kept.

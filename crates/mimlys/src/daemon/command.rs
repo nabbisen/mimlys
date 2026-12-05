@@ -13,9 +13,10 @@
 
 mod stop_wait;
 
-use crate::app::{App, AppError, Component, Fault};
+use crate::app::{AppError, Component, Fault};
 use crate::config::Loaded;
 use crate::daemon::connect::{self, Daemon, Reach};
+use crate::daemon::holder::{self, Held};
 use crate::daemon::plat;
 use crate::daemon::wire::{self, DaemonStatus, Reply, Request};
 use crate::messages;
@@ -88,6 +89,47 @@ pub fn find(loaded: &Loaded, gone: Gone) -> Result<Option<Box<Daemon>>, AppError
         }
         Reach::None | Reach::Unready => Ok(None),
     }
+}
+
+/// Whether a command waits before it takes what it found for an answer (external design §19.5,
+/// "A daemon met while it ends"): for a daemon that refuses because it is ending (`ending`; one
+/// that answers otherwise is not waited for); and, for a command that would go on without a daemon
+/// (`goes_on_without`), with no daemon answering while a daemon holds the store, as one does that
+/// has removed its socket and not yet released the store, and one that is starting.
+fn waits(ending: Option<bool>, held: impl FnOnce() -> Held, goes_on_without: bool) -> bool {
+    match ending {
+        Some(ending) => ending,
+        None => goes_on_without && matches!(held(), Held::Daemon(_)),
+    }
+}
+
+/// [`find`], past a daemon that is met while it ends: **such a command never fails for it** (§19.5).
+/// It waits, saying so once, until the daemon is gone and the store free, or a daemon answers, and
+/// no longer than a stop waits (LIM-O23): what is found then is the caller's to say, a refusal
+/// included. Nothing of the command's request has been sent when it waits.
+pub fn find_past_an_ending_one(
+    loaded: &Loaded,
+    gone: Gone,
+    goes_on_without: bool,
+) -> Result<Option<Box<Daemon>>, AppError> {
+    let (run_dir, data_dir) = places(loaded)?;
+    let mut found = find(loaded, gone)?;
+    let until = Instant::now() + stop_wait_limit();
+    let mut said = false;
+    while waits(
+        found.as_deref().map(is_ending),
+        || holder::who_holds(&run_dir, &data_dir),
+        goes_on_without,
+    ) && Instant::now() < until
+    {
+        if !said {
+            said = true;
+            crate::output::diag(messages::DAEMON_WAITED_FOR);
+        }
+        std::thread::sleep(POLL);
+        found = find(loaded, Gone::Quiet)?;
+    }
+    Ok(found)
 }
 
 /// Sends one control request over a greeted connection and reads its answer, passing the notices
@@ -166,9 +208,10 @@ pub async fn serve_here(loaded: Loaded, detached: bool) -> Result<(), AppError> 
     crate::logging::init_daemon(&loaded.config.logging, &loaded.secrets, log);
     let idle = crate::daemon::server::idle_in_force(loaded.config.runtime.daemon_idle.duration());
     wait_for_the_store_seam(&data_dir);
-    let app = App::open(loaded)?;
+    let (app, record) = crate::daemon::server::open_the_store(loaded)?;
     crate::daemon::server::serve(
         app,
+        record,
         crate::daemon::server::Options {
             idle,
             log: log_path,
@@ -327,21 +370,43 @@ fn said_by_process(document: &str) -> Option<(String, crate::app::Said)> {
     ))
 }
 
+/// How a process that was started ended, when it did not become the daemon.
+struct Ended {
+    /// What the user is told, when the command fails for it.
+    error: AppError,
+    /// It ended because the store was another's ([`lost_the_store`]): the daemon did not fail
+    /// to start, and whoever holds the store is looked for (external design §19.5).
+    lost_the_store: bool,
+}
+
+/// Whether a process that said this lost the store's lock to another: the refusal that names the
+/// holder's process (`conflict` with `holder_pid`), which every writer is refused with.
+fn lost_the_store(said: &crate::app::Said) -> bool {
+    said.kind.as_deref() == Some("conflict")
+        && said
+            .keys
+            .as_ref()
+            .is_some_and(|keys| keys.contains_key("holder_pid"))
+}
+
 impl Spawned {
     /// Why the process ended, as the error the user is told: **the kind its own process gave**,
     /// from the error document it wrote (`invalid_request` for a configuration it could not
     /// load, `denied` for a place it refuses, `internal` for a defect), with its words and its
     /// exit code; `unavailable`, `component: "daemon"`, only when the process ended without
     /// saying one (it was killed, or it crashed), with whatever it said on its standard error.
-    fn failure(self, status: std::process::ExitStatus, data_dir: &std::path::Path) -> AppError {
+    fn failure(self, status: std::process::ExitStatus, data_dir: &std::path::Path) -> Ended {
         let said = self.reader.join().unwrap_or_default();
         let document = self.document.join().unwrap_or_default();
         let log = crate::daemon::log::log_path(data_dir);
         if let Some((words, kind)) = said_by_process(&document) {
-            return AppError::reported(
-                kind,
-                messages::daemon_did_not_start(status.code(), &words, &log),
-            );
+            return Ended {
+                lost_the_store: lost_the_store(&kind),
+                error: AppError::reported(
+                    kind,
+                    messages::daemon_did_not_start(status.code(), &words, &log),
+                ),
+            };
         }
         // What the process said as a line of an error of its own, which ends with its own next
         // step when it is an `internal` one; this message has its own, and says it once.
@@ -352,7 +417,14 @@ impl Spawned {
                 .map_or(said.trim(), |(_, reason)| reason),
         )
         .to_owned();
-        AppError::daemon_unusable(messages::daemon_did_not_start(status.code(), &said, &log))
+        Ended {
+            error: AppError::daemon_unusable(messages::daemon_did_not_start(
+                status.code(),
+                &said,
+                &log,
+            )),
+            lost_the_store: false,
+        }
     }
 }
 
@@ -360,7 +432,8 @@ impl Spawned {
 /// `gone` what is said of a dead daemon's socket (a restart has looked before).
 fn start_with(loaded: &Loaded, out: &Output, value: bool, gone: Gone) -> Result<(), AppError> {
     let (run_dir, data_dir) = places(loaded)?;
-    if let Some(daemon) = find(loaded, gone)? {
+    // A daemon that is ending is none: it is waited out below, and another is started.
+    if let Some(daemon) = find(loaded, gone)?.filter(|daemon| !is_ending(daemon)) {
         if !daemon.usable() {
             return Err(daemon.refusal().error());
         }
@@ -374,31 +447,71 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool, gone: Gone) -> Result<
         );
         return Ok(());
     }
-    let mut spawned = spawn_daemon(loaded)?;
+    let mut spawned = Some(spawn_daemon(loaded)?);
     let begun = Instant::now();
     let limit = Duration::from_millis(LIM_O23_DAEMON_START_MS);
+    // Why the last process started here lost the store to another, when one did.
+    let mut lost: Option<AppError> = None;
+    let mut confirm = holder::Confirm::default();
     loop {
-        if let Ok(Some(status)) = spawned.child.try_wait() {
-            return Err(spawned.failure(status, &data_dir));
+        if let Some(s) = spawned.as_mut()
+            && let Ok(Some(status)) = s.child.try_wait()
+        {
+            let ended = spawned
+                .take()
+                .expect("just seen")
+                .failure(status, &data_dir);
+            if !ended.lost_the_store {
+                return Err(ended.error);
+            }
+            lost = Some(ended.error);
         }
         if let Ok(Reach::Daemon(daemon)) = connect::reach(&run_dir, &data_dir, loaded)
-            && daemon.hello.runtime_version == crate::daemon::wire::runtime_version()
+            && !is_ending(&daemon)
         {
-            say_started(
-                out,
-                &daemon.hello.runtime_version,
-                daemon.peer.pid,
-                &daemon.socket,
-                false,
-                value,
-            );
-            // The child is the daemon's own now: it is not waited for.
-            std::mem::forget(spawned.child);
-            return Ok(());
+            if daemon.hello.runtime_version == crate::daemon::wire::runtime_version() {
+                // The process started here, or a daemon that got the store before it did.
+                let own = spawned
+                    .as_ref()
+                    .is_some_and(|s| daemon.peer.pid.is_none_or(|pid| pid == s.child.id()));
+                say_started(
+                    out,
+                    &daemon.hello.runtime_version,
+                    daemon.peer.pid,
+                    &daemon.socket,
+                    !own,
+                    value,
+                );
+                // The child is the daemon's own (or ends by itself): it is not waited for.
+                if let Some(s) = spawned.take() {
+                    std::mem::forget(s.child);
+                }
+                return Ok(());
+            }
+            // The store is a daemon's of another version: nothing here will take it.
+            if spawned.is_none() {
+                return Err(daemon.refusal().error());
+            }
+        }
+        // The process started here lost the store: to a daemon, which is waited for to serve or
+        // to end; to nothing any more, and another is started; or to something that is no daemon,
+        // which is why the start fails.
+        if spawned.is_none() {
+            match confirm.look(holder::who_holds(&run_dir, &data_dir), Instant::now()) {
+                Some(Held::Free) => spawned = Some(spawn_daemon(loaded)?),
+                Some(Held::Other(_) | Held::Unknown) => {
+                    return Err(lost.expect("no process runs only once one lost the store"));
+                }
+                Some(Held::Daemon(_)) | None => {}
+            }
         }
         if begun.elapsed() >= limit {
-            let _ = spawned.child.kill();
-            let _ = spawned.child.wait();
+            if let Some(mut s) = spawned.take() {
+                let _ = s.child.kill();
+                let _ = s.child.wait();
+            } else if let Some(why) = lost {
+                return Err(why);
+            }
             return Err(unusable(messages::daemon_start_timed_out(
                 LIM_O23_DAEMON_START_MS,
                 &crate::daemon::log::log_path(&data_dir),
@@ -406,6 +519,16 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool, gone: Gone) -> Result<
         }
         std::thread::sleep(POLL);
     }
+}
+
+/// Whether a daemon that greeted is on its way out: it refuses every request but `stop` because
+/// it is stopping, so that nothing of a command's can have been applied by it.
+pub fn is_ending(daemon: &Daemon) -> bool {
+    daemon
+        .answer
+        .refusal
+        .as_ref()
+        .is_some_and(|refusal| refusal.kind == wire::RefusalKind::Stopping)
 }
 
 /// The test seam of the on-demand start's race: `MIMLYS_ON_DEMAND_SPAWN_AT_MS=<epoch ms>` makes a
@@ -435,8 +558,9 @@ fn store_is_free(data_dir: &std::path::Path) -> bool {
 /// it started one with its pid, and returns it for the request to go through.
 ///
 /// - **Two clients at once:** each may start one; **the store's lock decides**. The daemon that
-///   does not get it ends, naming the holder, and its client waits for the other's hello and goes
-///   through that daemon (it says nothing of having started one: it did not).
+///   does not get it ends at once, naming the holder, and its client waits for the other's hello
+///   and goes through that daemon (it says nothing of having started one: it did not). Should that
+///   one end first, the client starts another.
 /// - **A store that someone else holds** (a daemon another client is starting, or an embedded
 ///   runtime) is waited for, up to LIM-O23, for it to be a daemon that answers; a client that
 ///   waits longer than LIM-O14 says whose the store is.
@@ -453,7 +577,7 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
     loop {
         // A daemon that answers: the one this client started, or the one another client did.
         match connect::reach(&run_dir, &data_dir, loaded) {
-            Ok(Reach::Daemon(daemon)) => {
+            Ok(Reach::Daemon(daemon)) if !is_ending(&daemon) => {
                 if !daemon.usable() {
                     if let Some(mut s) = spawned.take() {
                         let _ = s.child.kill();
@@ -481,18 +605,19 @@ pub fn start_on_demand(loaded: &Loaded) -> Result<Box<Daemon>, AppError> {
                 return Err(AppError::from(e));
             }
         }
-        // The process this client started has ended: if nobody holds the store, it could not
-        // start, and says why; if someone does, it lost the lock to another daemon, which is what
-        // this client waits for.
+        // The process this client started has ended. If it did not lose the store to another and
+        // nobody holds it, it could not start, and says why. Otherwise whoever holds it, or held
+        // it a moment ago, is what this client waits for: when that holder is gone the store is
+        // free, and this client starts another daemon below, for nobody else will.
         if let Some(s) = spawned.as_mut()
             && let Ok(Some(status)) = s.child.try_wait()
         {
             let s = spawned.take().expect("just seen");
-            let why = s.failure(status, &data_dir);
-            if store_is_free(&data_dir) {
-                return Err(why);
+            let ended = s.failure(status, &data_dir);
+            if !ended.lost_the_store && store_is_free(&data_dir) {
+                return Err(ended.error);
             }
-            failure = Some(why);
+            failure = Some(ended.error);
         }
         // Nobody holds the store and this client has no process running: start one.
         if spawned.is_none() && store_is_free(&data_dir) {
@@ -610,6 +735,17 @@ struct Answered {
 }
 
 impl Stopped {
+    /// The stop of the first daemon that answered.
+    fn first(answered: Answered) -> Self {
+        Self {
+            pid: answered.pid,
+            also: Vec::new(),
+            paused: answered.paused,
+            queued: answered.queued,
+            held: None,
+        }
+    }
+
     /// Adds a daemon that took the store and was stopped too. A task is listed once, and one
     /// that any of them paused is listed as paused.
     fn add(&mut self, next: Answered) {
@@ -654,10 +790,11 @@ struct Waited {
 /// reader does (REQ-PERS-013): the daemon's answer is a single frame and is fixed for every
 /// version, so it carries nothing of this. The deadline is the action's own, counted from when the
 /// client first saw it in flight (it may have begun earlier, so this is a bound, never early), and
-/// never past the stop's own limit.
+/// never past the stop's own limit (`within`, what the client waits for this daemon's answer).
 fn watch_the_wait(
     data_dir: PathBuf,
     begun: Instant,
+    within: Duration,
     done: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> std::thread::JoinHandle<Vec<Waited>> {
     std::thread::spawn(move || {
@@ -684,9 +821,7 @@ fn watch_the_wait(
                     {
                         continue;
                     }
-                    let left = Duration::from_millis(LIM_O24_DAEMON_STOP_MS)
-                        .saturating_sub(begun.elapsed())
-                        .as_millis();
+                    let left = within.saturating_sub(begun.elapsed()).as_millis();
                     let wait_ms = i64::try_from(left)
                         .unwrap_or(i64::MAX)
                         .min(action.content().deadline_ms().max(0));
@@ -738,22 +873,27 @@ fn say_the_wait_ended(data_dir: &std::path::Path, waited: &[Waited]) {
     }
 }
 
-/// Sends `stop` to the daemon and waits for its answer (LIM-O24). While it waits it says what it
-/// waits for ([`watch_the_wait`]), and says again when that ends.
-fn send_stop(mut daemon: Box<Daemon>, data_dir: &std::path::Path) -> Result<Answered, AppError> {
+/// Sends `stop` to the daemon and waits for its answer, for at most `within` (LIM-O24 for the
+/// first daemon; what is left of the stop's own wait for one that took the store meanwhile).
+/// While it waits it says what it waits for ([`watch_the_wait`]), and says again when that ends.
+fn send_stop(
+    mut daemon: Box<Daemon>,
+    data_dir: &std::path::Path,
+    within: Duration,
+) -> Result<Answered, AppError> {
     let begun = Instant::now();
     // The timeout is set before `stop` is sent, while the daemon is certain to be there; and a
     // daemon that has answered and gone by the time it is set is its end, not an error
     // (`socket::set_timeouts`): what it answered is read.
-    plat::set_timeouts(
-        &daemon.stream,
-        Some(Duration::from_millis(LIM_O24_DAEMON_STOP_MS)),
-        None,
-    )
-    .map_err(|e| unusable(e.to_string()))?;
+    plat::set_timeouts(&daemon.stream, Some(within), None).map_err(|e| unusable(e.to_string()))?;
     wire::write(&mut daemon.stream, &Request::Stop).map_err(|e| unusable(e.to_string()))?;
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let watch = watch_the_wait(data_dir.to_path_buf(), begun, std::sync::Arc::clone(&done));
+    let watch = watch_the_wait(
+        data_dir.to_path_buf(),
+        begun,
+        within,
+        std::sync::Arc::clone(&done),
+    );
     let reply = wire::read::<Reply>(&mut daemon.stream);
     done.store(true, std::sync::atomic::Ordering::SeqCst);
     let waited = watch.join().unwrap_or_default();
@@ -780,8 +920,9 @@ fn send_stop(mut daemon: Box<Daemon>, data_dir: &std::path::Path) -> Result<Answ
 
 /// The test seam of the wait after a stop (handoff 018g-2): `MIMLYS_HOLD_STOP_BEFORE_WAIT=<file>`
 /// makes `daemon stop`, **in a build with `debug_assertions` on only**, write the file once the
-/// daemon has answered, and look at the store only when the file is removed (at most 60 s), so
-/// that a test says who holds the store when it looks.
+/// daemon has answered (or, with none answering, once a daemon is seen to hold the store), and
+/// go on to wait for the store only when the file is removed (at most 60 s), so that a test says
+/// who holds the store when it looks.
 pub const HOLD_STOP_ENV: &str = "MIMLYS_HOLD_STOP_BEFORE_WAIT";
 
 /// The test seam of the wait's length (handoff 018g-2): `MIMLYS_DAEMON_STOP_WAIT_MS=<ms>`, **in a
@@ -823,7 +964,8 @@ struct AfterStop<'a> {
     run_dir: &'a std::path::Path,
     data_dir: &'a std::path::Path,
     loaded: &'a Loaded,
-    stopped: &'a mut Stopped,
+    /// What was stopped so far; none yet when no daemon had answered when the command looked.
+    stopped: Option<Stopped>,
 }
 
 impl stop_wait::Looks for AfterStop<'_> {
@@ -835,26 +977,32 @@ impl stop_wait::Looks for AfterStop<'_> {
         mimlys_persist::lock_state(self.data_dir)
     }
 
-    fn stop_another(&mut self) -> bool {
+    fn who(&mut self) -> Held {
+        holder::who_holds(self.run_dir, self.data_dir)
+    }
+
+    fn stop_another(&mut self, left: Duration) {
         // What cannot be reached now (a daemon that ends, one that does not serve yet) is looked
         // for again; a store that stays held is what the command says in the end.
         let Ok(Reach::Daemon(daemon)) = connect::reach(self.run_dir, self.data_dir, self.loaded)
         else {
-            return false;
+            return;
         };
-        let new = daemon
-            .peer
-            .pid
-            .is_some_and(|pid| pid != self.stopped.pid && !self.stopped.also.contains(&pid));
+        let new = daemon.peer.pid.is_some_and(|pid| {
+            self.stopped
+                .as_ref()
+                .is_none_or(|stopped| pid != stopped.pid && !stopped.also.contains(&pid))
+        });
         if !new {
-            return false;
+            return;
         }
-        match send_stop(daemon, self.data_dir) {
-            Ok(answered) => {
-                self.stopped.add(answered);
-                true
+        // Its answer is waited for no longer than what is left of the one wait.
+        let within = left.min(Duration::from_millis(LIM_O24_DAEMON_STOP_MS));
+        if let Ok(answered) = send_stop(daemon, self.data_dir, within) {
+            match &mut self.stopped {
+                Some(stopped) => stopped.add(answered),
+                none => *none = Some(Stopped::first(answered)),
             }
-            Err(_) => false,
         }
     }
 
@@ -863,28 +1011,93 @@ impl stop_wait::Looks for AfterStop<'_> {
     }
 }
 
-/// Stops the daemon, then waits for the store's lock to be free, stopping each daemon that takes
-/// it meanwhile (external design §19.5).
-fn stop_daemon(daemon: Box<Daemon>, loaded: &Loaded) -> Result<Stopped, AppError> {
+/// Waits after the first daemon's answer to `stop` for the store's lock to be free, stopping each
+/// daemon that takes it meanwhile (external design §19.5). **The wait has one bound,** LIM-O23
+/// from that answer.
+fn after_answer(loaded: &Loaded, first: Answered) -> Result<Stopped, AppError> {
     let (run_dir, data_dir) = places(loaded)?;
-    let first = send_stop(daemon, &data_dir)?;
-    let mut stopped = Stopped {
-        pid: first.pid,
-        also: Vec::new(),
-        paused: first.paused,
-        queued: first.queued,
-        held: None,
-    };
+    let until = Instant::now() + stop_wait_limit();
     hold_stop_seam();
     let mut looks = AfterStop {
         run_dir: &run_dir,
         data_dir: &data_dir,
         loaded,
-        stopped: &mut stopped,
+        stopped: Some(Stopped::first(first)),
     };
-    let held = stop_wait::until_free(&mut looks, stop_wait_limit()).err();
+    let held = stop_wait::until_free(&mut looks, until).err();
+    let mut stopped = looks.stopped.expect("it began with one");
     stopped.held = held;
     Ok(stopped)
+}
+
+/// Stops the daemon, then waits ([`after_answer`]).
+fn stop_daemon(daemon: Box<Daemon>, loaded: &Loaded) -> Result<Stopped, AppError> {
+    let (_, data_dir) = places(loaded)?;
+    let first = send_stop(
+        daemon,
+        &data_dir,
+        Duration::from_millis(LIM_O24_DAEMON_STOP_MS),
+    )?;
+    after_answer(loaded, first)
+}
+
+/// What a stop that found no daemon answering came to.
+enum Unanswered {
+    /// No daemon runs. `holder`: the store is held all the same, by a process that is no daemon
+    /// (a command that runs embedded), named when it can be.
+    None { holder: Option<Option<u32>> },
+    /// A daemon that held the store answered after all, and was stopped.
+    Stopped(Stopped),
+    /// A daemon held the store, none answered, and the store is held still.
+    Held(stop_wait::StillHeld),
+}
+
+/// A `stop` (or `restart`) that found no daemon answering (external design §19.5): while a daemon
+/// holds the store (it is starting, has not placed its socket, or is ending) it is waited for as
+/// after a stop, and stopped if it comes to answer.
+fn stop_unanswered(loaded: &Loaded) -> Result<Unanswered, AppError> {
+    let (run_dir, data_dir) = places(loaded)?;
+    let mut looks = AfterStop {
+        run_dir: &run_dir,
+        data_dir: &data_dir,
+        loaded,
+        stopped: None,
+    };
+    match stop_wait::first_holder(&mut looks) {
+        Held::Free | Held::Unknown => return Ok(Unanswered::None { holder: None }),
+        Held::Other(holder) => {
+            return Ok(Unanswered::None {
+                holder: Some(holder),
+            });
+        }
+        Held::Daemon(_) => {}
+    }
+    let until = Instant::now() + stop_wait_limit();
+    hold_stop_seam();
+    let held = stop_wait::until_free(&mut looks, until).err();
+    Ok(match (looks.stopped, held) {
+        (Some(mut stopped), held) => {
+            stopped.held = held;
+            Unanswered::Stopped(stopped)
+        }
+        (None, Some(held)) => Unanswered::Held(held),
+        (None, None) => Unanswered::None { holder: None },
+    })
+}
+
+/// Stops what a `stop` (or `restart`) found: the daemon that answered; with none, what
+/// [`stop_unanswered`] comes to. So too with a daemon that was ending and ended before it answered
+/// `stop`, which may be asked again: the command does not fail for it (§19.5).
+fn stop_found(loaded: &Loaded, found: Option<Box<Daemon>>) -> Result<Unanswered, AppError> {
+    let Some(daemon) = found else {
+        return stop_unanswered(loaded);
+    };
+    let ending = is_ending(&daemon);
+    match stop_daemon(daemon, loaded) {
+        Ok(stopped) => Ok(Unanswered::Stopped(stopped)),
+        Err(_) if ending => stop_unanswered(loaded),
+        Err(e) => Err(e),
+    }
 }
 
 fn say_tasks(out: &Output, stopped: &Stopped) {
@@ -912,44 +1125,126 @@ fn say_stopped(out: &Output, stopped: &Stopped) {
     out.value(&json!({ "daemon": daemon }));
 }
 
+/// The words of a stop whose wait ran out with the store held: the daemons that answered `stop`,
+/// when any did, and who holds the store.
+fn still_held_words(stopped: Option<&Stopped>, held: stop_wait::StillHeld) -> String {
+    let answered: Vec<u32> = stopped
+        .map(|s| {
+            std::iter::once(s.pid)
+                .chain(s.also.iter().copied())
+                .collect()
+        })
+        .unwrap_or_default();
+    messages::daemon_unusable(&messages::daemon_store_still_held(&answered, held.holder))
+}
+
+/// The `daemon` object of that failure's report: what the daemons that answered paused and left
+/// in line, if any did, and the process that holds the store. Never `running`.
+fn still_held_object(stopped: Option<&Stopped>, held: stop_wait::StillHeld) -> serde_json::Value {
+    let mut daemon = stopped.map_or_else(|| json!({ "paused": [], "queued": [] }), Stopped::report);
+    daemon["holder_pid"] = json!(held.holder);
+    daemon
+}
+
 /// The failure of a stop whose wait ran out with the store held. No daemon is said to have
 /// stopped. What was paused is said all the same, because the person resumes it; with `--json` it
 /// is the report beside the error. `restart` adds that it did not restart.
 fn still_held(
     out: &Output,
-    stopped: &Stopped,
+    stopped: Option<&Stopped>,
     held: stop_wait::StillHeld,
     restart: bool,
 ) -> AppError {
-    say_tasks(out, stopped);
-    let mut daemon = stopped.report();
-    daemon["holder_pid"] = json!(held.holder);
+    if let Some(stopped) = stopped {
+        say_tasks(out, stopped);
+    }
+    let mut daemon = still_held_object(stopped, held);
     if restart {
         daemon["restarted"] = json!(false);
     }
-    let answered: Vec<u32> = std::iter::once(stopped.pid)
-        .chain(stopped.also.iter().copied())
-        .collect();
     AppError::Partial {
-        message: messages::daemon_unusable(&messages::daemon_store_still_held(
-            &answered,
-            held.holder,
-        )),
+        message: still_held_words(stopped, held),
         report: json!({ "daemon": daemon }),
         fault: Fault::Unavailable(Component::Daemon),
     }
 }
 
+/// What a daemon that was stopped for another request (`toolchain revoke --all`) came to, once
+/// waited for as `daemon stop` waits.
+pub struct StoppedForRequest {
+    /// The `daemon` object of the request's report: `stopped: true` with the process and the
+    /// tasks, or, with the store held still, the same without `stopped` and with `holder_pid`.
+    pub daemon: serde_json::Value,
+    /// The words of the failure, when the store is held still: `unavailable`, the daemon's.
+    pub still_held: Option<String>,
+}
+
+/// The report and the words of a stop made for another request.
+fn stopped_for_request(stopped: &Stopped) -> StoppedForRequest {
+    match stopped.held {
+        Some(held) => StoppedForRequest {
+            daemon: still_held_object(Some(stopped), held),
+            still_held: Some(still_held_words(Some(stopped), held)),
+        },
+        None => {
+            let mut daemon = stopped.report();
+            daemon["stopped"] = json!(true);
+            StoppedForRequest {
+                daemon,
+                still_held: None,
+            }
+        }
+    }
+}
+
+/// Waits for a daemon that another request stopped as [`stop`] waits for one it stopped itself
+/// (external design §19.5: `toolchain revoke --all`), and says what `stop` says.
+pub fn wait_for_stopped(
+    loaded: &Loaded,
+    answered: &wire::DaemonStopped,
+    out: &Output,
+) -> Result<StoppedForRequest, AppError> {
+    let stopped = after_answer(
+        loaded,
+        Answered {
+            pid: answered.pid,
+            paused: answered.paused.clone(),
+            queued: answered.queued.clone(),
+        },
+    )?;
+    if stopped.held.is_some() {
+        say_tasks(out, &stopped);
+    } else {
+        say_stopped_lines(out, &stopped);
+    }
+    Ok(stopped_for_request(&stopped))
+}
+
+/// Says that no daemon runs, naming the process that holds the store when one does.
+fn say_none_to_stop(out: &Output, holder: Option<Option<u32>>) {
+    let mut daemon = json!({ "running": false });
+    match holder {
+        Some(holder) => {
+            out.line(messages::daemon_none_to_stop_store_held(holder));
+            daemon["holder_pid"] = json!(holder);
+        }
+        None => out.line(messages::DAEMON_NONE_TO_STOP),
+    }
+    out.value(&json!({ "daemon": daemon }));
+}
+
 /// `daemon stop`.
 pub fn stop(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
-    let Some(daemon) = find(loaded, Gone::Say)? else {
-        out.line(messages::DAEMON_NONE_TO_STOP);
-        out.value(&json!({ "daemon": { "running": false } }));
-        return Ok(());
+    let stopped = match stop_found(loaded, find(loaded, Gone::Say)?)? {
+        Unanswered::None { holder } => {
+            say_none_to_stop(out, holder);
+            return Ok(());
+        }
+        Unanswered::Stopped(stopped) => stopped,
+        Unanswered::Held(held) => return Err(still_held(out, None, held, false)),
     };
-    let stopped = stop_daemon(daemon, loaded)?;
     if let Some(held) = stopped.held {
-        return Err(still_held(out, &stopped, held, false));
+        return Err(still_held(out, Some(&stopped), held, false));
     }
     say_stopped(out, &stopped);
     Ok(())
@@ -957,18 +1252,20 @@ pub fn stop(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
 
 /// `daemon restart`: a stop, a start, and the resumption of exactly the tasks the stop paused.
 pub fn restart(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
-    let stopped = match find(loaded, Gone::Say)? {
-        Some(daemon) => {
-            let stopped = stop_daemon(daemon, loaded)?;
-            if let Some(held) = stopped.held {
-                // Nothing is started beside a store that is held.
-                return Err(still_held(out, &stopped, held, true));
-            }
-            say_stopped_lines(out, &stopped);
-            Some(stopped)
-        }
-        None => None,
+    // A daemon that holds the store without answering is waited for and stopped, as `stop` does
+    // it; a store that something else holds is what the start below says.
+    let stopped = match stop_found(loaded, find(loaded, Gone::Say)?)? {
+        Unanswered::None { .. } => None,
+        Unanswered::Stopped(stopped) => Some(stopped),
+        Unanswered::Held(held) => return Err(still_held(out, None, held, true)),
     };
+    if let Some(stopped) = &stopped {
+        if let Some(held) = stopped.held {
+            // Nothing is started beside a store that is held.
+            return Err(still_held(out, Some(stopped), held, true));
+        }
+        say_stopped_lines(out, stopped);
+    }
     start_with(loaded, out, stopped.is_none(), Gone::Quiet)?;
     let Some(stopped) = stopped else {
         return Ok(());
@@ -1040,7 +1337,7 @@ pub fn restart(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
 
 /// `daemon status`: what the daemon is, and, with `log`, the tail of its log.
 pub fn status(loaded: &Loaded, log: Option<usize>, out: &Output) -> Result<(), AppError> {
-    let Some(mut daemon) = find(loaded, Gone::Say)? else {
+    let Some(mut daemon) = find_past_an_ending_one(loaded, Gone::Say, false)? else {
         out.line(messages::daemon_none_for(
             &places(loaded)?.1.to_string_lossy(),
         ));

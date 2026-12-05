@@ -1,10 +1,12 @@
 use super::*;
+use crate::daemon::holder::CONFIRM;
 use mimlys_persist::sqlite::Holder;
 
 const POLL: Duration = Duration::from_millis(50);
 const WAIT: Duration = Duration::from_secs(10);
 
-/// A store whose lock is what `script` says at each moment, on a clock that only `pause` moves.
+/// A store whose lock is what `script` says at each moment, on a clock that only `pause` and a
+/// daemon's answer move.
 struct Fake<S: FnMut(Duration) -> LockState> {
     start: Instant,
     passed: Duration,
@@ -12,6 +14,8 @@ struct Fake<S: FnMut(Duration) -> LockState> {
     /// The daemons that can be reached while they hold the lock.
     daemons: Vec<u32>,
     stopped: Vec<u32>,
+    /// What was left of the wait each time a daemon was stopped, and when that was.
+    left: Vec<(Duration, Duration)>,
     last: LockState,
 }
 
@@ -23,8 +27,14 @@ impl<S: FnMut(Duration) -> LockState> Fake<S> {
             script,
             daemons: daemons.to_vec(),
             stopped: Vec::new(),
+            left: Vec::new(),
             last: LockState::Free,
         }
+    }
+
+    /// The end of a wait of `WAIT` that starts now.
+    fn until(&self) -> Instant {
+        self.start + self.passed + WAIT
     }
 }
 
@@ -38,15 +48,24 @@ impl<S: FnMut(Duration) -> LockState> Looks for Fake<S> {
         self.last.clone()
     }
 
-    fn stop_another(&mut self) -> bool {
+    fn who(&mut self) -> Held {
+        match self.lock() {
+            LockState::Free => Held::Free,
+            LockState::Held(Some(h)) if self.daemons.contains(&h.pid) => Held::Daemon(h.pid),
+            LockState::Held(h) => Held::Other(h.map(|h| h.pid)),
+            LockState::Unknown => Held::Unknown,
+        }
+    }
+
+    fn stop_another(&mut self, left: Duration) {
         let LockState::Held(Some(holder)) = &self.last else {
-            return false;
+            return;
         };
         if !self.daemons.contains(&holder.pid) || self.stopped.contains(&holder.pid) {
-            return false;
+            return;
         }
         self.stopped.push(holder.pid);
-        true
+        self.left.push((self.passed, left));
     }
 
     fn pause(&mut self) {
@@ -65,11 +84,11 @@ fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
 
-/// External design §19.5: a lock seen free once is not yet a free store: **a daemon that waited
-/// for it takes it a moment later**, and is stopped. (`mutation: one free look is enough`)
+/// External design §19.5: a lock seen free once is not yet a free store: **a daemon that had not
+/// yet tried it takes it a moment later**, and is stopped. (`mutation: one free look is enough`)
 #[test]
 fn ed_19_5_a_daemon_that_takes_the_lock_after_it_was_seen_free_is_stopped() {
-    // Free at once; taken by a waiter 200 ms later; free again once it has ended.
+    // Free at once; taken 200 ms later; free again once that one has ended.
     let mut fake = Fake::new(&[7], |at| {
         if at >= ms(200) && at < ms(600) {
             held(7)
@@ -77,7 +96,8 @@ fn ed_19_5_a_daemon_that_takes_the_lock_after_it_was_seen_free_is_stopped() {
             LockState::Free
         }
     });
-    assert_eq!(until_free(&mut fake, WAIT), Ok(()));
+    let until = fake.until();
+    assert_eq!(until_free(&mut fake, until), Ok(()));
     assert_eq!(fake.stopped, vec![7]);
     assert!(fake.passed >= ms(600) + SETTLE, "{:?}", fake.passed);
 }
@@ -95,7 +115,8 @@ fn ed_19_5_a_third_daemon_is_stopped_as_the_second_is() {
             LockState::Free
         }
     });
-    assert_eq!(until_free(&mut fake, WAIT), Ok(()));
+    let until = fake.until();
+    assert_eq!(until_free(&mut fake, until), Ok(()));
     assert_eq!(fake.stopped, vec![7, 8]);
 }
 
@@ -110,7 +131,8 @@ fn ed_19_5_a_holder_that_is_no_daemon_is_waited_for() {
             LockState::Free
         }
     });
-    assert_eq!(until_free(&mut fake, WAIT), Ok(()));
+    let until = fake.until();
+    assert_eq!(until_free(&mut fake, until), Ok(()));
     assert!(fake.stopped.is_empty());
 }
 
@@ -125,25 +147,70 @@ fn ed_19_5_a_store_still_held_is_named_when_it_can_be() {
         (LockState::Unknown, None),
     ] {
         let mut fake = Fake::new(&[], |_| state.clone());
-        assert_eq!(until_free(&mut fake, WAIT), Err(StillHeld { holder }));
+        let until = fake.until();
+        assert_eq!(until_free(&mut fake, until), Err(StillHeld { holder }));
         assert!(fake.passed >= WAIT && fake.passed < WAIT + ms(200));
     }
 }
 
-/// The wait is counted again from each daemon's answer: one that was stopped late has as long to
-/// end as the first had.
+/// External design §19.5: **the wait has one bound.** Daemons that keep taking the store, each
+/// stopped in turn, do not move it: at the bound the one that holds the store is named, and no
+/// further one is stopped. Each is waited for no longer than what is left. (`mutation: the bound
+/// counted again for each daemon stopped`; `mutation: a daemon stopped at the bound`)
 #[test]
-fn ed_19_5_the_wait_starts_again_after_each_daemon_stopped() {
-    let late = WAIT - ms(500);
-    let mut fake = Fake::new(&[8], |at| {
-        if at < late {
-            held(9)
-        } else if at < late + ms(2000) {
-            held(8)
+fn ed_19_5_the_wait_has_one_bound_however_many_daemons_are_stopped() {
+    // A new daemon every 400 ms, for good: the pid is the number of its turn.
+    let turn = |at: Duration| u32::try_from(at.as_millis() / 400).unwrap() + 1;
+    let daemons: Vec<u32> = (1..=100).collect();
+    let mut fake = Fake::new(&daemons, |at| held(turn(at)));
+    let until = fake.until();
+    assert_eq!(
+        until_free(&mut fake, until),
+        Err(StillHeld {
+            holder: Some(turn(WAIT))
+        })
+    );
+    assert_eq!(fake.passed, WAIT);
+    assert_eq!(fake.stopped.len(), 25, "{:?}", fake.stopped);
+    for (at, left) in &fake.left {
+        assert_eq!(*left, WAIT - *at);
+    }
+}
+
+/// External design §19.5: a stop that found no daemon answering takes a daemon's hold of the
+/// store at once, and a free store; something else only once it has stayed so, so that a daemon
+/// that had not yet recorded itself, and a reader's test of the lock, are not taken for it.
+/// (`mutation: another's taken at once`)
+#[test]
+fn ed_19_5_a_stop_with_no_daemon_answering_looks_whose_the_store_is() {
+    let mut fake = Fake::new(&[7], |_| held(7));
+    assert_eq!(first_holder(&mut fake), Held::Daemon(7));
+    assert_eq!(fake.passed, ms(0));
+    let mut fake = Fake::new(&[7], |_| LockState::Free);
+    assert_eq!(first_holder(&mut fake), Held::Free);
+    let mut fake = Fake::new(&[7], |_| held(9));
+    assert_eq!(first_holder(&mut fake), Held::Other(Some(9)));
+    assert!(
+        fake.passed >= CONFIRM && fake.passed <= CONFIRM + POLL,
+        "{:?}",
+        fake.passed
+    );
+    // Held with no record, then recorded as a daemon's: it was a daemon all along.
+    let mut fake = Fake::new(&[7], |at| {
+        if at < ms(100) {
+            LockState::Held(None)
+        } else {
+            held(7)
+        }
+    });
+    assert_eq!(first_holder(&mut fake), Held::Daemon(7));
+    // Held for an instant by a reader's test.
+    let mut fake = Fake::new(&[7], |at| {
+        if at < ms(50) {
+            LockState::Held(None)
         } else {
             LockState::Free
         }
     });
-    assert_eq!(until_free(&mut fake, WAIT), Ok(()));
-    assert_eq!(fake.stopped, vec![8]);
+    assert_eq!(first_holder(&mut fake), Held::Free);
 }
