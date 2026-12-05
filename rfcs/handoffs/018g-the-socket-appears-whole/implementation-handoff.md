@@ -1,6 +1,6 @@
 # Handoff 018g — The daemon's socket appears whole (a defect found on `main`)
 
-**Status (2026-12-04): landed at `ded05e8`** (`.git-exclude/reviewed/handoff-018g/README.md`); **018g-2 landed at `6165bd2`** (`.git-exclude/reviewed/handoff-018g-2/README.md`); **018g-3 is ready** (below).
+**Status (2026-12-04): landed at `ded05e8`** (`.git-exclude/reviewed/handoff-018g/README.md`); **018g-2 landed at `6165bd2`** (`.git-exclude/reviewed/handoff-018g-2/README.md`); **018g-3 was reviewed and not landed;** **018g-4 is ready** (below), on the same PR, and the two land together.
 
 **Not a phase of RFC 018.** This is a defect of 0.14's daemon (RFC 014), found on `main` during 0.15. It ships in 0.15.
 
@@ -127,7 +127,7 @@ As read on `main` at `a8a214f`; check it.
 
 ## After review: 018g-3
 
-**Status (2026-12-05): ready.** One PR, on `main` at or after the commit that carries this section. **Specification**, amended first:
+**Status (2026-12-05): reviewed, not landed** (`.git-exclude/reviewed/handoff-018g-3/README.md`); continued by 018g-4. One PR, on `main` at or after the commit that carries this section. **Specification**, amended first:
 - §19, on-demand start: "A daemon that finds the store held by a daemon exits at once", and "A daemon met while it ends";
 - §19, `daemon stop`: "The wait has one bound", a `stop` that finds no daemon answering, and `toolchain revoke --all`;
 - §18: `daemon stop` and `daemon restart` among the commands with a report of their own;
@@ -156,3 +156,45 @@ As read on `main` at `a8a214f`; check it.
 4. a daemon met while it ends read as "did not greet": item 5's test fails.
 
 **Return:** `.git-exclude/review-requests/018g-3-after-review/README.md`, with CI's skips against the baseline. A CHANGELOG line under `### Fixed` for items 2 and 5; item 1 amends 018g-2's entry for `daemon stop` if the settle time goes. Every commit is signed off (`git commit -s`).
+
+## After review: 018g-4
+
+**Status (2026-12-05): ready.** On PR #288, after 018g-3's commits. **First rebase onto `main`** once Wasmtime 50.0.4 has landed there (the architect's PR #291), so that the audit job passes. 018g-3 and 018g-4 land together. §19 is amended first: "A daemon met while it ends", "What a command says when the daemon goes away under it", "What reports, never waits", and the Windows limit.
+
+1. **Measure side by side, before anything else** (the lead's item 4). In one job, on one machine, run the "four commands beside `daemon stop`, `on_demand`" scenario at `main` and at the head, interleaved, 100 rounds each, on Linux and macOS. Count:
+   - the rounds that left more tasks than successful commands;
+   - each kind of failure.
+
+   **If the head leaves more such rounds than `main`,** find why, and fix it before anything below. Give the counts, and the logs of three such rounds.
+2. **The record goes last** (the lead's item 1, confirmed in the code). `serve` drops the registry record after `app.close()`, but the store's lock goes only when the app is dropped, later. In that moment the store reads as held by no daemon. Release the store first, then the record. Give a test with a seam at that moment: a second daemon started there names the first and exits; it does not wait LIM-O3.
+3. **What reports, never waits** (018g-3's decision 3, not accepted). `status` and `daemon status` beside a daemon that holds the store and does not answer look once (LIM-O14) and say so at once. They name it, as starting or ending, with its pid, in text and in `--json`. Two minutes for a status is not a status. Decision 2 (a command that would act waits up to LIM-O23, saying so) is accepted.
+4. **What a command says when the daemon goes away under it** (questions 1 and 2, decided; §19). Do not add marks, a timing rule or a transport fallback. Instead:
+   - **Nothing was sent** (the transport never wrote the request): under `manual`, run as with no daemon. Under `on_demand`, if the daemon it started is gone before it greeted (a `daemon stop` in progress), fail `unavailable`, with the reason `not_sent`, saying that nothing was done and that it can be run again.
+   - **Sent, and its answer lost:** fail `unavailable`, with the reason `answer_lost`, saying that the request may have taken effect, and naming the command that shows whether it did. Never run it again by itself.
+
+   Say which of the transport's paths can tell "not sent" from "sent". The request's id and its one resend after a broken connection stay as they are.
+5. **Tests the lead asked for:** on Windows, the text of `toolchain revoke --all` with the store held: it does not say "daemon stopped".
+6. **The words.** The CHANGELOG, `cli.md` and `running-as-a-daemon.md` say what §19 now says. In particular, a command beside a `daemon stop` can fail, and says whether it acted.
+
+**Answered:**
+- **Decisions 1, 2, 4 to 8:** accepted.
+- **Decision 3:** not accepted (item 3).
+- **The settle time kept:** accepted, for the reasons given.
+- **Question 3 (Windows, the first look at a closing pipe):** not in 0.15. §19 names it as a known limit.
+- **The two surviving mutations of the look-again rule:** accepted as equivalent in every order a test can force.
+- **The registry record of another version, and the directory check of the early record:** left, as the lead says.
+
+**Tests:**
+- item 1's counts;
+- item 2's seam test;
+- item 3: a unit test of each report, and an integration test with a daemon held at the store that answers nothing. `daemon status` returns within LIM-O14 plus a second;
+- item 4: one test per reason, forced by a seam on each side of the write;
+- item 5.
+
+**Mutations:**
+1. the record dropped before the store: item 2's test fails;
+2. `daemon status` waiting as before: item 3's test fails;
+3. a lost answer reported as `not_sent`: item 4's test fails;
+4. a request not sent, under `manual`, failing instead of running embedded: item 4's test fails.
+
+**Return:** `.git-exclude/review-requests/018g-4-after-review/README.md`, covering 018g-3 and 018g-4 together, with CI's skips against the baseline. Every commit is signed off (`git commit -s`).
