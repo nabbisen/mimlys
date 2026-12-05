@@ -307,6 +307,100 @@ fn req_sched_002_a_task_whose_step_failed_is_stalled_until_it_is_handed_over() {
     assert!(driver.owns(id));
 }
 
+/// Handoff 018b-8, item 4 (why a stop that takes a stalled task for one to pause **ends in one order
+/// and hangs in another**): a stop's request reaches a stalled task through `handle`, which hands the
+/// task to the driver again, and the next step meets the stop's request at the **boundary**, which
+/// the step checks after it has read the task and its profile and backend, and before it reads
+/// the workspace or writes the start of a step. So the outcome depends on where the step fails:
+/// - after the boundary (here the start of a step cannot be written): the step takes the pause at
+///   the boundary and the task is paused, never reaching what failed;
+/// - at the boundary (here the write of the pause itself fails, as a store that refuses every write
+///   does), or before it: the step fails again, as it did, and the task stays `running` with the
+///   pause requested for ever: a stop that waits for it waits up to LIM-O24.
+///
+/// The stop of the daemon does not depend on which: it leaves a stalled task out of what it asks
+/// and what it waits for (`to_pause`, `still_to_wait_for`, tested in the daemon's server tests).
+#[test]
+fn req_sched_002_a_stop_that_asks_a_stalled_task_to_pause_ends_or_hangs_by_where_its_step_failed() {
+    // After the boundary.
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let id = task_of(
+        driver
+            .handle(request(&h, create(false)))
+            .into_result()
+            .unwrap(),
+    );
+    h.persistence.fail_write("step_started");
+    assert_eq!(futures_block(driver.step_once()), Turn::Failed(id));
+    assert_eq!(driver.stalled_tasks().len(), 1);
+    driver
+        .handle(request(&h, Request::StopAtBoundary { task_id: id }))
+        .into_result()
+        .unwrap();
+    assert!(driver.stalled_tasks().is_empty(), "the stop handed it over");
+    // The first step takes the stop's request at the boundary (it ends `cancelled` and the task is
+    // stepped again); the second takes the pause.
+    let turn = futures_block(driver.step_once());
+    assert!(
+        matches!(
+            turn,
+            Turn::Ran {
+                outcome: StepOutcome::Cancelled,
+                ..
+            }
+        ),
+        "the step ended at the boundary: {turn:?}"
+    );
+    let turn = futures_block(driver.step_once());
+    assert!(
+        matches!(
+            turn,
+            Turn::Ran {
+                outcome: StepOutcome::Paused,
+                ..
+            }
+        ),
+        "{turn:?}"
+    );
+    assert_eq!(h.state(id), TaskState::Paused, "after the boundary: paused");
+
+    // At the boundary.
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let id = task_of(
+        driver
+            .handle(request(&h, create(false)))
+            .into_result()
+            .unwrap(),
+    );
+    h.persistence.fail_write("step_started");
+    assert_eq!(futures_block(driver.step_once()), Turn::Failed(id));
+    driver
+        .handle(request(&h, Request::StopAtBoundary { task_id: id }))
+        .into_result()
+        .unwrap();
+    h.persistence.fail_write("task_transition");
+    // The first step takes the stop's request (it ends `cancelled`, and the task is stepped again);
+    // the second takes the pause, and its write fails.
+    let turn = futures_block(driver.step_once());
+    assert!(
+        matches!(
+            turn,
+            Turn::Ran {
+                outcome: StepOutcome::Cancelled,
+                ..
+            }
+        ),
+        "{turn:?}"
+    );
+    assert_eq!(
+        futures_block(driver.step_once()),
+        Turn::Failed(id),
+        "at the boundary: the same failure"
+    );
+    assert_eq!(h.state(id), TaskState::Running, "and still running");
+    assert_eq!(driver.stalled_tasks().len(), 1, "stalled again");
+}
+
 /// Handoff 018b-8, item 1, in the daemon's line: a resume that waited and was refused at its turn
 /// leaves its refusal for the follower of the task, as a failed step does; **a new resume that
 /// joins the line ends it** (it is a decision to start the task again), so that the follower of the
