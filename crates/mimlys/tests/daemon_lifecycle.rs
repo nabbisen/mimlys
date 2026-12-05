@@ -1912,6 +1912,200 @@ fn ed_19_5_a_request_that_does_not_finish_leaves_the_store_to_the_processs_end()
     assert!(log.contains("a request is still being handled"), "{log}");
 }
 
+/// The client's seam at its request (handoff 018g-4, item 4): the directory it holds in.
+struct AtTheRequest(PathBuf);
+
+impl AtTheRequest {
+    fn new(env: &Env) -> Self {
+        let dir = env.data.path().join("at-the-request");
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    /// `task new --hold`, held where the test does not let it go.
+    fn new_task(&self, env: &Env) -> Spawned {
+        started_new_task(
+            env,
+            &[("MIMLYS_CLIENT_HOLD_AT_THE_REQUEST", self.0.as_os_str())],
+        )
+    }
+
+    fn go(&self, steps: &[&str]) {
+        for step in steps {
+            std::fs::write(self.0.join(format!("go-{step}")), "").unwrap();
+        }
+    }
+
+    fn wait(&self, command: &mut Spawned, step: &str) {
+        command.wait_for_marker(&self.0.join(step));
+    }
+}
+
+fn serve_on_demand(env: &Env) {
+    let config = std::fs::read_to_string(&env.config).unwrap();
+    let config = config.replace("[runtime]\n", "[runtime]\nserve = \"on_demand\"\n");
+    std::fs::write(&env.config, config).unwrap();
+}
+
+/// A daemon of `env` in the foreground, a child of the test, serving: what has ended of it is
+/// known to the test.
+fn foreground_daemon(env: &Env, envs: &[(&str, &std::ffi::OsStr)]) -> Spawned {
+    let daemon = Spawned::start(env, "daemon", &["daemon", "start", "--foreground"], envs);
+    assert!(wait_for(Duration::from_secs(120), || env.serving()));
+    daemon
+}
+
+fn task_count(env: &Env) -> usize {
+    let tasks = env.run(&["--json", "task", "list"]);
+    let tasks: Value = serde_json::from_str(tasks.stdout.trim()).unwrap();
+    tasks.as_array().unwrap().len()
+}
+
+/// The command failed `unavailable`, `component: "daemon"`, with `reason`; returns its message.
+fn assert_lost(command: &mut Spawned, reason: &str) -> String {
+    assert_eq!(
+        command.ended(),
+        Some(1),
+        "{}\n{}",
+        command.stdout(),
+        command.stderr()
+    );
+    let value: Value = serde_json::from_str(command.stdout().trim()).unwrap();
+    assert_eq!(value["error"]["kind"], "unavailable", "{value}");
+    assert_eq!(value["error"]["detail"]["component"], "daemon", "{value}");
+    assert_eq!(value["error"]["detail"]["reason"], reason, "{value}");
+    value["error"]["message"].as_str().unwrap().to_owned()
+}
+
+/// External design §19.5, "What a command says when the daemon goes away under it" (handoff
+/// 018g-4, item 4): **a command whose request was not sent runs as it would have with no
+/// daemon:** embedded under `manual`, and with a daemon started under `on_demand`. The daemon
+/// has greeted it, and ends before it writes its request. Its task is made once. (`mutation: a
+/// request not sent fails under manual`; `mutation: the refused write reported as a lost answer`)
+#[test]
+fn ed_19_5_a_request_not_sent_runs_as_with_no_daemon() {
+    for on_demand in [false, true] {
+        let env = Env::new();
+        if on_demand {
+            serve_on_demand(&env);
+        }
+        let mut daemon = foreground_daemon(&env, &[]);
+        let at = AtTheRequest::new(&env);
+        // The daemon that the second run starts is not held.
+        at.go(&["spawned"]);
+        let mut command = at.new_task(&env);
+        at.wait(&mut command, "before-create_task");
+        assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+        assert_eq!(daemon.ended(), Some(0), "{}", daemon.stderr());
+        at.go(&["before-create_task", "after-create_task"]);
+        assert_made_one_task(&env, &mut command);
+        assert_eq!(env.status()["running"], on_demand, "{}", command.stderr());
+        if on_demand {
+            assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+        }
+    }
+}
+
+/// External design §19.5 (item 4): **a daemon that `on_demand` started for a command and that is
+/// gone before it greeted** (a `daemon stop` in progress) leaves the command `not_sent`: nothing
+/// was done, and it can be run again. (`mutation: a started daemon that ended is one that did not
+/// start`)
+#[test]
+fn ed_19_5_a_started_daemon_gone_before_it_greeted_is_not_sent() {
+    let env = Env::new();
+    serve_on_demand(&env);
+    let at = AtTheRequest::new(&env);
+    let mut command = at.new_task(&env);
+    at.wait(&mut command, "spawned");
+    assert!(wait_for(Duration::from_secs(120), || env.serving()));
+    assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+    at.go(&["spawned", "before-create_task", "after-create_task"]);
+    let message = assert_lost(&mut command, "not_sent");
+    assert!(
+        message.contains("ended before it could be used") && message.contains("nothing was done"),
+        "{message}"
+    );
+    assert_eq!(task_count(&env), 0);
+    assert_eq!(env.status()["running"], false);
+}
+
+/// Returns once the process `pid`, a child of a process that does not reap it here, has ended: it
+/// has no status or is a zombie, and holds nothing open.
+#[cfg(unix)]
+fn wait_until_exited(pid: u64) {
+    let ended = || {
+        let out = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout);
+        stat.trim().is_empty() || stat.trim().starts_with('Z')
+    };
+    assert!(wait_for(Duration::from_secs(60), ended), "{pid} runs");
+}
+
+/// External design §19.5 (item 4): **a command that started its daemon, was greeted by it, and
+/// finds it gone before it sends is not run again with another:** under `on_demand` that is a
+/// `daemon stop` in progress, and it fails `not_sent`. (Unix: the test looks for the process's
+/// end.) (`mutation: a command whose own daemon went away run again`; `mutation: what the command
+/// started is not noted`)
+#[cfg(unix)]
+#[test]
+fn ed_19_5_a_request_not_sent_to_the_daemon_the_command_started_is_not_run_again() {
+    let env = Env::new();
+    serve_on_demand(&env);
+    let at = AtTheRequest::new(&env);
+    at.go(&["spawned"]);
+    let mut command = at.new_task(&env);
+    at.wait(&mut command, "before-create_task");
+    let pid = env.status()["pid"].as_u64().unwrap();
+    assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+    wait_until_exited(pid);
+    at.go(&["before-create_task", "after-create_task"]);
+    let message = assert_lost(&mut command, "not_sent");
+    assert!(message.contains("nothing was done"), "{message}");
+    assert_eq!(task_count(&env), 0);
+    assert_eq!(env.status()["running"], false);
+}
+
+/// External design §19.5 (item 4): **a request that was sent and whose answer was lost says that
+/// it may have taken effect, names what shows it, and is not run again,** under `manual` or
+/// `on_demand`: the daemon applies it and closes without an answer (the debug seam), and is
+/// stopped before the one resend. (`mutation: a lost answer reported as not_sent`; `mutation: a
+/// lost answer run again`)
+#[test]
+fn ed_19_5_a_lost_answer_is_said_and_the_command_is_not_run_again() {
+    for on_demand in [false, true] {
+        let env = Env::new();
+        if on_demand {
+            serve_on_demand(&env);
+        }
+        let mut daemon = foreground_daemon(
+            &env,
+            &[(
+                "MIMLYS_DAEMON_CUT_ANSWER",
+                std::ffi::OsStr::new("create_task"),
+            )],
+        );
+        let at = AtTheRequest::new(&env);
+        at.go(&["spawned", "before-create_task"]);
+        let mut command = at.new_task(&env);
+        at.wait(&mut command, "after-create_task");
+        assert!(wait_for(Duration::from_secs(120), || task_count(&env) == 1));
+        assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
+        assert_eq!(daemon.ended(), Some(0), "{}", daemon.stderr());
+        at.go(&["after-create_task"]);
+        let message = assert_lost(&mut command, "answer_lost");
+        assert!(
+            message.contains("may have taken effect")
+                && message.contains("`mimlys task list` shows whether it did"),
+            "{message}"
+        );
+        assert_eq!(task_count(&env), 1, "made once, and not again");
+        assert_eq!(env.status()["running"], false, "nothing was started");
+    }
+}
+
 /// REQ-SEC-016, external design §20: a directory that is not the user's own, mode 0700, is
 /// refused before anything is sent: a registry directory of mode 0755.
 #[cfg(unix)]

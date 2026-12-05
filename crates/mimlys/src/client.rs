@@ -8,7 +8,7 @@
 //! process (embedded mode); 014c adds the daemon's socket behind the same [`Transport`], so
 //! that REQ-ARCH-009 holds by construction: a command is written once.
 
-use mimlys_core::api::{AlreadyApplied, Envelope, Notice, Reply, Request, Response};
+use mimlys_core::api::{AlreadyApplied, Envelope, Notice, Outcome, Reply, Request, Response};
 use mimlys_core::grant::{Grant, GrantKind};
 use mimlys_core::ids::{GrantId, PromotionId, RequestId, SnapshotId, SystemIds, TaskId};
 use mimlys_core::runtime::{
@@ -82,6 +82,13 @@ pub trait Transport: Send + Sync {
         false
     }
 
+    /// Whether a request that may change something can have left through this transport
+    /// (external design §19.5): while none has, a command whose request was not sent may be run
+    /// as with no daemon.
+    fn change_may_have_left(&self) -> bool {
+        false
+    }
+
     /// Whether [`Transport::toolchain`] goes to a daemon, so that a command can say what that
     /// means before it asks the user.
     fn toolchain_in_daemon(&self) -> bool {
@@ -110,6 +117,74 @@ pub trait Transport: Send + Sync {
 pub struct ConnectionBroken {
     /// What failed.
     pub detail: String,
+    /// Whether any byte of the request can have left (external design §19.5). `false` only when
+    /// it is certain that none did; in doubt, `true`.
+    pub sent: bool,
+}
+
+/// What a command says when the daemon goes away under its request (external design §19.5;
+/// handoff 018g-4): with `sent` nothing of the request is certain not to have left, and the error
+/// says that it may have taken effect and that `shows` tells (`answer_lost`); without, that
+/// nothing was done (`not_sent`).
+pub fn daemon_lost(sent: bool, detail: &str, shows: &str) -> RuntimeError {
+    let (reason, words) = if sent {
+        (
+            "answer_lost",
+            crate::messages::daemon_answer_lost(detail, shows),
+        )
+    } else {
+        ("not_sent", crate::messages::daemon_not_sent(detail))
+    };
+    RuntimeError::DaemonLost {
+        reason: reason.to_owned(),
+        detail: words,
+    }
+}
+
+/// What a command does when a request of it was not sent (external design §19.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotSent {
+    /// It runs as it would have with no daemon: nothing of it has acted.
+    RunAgain,
+    /// It fails as it is: nothing was done.
+    Fail,
+    /// It fails, saying that what it did before that request stands.
+    FailAfterAChange,
+}
+
+/// The rule of [`NotSent`]: a command is run again only while nothing that may change something
+/// has left (`change_left`), once (`ran_again`), and not when the daemon that went away is one
+/// this command started (`started`: under `on_demand` that is a `daemon stop` in progress).
+pub fn after_not_sent(change_left: bool, started: bool, ran_again: bool) -> NotSent {
+    if change_left {
+        NotSent::FailAfterAChange
+    } else if started || ran_again {
+        NotSent::Fail
+    } else {
+        NotSent::RunAgain
+    }
+}
+
+/// Whether `outcome` is the daemon's refusal of the request, and no outcome of the request: it is
+/// stopping, or cannot take this client.
+fn refused_by_the_daemon(response: &Response) -> Option<String> {
+    match &response.outcome {
+        Outcome::Failed(
+            error @ (RuntimeError::DaemonUnusable { .. } | RuntimeError::DaemonRefused { .. }),
+        ) => Some(error.to_string()),
+        _ => None,
+    }
+}
+
+/// The command that shows whether a control request took effect.
+fn shows_what_happened(request: &Request) -> String {
+    match request.task_id() {
+        // A task that was deleted is not shown by itself.
+        Some(task) if !matches!(request, Request::DeleteTask { .. }) => {
+            format!("mimlys task show {task}")
+        }
+        _ => "mimlys task list".to_owned(),
+    }
 }
 
 /// The one client of a command.
@@ -266,6 +341,7 @@ impl Client {
     fn exchange(&self, request_id: RequestId, request: Request) -> Result<Answered, RuntimeError> {
         let asked = (request.name(), returns_task(&request));
         let task_id = request.task_id();
+        let shows = shows_what_happened(&request);
         let deletion = matches!(request, Request::DeleteTask { .. });
         // A deletion sent under this id before: its task may be gone because it worked.
         let sent_before = deletion && self.deletions().contains(&request_id);
@@ -280,20 +356,25 @@ impl Client {
         // A connection that broke is made again, and the same request is sent once more under the
         // same id: the store answers what the first one did, and nothing is applied twice. It is
         // never said that it is not known whether a request took effect (external design §4).
+        //
+        // A daemon that is gone for both: `unavailable`, `component: "daemon"`, saying whether
+        // the request can have acted (§19.5). It can have when either sending of it can have left:
+        // a first one that left is not undone by a second that did not, or that was refused.
+        let lost = |sent: bool, detail: &str| {
+            if deletion {
+                self.deletions().remove(&request_id);
+            }
+            daemon_lost(sent, detail, &shows)
+        };
         let response = match self.transport.send(envelope.clone(), &say) {
             Ok(response) => response,
-            Err(_) => self.transport.send(envelope, &say).map_err(|broken| {
-                if deletion {
-                    self.deletions().remove(&request_id);
-                }
-                // A daemon that does not answer, twice: `unavailable`, `component: "daemon"`,
-                // the message naming the command that helps (handoff 018a-4).
-                RuntimeError::DaemonUnusable {
-                    detail: crate::messages::daemon_unusable(
-                        &crate::messages::daemon_connection_lost(&broken.detail),
-                    ),
-                }
-            })?,
+            Err(first) => match self.transport.send(envelope, &say) {
+                Ok(response) => match refused_by_the_daemon(&response) {
+                    Some(refusal) if first.sent => return Err(lost(true, &refusal)),
+                    _ => response,
+                },
+                Err(second) => return Err(lost(first.sent || second.sent, &second.detail)),
+            },
         };
         if response.request_id != request_id {
             return Err(unexpected(

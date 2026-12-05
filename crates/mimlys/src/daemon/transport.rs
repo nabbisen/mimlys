@@ -10,20 +10,24 @@
 //!
 //! A connection that breaks while a request is in flight, or that cannot be made, is
 //! [`ConnectionBroken`]: whether the request took effect is the store's to say, and the client
-//! sends it again under its own id.
+//! sends it again under its own id. **Each break says whether any byte of the request can have
+//! left** (external design §19.5): not sent is said only when that is certain, and a command
+//! whose request was not sent did nothing.
 
-use crate::client::{ConnectionBroken, Transport};
+use crate::client::{ConnectionBroken, Transport, daemon_lost};
 use crate::config::Loaded;
 use crate::daemon::connect::{self, Daemon, Reach};
 use crate::daemon::plat;
 use crate::daemon::wire::{
-    self, ProbeFailure, Reply, Request, ToolchainAnswer, ToolchainFailure, ToolchainRequest,
+    self, ProbeFailure, RefusalKind, Reply, Request, ToolchainAnswer, ToolchainFailure,
+    ToolchainRequest,
 };
 use crate::probe::drive::Stop;
 use crate::probe::run::Ended;
 use mimlys_core::api::{Envelope, Line, Notice, Outcome, Response};
 use mimlys_core::ids::{RequestId, TaskId};
 use mimlys_core::runtime::RuntimeError;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -42,6 +46,91 @@ pub const DELETE_AFTER_CUT_ENV: &str = "MIMLYS_DAEMON_DELETE_AFTER_CUT";
 
 /// How often the client looks for a stop signal to forward to a probe that runs in the daemon.
 const FORWARD_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The test seam of a daemon that goes away under a request (handoff 018g-4):
+/// `MIMLYS_CLIENT_HOLD_AT_THE_REQUEST=<directory>` makes a **client** (in a debug build only)
+/// stop before it writes a request, and again once it has, as the daemon's holds do. The step is
+/// `before-<name>` or `after-<name>`, the name a control request's own (of one that changes
+/// state), `probe` or `toolchain`;
+/// and `spawned`, once a command under `serve = "on_demand"` has started its daemon and before it
+/// looks for it.
+pub const HOLD_AT_THE_REQUEST_ENV: &str = "MIMLYS_CLIENT_HOLD_AT_THE_REQUEST";
+
+/// The seam: see [`HOLD_AT_THE_REQUEST_ENV`].
+fn hold_at_the_request(when: &str, request: &Request) {
+    let name = match request {
+        // An ask changes nothing and is not held.
+        Request::Control { envelope } if envelope.request.changes_state() => {
+            envelope.request.name()
+        }
+        Request::Probe { .. } => "probe",
+        Request::Toolchain { .. } => "toolchain",
+        _ => return,
+    };
+    crate::daemon::server::hold_at(HOLD_AT_THE_REQUEST_ENV, &format!("{when}-{name}"));
+}
+
+/// A writer that notes whether any byte written through it can have left.
+struct Leaving<'a, W> {
+    to: &'a mut W,
+    left: bool,
+}
+
+/// A failed write of which it is certain that nothing left: the other end was gone already, or
+/// the call was interrupted before it did anything. Anything else is in doubt.
+fn nothing_left(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, Interrupted, NotConnected};
+    matches!(kind, BrokenPipe | NotConnected | Interrupted)
+}
+
+impl<W: Write> Write for Leaving<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.to.write(buf);
+        self.left |= match &written {
+            Ok(n) => *n > 0,
+            Err(e) => !nothing_left(e.kind()),
+        };
+        written
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.to.flush()
+    }
+}
+
+/// Writes a request to the daemon; a failure says whether any of it can have left.
+pub fn write_request(to: &mut impl Write, request: &Request) -> Result<(), ConnectionBroken> {
+    hold_at_the_request("before", request);
+    let mut leaving = Leaving { to, left: false };
+    let written = wire::write(&mut leaving, request);
+    written.map_err(|e| ConnectionBroken {
+        detail: e.to_string(),
+        sent: leaving.left,
+    })?;
+    hold_at_the_request("after", request);
+    Ok(())
+}
+
+/// A break of which nothing of the request left.
+fn unsent(detail: String) -> ConnectionBroken {
+    ConnectionBroken {
+        detail,
+        sent: false,
+    }
+}
+
+/// A break after the request left.
+fn left(detail: String) -> ConnectionBroken {
+    ConnectionBroken { detail, sent: true }
+}
+
+/// What a `toolchain` request that was answered came to.
+enum Told {
+    /// What the daemon did: its answer, or its failure at it.
+    Done(Box<Result<ToolchainAnswer, crate::app::AppError>>),
+    /// The daemon did not take the request: it is stopping, or cannot take this client.
+    Declined(crate::app::AppError),
+}
 
 /// What a connection attempt came to.
 enum Attempt {
@@ -63,6 +152,8 @@ pub struct Socket {
     subscribed: AtomicBool,
     ended: Arc<AtomicBool>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// A request that may change something can have left.
+    change_left: AtomicBool,
 }
 
 impl Socket {
@@ -77,7 +168,26 @@ impl Socket {
             subscribed: AtomicBool::new(false),
             ended: Arc::new(AtomicBool::new(false)),
             thread: Mutex::new(None),
+            change_left: AtomicBool::new(false),
         })
+    }
+
+    /// Writes a request on a greeted connection; `changes` says whether it may change something.
+    fn write(
+        &self,
+        daemon: &mut Daemon,
+        request: &Request,
+        changes: bool,
+    ) -> Result<(), ConnectionBroken> {
+        let written = write_request(&mut daemon.stream, request);
+        if changes
+            && written
+                .as_ref()
+                .map_or_else(|broken| broken.sent, |()| true)
+        {
+            self.change_left.store(true, Ordering::SeqCst);
+        }
+        written
     }
 
     fn attempt(&self) -> Attempt {
@@ -91,14 +201,13 @@ impl Socket {
 
     /// One request over a connection of its own.
     fn once(&self, request: Request) -> Result<Reply, ConnectionBroken> {
-        let broken = |detail: String| ConnectionBroken { detail };
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
-            Attempt::Refused(refusal) => return Err(broken(refusal.shown())),
-            Attempt::Broken(message) => return Err(broken(message)),
+            Attempt::Refused(refusal) => return Err(unsent(refusal.shown())),
+            Attempt::Broken(message) => return Err(unsent(message)),
         };
-        wire::write(&mut daemon.stream, &request).map_err(|e| broken(e.to_string()))?;
-        wire::read(&mut daemon.stream).map_err(|e| broken(e.to_string()))
+        self.write(&mut daemon, &request, false)?;
+        wire::read(&mut daemon.stream).map_err(|e| left(e.to_string()))
     }
 
     /// The probe of one backend, asked of the daemon on a connection of its own, which stays open
@@ -114,22 +223,26 @@ impl Socket {
         // A daemon this client cannot use is `unavailable`, `component: "daemon"`; what the
         // daemon says of the probe itself, in words, is its own failure (handoff 018a-4).
         let unusable = crate::app::AppError::daemon_unusable::<String>;
+        let lost = |sent: bool, detail: &str| {
+            crate::app::AppError::Runtime(daemon_lost(sent, detail, "mimlys status"))
+        };
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
+            Attempt::Refused(refusal) if refusal.kind == RefusalKind::Stopping => {
+                return Err(lost(false, &refusal.shown()));
+            }
             Attempt::Refused(refusal) => return Err(refusal.error()),
-            Attempt::Broken(message) => return Err(unusable(message)),
+            Attempt::Broken(message) => return Err(lost(false, &message)),
         };
-        wire::write(
-            &mut daemon.stream,
-            &Request::Probe {
-                backend: backend.to_owned(),
-            },
-        )
-        .map_err(|e| unusable(e.to_string()))?;
+        let probe = Request::Probe {
+            backend: backend.to_owned(),
+        };
+        self.write(&mut daemon, &probe, true)
+            .map_err(|broken| lost(broken.sent, &broken.detail))?;
         let mut writer = daemon
             .stream
             .try_clone()
-            .map_err(|e| unusable(e.to_string()))?;
+            .map_err(|e| lost(true, &e.to_string()))?;
         let over = Arc::new(AtomicBool::new(false));
         let forwarding = {
             let (over, stop) = (Arc::clone(&over), Arc::clone(stop));
@@ -147,9 +260,7 @@ impl Socket {
         let reply = wire::read::<Reply>(&mut daemon.stream);
         over.store(true, Ordering::SeqCst);
         let _ = forwarding.join();
-        match reply
-            .map_err(|e| unusable(crate::messages::daemon_connection_lost(&e.to_string())))?
-        {
+        match reply.map_err(|e| lost(true, &e.to_string()))? {
             Reply::Probed { ended } => Ok(*ended),
             Reply::ProbeFailed { failure } => Err(match failure {
                 ProbeFailure::Runtime { error } => crate::app::AppError::Runtime(error),
@@ -165,33 +276,33 @@ impl Socket {
         }
     }
 
-    /// One `toolchain` request over a connection of its own: the daemon's answer (or its
-    /// failure, as the error a command shows), or that the connection broke.
+    /// One `toolchain` request over a connection of its own: what the daemon answered, or that
+    /// the connection broke.
     fn toolchain_once(
         &self,
         id: RequestId,
         request: &ToolchainRequest,
-    ) -> Result<Result<ToolchainAnswer, crate::app::AppError>, ConnectionBroken> {
-        let broken = |detail: String| ConnectionBroken { detail };
+    ) -> Result<Told, ConnectionBroken> {
         let unusable = crate::app::AppError::daemon_unusable::<String>;
+        let done = |result| Told::Done(Box::new(result));
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
+            Attempt::Refused(refusal) if refusal.kind == RefusalKind::Stopping => {
+                return Err(unsent(refusal.shown()));
+            }
             // A refusal is the daemon's answer, and no connection that broke.
-            Attempt::Refused(refusal) => return Ok(Err(refusal.error())),
-            Attempt::Broken(message) => return Err(broken(message)),
+            Attempt::Refused(refusal) => return Ok(Told::Declined(refusal.error())),
+            Attempt::Broken(message) => return Err(unsent(message)),
         };
-        wire::write(
-            &mut daemon.stream,
-            &Request::Toolchain {
-                request_id: id,
-                what: request.clone(),
-            },
-        )
-        .map_err(|e| broken(e.to_string()))?;
+        let sent = Request::Toolchain {
+            request_id: id,
+            what: request.clone(),
+        };
+        self.write(&mut daemon, &sent, true)?;
         Ok(
-            match wire::read::<Reply>(&mut daemon.stream).map_err(|e| broken(e.to_string()))? {
-                Reply::Toolchain { answer } => Ok(*answer),
-                Reply::ToolchainFailed { failure } => Err(match failure {
+            match wire::read::<Reply>(&mut daemon.stream).map_err(|e| left(e.to_string()))? {
+                Reply::Toolchain { answer } => done(Ok(*answer)),
+                Reply::ToolchainFailed { failure } => done(Err(match failure {
                     ToolchainFailure::Held { dir } => crate::app::AppError::Permissions(
                         mimlys_exec::confine::dacl_wait::Refusal::Held { dir },
                     ),
@@ -203,16 +314,18 @@ impl Socket {
                             },
                         )
                     }
-                    ToolchainFailure::Unusable { detail } => unusable(detail),
+                    ToolchainFailure::Unusable { detail } => {
+                        return Ok(Told::Declined(unusable(detail)));
+                    }
                     // The daemon's failure, with the kind it said (handoff 018a-5).
                     ToolchainFailure::Other { detail, said } => {
                         crate::app::AppError::reported(said, detail)
                     }
-                }),
-                Reply::Refused { refusal } => Err(refusal.error()),
-                other => Err(unusable(format!(
+                })),
+                Reply::Refused { refusal } => Told::Declined(refusal.error()),
+                other => done(Err(unusable(format!(
                     "the daemon answered {other:?} to a toolchain request"
-                ))),
+                )))),
             },
         )
     }
@@ -226,18 +339,32 @@ impl Socket {
         request: &ToolchainRequest,
     ) -> Result<ToolchainAnswer, crate::app::AppError> {
         let once_only = matches!(request, ToolchainRequest::RevokeAll);
-        let mut lost = String::new();
-        for _ in 0..if once_only { 1 } else { 2 } {
-            match self.toolchain_once(id, request) {
-                Ok(answered) => return answered,
-                Err(broken) => lost = broken.detail,
-            }
-        }
-        Err(crate::app::AppError::daemon_unusable(if once_only {
-            crate::messages::toolchain_revoke_all_connection_lost(&lost)
+        let first = match self.toolchain_once(id, request) {
+            Ok(Told::Done(result)) => return *result,
+            Ok(Told::Declined(refusal)) => return Err(refusal),
+            Err(broken) => broken,
+        };
+        // As a control request (§19.5): it can have acted when either sending of it can have
+        // left.
+        let (sent, detail) = if once_only {
+            (first.sent, first.detail)
         } else {
-            crate::messages::daemon_connection_lost(&lost)
-        }))
+            match self.toolchain_once(id, request) {
+                Ok(Told::Done(result)) => return *result,
+                Ok(Told::Declined(refusal)) if first.sent => (true, refusal.to_string()),
+                Ok(Told::Declined(refusal)) => return Err(refusal),
+                Err(second) => (first.sent || second.sent, second.detail),
+            }
+        };
+        let mut lost = daemon_lost(sent, &detail, "mimlys toolchain list");
+        // `revoke --all` has words of its own for what to run.
+        if once_only
+            && sent
+            && let RuntimeError::DaemonLost { detail: words, .. } = &mut lost
+        {
+            *words = crate::messages::toolchain_revoke_all_connection_lost(&detail);
+        }
+        Err(crate::app::AppError::Runtime(lost))
     }
 
     /// Begins the subscription: a thread that holds a connection and notifies the follower of
@@ -300,9 +427,13 @@ impl Transport for Socket {
         notice: &dyn Fn(Notice),
     ) -> Result<Response, ConnectionBroken> {
         let request_id = envelope.request_id;
-        let broken = |detail: String| ConnectionBroken { detail };
         let mut daemon = match self.attempt() {
             Attempt::Usable(daemon) => daemon,
+            // A daemon that refuses because it is ending is one that goes away before the request
+            // is sent (§19.5).
+            Attempt::Refused(refusal) if refusal.kind == RefusalKind::Stopping => {
+                return Err(unsent(refusal.shown()));
+            }
             // A refusal is the daemon's answer, and no connection that broke: it is not repeated.
             Attempt::Refused(refusal) => {
                 return Ok(Response {
@@ -310,17 +441,15 @@ impl Transport for Socket {
                     outcome: Outcome::Failed(refusal.runtime_error()),
                 });
             }
-            Attempt::Broken(message) => return Err(broken(message)),
+            Attempt::Broken(message) => return Err(unsent(message)),
         };
-        wire::write(
-            &mut daemon.stream,
-            &Request::Control {
-                envelope: Box::new(envelope),
-            },
-        )
-        .map_err(|e| broken(e.to_string()))?;
+        let changes = envelope.request.changes_state();
+        let control = Request::Control {
+            envelope: Box::new(envelope),
+        };
+        self.write(&mut daemon, &control, changes)?;
         loop {
-            match wire::read::<Reply>(&mut daemon.stream).map_err(|e| broken(e.to_string()))? {
+            match wire::read::<Reply>(&mut daemon.stream).map_err(|e| left(e.to_string()))? {
                 Reply::Notice { notice: n } => notice(n),
                 Reply::Control { answer } => return Ok(*answer),
                 Reply::Refused { refusal } => {
@@ -330,7 +459,7 @@ impl Transport for Socket {
                     });
                 }
                 other => {
-                    return Err(broken(format!(
+                    return Err(left(format!(
                         "the daemon answered {other:?}, not a response"
                     )));
                 }
@@ -365,6 +494,10 @@ impl Transport for Socket {
 
     fn served(&self) -> bool {
         true
+    }
+
+    fn change_may_have_left(&self) -> bool {
+        self.change_left.load(Ordering::SeqCst)
     }
 
     fn toolchain_in_daemon(&self) -> bool {

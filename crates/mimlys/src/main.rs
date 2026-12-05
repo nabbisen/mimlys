@@ -14,11 +14,13 @@
 
 use clap::{Args, Parser, Subcommand};
 use mimlys::app::{App, AppError, Component, Fault, ReadApp};
+use mimlys::client::{NotSent, after_not_sent};
 use mimlys::commands::run::NewTask;
 use mimlys::config::Config;
 use mimlys::output::Output;
-use mimlys::prompt::Terminal;
+use mimlys::prompt::{StdinLines, Terminal};
 use mimlys::{commands, logging};
+use mimlys_core::runtime::RuntimeError;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -106,7 +108,7 @@ impl NewArgs {
     }
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Clone)]
 enum Command {
     /// Create and start a task, follow its events, prompt when it waits.
     #[command(
@@ -295,7 +297,7 @@ enum Command {
     Toolchain(ToolchainCommand),
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Clone)]
 enum DaemonCommand {
     /// Start the daemon, detached: it leads a session of its own and returns once the daemon answers.
     ///
@@ -322,7 +324,7 @@ enum DaemonCommand {
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Clone)]
 enum RuntimeCommand {
     /// Remove the registry's stale entries (a runtime of yours that ended without returning its slot) and list what was removed.
     ///
@@ -330,7 +332,7 @@ enum RuntimeCommand {
     Reap,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Clone)]
 enum ModelCommand {
     /// Run one small scripted task against a model and record whether it acts on this machine.
     ///
@@ -351,7 +353,7 @@ enum ModelCommand {
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Clone)]
 enum ToolchainCommand {
     /// Show the worker's read set and each declared host tool's paths (on Windows: whether each carries the container's permission).
     List,
@@ -377,7 +379,7 @@ enum ToolchainCommand {
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Clone)]
 enum InterpretersCommand {
     /// Show the configured interpreters and whether they are installed.
     List,
@@ -391,7 +393,7 @@ enum InterpretersCommand {
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Clone)]
 enum TaskCommand {
     /// Create a task (started unless --hold).
     New {
@@ -754,12 +756,56 @@ async fn run(cli: Cli, out: &Output) -> Result<(), AppError> {
         }
         return dispatch_read(&app, read, out).await;
     }
-    // A daemon of this store serves the commands that run tasks (REQ-ARCH-009): their requests go
-    // through it, and this process opens no store for writing. Without one, the command runs
-    // embedded, as before. `--detach` needs a daemon, and is refused without one, before anything
-    // is created.
+    // **A command whose request was never sent did nothing** (§19.5, "What a command says when the
+    // daemon goes away under it"): the daemon it was to go to went away first. It is then run as it
+    // would have been with no daemon, embedded under `manual`, or with a daemon started under
+    // `on_demand`; once, and only while nothing that may change something has left. Under
+    // `on_demand`, a daemon that this command started and that went away too is a `daemon stop` in
+    // progress: the command fails `not_sent`. A request that was sent is never run again.
+    let mut terminal = None;
+    let mut again = true;
+    loop {
+        let routed = route(&loaded, &cli.command)?;
+        let started = routed.as_ref().is_some_and(|r| r.started);
+        let transport = routed.map(|r| r.transport);
+        let result = run_routed(&cli, loaded.clone(), transport.clone(), &mut terminal, out).await;
+        let Some(words) = result.as_ref().err().and_then(not_sent) else {
+            return result;
+        };
+        let change_left = transport.is_some_and(|t| t.change_may_have_left());
+        match after_not_sent(change_left, started, !again) {
+            NotSent::RunAgain => again = false,
+            NotSent::Fail => return result,
+            NotSent::FailAfterAChange => {
+                return Err(AppError::Runtime(RuntimeError::DaemonLost {
+                    reason: "not_sent".to_owned(),
+                    detail: mimlys::messages::daemon_not_sent_after_a_change(&words),
+                }));
+            }
+        }
+    }
+}
+
+/// The words of a failure whose request never left for the daemon.
+fn not_sent(error: &AppError) -> Option<String> {
+    match error {
+        AppError::Runtime(RuntimeError::DaemonLost { reason, detail }) if reason == "not_sent" => {
+            Some(detail.clone())
+        }
+        _ => None,
+    }
+}
+
+/// A command that changes or runs tasks, over the daemon of `served` or, with none, embedded.
+/// `terminal` is made at its first use and kept: standard input is read by one thread.
+async fn run_routed(
+    cli: &Cli,
+    loaded: mimlys::config::Loaded,
+    served: Option<std::sync::Arc<dyn mimlys::client::Transport>>,
+    terminal: &mut Option<Terminal<StdinLines, std::io::Stdout>>,
+    out: &Output,
+) -> Result<(), AppError> {
     let detach = detach_of(&cli.command);
-    let served = route(&loaded, &cli.command)?;
     if detach && served.is_none() {
         return Err(AppError::Io {
             detail: mimlys::messages::DETACH_NEEDS_A_DAEMON.to_owned(),
@@ -866,8 +912,8 @@ async fn run(cli: Cli, out: &Output) -> Result<(), AppError> {
         !cli.json && std::io::stdin().is_terminal() && mimlys::output::stdout_is_terminal();
     // Standard input is read on a thread of its own, so that a stop signal at a
     // prompt ends the wait (REQ-CLI-005).
-    let mut terminal = Terminal::on_standard_streams(interactive);
-    let result = dispatch(&app, cli.command, &mut terminal, out).await;
+    let terminal = terminal.get_or_insert_with(|| Terminal::on_standard_streams(interactive));
+    let result = dispatch(&app, cli.command.clone(), terminal, out).await;
     let closed = app.close();
     result.and(closed)
 }
@@ -897,12 +943,16 @@ fn starts_a_daemon(command: &Command) -> bool {
     )
 }
 
+/// Where a command's requests go: the transport to the daemon, and whether this command started
+/// that daemon.
+struct Routed {
+    transport: std::sync::Arc<dyn mimlys::client::Transport>,
+    started: bool,
+}
+
 /// The transport to the daemon of this store, when one runs and serves the command; an error
 /// when one runs and refuses this client (another version).
-fn route(
-    loaded: &mimlys::config::Loaded,
-    command: &Command,
-) -> Result<Option<std::sync::Arc<dyn mimlys::client::Transport>>, AppError> {
+fn route(loaded: &mimlys::config::Loaded, command: &Command) -> Result<Option<Routed>, AppError> {
     use mimlys::daemon::command as lifecycle;
     let on_demand = loaded.config.runtime.serve == mimlys::config::ServeMode::OnDemand
         && starts_a_daemon(command);
@@ -924,11 +974,16 @@ fn route(
     } else {
         lifecycle::find_past_an_ending_one(loaded, gone)?
     };
+    let mut started = false;
     let daemon = match found {
         Some(daemon) => daemon,
         // No daemon: `manual` (the default) runs embedded; `on_demand` starts one, and a start
         // that fails is the command's failure, never a silent run of another mode (§19.5).
-        None if on_demand => lifecycle::start_on_demand(loaded, met_ending)?,
+        None if on_demand => {
+            let made = lifecycle::start_on_demand(loaded, met_ending)?;
+            started = made.by_this_command;
+            made.daemon
+        }
         None => return Ok(None),
     };
     if !daemon.usable() {
@@ -940,11 +995,10 @@ fn route(
     }
     drop(daemon);
     let (run_dir, data_dir) = lifecycle::places(loaded)?;
-    Ok(Some(mimlys::daemon::transport::Socket::new(
-        run_dir,
-        data_dir,
-        loaded.clone(),
-    )))
+    Ok(Some(Routed {
+        transport: mimlys::daemon::transport::Socket::new(run_dir, data_dir, loaded.clone()),
+        started,
+    }))
 }
 
 /// The task a command would change or run, as the user named it (REQ-MAIN-006; handoff 004e,

@@ -757,45 +757,209 @@ fn req_arch_004_a_repeat_of_a_conflict_is_a_conflict_through_the_client() {
     );
 }
 
-/// A transport whose connection is always lost.
-struct Lost(Mutex<usize>);
+/// What one sending of a request comes to.
+#[derive(Clone, Copy, Debug)]
+enum Sending {
+    /// The connection broke, with nothing of the request left.
+    Unsent,
+    /// The connection broke after some of it left.
+    Sent,
+    /// The daemon refuses it: it is stopping.
+    Refused,
+    /// The recorded outcome: the task is not there.
+    NotFound,
+}
 
-impl Transport for Lost {
-    fn send(
-        &self,
-        _envelope: Envelope,
-        _notice: &dyn Fn(Notice),
-    ) -> Result<Response, crate::client::ConnectionBroken> {
-        *self.0.lock().unwrap() += 1;
-        Err(crate::client::ConnectionBroken {
-            detail: "the connection was reset".into(),
+/// A transport that comes to each of `script` in turn, and counts the sendings.
+struct Lost {
+    script: Mutex<std::collections::VecDeque<Sending>>,
+    made: Mutex<usize>,
+}
+
+impl Lost {
+    fn new(script: &[Sending]) -> Arc<Self> {
+        Arc::new(Self {
+            script: Mutex::new(script.iter().copied().collect()),
+            made: Mutex::new(0),
         })
     }
 }
 
-/// External design §18 (handoff 018a-4): a connection lost and not made again is `unavailable`,
-/// `component: "daemon"`, never `internal`, and the message names the command that helps. The
-/// request is sent twice, under one id, and no more.
-/// (`mutation: the daemon's lost connection classed internal again`)
+impl Transport for Lost {
+    fn send(
+        &self,
+        envelope: Envelope,
+        _notice: &dyn Fn(Notice),
+    ) -> Result<Response, crate::client::ConnectionBroken> {
+        *self.made.lock().unwrap() += 1;
+        let next = self.script.lock().unwrap().pop_front().expect("a sending");
+        let broken = |sent| {
+            Err(crate::client::ConnectionBroken {
+                detail: "the connection was reset".into(),
+                sent,
+            })
+        };
+        let failed = |error| {
+            Ok(Response {
+                request_id: envelope.request_id,
+                outcome: Outcome::Failed(error),
+            })
+        };
+        match next {
+            Sending::Unsent => broken(false),
+            Sending::Sent => broken(true),
+            Sending::Refused => failed(RuntimeError::DaemonUnusable {
+                detail: "the daemon is stopping".into(),
+            }),
+            Sending::NotFound => failed(RuntimeError::NotFound {
+                what: "task".into(),
+            }),
+        }
+    }
+}
+
+/// What a request that the transport takes as `script` says comes to, and how many sendings were
+/// made.
+fn came_to(script: &[Sending], request: Request) -> (RuntimeError, usize) {
+    let lost = Lost::new(script);
+    let client = Client::over(lost.clone(), session());
+    let error = client.send(request).unwrap_err();
+    let made = *lost.made.lock().unwrap();
+    (error, made)
+}
+
+fn reason(error: &RuntimeError) -> Option<String> {
+    error
+        .detail()
+        .and_then(|d| d["reason"].as_str().map(str::to_owned))
+}
+
+/// External design §18, §19.5 (handoffs 018a-4, 018g-4): a connection lost and not made again is
+/// `unavailable`, `component: "daemon"`, never `internal`, with the next step. The request is
+/// sent twice, under one id, and no more. **It says `not_sent` only when neither sending can have
+/// left,** and `answer_lost` when either can have, whatever the other came to: a second that did
+/// not leave, and one that the daemon refused. (`mutation: the daemon's lost connection classed
+/// internal again`; `mutation: a lost answer reported as not_sent`; `mutation: the second sending
+/// alone decides`; `mutation: a refused resend taken for the outcome`)
 #[test]
 fn req_cli_010_a_connection_lost_twice_is_unavailable_daemon() {
-    let lost = Arc::new(Lost(Mutex::new(0)));
-    let client = Client::over(lost.clone(), session());
-    let error = client.creation_forbidden(None, "default").unwrap_err();
-    assert_eq!(*lost.0.lock().unwrap(), 2, "made again once");
-    assert_eq!(error.kind(), "unavailable", "{error}");
-    assert_eq!(error.component().as_deref(), Some("daemon"), "{error}");
-    let app = crate::app::AppError::Runtime(error);
-    let json = app.to_json();
-    assert_eq!(json["error"]["kind"], "unavailable", "{json}");
-    assert_eq!(json["error"]["detail"]["component"], "daemon", "{json}");
-    let message = json["error"]["message"].as_str().unwrap();
+    use Sending::{Refused, Sent, Unsent};
+    let ask = || Request::CreationForbidden {
+        backend: "default".into(),
+        profile: None,
+    };
+    for (script, expected) in [
+        ([Unsent, Unsent], "not_sent"),
+        ([Sent, Unsent], "answer_lost"),
+        ([Unsent, Sent], "answer_lost"),
+        ([Sent, Sent], "answer_lost"),
+        ([Sent, Refused], "answer_lost"),
+    ] {
+        let (error, made) = came_to(&script, ask());
+        assert_eq!(made, 2, "made again once: {script:?}");
+        assert_eq!(reason(&error).as_deref(), Some(expected), "{script:?}");
+        assert_eq!(error.kind(), "unavailable", "{error}");
+        assert_eq!(error.component().as_deref(), Some("daemon"), "{error}");
+        let app = crate::app::AppError::Runtime(error);
+        let json = app.to_json();
+        assert_eq!(json["error"]["kind"], "unavailable", "{json}");
+        assert_eq!(json["error"]["detail"]["component"], "daemon", "{json}");
+        assert_eq!(json["error"]["detail"]["reason"], expected, "{json}");
+        let message = json["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("`mimlys daemon status`")
+                && message.contains("`mimlys daemon restart`"),
+            "{message}"
+        );
+        let says = if expected == "not_sent" {
+            "nothing was done"
+        } else {
+            "may have taken effect"
+        };
+        assert!(message.contains(says), "{message}");
+        // One sentence, as the error shows it: no `unavailable: ` of the runtime's own Display.
+        assert!(!message.starts_with("unavailable"), "{message}");
+    }
+}
+
+/// External design §19.5 (handoff 018g-4, item 4): **a command whose request was not sent is run
+/// again only while nothing of it has acted, once, and not when the daemon that went away is one
+/// it started.** (`mutation: a command run again after a change left`; `mutation: a command run
+/// again without end`; `mutation: a command whose own daemon went away run again`;
+/// `mutation: never run again`)
+#[test]
+fn ed_19_5_a_command_is_run_again_only_while_nothing_of_it_has_acted() {
+    use crate::client::{NotSent, after_not_sent};
+    assert_eq!(after_not_sent(false, false, false), NotSent::RunAgain);
+    for (started, ran_again) in [(true, false), (false, true), (true, true)] {
+        assert_eq!(after_not_sent(false, started, ran_again), NotSent::Fail);
+    }
+    for started in [false, true] {
+        for ran_again in [false, true] {
+            assert_eq!(
+                after_not_sent(true, started, ran_again),
+                NotSent::FailAfterAChange
+            );
+        }
+    }
+}
+
+/// External design §19.5: **what the daemon refused without a sending that left is its refusal,**
+/// and a resend that is answered with the recorded outcome says that outcome. (`mutation: any
+/// refused resend is a lost answer`; `mutation: an outcome of the resend taken for a lost answer`)
+#[test]
+fn ed_19_5_what_a_resend_is_answered_with_stands_unless_the_first_may_have_acted() {
+    use Sending::{NotFound, Refused, Sent, Unsent};
+    let ask = || Request::CreationForbidden {
+        backend: "default".into(),
+        profile: None,
+    };
+    let (error, made) = came_to(&[Unsent, Refused], ask());
     assert!(
-        message.contains("the connection was reset")
-            && message.contains("`mimlys daemon status`")
-            && message.contains("`mimlys daemon restart`"),
-        "{message}"
+        matches!(error, RuntimeError::DaemonUnusable { .. }),
+        "{error}"
     );
-    // One sentence, as the error shows it: no `unavailable: ` of the runtime's own Display.
-    assert!(!message.starts_with("unavailable"), "{message}");
+    assert_eq!(made, 2);
+    // A refusal of the first sending is the answer, and nothing is sent again.
+    let (error, made) = came_to(&[Refused], ask());
+    assert!(
+        matches!(error, RuntimeError::DaemonUnusable { .. }),
+        "{error}"
+    );
+    assert_eq!(made, 1);
+    for first in [Unsent, Sent] {
+        let (error, _) = came_to(&[first, NotFound], ask());
+        assert!(matches!(error, RuntimeError::NotFound { .. }), "{error}");
+    }
+}
+
+/// External design §19.5: a lost answer **names the command that shows whether the request took
+/// effect:** the task's for a request about one, the list for a creation and a deletion.
+/// (`mutation: a lost deletion names the deleted task`; `mutation: a lost task request names the
+/// list`)
+#[test]
+fn ed_19_5_a_lost_answer_names_the_command_that_shows_what_happened() {
+    use Sending::Sent;
+    let task_id = mimlys_core::ids::TaskId::new(&mimlys_core::ids::SystemIds);
+    let (error, _) = came_to(&[Sent, Sent], Request::PauseTask { task_id });
+    let shows = format!("`mimlys task show {task_id}` shows whether it did");
+    assert!(error.to_string().contains(&shows), "{error}");
+    for request in [
+        Request::DeleteTask {
+            task_id,
+            audit: false,
+        },
+        Request::CreationForbidden {
+            backend: "default".into(),
+            profile: None,
+        },
+    ] {
+        let (error, _) = came_to(&[Sent, Sent], request);
+        assert!(
+            error
+                .to_string()
+                .contains("`mimlys task list` shows whether it did"),
+            "{error}"
+        );
+    }
 }

@@ -123,7 +123,7 @@ pub fn daemon_refused_for_another_reason(word: &str, message: &str) -> String {
 
 /// The daemon is stopping, and takes no new request.
 pub fn daemon_stopping() -> String {
-    "the daemon is stopping and takes no new request: wait for it to end (`mimlys daemon status` shows it), then run the command again".to_owned()
+    "the daemon is stopping and takes no new request, so nothing was done: wait for it to end (`mimlys daemon status` shows it), then run the command again".to_owned()
 }
 
 /// What a person does with a daemon that cannot be used, when the message has no step of its own.
@@ -436,13 +436,33 @@ pub fn mode_served(pid: u32, version: &str, socket: &str) -> String {
     format!("mode: served by the daemon (pid {pid}, mimlys {version}) at {socket}")
 }
 
-/// The connection to the daemon broke, and could not be made again within LIM-O14: the request was
-/// sent once more under its own id and was not answered either.
-pub fn daemon_connection_lost(detail: &str) -> String {
+/// A request that never left for the daemon, which was gone (external design §19.5): nothing was
+/// done.
+pub fn daemon_not_sent(detail: &str) -> String {
     format!(
-        "the daemon does not answer ({detail}); the connection was made again once and failed: {DAEMON_NEXT}"
+        "the request was not sent to the daemon ({detail}), so nothing was done by it: it can be run again; {DAEMON_NEXT}"
     )
 }
+
+/// The same, of a later request of a command that had sent a change already: the command did
+/// something, and running it again would do it again.
+pub fn daemon_not_sent_after_a_change(first: &str) -> String {
+    format!(
+        "{first}\nwhat the command had done before that request stands: `mimlys task list` shows it, so look before you run the command again"
+    )
+}
+
+/// A request that was sent and whose answer was lost (external design §19.5): it may have taken
+/// effect, `shows` tells, and it is not run again by itself.
+pub fn daemon_answer_lost(detail: &str, shows: &str) -> String {
+    format!(
+        "the request was sent to the daemon and its answer was lost ({detail}): it may have taken effect, and it is not run again by itself; `{shows}` shows whether it did; {DAEMON_NEXT}"
+    )
+}
+
+/// What `daemon_not_sent` says of a daemon that `serve = "on_demand"` started for this command
+/// and that was gone before the command could use it.
+pub const DAEMON_STARTED_AND_GONE: &str = "the daemon this command started ended before it could be used, as a `mimlys daemon stop` in progress ends it";
 
 /// `toolchain revoke --all` through a daemon, and the connection broke before the answer. It is
 /// not sent again (the daemon stops as it runs it), and it is safe to run again: it removes

@@ -1125,7 +1125,7 @@ fn hold_at_the_store(step: &str) {
 }
 
 /// Stops at `step` when the variable `env` names a directory (a debug build only).
-fn hold_at(env: &str, step: &str) {
+pub(crate) fn hold_at(env: &str, step: &str) {
     if !cfg!(debug_assertions) {
         return;
     }

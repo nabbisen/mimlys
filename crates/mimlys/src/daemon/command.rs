@@ -15,6 +15,7 @@
 mod stop_wait;
 
 use crate::app::{AppError, Component, Fault};
+use crate::client::daemon_lost;
 use crate::config::Loaded;
 use crate::daemon::connect::{self, Daemon, Reach};
 use crate::daemon::holder::{self, Held};
@@ -204,21 +205,24 @@ fn wait_out<D>(
 }
 
 /// Sends one control request over a greeted connection and reads its answer, passing the notices
-/// the daemon sends before it to `notice`.
+/// the daemon sends before it to `notice`. `shows` names what shows whether it took effect, said
+/// when the daemon goes away under it (§19.5).
 pub fn control_once(
     daemon: &mut Daemon,
     envelope: Envelope,
     notice: &dyn Fn(mimlys_core::api::Notice),
+    shows: &str,
 ) -> Result<mimlys_core::api::Response, AppError> {
-    wire::write(
+    let lost = |sent: bool, detail: &str| AppError::Runtime(daemon_lost(sent, detail, shows));
+    crate::daemon::transport::write_request(
         &mut daemon.stream,
         &Request::Control {
             envelope: Box::new(envelope),
         },
     )
-    .map_err(|e| unusable(e.to_string()))?;
+    .map_err(|broken| lost(broken.sent, &broken.detail))?;
     loop {
-        match wire::read::<Reply>(&mut daemon.stream).map_err(|e| unusable(e.to_string()))? {
+        match wire::read::<Reply>(&mut daemon.stream).map_err(|e| lost(true, &e.to_string()))? {
             Reply::Notice { notice: n } => notice(n),
             Reply::Control { answer } => return Ok(*answer),
             Reply::Refused { refusal } => return Err(refusal.error()),
@@ -624,6 +628,14 @@ fn store_is_free(data_dir: &std::path::Path) -> bool {
         .unwrap_or(true)
 }
 
+/// The daemon [`start_on_demand`] came to, and whether this command started it.
+pub struct Started {
+    /// The daemon, greeted and usable.
+    pub daemon: Box<Daemon>,
+    /// This command's own process started it.
+    pub by_this_command: bool,
+}
+
 /// The on-demand start (`[runtime] serve = "on_demand"`; external design §19.5; REQ-CLI-008): the
 /// client that finds no daemon starts one, detached, waits for its hello (LIM-O23), says once that
 /// it started one with its pid, and returns it for the request to go through.
@@ -638,7 +650,7 @@ fn store_is_free(data_dir: &std::path::Path) -> bool {
 /// - **A start that fails says why** (what the process said, or its exit code), when the store is
 ///   free: there is no other holder to wait for. The command then **does not run embedded**: a user
 ///   who asked for a daemon is not given another mode without being told.
-pub fn start_on_demand(loaded: &Loaded, mut met_ending: bool) -> Result<Box<Daemon>, AppError> {
+pub fn start_on_demand(loaded: &Loaded, mut met_ending: bool) -> Result<Started, AppError> {
     let (run_dir, data_dir) = places(loaded)?;
     let begun = Instant::now();
     let limit = Duration::from_millis(LIM_O23_DAEMON_START_MS);
@@ -656,8 +668,10 @@ pub fn start_on_demand(loaded: &Loaded, mut met_ending: bool) -> Result<Box<Daem
                     }
                     return Err(daemon.refusal().error());
                 }
+                let mut by_this_command = false;
                 if let Some(s) = spawned.take() {
                     if daemon.peer.pid == Some(s.child.id()) {
+                        by_this_command = true;
                         let idle = loaded.config.runtime.daemon_idle.text();
                         crate::output::diag(messages::daemon_started_on_demand(
                             s.child.id(),
@@ -667,7 +681,10 @@ pub fn start_on_demand(loaded: &Loaded, mut met_ending: bool) -> Result<Box<Daem
                     // The child is the daemon's own (or has ended): it is not waited for.
                     std::mem::forget(s.child);
                 }
-                return Ok(daemon);
+                return Ok(Started {
+                    daemon,
+                    by_this_command,
+                });
             }
             // None yet, or one that is ending.
             Ok(reached) => {
@@ -697,7 +714,13 @@ pub fn start_on_demand(loaded: &Loaded, mut met_ending: bool) -> Result<Box<Daem
             let s = spawned.take().expect("just seen");
             let ended = s.failure(status, &data_dir);
             if !ended.lost_the_store && store_is_free(&data_dir) {
-                return Err(ended.error);
+                // It ran and was ended before this command could use it: nothing was sent
+                // (§19.5). One that could not start says why.
+                return Err(if status.success() {
+                    AppError::Runtime(daemon_lost(false, messages::DAEMON_STARTED_AND_GONE, ""))
+                } else {
+                    ended.error
+                });
             }
             failure = Some(ended.error);
         }
@@ -716,6 +739,11 @@ pub fn start_on_demand(loaded: &Loaded, mut met_ending: bool) -> Result<Box<Daem
                 }
             }
             spawned = Some(spawn_daemon(loaded)?);
+            // The seam of a daemon that is gone before it is greeted: see the transport's.
+            crate::daemon::server::hold_at(
+                crate::daemon::transport::HOLD_AT_THE_REQUEST_ENV,
+                "spawned",
+            );
         }
         if begun.elapsed() >= limit {
             if let Some(mut s) = spawned.take() {
@@ -1390,6 +1418,7 @@ pub fn restart(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
                 },
             },
             &|_| {},
+            &format!("mimlys task show {id}"),
         )?;
         // What the daemon did with it: started it, put it in line behind a task, or refused.
         let (started, behind) = match answer.outcome {

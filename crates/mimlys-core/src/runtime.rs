@@ -136,6 +136,18 @@ pub enum RuntimeError {
         /// Why, and the next step.
         detail: String,
     },
+    /// A daemon that went away under a request (external design §19.5, "What a command says when
+    /// the daemon goes away under it"; handoff 018g-4). `unavailable`, `component: "daemon"`,
+    /// with `detail.reason`: `not_sent` (nothing of the request left, so it did nothing, and it
+    /// can be run again) or `answer_lost` (it was sent and may have taken effect; the message
+    /// names the command that shows whether it did).
+    #[error("{detail}")]
+    DaemonLost {
+        /// `not_sent` or `answer_lost`.
+        reason: String,
+        /// What happened, whether the request acted, and the next step.
+        detail: String,
+    },
     /// A daemon's refusal of a client that mimlys makes on purpose, for safety, and that a restart
     /// does not change: a request of the daemon's own tree (`own_tree`), or of a peer whose process
     /// id the system did not give (`no_peer_pid`). `denied`, with `detail.reason` the word the
@@ -255,6 +267,7 @@ impl RuntimeError {
             RuntimeError::Conflict { .. } => "conflict",
             RuntimeError::Unavailable { .. }
             | RuntimeError::DaemonUnusable { .. }
+            | RuntimeError::DaemonLost { .. }
             | RuntimeError::Backend(_)
             | RuntimeError::Workspace(WorkspaceError::PermissionsNotApplied { .. }) => {
                 "unavailable"
@@ -302,7 +315,9 @@ impl RuntimeError {
         match self {
             // The runtime names the component itself: the adapter whose call it contained.
             RuntimeError::Unavailable { component } => Some(component.clone()),
-            RuntimeError::DaemonUnusable { .. } => Some(DAEMON.into()),
+            RuntimeError::DaemonUnusable { .. } | RuntimeError::DaemonLost { .. } => {
+                Some(DAEMON.into())
+            }
             RuntimeError::Backend(_) => Some(MODEL_BACKEND.into()),
             RuntimeError::Workspace(w) => w.component().map(str::to_owned),
             RuntimeError::InvalidRequest { .. }
@@ -338,7 +353,8 @@ impl RuntimeError {
                 Some(serde_json::json!({ "paths": paths, "kept": kept }))
             }
             RuntimeError::Recorded { error_detail, .. } => error_detail.clone(),
-            RuntimeError::DaemonRefused { reason, .. } => {
+            RuntimeError::DaemonRefused { reason, .. }
+            | RuntimeError::DaemonLost { reason, .. } => {
                 Some(serde_json::json!({ "reason": reason }))
             }
             _ => None,
