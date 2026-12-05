@@ -69,6 +69,8 @@ impl<S: FnMut(Duration) -> LockState> Looks for Fake<S> {
     }
 
     fn pause(&mut self) {
+        // A wait that does not end fails its test; it does not hang it.
+        assert!(self.passed < ms(600_000), "the wait did not end");
         self.passed += POLL;
     }
 }
