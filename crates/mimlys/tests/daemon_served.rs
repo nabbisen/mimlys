@@ -1868,6 +1868,49 @@ fn req_conf_008_revoke_all_through_a_daemon_waits_for_the_store_as_daemon_stop_d
     assert_eq!(report["profile_deleted"], true, "{report}");
 }
 
+/// External design §19.5 (handoff 018g-4, item 5): **the text of `toolchain revoke --all` with the
+/// store held still does not say that the daemon stopped,** as its `--json` does not. The command
+/// is held and the store taken as in the test above. (Windows, and a debug build, as above.)
+/// (`mutation: a held store's stop says stopped in text`)
+#[cfg(all(windows, debug_assertions))]
+#[test]
+fn req_conf_008_revoke_all_with_the_store_held_does_not_say_the_daemon_stopped_in_text() {
+    let env = Env::new(&[complete()]);
+    env.start_daemon();
+    let pid = u32::try_from(env.daemon_pid().expect("a daemon runs")).unwrap();
+    let held = env.data.path().join("stop-held");
+    let mut revoke = env.command(&["toolchain", "revoke", "--all", "--yes"]);
+    revoke
+        .env("MIMLYS_HOLD_STOP_BEFORE_WAIT", &held)
+        .env("MIMLYS_DAEMON_STOP_WAIT_MS", "1000");
+    let out = std::thread::scope(|s| {
+        let running = s.spawn(|| run_bounded(&mut revoke, env.data.path()));
+        assert!(
+            wait_for(Duration::from_secs(120), || held.exists()
+                || running.is_finished()),
+            "no answer from the daemon:\n{}",
+            env.daemon_log()
+        );
+        let _store = held
+            .exists()
+            .then(|| common::holding::Holding::embedded(&env.data.path().join("data")));
+        let _ = std::fs::remove_file(&held);
+        running.join().expect("the command ran")
+    });
+    assert_eq!(out.code(), 1, "{}\n{}", out.stdout, out.stderr);
+    assert!(
+        !out.stdout.contains(&mimlys::messages::daemon_stopped(pid)),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stderr
+            .contains(&format!("process {}", std::process::id())),
+        "it names the holder: {}",
+        out.stderr
+    );
+}
+
 /// REQ-CONF-008 (014d-5), external design §4: **a `toolchain revoke` sent once more after the
 /// connection broke is answered with what the first one did.** The daemon applies it and cuts the
 /// connection before the answer (the seam of the repeat); the client sends it again under the same
