@@ -2168,11 +2168,11 @@ fn ed_19_5_daemon_status_waits_one_look_for_a_status_that_does_not_come() {
 }
 
 /// A daemon that the test plays, holding the store (Unix: the test makes the socket): it greets
-/// each client, takes as many as the test said it would, and refuses the others in its hello
+/// each client, takes the ones the test said it would, and refuses the others in its hello
 /// because it is ending. It lives until [`PlayedDaemon::goes`].
 #[cfg(unix)]
 struct PlayedDaemon {
-    takes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    takes: std::sync::Arc<std::sync::atomic::AtomicBool>,
     go: std::sync::Arc<std::sync::atomic::AtomicBool>,
     daemon: std::thread::JoinHandle<()>,
 }
@@ -2183,7 +2183,7 @@ impl PlayedDaemon {
     fn new(env: &Env) -> Self {
         use mimlys::daemon::wire;
         use std::os::unix::net::UnixListener;
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::atomic::{AtomicBool, Ordering};
         first_daemon(env);
         let socket = env.sockets()[0].clone();
         assert_eq!(env.run(&["daemon", "stop"]).code(), 0);
@@ -2192,7 +2192,7 @@ impl PlayedDaemon {
         let listener = UnixListener::bind(&socket).unwrap();
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
         listener.set_nonblocking(true).unwrap();
-        let takes = std::sync::Arc::new(AtomicUsize::new(1));
+        let takes = std::sync::Arc::new(AtomicBool::new(true));
         let go = std::sync::Arc::new(AtomicBool::new(false));
         let (left, gone) = (std::sync::Arc::clone(&takes), std::sync::Arc::clone(&go));
         let daemon = std::thread::spawn(move || {
@@ -2214,9 +2214,7 @@ impl PlayedDaemon {
                 {
                     continue;
                 }
-                let taken = left
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-                    .is_ok();
+                let taken = left.swap(false, Ordering::SeqCst);
                 let refusal = (!taken).then(|| wire::Refusal {
                     kind: wire::RefusalKind::Stopping,
                     message: "the daemon is stopping".to_owned(),
@@ -2239,7 +2237,7 @@ impl PlayedDaemon {
     }
 
     fn takes_one(&self) {
-        self.takes.store(1, std::sync::atomic::Ordering::SeqCst);
+        self.takes.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn goes(self) {
