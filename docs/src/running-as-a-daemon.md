@@ -70,6 +70,11 @@ under `on_demand` it starts a new one. `daemon status` waits likewise and then s
 runs. The wait is two minutes at most: a daemon that still holds the store then is said as the
 error it is. A command whose request had already reached the daemon is never sent again.
 
+A command can still fail beside a `daemon stop` that comes after a daemon has answered it: run it
+again, after looking at what was done. Under `on_demand`, a stop that is still waiting also ends a
+daemon that a command has just started, and that command fails. On Windows, a command that first
+connects in the instant a daemon closes can be told that what answered did not greet.
+
 ### Starting one without asking: `serve = "on_demand"`
 
 ```toml
