@@ -1,6 +1,6 @@
 # Handoff 018b — `mimlys demo` and `mimlys init` (release 0.15, phase 2)
 
-**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 landed at `a9a52e0`** (`.git-exclude/reviewed/handoff-018b-5/README.md`); **018b-6 landed at `3fe8f1d`** (`.git-exclude/reviewed/handoff-018b-6/README.md`); **018b-7 landed at `fac52e8`** (`.git-exclude/reviewed/handoff-018b-7/README.md`); **018b-8 is ready** (below).
+**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 landed at `a9a52e0`** (`.git-exclude/reviewed/handoff-018b-5/README.md`); **018b-6 landed at `3fe8f1d`** (`.git-exclude/reviewed/handoff-018b-6/README.md`); **018b-7 landed at `fac52e8`** (`.git-exclude/reviewed/handoff-018b-7/README.md`); **018b-8 landed at `c5d6f21`** (`.git-exclude/reviewed/handoff-018b-8/README.md`); **018b-9 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 5 and 6, with the note of 2026-12-02 on decision 5. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
@@ -207,7 +207,7 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 
 ## After review: 018b-8
 
-**Status (2026-12-06): ready.** One PR, on `main` at or after the commit that carries this section. The external design is amended first:
+**Status (2026-12-06): done** (landed at `c5d6f21`). One PR, on `main` at or after the commit that carries this section. The external design is amended first:
 - §5.2: `profile_not_in_policy` among the rules of a halt `policy`;
 - the driver section: "A step that fails answers every follower", and what "stalled" means;
 - §19: `daemon stop` lists the stalled tasks.
@@ -237,3 +237,26 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 3. the failure cleared before the hand-over: item 1's third follower is not answered, and the test fails.
 
 **Return:** `.git-exclude/review-requests/018b-8-after-review/README.md`, with CI's skips against the baseline, and a CHANGELOG line under `### Fixed` for items 1 and 2. Every commit is signed off (`git commit -s`).
+
+## After review: 018b-9
+
+**Status (2026-12-06): ready.** Small, one PR, on `main` at or after the commit that carries this section. §19 is amended first: `daemon status` names the stalled tasks.
+
+1. **`daemon status` names the stalled tasks** (the lead's point 3). The daemon's status frame already carries them for `task show` and `task list`, but a person who runs `daemon status` is told nothing. Each stalled task gets a line, with its failure and that the next start recovers it, in the words `daemon stop` uses. In `--json`: `daemon.stalled: [{task_id, error}]`, absent when none.
+2. **Read `daemon restart`'s output once** (the lead's point 5). It prints the stalled lines of the stop it makes, then starts. Paste its text and `--json` with one paused task and one stalled. Say whether a reader can tell what was paused and resumed, what was stalled, and what the new daemon's start recovered. If a line misleads, fix its words.
+
+**Answered:**
+- **Item 4a:** accepted. The account agrees with the order in `run_step_in_span`, and the stop's two pure selections make it not matter.
+- **Item 4b:** accepted. The old test is left as it is, and `daemon_stale_profile.rs` covers a daemon running through the edit.
+- **Mutations 3 and 6** (carried by the core, embedded and unit tests, not by a served one): accepted. Neither can be forced on a served daemon without timing.
+- **The restore denied while the work was uncommitted:** that is the harness doing its job. Commit before mutating, as you then did.
+
+**Tests:**
+- item 1: served, a stalled task in `daemon status`'s text and `--json`, and the field absent when none;
+- item 2: the outputs pasted in the request; a test only if a word changes.
+
+**Mutations:**
+1. `daemon status` without the stalled lines: item 1's test fails;
+2. `stalled` present in `--json` when empty: item 1's test fails.
+
+**Return:** `.git-exclude/review-requests/018b-9-after-review/README.md`, with CI's skips against the baseline, and a CHANGELOG line under `### Changed` for item 1 (or under the 018b-8 entry, if that is where it reads best). Every commit is signed off (`git commit -s`).
