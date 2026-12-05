@@ -1510,6 +1510,15 @@ fn ask_status(daemon: &mut Box<Daemon>) -> Option<Box<DaemonStatus>> {
     }
 }
 
+/// The process a report of a daemon that gives no status names: the holder of the store, when it
+/// is a daemon, and otherwise the one that greeted, when one did.
+fn named(held: Held, greeted: Option<u32>) -> Option<u32> {
+    match held {
+        Held::Daemon(pid) => Some(pid),
+        _ => greeted,
+    }
+}
+
 /// The look of `status` and `daemon status`: **once**, each step of it bounded by LIM-O14, and
 /// never a wait for a daemon to start or to end.
 pub fn look_once(
@@ -1523,9 +1532,11 @@ pub fn look_once(
         |daemon| is_ending(daemon),
         |daemon| daemon.usable(),
         ask_status,
-        |greeted| match holder::who_holds(&run_dir, &data_dir) {
-            Held::Daemon(pid) => Some(pid),
-            _ => greeted.and_then(|daemon| daemon.peer.pid),
+        |greeted| {
+            named(
+                holder::who_holds(&run_dir, &data_dir),
+                greeted.and_then(|daemon| daemon.peer.pid),
+            )
         },
     )
     .map_err(AppError::from)

@@ -383,3 +383,17 @@ fn ed_19_5_a_daemon_that_gives_no_status_is_named_in_text_and_json() {
         "mode: served by a daemon (pid 7) that does not answer: it is starting or ending"
     );
 }
+
+/// External design §19.5: **a daemon that gives no status is named by the store's holder,** and,
+/// when that is no daemon or cannot be told, by the process that greeted. (`mutation: the greeted
+/// process is not named`; `mutation: the greeted process named before the holder`)
+#[test]
+fn ed_19_5_a_silent_daemon_is_named_by_the_holder_first() {
+    use crate::daemon::holder::Held;
+    assert_eq!(super::named(Held::Daemon(7), Some(9)), Some(7));
+    assert_eq!(super::named(Held::Daemon(7), None), Some(7));
+    for held in [Held::Free, Held::Other(Some(7)), Held::Unknown] {
+        assert_eq!(super::named(held, Some(9)), Some(9));
+    }
+    assert_eq!(super::named(Held::Free, None), None);
+}
