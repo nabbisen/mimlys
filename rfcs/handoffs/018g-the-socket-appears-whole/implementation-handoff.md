@@ -1,6 +1,6 @@
 # Handoff 018g — The daemon's socket appears whole (a defect found on `main`)
 
-**Status (2026-12-04): landed at `ded05e8`** (`.git-exclude/reviewed/handoff-018g/README.md`); **018g-2 landed at `6165bd2`** (`.git-exclude/reviewed/handoff-018g-2/README.md`); **018g-3 was reviewed and not landed;** **018g-4 is ready** (below), on the same PR, and the two land together.
+**Status (2026-12-04): landed at `ded05e8`** (`.git-exclude/reviewed/handoff-018g/README.md`); **018g-2 landed at `6165bd2`** (`.git-exclude/reviewed/handoff-018g-2/README.md`); **018g-3 and 018g-4 landed together at `9b480fd`** (`.git-exclude/reviewed/handoff-018g-3/README.md`, `.git-exclude/reviewed/handoff-018g-4/README.md`). Nothing further is open in this handoff.
 
 **Not a phase of RFC 018.** This is a defect of 0.14's daemon (RFC 014), found on `main` during 0.15. It ships in 0.15.
 
@@ -127,7 +127,7 @@ As read on `main` at `a8a214f`; check it.
 
 ## After review: 018g-3
 
-**Status (2026-12-05): reviewed, not landed** (`.git-exclude/reviewed/handoff-018g-3/README.md`); continued by 018g-4. One PR, on `main` at or after the commit that carries this section. **Specification**, amended first:
+**Status (2026-12-05): done,** landed with 018g-4 at `9b480fd`. One PR, on `main` at or after the commit that carries this section. **Specification**, amended first:
 - §19, on-demand start: "A daemon that finds the store held by a daemon exits at once", and "A daemon met while it ends";
 - §19, `daemon stop`: "The wait has one bound", a `stop` that finds no daemon answering, and `toolchain revoke --all`;
 - §18: `daemon stop` and `daemon restart` among the commands with a report of their own;
@@ -159,7 +159,7 @@ As read on `main` at `a8a214f`; check it.
 
 ## After review: 018g-4
 
-**Status (2026-12-05): ready.** On PR #288, after 018g-3's commits. **First rebase onto `main`** once Wasmtime 50.0.4 has landed there (the architect's PR #291), so that the audit job passes. 018g-3 and 018g-4 land together. §19 is amended first: "A daemon met while it ends", "What a command says when the daemon goes away under it", "What reports, never waits", and the Windows limit.
+**Status (2026-12-05): done** (landed at `9b480fd`). On PR #288, after 018g-3's commits. **First rebase onto `main`** once Wasmtime 50.0.4 has landed there (the architect's PR #291), so that the audit job passes. 018g-3 and 018g-4 land together. §19 is amended first: "A daemon met while it ends", "What a command says when the daemon goes away under it", "What reports, never waits", and the Windows limit.
 
 1. **Measure side by side, before anything else** (the lead's item 4). In one job, on one machine, run the "four commands beside `daemon stop`, `on_demand`" scenario at `main` and at the head, interleaved, 100 rounds each, on Linux and macOS. Count:
    - the rounds that left more tasks than successful commands;
