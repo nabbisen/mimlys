@@ -1,0 +1,112 @@
+# Throwaway (handoff 018g-4, the head's repeated runs): never to be merged.
+name: throwaway 018g-4 final
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    name: repeated seamed tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test -p mimlys --features test-bins --lib --test daemon_lifecycle --test daemon_on_demand --test daemon_served --no-run
+      - name: the 19.5 tests, 30 times
+        shell: bash
+        run: |
+          failed=0
+          for i in $(seq 1 30); do
+            if cargo test -p mimlys --features test-bins --lib --test daemon_lifecycle --test daemon_on_demand --test daemon_served --no-fail-fast -- ed_19_5_ > run.log 2>&1; then
+              echo "RUN $i ok: $(grep -c '^test .* ok$' run.log) tests passed"
+            else
+              failed=$((failed+1))
+              echo "RUN $i FAILED"
+              grep -E "FAILED|panicked" -A30 run.log
+            fi
+          done
+          echo "REPEAT: $failed of 30 runs failed"
+          test "$failed" = 0
+
+  item5-mutation:
+    name: item 5, the mutation on windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: unmutated
+        shell: bash
+        run: cargo test -p mimlys --features test-bins --test daemon_served -- req_conf_008_revoke_all_with_the_store_held_does_not_say
+      - name: mutated (the daemon is said to be stopped with the store held)
+        shell: bash
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          p = Path("crates/mimlys/src/daemon/command.rs")
+          t = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+          old = "        say_tasks(out, &stopped);\n    } else {\n"
+          assert t.count(old) == 1, t.count(old)
+          p.write_text(t.replace(old, "        say_stopped_lines(out, &stopped);\n    } else {\n"), encoding="utf-8", newline="\n")
+          EOF
+          git diff --stat
+          if cargo test -p mimlys --features test-bins --test daemon_served -- req_conf_008_revoke_all_with_the_store_held_does_not_say > mut.log 2>&1; then
+            cat mut.log; echo "MUTATION SURVIVED"; exit 1
+          fi
+          grep -E "^test |FAILED|panicked|test result" -A4 mut.log
+          grep -q "req_conf_008_revoke_all_with_the_store_held_does_not_say_the_daemon_stopped_in_text ... FAILED" mut.log
+          echo "MUTATION KILLED"
+
+  side-by-side:
+    name: side by side (${{ matrix.os }}, machine ${{ matrix.machine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        machine: [1, 2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: uname -a
+      - name: build main (2988d22)
+        shell: bash
+        run: |
+          git worktree add "$RUNNER_TEMP/main" 2988d2211cd7289eebd0881af1f18e0f9cf8f5e2
+          CARGO_TARGET_DIR="$RUNNER_TEMP/main-target" cargo build --manifest-path "$RUNNER_TEMP/main/Cargo.toml" -p mimlys --bins
+      - name: build the head
+        run: cargo test -p mimlys --test zz_side_by_side --no-run
+      - name: four commands beside daemon stop, on_demand, main and head in turn
+        shell: bash
+        run: |
+          ZZ_MAIN_BIN="$RUNNER_TEMP/main-target/debug/mimlys" \
+          ZZ_MAIN_WORKER="$RUNNER_TEMP/main-target/debug/mimlys-worker" \
+          cargo test -p mimlys --test zz_side_by_side -- --nocapture
+        env:
+          ZZ_ROUNDS: "100"
+          ZZ_BLOCKS: "5"
