@@ -371,6 +371,86 @@ fn req_sched_002_task_show_and_task_list_say_that_a_task_is_stalled_through_a_da
     assert_eq!(env.events(&stalled), events);
 }
 
+/// Handoff 018b-9, item 1: `daemon status` names a stalled task, in text and in `--json`, with its
+/// failure and that the next start recovers it, in the words `daemon stop` uses; the task that has
+/// a step is not named; `task show` says the same failure. With no stalled task, the text has no
+/// such line and `--json` has no `stalled` field.
+#[test]
+fn req_cli_008_served_daemon_status_names_a_stalled_task_and_has_none_to_name_otherwise() {
+    // Nothing stalled: a daemon with one task running its step, and one with no task at all.
+    {
+        let env = Env::one_write_then_a_slow_request();
+        env.start();
+        let (code, text, stderr) = env.run(&["daemon", "status"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(!text.contains("stalled"), "{text}");
+        assert!(
+            env.json(&["daemon", "status"])["daemon"]
+                .get("stalled")
+                .is_none()
+        );
+        let running = env.waiting_task(1);
+        let (code, stdout, stderr) = env.run(&["approve", &running, "--detach"]);
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+        env.until_state(&running, "running");
+        let (code, text, stderr) = env.run(&["daemon", "status"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(text.contains(&format!("running {running}")), "{text}");
+        assert!(!text.contains("stalled"), "{text}");
+        let status = env.json(&["daemon", "status"]);
+        assert_eq!(status["daemon"]["running_tasks"], json!([running]));
+        assert!(status["daemon"].get("stalled").is_none(), "{status}");
+    }
+
+    let env = Env::two_writes_then_a_slow_request();
+    let (stalled, running) = one_stalled_one_running(&env);
+
+    // Text: one line for the stalled task, with its failure and that the next start recovers it;
+    // none for the other.
+    let (code, text, stderr) = env.run(&["daemon", "status"]);
+    assert_eq!(code, 0, "{stderr}");
+    let named: Vec<&str> = text.lines().filter(|l| l.contains("stalled")).collect();
+    assert_eq!(named.len(), 1, "one line for the one stalled task: {text}");
+    assert!(named[0].contains(&stalled), "{text}");
+    assert!(named[0].contains(FAILURE), "{text}");
+    assert!(named[0].contains("the next start recovers it"), "{text}");
+    assert!(!named[0].contains(&running), "{text}");
+    // The words are `daemon stop`'s.
+    assert!(
+        named[0].contains(&format!("task {stalled} is stalled: no step runs it (")),
+        "{text}"
+    );
+
+    // `--json`: `daemon.stalled: [{task_id, error}]`, and only that task.
+    let status = env.json(&["daemon", "status"]);
+    let list = status["daemon"]["stalled"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{status}");
+    assert_eq!(list[0]["task_id"], stalled, "{status}");
+    assert_eq!(list[0].as_object().unwrap().len(), 2, "{status}");
+    let error = list[0]["error"].as_str().unwrap();
+    assert!(error.contains(FAILURE), "{status}");
+
+    // `task show` and `task list` agree: the same failure, for the same task.
+    let view = env.view(&stalled);
+    assert_eq!(view["stalled"]["error"], error, "{view}");
+    let listed = env.json(&["task", "list"]);
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["task_id"] == stalled)
+        .unwrap();
+    assert_eq!(row["stalled"]["error"], error, "{listed}");
+
+    // `status` (the headline command) says the mode, and the first line of `daemon status`.
+    let (code, headline, stderr) = env.run(&["status"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        headline.contains("mode: served by the daemon"),
+        "{headline}"
+    );
+}
+
 /// Item 1, through the daemon: **every follower of a task whose step failed is answered with the
 /// failure, whichever asks first, and one that attaches later too.** The first is a command that
 /// follows the task, as it always was; the others speak the daemon's protocol (`failure`, `attach`),

@@ -283,8 +283,9 @@ pub fn daemon_queued_not_started(task_id: &str) -> String {
     )
 }
 
-/// `daemon stop`: a task that no step ran, which the stop could not pause (external design §19;
-/// handoff 018b-8). It is `running` in the store, with the failure of its step.
+/// `daemon stop` and `daemon status`: a task that no step runs, which the stop could not pause
+/// (external design §19; handoffs 018b-8 and 018b-9). It is `running` in the store, with the
+/// failure of its step.
 pub fn daemon_stalled(task_id: &str, error: &str) -> String {
     format!(
         "task {task_id} is stalled: no step runs it ({error}); it stays `running`, and the next start recovers it"
@@ -422,6 +423,10 @@ pub fn daemon_status_lines(
     }
     for id in &status.waiting_user {
         lines.push(format!("  waiting for you {id}"));
+    }
+    // A task no step runs: the words of `daemon stop` (handoff 018b-9).
+    for task in &status.stalled {
+        lines.push(format!("  {}", daemon_stalled(&task.task_id, &task.error)));
     }
     lines.push(format!(
         "idle exit: {}",

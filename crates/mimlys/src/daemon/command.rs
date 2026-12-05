@@ -1646,7 +1646,7 @@ pub fn daemon_json(
     same_configuration: bool,
     tail: Option<Vec<String>>,
 ) -> serde_json::Value {
-    json!({
+    let mut daemon = json!({
         "running": true,
         "pid": status.pid,
         "version": status.runtime_version,
@@ -1667,7 +1667,12 @@ pub fn daemon_json(
         "log": status.log,
         "idle_secs": status.idle_secs,
         "log_tail": tail,
-    })
+    });
+    // Present only when a task is stalled, as in a stop's report (handoff 018b-9).
+    if !status.stalled.is_empty() {
+        daemon["stalled"] = json!(status.stalled);
+    }
+    daemon
 }
 
 /// What `status` finds of the daemon of this data directory (external design §19.5; REQ-ARCH-009).
