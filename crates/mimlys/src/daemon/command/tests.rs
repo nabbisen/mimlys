@@ -38,6 +38,28 @@ fn req_cli_008_two_stops_list_each_task_once_and_paused_before_queued() {
     );
 }
 
+/// Handoff 018b-8: a task the first daemon could not pause (stalled) and the second daemon paused
+/// is paused, and is not named as stalled too.
+#[test]
+fn ed_19_a_task_that_the_first_daemon_left_stalled_and_the_second_paused_is_listed_as_paused() {
+    let mut stopped = Stopped {
+        pid: 1,
+        also: Vec::new(),
+        paused: Vec::new(),
+        queued: Vec::new(),
+        stalled: vec![stalled("a", "gone"), stalled("s", "no workspace")],
+        held: None,
+    };
+    stopped.add(Answered {
+        pid: 2,
+        paused: ids(&["a"]),
+        queued: Vec::new(),
+        stalled: Vec::new(),
+    });
+    assert_eq!(stopped.paused, ids(&["a"]));
+    assert_eq!(stopped.stalled, vec![stalled("s", "no workspace")]);
+}
+
 fn stalled(task_id: &str, error: &str) -> crate::daemon::wire::StalledTask {
     crate::daemon::wire::StalledTask {
         task_id: task_id.to_owned(),
