@@ -1,0 +1,46 @@
+# Throwaway (handoff 018g-3, repeated runs on Windows): never to be merged.
+name: throwaway 018g-3 windows
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    name: repeat (windows, ${{ matrix.code.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        code:
+          - { name: fixed, sha: 6e819a7f7a4d8db2592000f84b279c8b62519f1d }
+          - { name: before the fix, sha: f26b724bb1264bee52176197b2c84924f647ed2c }
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: the item 5 tests, 60 times
+        shell: bash
+        run: |
+          git checkout ${{ matrix.code.sha }} -- crates
+          cargo test -p mimlys --features test-bins --test daemon_lifecycle --no-run
+          pass=0
+          fail=0
+          for i in $(seq 1 60); do
+            if cargo test -q -p mimlys --features test-bins --test daemon_lifecycle -- ed_19_5_ > run.log 2>&1; then
+              pass=$((pass + 1))
+            else
+              fail=$((fail + 1))
+              echo "--- run $i failed"
+              grep -E "FAILED|panicked|did not greet|\"error\"" run.log || tail -40 run.log
+            fi
+            grep 'test result' run.log || true
+          done
+          echo "REPEATED (${{ matrix.code.name }}): $pass of 60 runs passed, $fail failed"
