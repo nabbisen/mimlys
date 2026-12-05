@@ -1,6 +1,6 @@
 # Handoff 018b — `mimlys demo` and `mimlys init` (release 0.15, phase 2)
 
-**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 landed at `a9a52e0`** (`.git-exclude/reviewed/handoff-018b-5/README.md`); **018b-6 landed at `3fe8f1d`** (`.git-exclude/reviewed/handoff-018b-6/README.md`); **018b-7 is ready** (below).
+**Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 landed at `a9a52e0`** (`.git-exclude/reviewed/handoff-018b-5/README.md`); **018b-6 landed at `3fe8f1d`** (`.git-exclude/reviewed/handoff-018b-6/README.md`); **018b-7 landed at `fac52e8`** (`.git-exclude/reviewed/handoff-018b-7/README.md`); **018b-8 is ready** (below).
 
 **RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 5 and 6, with the note of 2026-12-02 on decision 5. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
@@ -174,7 +174,7 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 
 ## After review: 018b-7
 
-**Status (2026-12-04): ready.** One PR. §10.1 is amended first: "Every decision that would set such a task running is refused the same way", and "A step that nevertheless cannot read its task's profile halts the task".
+**Status (2026-12-06): done** (landed at `fac52e8`). One PR. §10.1 is amended first: "Every decision that would set such a task running is refused the same way", and "A step that nevertheless cannot read its task's profile halts the task".
 
 **The finding** (018b-6's question 1, confirmed in the code). A task waits at its card, and its profile is then taken out of the configuration.
 - **What happens:** `approve` records the approval and sets the task running. Only the next step reads the profile, and fails with `invalid_request`.
@@ -204,3 +204,36 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 2. item 2's halt removed: its test fails.
 
 **Return:** `.git-exclude/review-requests/018b-7-after-review/README.md`, with CI's skips against the baseline. A CHANGELOG entry under `### Fixed`.
+
+## After review: 018b-8
+
+**Status (2026-12-06): ready.** One PR, on `main` at or after the commit that carries this section. The external design is amended first:
+- §5.2: `profile_not_in_policy` among the rules of a halt `policy`;
+- the driver section: "A step that fails answers every follower", and what "stalled" means;
+- §19: `daemon stop` lists the stalled tasks.
+
+1. **Every follower is answered** (the lead's point 2). Today the step's failure is taken once, so a second follower already waiting is never answered. Keep the failure for the task until a decision hands it over, and answer every follower with it, waiting or attaching. A follower that attaches later is answered with the kept failure; it does not step the task again.
+2. **`daemon stop` names what it could not pause** (the lead's point 3). A stalled task is listed apart from the paused ones: its id, its failure, and that the next start recovers it. Text and `--json` (`stalled: [{task_id, error}]`, absent when empty).
+3. **A stalled task is visible.** Through a daemon, `task show` and `task list` say that the task is stalled, with its failure. The store's state stays `running`; nothing is written for it. Say how the client learns it from the daemon.
+4. **Two things not explained, to be explained** (the lead's point 5):
+   - **Mutation 12 ended in 2.6 s** where the unfixed code hung. Say why, from the code. If a stop can take a stalled task for one to pause in some order and not in another, the test must hold in both.
+   - **018b-6's served `approval_card` test passes** although its daemon is not restarted for the edited configuration. A test that passes for a reason other than the one it names must be found out. Say what it really exercises. If it does not reach the served path it names, make it.
+
+**Answered:**
+- **Item 3's finding (the served approve returns; the hang was `stop`):** accepted. It closes the question.
+- **A revocation is not refused** for a missing profile: accepted. A revocation narrows what a task may do, and is never refused for that. The step then halts the task `policy`.
+- **Mutations 6, 13 and 14:** accepted, as the request explains.
+- **The rule slips** (one `cd` with an absolute path, cargo without `RUST_TEST_THREADS` twice): noted, and owned in the request. Keep to the rules.
+
+**Tests:**
+- item 1: two followers of one task, both waiting when its step fails; both are answered. A third, attaching later, is answered with the kept failure;
+- item 2: served, `daemon stop` with one paused and one stalled task lists both, each in its place;
+- item 3: `task show` of a stalled task, through a daemon;
+- item 4: as the explanation finds.
+
+**Mutations:**
+1. the failure taken by the first follower, as today: item 1's test fails;
+2. `stop` leaves the stalled task out of its report: item 2's test fails;
+3. the failure cleared before the hand-over: item 1's third follower is not answered, and the test fails.
+
+**Return:** `.git-exclude/review-requests/018b-8-after-review/README.md`, with CI's skips against the baseline, and a CHANGELOG line under `### Fixed` for items 1 and 2. Every commit is signed off (`git commit -s`).

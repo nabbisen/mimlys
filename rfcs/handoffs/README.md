@@ -106,6 +106,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 19 | [018d-8 After review: one command shown once, a label over its own block, ASCII commands, the platform word last](./018d-the-book/implementation-handoff.md#after-review-018d-8) | RFC 018 | 018d-7 |
 | 20 | [018g-3 After review: a daemon that finds a daemon holding the store exits at once; `daemon stop` has one bound; a daemon met while it ends is no failure](./018g-the-socket-appears-whole/implementation-handoff.md#after-review-018g-3) | REQ-CLI-008 | 018g-2 |
 | 21 | [018g-4 After review: measured side by side; the record goes last; reports never wait; a command says whether it acted](./018g-the-socket-appears-whole/implementation-handoff.md#after-review-018g-4) | REQ-CLI-008 | 018g-3 |
+| 22 | [018b-8 After review: every follower answered; daemon stop names a stalled task; two findings explained](./018b-demo-and-init/implementation-handoff.md#after-review-018b-8) | RFC 018 | 018b-7 |
 
 ## Release 0.14
 
