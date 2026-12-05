@@ -67,7 +67,10 @@ mimlys daemon stop                               # pause what runs, list it, end
 - **`daemon status`** shows the daemon's process, version, uptime and where it listens (a socket
   on Linux and macOS, a named pipe on Windows), whether your configuration file differs from the
   one it read, its clients (counted as processes, with their connections beside them), the tasks
-  it runs and those in line. `--log` adds the tail of its log. **It looks once and waits for
+  it runs and those in line, and **each stalled task** (see `daemon stop` above), with the failure
+  of its step and that the next start recovers it, in the same words (`stalled` in `--json`, left
+  out when no task is stalled). A stalled task is still `running` in the store, so it is also in
+  the list of running tasks. `--log` adds the tail of its log. **It looks once and waits for
   nothing:** a daemon that holds the store and does not answer is named, with its process id, as
   starting or ending. `status` says the same.
 
