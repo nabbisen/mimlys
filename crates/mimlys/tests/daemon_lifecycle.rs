@@ -1415,6 +1415,38 @@ fn ed_19_5_under_on_demand_a_command_that_meets_an_ending_daemon_starts_another(
     );
 }
 
+/// External design §19.5 (handoff 018g-3, item 5): **`daemon start` that meets an ending daemon
+/// starts another** once the store is free: the ending one is not "already running", and its
+/// refusal is not the command's. The process that the start made has ended, having lost the store
+/// to the ending daemon (the debug seam), before that one is let go.
+/// (`mutation: daemon start refused by an ending daemon`)
+#[test]
+fn ed_19_5_daemon_start_beside_an_ending_daemon_starts_another() {
+    let env = Env::new();
+    let ending = Ending::start(&env);
+    ending.wait("refusing");
+    let at_the_store = env.data.path().join("at-the-store");
+    std::fs::create_dir_all(&at_the_store).unwrap();
+    std::fs::write(at_the_store.join("go-before"), "").unwrap();
+    let mut start = Spawned::start(
+        &env,
+        "start",
+        &["daemon", "start"],
+        &[("MIMLYS_DAEMON_HOLD_AT_THE_STORE", at_the_store.as_os_str())],
+    );
+    start.wait_for_marker(&at_the_store.join("gave-up"));
+    std::fs::write(at_the_store.join("go-gave-up"), "").unwrap();
+    ending.go_all();
+    assert_eq!(
+        start.ended(),
+        Some(0),
+        "{}\n{}",
+        start.stdout(),
+        start.stderr()
+    );
+    assert_eq!(env.status()["running"], true);
+}
+
 /// External design §19.5 (handoff 018g-3, item 5): **`daemon status` that meets an ending daemon
 /// waits for it and says that none runs.** (`mutation: daemon status refused by an ending daemon`)
 #[test]
