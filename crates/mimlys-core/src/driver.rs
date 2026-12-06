@@ -506,7 +506,14 @@ impl Driver {
 
     /// Takes the task over, if it is not owned already: **a decision handed the task over**, and
     /// what a failed step of it left (its failure, its stall) is over.
+    ///
+    /// **A task that waits in line to be driven is not handed over here** (a pause, a follower or a
+    /// reply that shows it `running` would take it out of its turn): the line hands it over when
+    /// its turn comes.
     pub fn hand_over(&self, task_id: TaskId) {
+        if self.line().is_some_and(|l| l.drives.contains(&task_id)) {
+            return;
+        }
         if let Some(mut line) = self.line() {
             let now = self.runtime.now();
             line.since.entry(task_id).or_insert(now);
@@ -526,9 +533,7 @@ impl Driver {
     /// of the task is run again for it, which would fail the same way and take the failure from
     /// the followers that wait.
     pub fn attach(&self, task_id: TaskId) {
-        // A task that waits in line to be driven is handed over in its turn, not by a follower.
-        let waits_to_be_driven = self.line().is_some_and(|l| l.drives.contains(&task_id));
-        if !self.stalled().contains(&task_id) && !waits_to_be_driven {
+        if !self.stalled().contains(&task_id) {
             self.hand_over(task_id);
         }
     }

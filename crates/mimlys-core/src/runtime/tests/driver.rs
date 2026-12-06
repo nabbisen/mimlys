@@ -619,6 +619,67 @@ fn req_sched_001_a_start_drives_what_its_recovery_set_running_in_order() {
     assert_eq!(h.state(second), TaskState::Running);
 }
 
+/// Two tasks `running` in the store that a start recovered and drives: (the driver, the harness,
+/// the one that takes the place, the one that waits).
+fn two_recovered() -> (Driver, Harness, TaskId, TaskId) {
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let first = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/a", false)))
+            .into_result()
+            .unwrap(),
+    );
+    h.persistence.fail_write("step_started");
+    assert_eq!(futures_block(driver.step_once()), Turn::Failed(first));
+    let second = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/b", false)))
+            .into_result()
+            .unwrap(),
+    );
+    driver.runtime().clear_stepless(first);
+    let driver = Driver::with_line(Arc::clone(driver.runtime()));
+    driver.drive_recovered(&h.session, &[first, second]);
+    assert!(driver.owns(first) && !driver.owns(second));
+    (driver, h, first, second)
+}
+
+/// Handoff 018b-11, item 2: **a stop does not list a task that waited to be driven** as one to
+/// resume (it is `running` in the store: a resume would be refused), and it is still out of what
+/// LIM-X1 counts and of what the stop waits for, so that nothing waits for a pause no step takes.
+/// (`mutation: the line's drain lists a task that waited to be driven`)
+#[test]
+fn req_sched_001_a_stop_does_not_list_a_task_that_waited_to_be_driven() {
+    let (driver, _h, first, second) = two_recovered();
+    assert_eq!(driver.drain_waiting(), Vec::<TaskId>::new());
+    assert!(driver.waiting().is_empty());
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![first]);
+    assert!(!driver.owns(second));
+}
+
+/// Handoff 018b-11, item 2: a task that waits to be driven keeps its place for a pause (it has no
+/// step to take it: the pause is taken at its first boundary) and for a follower (the line hands it
+/// over in its turn); a cancel ends its wait.
+/// (`mutation: a pause takes a task that waits to be driven out of the line`; `mutation: a follower
+/// takes a task that waits to be driven out of the line`)
+#[test]
+fn req_sched_001_a_task_that_waits_to_be_driven_keeps_its_place_for_a_pause_and_a_follower() {
+    let (driver, h, _first, second) = two_recovered();
+    driver
+        .handle(request(&h, Request::PauseTask { task_id: second }))
+        .into_result()
+        .unwrap();
+    assert!(driver.queued(second).is_some(), "a pause leaves it in line");
+    driver.attach(second);
+    assert!(!driver.owns(second), "a follower does not hand it over");
+    driver
+        .handle(request(&h, Request::CancelTask { task_id: second }))
+        .into_result()
+        .unwrap();
+    assert!(driver.queued(second).is_none(), "a cancel ends the wait");
+    assert!(driver.waiting().is_empty());
+}
+
 /// Handoff 018b-11, item 2: with nothing recovered, nothing is driven.
 #[test]
 fn req_sched_001_a_start_with_nothing_recovered_drives_nothing() {
