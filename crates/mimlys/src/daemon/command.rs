@@ -1508,10 +1508,12 @@ fn state_after_start(
 }
 
 /// `daemon restart`: one line for each task the stop found stalled, after the start's line, with
-/// the state the task is in now, read from the store as `task show` reads it. A read that fails is
+/// the state the task is in now, read as `task show` reads it: the record, and the new daemon's own
+/// list of the tasks no step runs over it (handoff 018b-11: the start can drive a recovered task,
+/// which can stall again at once, and the store alone says `running` of it). A read that fails is
 /// said on standard error naming `mimlys task show <id>`, and the restart goes on. Returns the
-/// entries of `daemon.stalled`: the failure the stop reported, and the state and halt reason read
-/// (neither, for a task that could not be read).
+/// entries of `daemon.stalled`: the failure the stop reported, the state and halt reason read
+/// (neither, for a task that could not be read), and `stalled_again` for a task that stalled again.
 fn say_stalled_after_start(
     loaded: &Loaded,
     out: &Output,
@@ -1521,10 +1523,19 @@ fn say_stalled_after_start(
         return Vec::new();
     }
     let app = crate::app::ReadApp::open(loaded.clone()).map_err(|e| e.to_string());
+    // What the daemon says no step runs, asked once, after the record is read of each task: the
+    // order `task show` has.
+    let again = |task_id: &str, read: &Result<(String, serde_json::Value), String>| {
+        read.is_ok()
+            .then(|| stalled_in(loaded))
+            .and_then(|now| now.into_iter().find(|s| s.task_id == task_id))
+    };
     stalled
         .iter()
         .map(|task| {
-            let (entry, said) = after_start_of(state_after_start(&app, &task.task_id), task);
+            let read = state_after_start(&app, &task.task_id);
+            let again = again(&task.task_id, &read);
+            let (entry, said) = after_start_of(read, again.as_ref(), task);
             match said {
                 Ok(line) => out.line(line),
                 Err(diagnostic) => crate::output::diag(diagnostic),
@@ -1539,6 +1550,7 @@ fn say_stalled_after_start(
 /// failed). The entry carries `state` and `halt_reason` only when the task was read.
 fn after_start_of(
     read: Result<(String, serde_json::Value), String>,
+    again: Option<&wire::StalledTask>,
     task: &wire::StalledTask,
 ) -> (serde_json::Value, Result<String, String>) {
     let mut entry = json!({ "task_id": task.task_id, "error": task.error });
@@ -1548,10 +1560,17 @@ fn after_start_of(
             if let Some(reason) = record.get("halt_reason") {
                 entry["halt_reason"] = reason.clone();
             }
-            (
-                entry,
-                Ok(messages::daemon_stalled_now(&task.task_id, &words)),
-            )
+            // A task the start drove and that stalled again: `{error}`, the shape of `task show
+            // --json`'s `stalled`. Only a task the record says is `running` can be one.
+            let again = again.filter(|_| record["state"] == "running");
+            let line = match again {
+                Some(again) => {
+                    entry["stalled_again"] = json!({ "error": again.error });
+                    messages::daemon_stalled_again_now(&task.task_id, &words, &again.error)
+                }
+                None => messages::daemon_stalled_now(&task.task_id, &words),
+            };
+            (entry, Ok(line))
         }
         Err(why) => (
             entry,

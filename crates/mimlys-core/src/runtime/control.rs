@@ -1148,8 +1148,9 @@ impl Runtime {
         // A task whose backend or profile the configuration no longer has is not started, and
         // stays as it was.
         self.ensure_startable(&task)?;
-        // At most LIM-X1 tasks run at once (REQ-SCHED-001).
-        let running = self.deps.persistence.tasks_in_state("running")?;
+        // At most LIM-X1 tasks run at once (REQ-SCHED-001). **The tasks a step runs:** a stalled
+        // task is `running` in the store, and holds no place (handoff 018b-11).
+        let running = self.running_tasks()?;
         if running.len() >= LIM_X1_RUNNING_TASKS && !running.contains(&task_id) {
             return Err(RuntimeError::Conflict {
                 detail: format!(

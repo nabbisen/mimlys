@@ -195,6 +195,51 @@ impl Env {
         wire::read(&mut stream).unwrap()
     }
 
+    /// As [`Env::run`], held to `secs`: `None` when the command did not end by then (it is killed).
+    /// A command that waits in the daemon's line, behind a task no step runs, ends this way, and the
+    /// test fails by its own bound, never by hanging.
+    fn run_within(&self, args: &[&str], secs: u64) -> Option<(i32, String, String)> {
+        use std::process::Stdio;
+        let mut cmd = self.world.command(Some(&self.config), args);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let begun = Instant::now();
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                let out = child.wait_with_output().unwrap();
+                return Some((
+                    out.status.code().unwrap_or(-1),
+                    String::from_utf8_lossy(&out.stdout).into_owned(),
+                    String::from_utf8_lossy(&out.stderr).into_owned(),
+                ));
+            }
+            if begun.elapsed() >= Duration::from_secs(secs) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The daemon is killed at once, as a crash would end it, and the store is free again.
+    fn kill_the_daemon(&self) {
+        let pid = self.daemon_pid().expect("a daemon to kill");
+        common::kill_pid(pid);
+        let begun = Instant::now();
+        while common::pid_alive(pid) || {
+            mimlys_persist::lock_state(&self.world.data()) != mimlys_persist::LockState::Free
+        } {
+            assert!(
+                begun.elapsed() < Duration::from_secs(30),
+                "the killed daemon's store is not free"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn daemon_pid(&self) -> Option<u32> {
         let (_, status) = self.world.json(Some(&self.config), &["daemon", "status"]);
         status["daemon"]["pid"]
@@ -583,6 +628,12 @@ fn req_cli_008_served_daemon_restart_json_has_the_stalled_task_with_its_state() 
 /// Handoff 018b-10, `recovery.auto_resume = true`: the start sets the recovered task running again,
 /// and the line says so, because it reads the task and does not assume that a recovery halts it. It
 /// says what `task show` says just after, and the task is still not resumed by the restart.
+///
+/// Handoff 018b-11, item 3: the start **drives** the recovered task (item 2), and its workspace is
+/// still gone, so its step fails again at once: the line says that it stalled again, with the
+/// failure, as `task show` does, and never merely `running`. (The restart reads the task after the
+/// start has answered and the store is open; the failing step needs no model request. That is an
+/// order, not a guarantee: the line is held to what `task show` says once the stall is seen.)
 #[test]
 fn req_cli_008_served_daemon_restart_reads_the_state_a_recovery_under_auto_resume_leaves() {
     let env = Env::two_writes_then_a_slow_request_auto_resuming();
@@ -592,14 +643,22 @@ fn req_cli_008_served_daemon_restart_reads_the_state_a_recovery_under_auto_resum
     assert_eq!(code, 0, "{stdout}\n{stderr}");
     let said = restart_lines_of(&stdout, &stalled);
     assert_eq!(said.len(), 1, "{stdout}");
+    env.until_stalled(&stalled);
     let shown = shown_state(&env, &stalled);
+    let error = env.view(&stalled)["stalled"]["error"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(
         said[0],
-        format!("task {stalled}, stalled before the restart, is now {shown}"),
+        format!(
+            "task {stalled}, stalled before the restart, is now {shown}, and stalled again: no step runs it ({error}); it stays `running`, and the next start recovers it"
+        ),
         "{stdout}"
     );
     // Not the state of the default: nothing in the line is written without reading the task.
     assert!(!shown.starts_with("halted"), "{shown}");
+    assert_eq!(shown, "running", "{shown}");
     assert_eq!(env.view(&stalled)["task"]["state"], "running");
     // What the stop paused is the restart's to resume (it is said by name, in whichever words the
     // daemon's answer gives); the stalled task never is.
@@ -686,4 +745,262 @@ fn req_sched_002_every_follower_of_a_stalled_task_is_answered_through_the_daemon
     assert_eq!(status.stalled[0].task_id, id);
     assert_eq!(status.stalled[0].error, second.to_string());
     assert_eq!(env.view(&id)["task"]["state"], "running");
+}
+
+/// How long a command that must not wait in line is given (handoff 018b-11). It is far longer than
+/// a step of the fake backend, and a command that waits for a stalled task would wait for ever.
+const NOT_IN_LINE_SECS: u64 = 40;
+
+/// A stalled task, and nothing else: `waiting_task(1)` approved after its workspace was removed.
+fn one_stalled(env: &Env) -> String {
+    env.start();
+    let stalled = env.waiting_task(1);
+    env.remove_the_workspace(&stalled);
+    let (code, stdout, stderr) = env.run(&["approve", &stalled, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_stalled(&stalled);
+    stalled
+}
+
+/// Handoff 018b-11, item 1 (REQ-SCHED-001, LIM-X1): **a stalled task holds no place.** With one
+/// stalled, `mimlys run` of another task runs its step and ends: it is not queued behind the task no
+/// step runs. Held to its own bound, so that the unfixed daemon fails the test and does not hang it.
+#[test]
+fn req_sched_001_a_stalled_task_holds_no_place_for_a_run() {
+    let env = Env::new(&json!([write(), write()]));
+    let stalled = one_stalled(&env);
+
+    let scope = env.world.dir.path().join("scope9");
+    std::fs::create_dir_all(&scope).unwrap();
+    let (code, stdout, stderr) = env
+        .run_within(
+            &[
+                "--json",
+                "run",
+                "another",
+                "--scope",
+                scope.to_str().unwrap(),
+                "--profile",
+                PROFILE,
+            ],
+            NOT_IN_LINE_SECS,
+        )
+        .unwrap_or_else(|| {
+            panic!(
+                "`run` waited in line behind the stalled task {stalled}: {}",
+                env.json(&["daemon", "status"])
+            )
+        });
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let made: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(
+        made["task"]["state"], "waiting_user",
+        "its step ran: {made}"
+    );
+    assert!(!stdout.contains("queued"), "{stdout}");
+    // It ran a step: the model's decision reached its approval card.
+    assert!(made["pending_approval"].is_object(), "{made}");
+    // The stalled task is still stalled, still `running` in the store.
+    let view = env.view(&stalled);
+    assert_eq!(view["task"]["state"], "running", "{view}");
+    assert!(view["stalled"]["error"].is_string(), "{view}");
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(status["daemon"]["running_tasks"], json!([]), "{status}");
+    assert_eq!(status["daemon"]["queued"], json!([]), "{status}");
+}
+
+/// Handoff 018b-11, item 1: the same for `task resume` of a paused task. The paused task is one the
+/// daemon ran a step of and paused at its boundary.
+#[test]
+fn req_sched_001_a_stalled_task_holds_no_place_for_a_resume() {
+    // The stalled task's write; the paused task's write; the slow request of the paused task's first
+    // step; and the decision of its step after the resume.
+    let env = Env::new(&json!([write(), write(), slow_read(), write()]));
+    env.start();
+    let stalled = env.waiting_task(1);
+    let paused = env.waiting_task(2);
+    env.remove_the_workspace(&stalled);
+    let (code, stdout, stderr) = env.run(&["approve", &stalled, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_stalled(&stalled);
+    let (code, stdout, stderr) = env.run(&["approve", &paused, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_state(&paused, "running");
+    let (code, stdout, stderr) = env.run(&["task", "pause", &paused]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_state(&paused, "paused");
+
+    let (code, stdout, stderr) = env
+        .run_within(&["--json", "task", "resume", &paused], NOT_IN_LINE_SECS)
+        .unwrap_or_else(|| {
+            panic!(
+                "`task resume` waited in line behind the stalled task {stalled}: {}",
+                env.json(&["daemon", "status"])
+            )
+        });
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(!stdout.contains("queued"), "{stdout}");
+    assert_eq!(env.view(&paused)["task"]["state"], "waiting_user");
+    assert_eq!(env.view(&stalled)["task"]["state"], "running");
+}
+
+/// Handoff 018b-11, item 1: `daemon status` shows the stalled task as stalled and the task that has
+/// a step as running, each once and apart. (Before, the stalled one was counted among the running.)
+#[test]
+fn req_sched_001_daemon_status_shows_a_stalled_task_as_stalled_and_the_other_as_running() {
+    let env = Env::two_writes_then_a_slow_request();
+    let (stalled, running) = one_stalled_one_running(&env);
+
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(
+        status["daemon"]["running_tasks"],
+        json!([running]),
+        "{status}"
+    );
+    let list = status["daemon"]["stalled"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{status}");
+    assert_eq!(list[0]["task_id"], stalled, "{status}");
+    let (code, text, stderr) = env.run(&["daemon", "status"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(text.contains("tasks: 1 running, 0 queued"), "{text}");
+    assert!(text.contains(&format!("running {running}")), "{text}");
+    assert!(!text.contains(&format!("running {stalled}")), "{text}");
+    assert!(
+        text.contains(&format!("task {stalled} is stalled")),
+        "{text}"
+    );
+    // The store's own word is not changed by it: `task list` still says `running` of both.
+    let listed = env.json(&["task", "list"]);
+    for id in [&stalled, &running] {
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| &r["task_id"] == id)
+            .unwrap();
+        assert_eq!(row["state"], "running", "{listed}");
+    }
+}
+
+/// Handoff 018b-11, item 2 (`recovery.auto_resume`): **a daemon drives a task its start's recovery
+/// set running,** with no command naming it. A daemon is killed while a step of a task runs; the next
+/// start recovers the task `running`, and its next step runs: it reaches its approval card. The
+/// unfixed daemon left it `running`, with no step, for its whole life.
+#[test]
+fn req_sched_001_a_daemon_drives_a_task_its_start_recovered_under_auto_resume() {
+    let env = Env::with(
+        &json!([write(), slow_read(), write()]),
+        "[policy.recovery]\nauto_resume = true\n",
+    );
+    env.start();
+    let id = env.waiting_task(1);
+    let (code, stdout, stderr) = env.run(&["approve", &id, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_state(&id, "running");
+    env.kill_the_daemon();
+    env.start();
+
+    // No command names the task from here: its step runs, and the model's next decision (the
+    // script starts again in the new process) reaches the approval it asks for.
+    env.until_state(&id, "waiting_user");
+    let view = env.view(&id);
+    assert!(view["pending_approval"].is_object(), "{view}");
+    assert!(view["stalled"].is_null(), "{view}");
+    assert!(
+        env.events(&id).iter().any(|e| e == "task.recovered"),
+        "{:?}",
+        env.events(&id)
+    );
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(status["daemon"]["running_tasks"], json!([]), "{status}");
+    assert_eq!(status["daemon"]["queued"], json!([]), "{status}");
+    assert!(status["daemon"].get("stalled").is_none(), "{status}");
+}
+
+/// Handoff 018b-11, item 2: with nothing to recover, no task is driven; and a task that waits for
+/// its user is left exactly as it was.
+#[test]
+fn req_sched_001_a_start_with_nothing_to_recover_drives_no_task() {
+    let env = Env::with(
+        &json!([write(), write()]),
+        "[policy.recovery]\nauto_resume = true\n",
+    );
+    env.start();
+    let id = env.waiting_task(1);
+    let before = env.events(&id);
+    env.kill_the_daemon();
+    env.start();
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(status["daemon"]["running_tasks"], json!([]), "{status}");
+    assert_eq!(status["daemon"]["queued"], json!([]), "{status}");
+    // Nothing runs later either: the task is as it was, and no event was added to it.
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(env.view(&id)["task"]["state"], "waiting_user");
+    assert_eq!(env.events(&id), before);
+}
+
+/// Handoff 018b-11, item 2: **each takes the place or waits in line, and a task whose step fails
+/// stalls and the line goes on.** A stalled task and a running one are both `running` when the daemon
+/// is killed; the start recovers both and drives both. The stalled one's workspace is still gone, so
+/// its step fails again and it stalls again; the other reaches its approval card, whichever of them
+/// the recovery found first.
+#[test]
+fn req_sched_001_two_recovered_tasks_are_driven_and_a_stall_does_not_hold_the_line() {
+    let env = Env::with(
+        &json!([write(), write(), slow_read()]),
+        "[policy.recovery]\nauto_resume = true\n",
+    );
+    let (stalled, running) = one_stalled_one_running(&env);
+    env.kill_the_daemon();
+    env.start();
+
+    env.until_state(&running, "waiting_user");
+    env.until_stalled(&stalled);
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(status["daemon"]["running_tasks"], json!([]), "{status}");
+    assert_eq!(status["daemon"]["queued"], json!([]), "{status}");
+    let list = status["daemon"]["stalled"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{status}");
+    assert_eq!(list[0]["task_id"], stalled, "{status}");
+    assert!(env.view(&running)["pending_approval"].is_object());
+}
+
+/// Handoff 018b-11, item 3, `--json`: the entry of a task that the start drove and that stalled again
+/// carries `stalled_again: {error}` beside `state`, the shape of `task show --json`'s `stalled`; the
+/// entry of one that did not has none (the default configuration halts it).
+#[test]
+fn req_cli_008_served_daemon_restart_json_says_a_task_stalled_again_and_only_then() {
+    let env = Env::two_writes_then_a_slow_request_auto_resuming();
+    let (stalled, running) = one_stalled_one_running(&env);
+    let restarted = env.json(&["daemon", "restart"]);
+    let list = restarted["daemon"]["stalled"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{restarted}");
+    let entry = &list[0];
+    assert_eq!(entry["task_id"], stalled, "{restarted}");
+    assert_eq!(entry["state"], "running", "{restarted}");
+    env.until_stalled(&stalled);
+    let shown = env.view(&stalled);
+    assert_eq!(entry["stalled_again"], shown["stalled"], "{restarted}");
+    assert!(
+        entry["stalled_again"]["error"]
+            .as_str()
+            .unwrap()
+            .contains(FAILURE),
+        "{restarted}"
+    );
+    assert!(entry.get("halt_reason").is_none(), "{restarted}");
+    assert_eq!(
+        restarted["daemon"]["resumed"],
+        json!([running]),
+        "{restarted}"
+    );
+
+    // The default configuration: the recovery halts it, and nothing stalled again.
+    let env = Env::two_writes_then_a_slow_request();
+    let (stalled, _) = one_stalled_one_running(&env);
+    let restarted = env.json(&["daemon", "restart"]);
+    let entry = &restarted["daemon"]["stalled"][0];
+    assert_eq!(entry["task_id"], stalled, "{restarted}");
+    assert_eq!(entry["state"], "halted", "{restarted}");
+    assert!(entry.get("stalled_again").is_none(), "{restarted}");
 }

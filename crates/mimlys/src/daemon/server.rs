@@ -946,9 +946,11 @@ impl Served {
         };
         // One task runs at a time (LIM-X1), the probe's own included: with one running, the
         // runtime would refuse the probe's task with no name to give. Said here, naming it.
+        // The store's own list: the probe's runtime counts the tasks `running` in the store, a
+        // stalled one among them, which no step runs but which it cannot tell from one that runs.
         if let Some(running) = self
             .runtime
-            .running_tasks()
+            .running_in_store()
             .ok()
             .and_then(|r| r.first().copied())
         {
@@ -1306,6 +1308,17 @@ pub async fn serve(
     let runtime = Arc::clone(app.runtime()?);
     let transport = InProcess::with_line(Arc::clone(&runtime));
     transport.start_driving();
+    // **Every task the start's recovery set running is driven** (handoff 018b-11; external design
+    // §19, `recovery.auto_resume`), in the order the recovery found them, before any client is
+    // served: each takes the place or waits in line, and its step runs. Without it nothing would
+    // step such a task, and it would hold the place for the daemon's life.
+    transport.drive_recovered(
+        &Session {
+            id: format!("pid:{}", std::process::id()),
+            os_user: os_user(),
+        },
+        &app.recovered.iter().map(|r| r.task_id).collect::<Vec<_>>(),
+    );
     let served = Arc::new(Served {
         config_hash: wire::config_hash(app.loaded.path.as_deref()),
         runtime,
