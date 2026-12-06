@@ -186,7 +186,7 @@ created ──▶ running ──▶ completed | failed | cancelled        termin
 | `halted` | `cancelled` | `cancel_task` | user |
 | `running` | `recovering` | runtime start | runtime |
 | `recovering` | `halted` | disposition of §16.3 (default) | runtime |
-| `recovering` | `running` | `recovery.auto_resume` and a clean disposition | runtime |
+| `recovering` | `running` | `recovery.auto_resume`, a clean disposition, and a daemon's start (from 018b-12: an embedded command's recovery halts the task `recovered`, §19) | runtime |
 | `recovering` | `cancelled` | `cancel_task` | user |
 
 **Plan first (REQ-TASK-015; RFC 015 decision 6 and Amendment 1, from 0.13).** A task created with `--plan-first` (`task.created` records `plan_first: true`) is gated until the user approves a plan:
@@ -714,7 +714,7 @@ integrity check (LIM-P5) ──▶ CONS-01 … CONS-08 ──▶ for every task 
      no action in flight → halted(recovered)
    a promotion recorded `applying` → its applied entries restored from its backup → recorded `failed`, listed (§14.5)
    a task found in recovering (a crash during recovery) → recovered again from the start; every step above is idempotent (audit A-18)
-   recovery.auto_resume = true and a restored or empty disposition → running instead of halted
+   recovery.auto_resume = true and a restored or empty disposition → running instead of halted, at a daemon's start only (from 018b-12; an embedded command has no process to drive it, so it halts the task recovered)
 expired approvals and questions → rejected(expired) → halted
 orphan processes of a previous runtime → terminated where identifiable
 pending snapshot journals → finished when their row exists, undone otherwise (no orphan, nothing collected)
@@ -1070,6 +1070,10 @@ One daemon per operating-system user and data directory serves the control API (
 - **The daemon's driver owns every client's tasks:** LIM-X1 and LIM-X2 are counted across them, and the engine gate is the daemon's. Its clients take no registry slots, and the daemon is recorded in the registry, so that the machine view of `status` shows it.
 - **A stalled task holds no place** (from 018b-11). LIM-X1 counts the tasks a step runs, and a stalled task (driver section) is not one. When a task stalls, the next task in line starts, as when a task leaves `running`; a task started later does not wait behind it. `daemon status` names it as stalled, apart from the task that runs (review of 018b-10: a stalled task held the one place, so every later task waited behind a task no step runs, until the daemon's next start).
 - **A daemon drives every task its start's recovery set running** (from 018b-11; `recovery.auto_resume`, §16.3). In the order the recovery found them, each takes the place or waits in line, as a resumed task does, and its step runs. A task the recovery set running is never left `running` with no step and no stall (review of 018b-10: nothing stepped such a task, and it held the place for the daemon's life).
+- **A task that waits in line with no step in flight is at its boundary** (from 018b-12). A task the start's recovery set running, or a decision set running behind the task that holds the place, waits in line `running` in the store. A pause, the user's or a stop's, pauses it at once and takes it out of the line. `daemon stop` lists it as paused, and `daemon restart` resumes it. A stop never leaves a task that waited unnamed (review of 018b-11: it was listed nowhere).
+- **A decision waits for the place, as a resume does** (from 018b-12; REQ-SCHED-001). `approve`, `reject` and `answer`, and a `grant` or `revoke` that sets a task running, are recorded at once. If another task holds the place, the task waits in line behind it, `queued behind task <id>`, and its step runs in its turn. `daemon status` never shows more running tasks than LIM-X1 allows (review of 018b-11: three tasks were `running` at once, and their steps took turns).
+- **What the start found `running` and did not recover holds no place** (from 018b-12): a task whose record holds a word of a newer release, which the recovery leaves as it is (REQ-MAIN-006). The probe's own runtime counts what LIM-X1 counts, so `model probe` through a daemon is not refused for a stalled task.
+- **`recovery.auto_resume` is a daemon's** (from 018b-12). An embedded command has no process to drive a recovered task, so its recovery halts the task `recovered` (resume to continue), whatever `auto_resume` says. Without this, the task was left `running` with no step, recovered again by every command that writes, and every new task was refused `conflict` without naming it (review of 018b-11, item 4b). The `conflict` of LIM-X1 names the task that holds the place.
 - **A task that waits in line says so:** `queued behind task <id>, running since <time>`. **The wait is recorded** (`task.line_changed`, §17.1), and `metrics` counts it (`line_wait_ms`, `line_waits`), as an admission's wait is, so that the events explain a task that started late (the owner's re-review, 2026-11-29). The line's length and the clients connected are what `daemon status` shows now; they are not metrics.
 
 **Following and requests over the socket.**

@@ -291,7 +291,7 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 
 ## After review: 018b-11
 
-**Status (2026-12-06): ready.** One PR, on `main` at or after the commit that carries this section. The specification is amended first: §19 ("A stalled task holds no place", "A daemon drives every task its start's recovery set running", and `daemon restart` reads through the daemon), REQ-SCHED-001 and LIM-X1.
+**Status (2026-12-07): done** (landed at `a12837b`). One PR, on `main` at or after the commit that carries this section. The specification is amended first: §19 ("A stalled task holds no place", "A daemon drives every task its start's recovery set running", and `daemon restart` reads through the daemon), REQ-SCHED-001 and LIM-X1.
 
 018b-10's item 2 found what neither 018b-8 nor the review saw. The daemon's line counts the tasks the store says are `running` (`Driver::ahead_of`, `ahead_of_new`), and so does `Runtime::resume_task` (LIM-X1, REQ-SCHED-001). A task no step runs is still counted, so the line stops behind it.
 
@@ -336,3 +336,72 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 4. the restart reads the store alone: item 3's test fails, if it can be held.
 
 **Return:** `.git-exclude/review-requests/018b-11-after-review/README.md`, with CI's skips against the baseline, item 4's two reports, and a CHANGELOG line under `### Fixed` for items 1 and 2. Item 2 is a defect of 0.14.0 under `recovery.auto_resume`; say so in the line. Every commit is signed off (`git commit -s`).
+
+## After review: 018b-12
+
+**Status (2026-12-07): ready.** One PR, on `main` at or after the commit that carries this section. The specification is amended first:
+- §19, four bullets after "A daemon drives every task its start's recovery set running";
+- the transition table and §16.3's recovery (`recovery.auto_resume` at a daemon's start only);
+- REQ-SCHED-001 and REQ-PERS-007.
+
+This round closes what 018b-11 found. Every item keeps the form 018b-11 built: a task `running` in the store that waits in line, marked as no step running it. No change to the store; a wire change only where item 1 needs one.
+
+1. **A task that waits in line with no step in flight is at its boundary** (the request's question 1).
+   - **Today:** a pause leaves such a task in line, `daemon stop` lists it nowhere, and the next start recovers it again.
+   - **Wanted:** a pause, the user's or a stop's, pauses it at once (`running` → `paused`, as the loop's boundary does) and takes it out of the line.
+   - **`daemon stop`** lists it among the paused tasks, and `daemon restart` resumes it.
+   - This covers the tasks of item 2 too.
+2. **A decision waits for the place, as a resume does** (item 4a of the request; REQ-SCHED-001).
+   - **Today:** `approve`, `reject` and `answer` set a task running beside the one that runs.
+   - **Wanted:** the decision is recorded at once, as today. If another task holds the place, the decided task waits in line behind it, in the form of 018b-11's item 2: `running` in the store, marked, an entry the line hands over in its turn. Its step then runs. A `grant` or `revoke` that sets a task running does the same.
+   - **The command that follows the task** says that it waits (`queued behind task <id>`), as a resume that waits does. Use the existing words.
+   - **`daemon status`** never shows more than LIM-X1 tasks running.
+   - When the place is free, nothing changes from today.
+3. **What holds no place, everywhere it is counted** (the request's question 2, and one more case).
+   - **The probe:** the probe's own runtime counts what LIM-X1 counts. Share the set, or pass it; say which. `model probe` through a daemon is then not refused while a task is stalled. The daemon's pre-check reads `running_tasks()` again.
+   - **What the start found `running` and the recovery left as it is** (a newer release's word, `RecoveryPass::left`) is marked too, so that it holds no place. Today it would hold the place for the daemon's life.
+4. **`recovery.auto_resume` is a daemon's** (the request's question 3, item 4b).
+   - **Wanted:** an embedded command's recovery halts the task `recovered`, as with `auto_resume = false`, and the user resumes it as for any recovered task. Pass the option only to the daemon's recovery.
+   - **The `conflict` of LIM-X1** (`resume_task`) names the task that holds the place: `task <id> is running` in place of `1 task(s) already running`. Keep the rest.
+   - **The configuration reference** (`configuration.md`, the `auto_resume` line, and the two paragraphs that mention it) says that the option is honoured at a daemon's start only.
+   - **CHANGELOG under `### Fixed`:** a defect of 0.14.0 and earlier.
+5. **The idle-exit test is racy** (the first CI attempt of 018b-11, `daemon_lifecycle.rs:328`).
+   - **Why:** since 018g-4, a daemon that ends holds the store after it stops answering, and `status` says `running: true, answers: false` then. The test asserts `running: false` once, at the moment its socket stops answering.
+   - **Wanted:** it waits, within its bound, for `running: false`.
+
+**Answered:**
+- **The design of 018b-11:** accepted. The set lives in the runtime, the driver is its only writer, and everything that counts LIM-X1 reads `running_tasks()`, so that one definition of "a task a step runs" serves the line and the runtime alike.
+- **Questions 1 to 3:** items 1, 3 and 4.
+- **Item 4a:** item 2. Steps did take turns, but the store said three tasks were running where the requirement allows one, and a user reading `daemon status` is told something the specification says cannot happen.
+- **`stalled_again: {error}`:** accepted, for the reason given. §19 is not changed for it.
+- **The restart's "stalled again" held by order:** accepted. The line is true when read.
+- **Mutation 14:** item 3's test kills it.
+- **Mutation 15 and the test added for it:** good.
+- **The corrected comment in `main.rs`:** good.
+- **The re-run of the Rosetta job:** item 5 explains it from the code: a test fault, not this change.
+- **The incidents:** acceptable as reported.
+
+**Tests** (served unless said; each served test of items 1 to 4 is first seen to fail on `main`, within a bound):
+- **item 1:**
+  - a recovered task that waits to be driven, then `task pause`: it is `paused` at once, and out of the line;
+  - with one such task, `daemon stop` lists it as paused, and `daemon restart` resumes it.
+- **item 2:**
+  - A runs a slow step; B, waiting for approval, is approved. B's command says it is queued behind A, and `daemon status` shows 1 running and 1 queued. B's `step.started` comes after A's step ends;
+  - the same for `answer`, and for `reject`;
+  - with the place free, an approval runs at once.
+- **item 3:**
+  - a daemon's `model probe` while a task is stalled is not refused;
+  - a core test: a task the start found `running` and left as it is holds no place.
+- **item 4:**
+  - embedded, `auto_resume = true`: a run killed while its step ran. The next command leaves the task `halted` `recovered`, `run` of another task runs, and `task resume` continues the first;
+  - a core test of the `conflict`'s words.
+- **item 5:** the test, as fixed.
+
+**Mutations:**
+1. a pause leaves a waiting task in line, as today: item 1's test fails;
+2. a decision hands the task over whatever holds the place: item 2's test fails;
+3. the probe's runtime counts the store: item 3's probe test fails;
+4. the left-as-is task is not marked: item 3's core test fails;
+5. the embedded recovery honours `auto_resume`: item 4's test fails.
+
+**Return:** `.git-exclude/review-requests/018b-12-after-review/README.md`, with CI's skips against the baseline, and CHANGELOG lines under `### Fixed` (items 2 and 4; item 1 may share 018b-11's line). Every commit is signed off (`git commit -s`).
