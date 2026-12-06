@@ -64,6 +64,13 @@ mimlys daemon stop                               # pause what runs, list it, end
     no daemon is running and names its process; it does not end it.
 - **`daemon restart`** is a stop, a start, and the resumption of exactly the tasks that the stop
   paused, then the tasks that waited in line, put back in it in their order. Each is said by name.
+  **A task the stop found stalled is not resumed,** and the restart says what the new daemon's
+  start made of it, once the start is done: `task <id>, stalled before the restart, is now
+  <state>`, in the words `task show` uses for it, read from the store and never assumed (usually
+  `halted: recovered after a restart; resume to continue`; `running` where `recovery.auto_resume`
+  is set). In `--json`, `stalled: [{task_id, error, state, halt_reason?}]`, left out when no task
+  was stalled. If the state cannot be read, standard error says so and names
+  `mimlys task show <id>`.
 - **`daemon status`** shows the daemon's process, version, uptime and where it listens (a socket
   on Linux and macOS, a named pipe on Windows), whether your configuration file differs from the
   one it read, its clients (counted as processes, with their connections beside them), the tasks
