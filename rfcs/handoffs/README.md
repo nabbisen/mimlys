@@ -109,6 +109,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 22 | [018b-8 After review: every follower answered; daemon stop names a stalled task; two findings explained](./018b-demo-and-init/implementation-handoff.md#after-review-018b-8) | RFC 018 | 018b-7 |
 | 23 | [018b-9 After review: daemon status names the stalled tasks; daemon restart's output read](./018b-demo-and-init/implementation-handoff.md#after-review-018b-9) | RFC 018 | 018b-8 |
 | 24 | [018b-10 After review: daemon restart says what its start made of a stalled task](./018b-demo-and-init/implementation-handoff.md#after-review-018b-10) | RFC 018 | 018b-9 |
+| 25 | [018b-11 After review: a stalled task holds no place; a daemon drives what its recovery set running](./018b-demo-and-init/implementation-handoff.md#after-review-018b-11) | RFC 018, REQ-SCHED-001 | 018b-10 |
 
 ## Release 0.14
 

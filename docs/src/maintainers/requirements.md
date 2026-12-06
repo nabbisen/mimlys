@@ -532,7 +532,7 @@ Each step shall record the backend's name, the model and the decision transport 
 ## 15. Scheduling and concurrency
 
 ### REQ-SCHED-001 Concurrency limits — M1 · T
-At most LIM-X1 tasks shall be `running` and at most LIM-X2 executions in flight; further tasks wait in `created` with a visible queued flag; nothing is dropped. (Not met through 0.9: a second task is refused with `conflict` instead of queued; the queued flag, with its `reason`, is delivered by RFC 013 part two, M7b. Found in handoff 013's review, 2026-11-11.)
+At most LIM-X1 tasks shall be `running` and at most LIM-X2 executions in flight; further tasks wait in `created` with a visible queued flag; nothing is dropped. **Under a daemon, a stalled task is not counted** (left `running` by a step's fault, external design §4 and §19; from 018b-11): no step runs it, and the next task in line starts. (Not met through 0.9: a second task is refused with `conflict` instead of queued; the queued flag, with its `reason`, is delivered by RFC 013 part two, M7b. Found in handoff 013's review, 2026-11-11.)
 
 ### REQ-SCHED-002 Sequential steps — M1 · T
 One step at a time per task; one execution at a time per task. (D-11)

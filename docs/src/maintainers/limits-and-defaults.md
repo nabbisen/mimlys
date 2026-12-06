@@ -96,7 +96,7 @@
 
 | ID | Parameter | Default | Range | Basis |
 |---|---|---:|---|---|
-| LIM-X1 | Tasks in `running` at once, per runtime | 1 | fixed | v1 is sequential (D-11); no configuration changes it. A later scheduler (the daemon theme) may make it configurable; until then a range here would mislead |
+| LIM-X1 | Tasks in `running` at once, per runtime (a stalled task under a daemon is not counted: no step runs it; external design §19) | 1 | fixed | v1 is sequential (D-11); no configuration changes it. A later scheduler (the daemon theme) may make it configurable; until then a range here would mislead |
 | LIM-X2 | Executions in flight, per runtime | 1 | fixed | Memory: LIM-X2 × LIM-S3; no configuration changes it (as LIM-X1) |
 | LIM-X3 | Worker or MCP server restarts per task, in one runtime process (external design §11.1): counted for that task alone, never for a start made for no task (a listing), and cleared when the task ends, so that a long-lived process (the daemon, from 0.14) keeps one count per task | 3 | 0–10 | Fault containment |
 | LIM-X4 | Worker start, including interpreter compilation | 60000 ms | 5000 – 600000 | Cranelift compiles a multi-megabyte interpreter once per worker |

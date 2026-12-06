@@ -263,7 +263,7 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 
 ## After review: 018b-10
 
-**Status (2026-12-06): ready.** Small, one PR, on `main` at or after the commit that carries this section. §19 is amended first: `daemon restart` says what its start made of each stalled task.
+**Status (2026-12-06): done** (landed at `e6190d8`). Small, one PR, on `main` at or after the commit that carries this section. §19 is amended first: `daemon restart` says what its start made of each stalled task.
 
 1. **`daemon restart` says what became of a stalled task** (018b-9's item 2, the finding of the request). Today the stop's line says the task "stays `running`, and the next start recovers it", and nothing after the start says what the start did. A reader who stops at the end may think the task is still stalled.
    - **Text:** after the start's line, and before the resumptions, one line per task the stop found stalled: `task <id>, stalled before the restart, is now <state>`, where `<state>` is the words `task show` uses for the task's state (for example `halted (recovered after a restart; resume to continue)`). Use the existing state words; do not write new ones.
@@ -288,3 +288,51 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 3. `stalled` present in `--json` when empty: item 1's test fails.
 
 **Return:** `.git-exclude/review-requests/018b-10-after-review/README.md`, with CI's skips against the baseline, and the CHANGELOG line of 018b-9 extended (or a new one under `### Changed`). Every commit is signed off (`git commit -s`).
+
+## After review: 018b-11
+
+**Status (2026-12-06): ready.** One PR, on `main` at or after the commit that carries this section. The specification is amended first: §19 ("A stalled task holds no place", "A daemon drives every task its start's recovery set running", and `daemon restart` reads through the daemon), REQ-SCHED-001 and LIM-X1.
+
+018b-10's item 2 found what neither 018b-8 nor the review saw. The daemon's line counts the tasks the store says are `running` (`Driver::ahead_of`, `ahead_of_new`), and so does `Runtime::resume_task` (LIM-X1, REQ-SCHED-001). A task no step runs is still counted, so the line stops behind it.
+
+1. **A stalled task holds no place** (§19; REQ-SCHED-001).
+   - **Today:** a stalled task is `running` in the store. Every task started or resumed after it waits in line behind it until the daemon's next start, and a user who did nothing wrong sees their task never start.
+   - **Wanted:** LIM-X1 counts the tasks a step runs. When a task stalls, the next task in line starts. A task created or resumed later is not put behind a stalled task.
+   - **The runtime's own check:** `Runtime::resume_task` counts the store too, and the driver knows which tasks are stalled. Choose how the runtime learns it: a set passed in, or a check the driver makes in its place. Say in the request what you chose, and why. Embedded mode has no stalled task and does not change.
+   - **The stalled task itself** stays `running` in the store, named stalled, with its failure, as today. The next start recovers it.
+2. **A daemon drives every task its start's recovery set running** (§19; `recovery.auto_resume`).
+   - **Today:** `App::recovered` is read by no command. A task the recovery set running gets no step, and it holds the place for the daemon's life (the request's run: `steps 0 of 40`, no event for 12 s, the resumed task queued behind it).
+   - **Wanted:** at its start, after the recovery, the daemon drives each such task, in the order the recovery found them. Each takes the place or waits in line, as a resumed task does, and its step runs.
+   - **A task the recovery set running is never left with no step and no stall.** If its step fails for a fault, it stalls (item 1), and the line goes on.
+   - **The line's form for a task already `running` in the store** (only one can take the place) is yours to design within the line as it is. If it needs a change to the store or the wire, ask first, in the request.
+3. **`daemon restart` reads the state through the daemon**, as `task show` does: the record, and the daemon's stalled list over it. A task that the start recovered, drove, and that stalled again is said to be stalled, with its failure, never merely `running`.
+   - In `--json`, such an entry gets `stalled_again: {error}` beside `state`, absent otherwise. Say whether `task show --json`'s `stalled` key, `{error}`, should be the shape instead, and use it if it fits.
+4. **Report only, do not fix:**
+   - **(a) Decisions under a daemon.** Only `resume` (and creation) meets LIM-X1. Say, from the code and one run, whether `approve`, `reject` or `answer` on a task waiting for you sets it running while another task runs its step, and whether their steps then run at once. 018b-9's paste showed `tasks: 2 running`, one of them stalled.
+   - **(b) `recovery.auto_resume` in embedded mode.** Say, from the code and one run, what drives a task the recovery set running when no daemon serves, and what the user is told of it.
+
+**Answered:**
+- **Mutation 10** (the failed read's line on standard output): accepted. Swapping both arms is caught; the content of the failed read is held by the unit test; and no served restart can make its own read fail without a seam made for the test.
+- **Item 2's finding:** accepted, and it is items 1 and 2 above. It was the most useful finding of this round.
+- **The read from the store rather than through the daemon** (the lead's point 3): it agreed in every case of 018b-10. Item 3 changes it, because item 2 makes a recovered task able to stall again at once.
+- **`task show`'s colon, not the handoff's parenthesis:** right. The rule was to use `task show`'s words, and the example was written by hand.
+- **The Edit tool after a refused heredoc:** acceptable. The harness refused the form of a shell command ("too complex to verify"), not the change. The Edit tool is the normal way to change a file, and it is checked on its own. What may not be done is to reach, in another form, an action that was refused for what it does. Saying so in the request was right.
+- **The thermal slips:** noted. The reading comes immediately before each cargo command, in a call of its own.
+
+**Tests** (each served test of items 1 and 2 is first seen to fail on `main`, within a bound, never by hanging):
+- **item 1:**
+  - with a stalled task, `mimlys run` of another task runs its step and ends, and is never queued behind the stalled one;
+  - the same for `task resume` of a paused task;
+  - `daemon status` shows the stalled task as stalled, and the other as running.
+- **item 2:**
+  - under `recovery.auto_resume`, a task recovered `running` (a daemon killed while its step ran, then a start) runs its next step with no command naming it;
+  - with nothing to recover, no task is driven.
+- **item 3:** the 018b-10 `auto_resume` case. The line says a state `task show` gives for the task just after it: `running`, or stalled with its failure, never `halted`. If the exact comparison cannot be held without timing, say so and assert what can be held.
+
+**Mutations:**
+1. the driver counts a stalled task again: item 1's `run` test fails;
+2. `resume_task` counts a stalled task again: item 1's `task resume` test fails;
+3. the start drives no recovered task: item 2's test fails;
+4. the restart reads the store alone: item 3's test fails, if it can be held.
+
+**Return:** `.git-exclude/review-requests/018b-11-after-review/README.md`, with CI's skips against the baseline, item 4's two reports, and a CHANGELOG line under `### Fixed` for items 1 and 2. Item 2 is a defect of 0.14.0 under `recovery.auto_resume`; say so in the line. Every commit is signed off (`git commit -s`).
