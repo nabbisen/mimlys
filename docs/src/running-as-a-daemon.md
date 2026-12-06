@@ -48,6 +48,9 @@ mimlys daemon stop                               # pause what runs, list it, end
   seconds; an action that cannot be undone, such as a call to an external tool that writes, is
   waited for, and the command says which one and until when at the latest). It lists every task it
   paused and every task that waited in line, with how to resume each, and ends the daemon.
+  **A task that waits in line with no step in flight** (see "A task that waits in line" below) **is
+  at its boundary, and is paused at once:** the command lists it among the paused tasks, and
+  `daemon restart` resumes it.
   **A task that no step ran** (its step failed for a fault, a workspace that is gone for one, and
   nothing has handed the task over since) **is stalled:** it is `running` in the store, and no
   step will take a pause for it, so the command does not wait for one. It lists it apart from
@@ -90,12 +93,30 @@ runs. A task whose step failed is not one of them, though the store says `runnin
 in line starts, and a task you start or resume later does not wait behind it. It stays stalled,
 with its failure, until the daemon's next start recovers it.
 
-**A task a start recovered is driven.** With `recovery.auto_resume = true`, a start that recovers a
+**A task a start recovered is driven, at a daemon's start.** With `recovery.auto_resume = true`, a start that recovers a
 task to `running` (a daemon that was killed while its step ran) drives it: in the order the
 recovery found them, each takes the place or waits in line as a resumed task does, and its step
 runs, with no command naming it. A task whose step fails stalls, as above, and the line goes on.
 This was a defect of 0.14.0: such a task was left `running` with no step, and held the place for
-the daemon's life.
+the daemon's life. **The option is a daemon's:** a command that runs by itself (embedded) recovers
+such a task `halted: recovered after a restart; resume to continue`, whatever the option says, and
+you resume it as any recovered task. A task the start found `running` and left as it is (a record of
+its holds a word a newer release wrote) holds no place either: no step runs it, and the release that
+wrote the word acts on it.
+
+**A task that waits in line with no step in flight** (a task the start recovered and drives after
+another, or a task a decision sets running while another task holds the place) **is at its
+boundary.** It is `running` in the store, no step runs it, and it holds no place. `task pause`
+pauses it at once (`running` to `paused`) and takes it out of the line; `daemon stop` lists it among
+the paused tasks, and `daemon restart` resumes it. A cancel ends its wait as it ends any.
+
+**A decision waits for the place, as a resume does.** `approve`, `reject`, `answer`, and a `grant`
+or `revoke` that sets a task running, are recorded at once. If another task holds the place, the
+decided task waits in line behind it, and the command says so (`task <id>: queued behind task <id>,
+running since <time>`); its step runs when the one ahead leaves `running`. `daemon status` shows one
+task running and the other queued, never both running. With the place free the task runs at once, as
+before. (Until this release the decided task was set running beside the one that runs, and
+`daemon status` said so.)
 
 **A command that meets a daemon as it ends** (its idle time, or a `stop`) before it has sent its
 request runs as it would have with no daemon. Under `manual` it waits for the daemon to let the

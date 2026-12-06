@@ -325,7 +325,15 @@ fn req_cli_008_an_idle_daemon_exits_by_itself_and_says_so_in_its_log() {
         wait_for(Duration::from_secs(60), || !env.serving()),
         "the daemon did not exit"
     );
-    assert_eq!(env.status()["running"], false);
+    // A daemon that ends holds the store after it stops answering (handoff 018g-4), and `status`
+    // says `running: true, answers: false` until it lets go: wait for the record to go, within the
+    // bound, instead of reading it once at the moment the socket stops answering (handoff 018b-12,
+    // item 5).
+    assert!(
+        wait_for(Duration::from_secs(60), || env.status()["running"] == false),
+        "the daemon still holds the store: {}",
+        env.status()
+    );
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(text.contains("nothing to do for its idle time"), "{text}");
 }

@@ -11,13 +11,13 @@ use crate::ids::RequestId;
 /// A driver over a runtime of its own on the harness store and fakes: the harness is what the
 /// test reads the store through.
 fn driven(decisions: Vec<Value>, policy: Policy) -> (Driver, Harness) {
-    let h = Harness::with_policy(decisions, policy);
+    let h = Harness::with_policy(decisions, policy.clone());
     let runtime = Runtime::new(RuntimeDeps {
         persistence: h.persistence.clone(),
         backend: h.backend.clone(),
         backend_name: "default".to_owned(),
         workspaces: h.workspaces.clone(),
-        policy: Policy::shipped(),
+        policy,
         ids: Arc::new(ScriptedIds::starting_at(500_000)),
         clock: h.clock.clone(),
         runtime_version: "0.1.0-test".into(),
@@ -659,40 +659,92 @@ fn req_sched_001_a_task_that_waited_to_be_driven_and_ended_meanwhile_is_let_go()
     assert_eq!(h.state(second), TaskState::Cancelled);
 }
 
-/// Handoff 018b-11, item 2: **a stop does not list a task that waited to be driven** as one to
-/// resume (it is `running` in the store: a resume would be refused), and it is still out of what
-/// LIM-X1 counts and of what the stop waits for, so that nothing waits for a pause no step takes.
-/// (`mutation: the line's drain lists a task that waited to be driven`)
+/// Handoff 018b-12, item 1: **a task that waited to be driven is at its boundary when a stop comes**
+/// (it is `running` in the store with no step in flight): the stop pauses it at once, `running` to
+/// `paused`, and lists it among the paused tasks, so that a restart resumes it. It is out of the line,
+/// and out of what LIM-X1 counts, as before. (`mutation: a stop leaves a task that waited to be driven
+/// running in the store, as before`)
 #[test]
-fn req_sched_001_a_stop_does_not_list_a_task_that_waited_to_be_driven() {
-    let (driver, _h, first, second) = two_recovered();
-    assert_eq!(driver.drain_waiting(), Vec::<TaskId>::new());
+fn req_sched_001_a_stop_pauses_a_task_that_waited_to_be_driven_and_lists_it() {
+    let (driver, h, first, second) = two_recovered();
+    let drained = driver.drain_waiting(&h.session);
+    assert_eq!(drained.queued, Vec::<TaskId>::new());
+    assert_eq!(drained.paused, vec![second]);
+    assert_eq!(h.state(second), TaskState::Paused);
     assert!(driver.waiting().is_empty());
     assert_eq!(driver.runtime().running_tasks().unwrap(), vec![first]);
     assert!(!driver.owns(second));
+    // It is `paused`, so the restart's resume is not refused, and it is not marked: it counts again
+    // once resumed and set going.
+    driver.runtime().cancel_task(&h.session, first).unwrap();
+    let resumed = driver
+        .handle(request(
+            &h,
+            Request::ResumeTask {
+                task_id: second,
+                extend: None,
+            },
+        ))
+        .into_result()
+        .unwrap();
+    assert_eq!(task_of(resumed), second);
+    assert!(driver.owns(second));
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![second]);
 }
 
-/// Handoff 018b-11, item 2: a task that waits to be driven keeps its place for a pause (it has no
-/// step to take it: the pause is taken at its first boundary) and for a follower (the line hands it
-/// over in its turn); a cancel ends its wait.
-/// (`mutation: a pause takes a task that waits to be driven out of the line`; `mutation: a follower
-/// takes a task that waits to be driven out of the line`)
+/// Handoff 018b-12, item 1: **a pause of a task that waits to be driven is taken at once**: the
+/// reply says `paused`, the task is out of the line, and it holds no place (nothing runs it). A
+/// follower does not take it out of its turn (the line hands it over), and a cancel ends its wait.
+/// (`mutation: a pause leaves a task that waits to be driven in line, as before`; `mutation: a
+/// follower takes a task that waits to be driven out of the line`)
 #[test]
-fn req_sched_001_a_task_that_waits_to_be_driven_keeps_its_place_for_a_pause_and_a_follower() {
-    let (driver, h, _first, second) = two_recovered();
-    driver
+fn req_sched_001_a_pause_takes_a_task_that_waits_to_be_driven_at_its_boundary() {
+    let (driver, h, first, second) = two_recovered();
+    driver.attach(second);
+    assert!(!driver.owns(second), "a follower does not hand it over");
+    assert!(driver.queued(second).is_some());
+    let reply = driver
         .handle(request(&h, Request::PauseTask { task_id: second }))
         .into_result()
         .unwrap();
-    assert!(driver.queued(second).is_some(), "a pause leaves it in line");
-    driver.attach(second);
-    assert!(!driver.owns(second), "a follower does not hand it over");
+    let Reply::Task(task) = reply else {
+        panic!("not a task")
+    };
+    assert_eq!(task.state, TaskState::Paused, "paused at once");
+    assert!(!task.pause_requested);
+    assert_eq!(h.state(second), TaskState::Paused);
+    assert!(driver.queued(second).is_none(), "out of the line");
+    assert!(driver.waiting().is_empty());
+    assert!(!driver.owns(second));
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![first]);
+    // The line does not start it when the place is free: it is paused.
+    driver.runtime().cancel_task(&h.session, first).unwrap();
+    let _ = futures_block(driver.step_once());
+    assert!(!driver.owns(second));
+    assert_eq!(h.state(second), TaskState::Paused);
+
+    // A cancel ends the wait of a task that waits to be driven.
+    let (driver, h, _first, second) = two_recovered();
     driver
         .handle(request(&h, Request::CancelTask { task_id: second }))
         .into_result()
         .unwrap();
     assert!(driver.queued(second).is_none(), "a cancel ends the wait");
     assert!(driver.waiting().is_empty());
+}
+
+/// Handoff 018b-12, item 1: the stop's own request (`stop_at_boundary`) takes a task that waits to
+/// be driven the same way, and is answered with the task as it is, `paused`.
+#[test]
+fn req_sched_001_a_stop_request_takes_a_task_that_waits_to_be_driven_at_its_boundary() {
+    let (driver, h, _first, second) = two_recovered();
+    let reply = driver
+        .handle(request(&h, Request::StopAtBoundary { task_id: second }))
+        .into_result()
+        .unwrap();
+    assert!(matches!(reply, Reply::Task(task) if task.state == TaskState::Paused));
+    assert!(driver.queued(second).is_none());
+    assert_eq!(h.state(second), TaskState::Paused);
 }
 
 /// Handoff 018b-11, item 2: with nothing recovered, nothing is driven.
@@ -704,4 +756,341 @@ fn req_sched_001_a_start_with_nothing_recovered_drives_nothing() {
     assert!(driver.owned_tasks().is_empty());
     assert!(driver.waiting().is_empty());
     assert_eq!(futures_block(driver.step_once()), Turn::Idle);
+}
+
+/// A daemon's driver, a task that waits for the user (stepped once under `decisions`), and a task
+/// that holds the place: `(driver, harness, the one that waits, the one that holds the place)`.
+fn waiting_and_holder(decisions: Vec<Value>, policy: Policy) -> (Driver, Harness, TaskId, TaskId) {
+    let (driver, h) = driven(decisions, policy);
+    let driver = Driver::with_line(Arc::clone(driver.runtime()));
+    let waiting = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/a", false)))
+            .into_result()
+            .unwrap(),
+    );
+    let ran = futures_block(driver.step_once());
+    assert!(
+        matches!(
+            ran,
+            Turn::Ran {
+                state: TaskState::WaitingUser { .. },
+                ..
+            }
+        ),
+        "{ran:?}"
+    );
+    let holder = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/b", false)))
+            .into_result()
+            .unwrap(),
+    );
+    assert!(driver.owns(holder));
+    (driver, h, waiting, holder)
+}
+
+/// What a decision that set a task running while another task holds the place leaves: the task is
+/// `running` in the store, marked, an entry the line hands over in its turn; and when the place is
+/// free it takes it.
+fn assert_decided_waits(driver: &Driver, h: &Harness, waiting: TaskId, holder: TaskId) {
+    assert_eq!(h.state(waiting), TaskState::Running, "recorded at once");
+    assert_eq!(
+        driver.runtime().running_tasks().unwrap(),
+        vec![holder],
+        "LIM-X1 counts the one a step runs"
+    );
+    assert!(!driver.owns(waiting), "no step runs it meanwhile");
+    let line = driver.waiting();
+    assert_eq!(line.len(), 1, "{line:?}");
+    assert_eq!((line[0].0, line[0].1.behind), (waiting, holder));
+    // The one that holds the place leaves `running`: the next turn hands the other over.
+    driver.runtime().cancel_task(&h.session, holder).unwrap();
+    let _ = futures_block(driver.step_once());
+    assert!(driver.queued(waiting).is_none(), "its turn came");
+    assert!(driver.owns(waiting));
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![waiting]);
+}
+
+/// Handoff 018b-12, item 2 (REQ-SCHED-001): **an answer waits for the place, as a resume does.** It
+/// is recorded at once, the reply says the task is queued behind the one that holds the place, the
+/// store has two tasks `running` but LIM-X1 counts one, and the answered task is handed over in its
+/// turn. (`mutation: a decision hands the task over whatever holds the place`)
+#[test]
+fn req_sched_001_an_answer_waits_for_the_place_behind_the_task_that_holds_it() {
+    let (driver, h, waiting, holder) = waiting_and_holder(
+        vec![json!({"decision": "ask_user", "question": "Which branch?"})],
+        Policy::shipped(),
+    );
+    let reply = driver
+        .handle(request(
+            &h,
+            Request::AnswerQuestion {
+                task_id: waiting,
+                answer: "main".into(),
+            },
+        ))
+        .into_result()
+        .unwrap();
+    let Reply::Queued { task, line } = reply else {
+        panic!("not queued: {reply:?}")
+    };
+    assert_eq!((task.task_id, line.behind), (waiting, holder));
+    assert_eq!(task.state, TaskState::Running);
+    assert_eq!(driver.runtime().running_in_store().unwrap().len(), 2);
+    assert_decided_waits(&driver, &h, waiting, holder);
+}
+
+/// Handoff 018b-12, item 2: an approval, a rejection that does not halt, and a revocation that
+/// sets the task running wait for the place the same way.
+/// (`mutation: a decision hands the task over whatever holds the place`)
+#[test]
+fn req_sched_001_an_approval_a_rejection_and_a_revocation_wait_for_the_place() {
+    let write = || vec![act("write_file", "a")];
+    // An approval.
+    let (driver, h, waiting, holder) = waiting_and_holder(write(), approval_policy());
+    let reply = driver
+        .handle(request(
+            &h,
+            Request::ApproveAction {
+                task_id: waiting,
+                note: None,
+            },
+        ))
+        .into_result()
+        .unwrap();
+    assert!(
+        matches!(&reply, Reply::Queued { line, .. } if line.behind == holder),
+        "{reply:?}"
+    );
+    assert_decided_waits(&driver, &h, waiting, holder);
+
+    // A rejection that does not halt.
+    let (driver, h, waiting, holder) = waiting_and_holder(write(), approval_policy());
+    let reply = driver
+        .handle(request(
+            &h,
+            Request::RejectAction {
+                task_id: waiting,
+                note: None,
+                halt: Some(false),
+            },
+        ))
+        .into_result()
+        .unwrap();
+    assert!(
+        matches!(&reply, Reply::Queued { line, .. } if line.behind == holder),
+        "{reply:?}"
+    );
+    assert_decided_waits(&driver, &h, waiting, holder);
+
+    // A revocation of the grant the pending action used: the reply is the grant, and the task waits.
+    let (driver, h, waiting, holder) = waiting_and_holder(write(), approval_policy());
+    let grants = driver.runtime().get_task(waiting).unwrap().grants;
+    let grant_id = grants
+        .iter()
+        .find(|g| matches!(g.kind(), GrantKind::Tool { name } if name == "write_file"))
+        .unwrap()
+        .grant_id;
+    let reply = driver
+        .handle(request(
+            &h,
+            Request::RevokeCapability {
+                task_id: waiting,
+                grant_id,
+            },
+        ))
+        .into_result()
+        .unwrap();
+    assert!(matches!(reply, Reply::Grant(_)), "{reply:?}");
+    assert_decided_waits(&driver, &h, waiting, holder);
+}
+
+/// Handoff 018b-12, item 2: **with the place free, nothing changes**: a decision hands the task over
+/// at once, and the reply is the task.
+#[test]
+fn req_sched_001_a_decision_with_the_place_free_runs_at_once() {
+    let (driver, h, waiting, holder) = waiting_and_holder(
+        vec![json!({"decision": "ask_user", "question": "Which branch?"})],
+        Policy::shipped(),
+    );
+    driver.runtime().cancel_task(&h.session, holder).unwrap();
+    let reply = driver
+        .handle(request(
+            &h,
+            Request::AnswerQuestion {
+                task_id: waiting,
+                answer: "main".into(),
+            },
+        ))
+        .into_result()
+        .unwrap();
+    assert!(
+        matches!(&reply, Reply::Task(task) if task.state == TaskState::Running),
+        "{reply:?}"
+    );
+    assert!(driver.owns(waiting));
+    assert!(driver.waiting().is_empty());
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![waiting]);
+}
+
+/// Handoff 018b-12, item 2: a decision that does not set the task running (a rejection that halts)
+/// leaves nothing marked: the task is not in line, and counts nothing.
+#[test]
+fn req_sched_001_a_decision_that_halts_the_task_leaves_it_out_of_the_line() {
+    let (driver, h, waiting, holder) =
+        waiting_and_holder(vec![act("write_file", "a")], approval_policy());
+    let reply = driver
+        .handle(request(
+            &h,
+            Request::RejectAction {
+                task_id: waiting,
+                note: None,
+                halt: Some(true),
+            },
+        ))
+        .into_result()
+        .unwrap();
+    assert!(matches!(reply, Reply::Task(task) if task.state != TaskState::Running));
+    assert!(driver.waiting().is_empty());
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![holder]);
+    // A refused decision (not waiting for an answer) marks nothing either.
+    let refused = driver.handle(request(
+        &h,
+        Request::AnswerQuestion {
+            task_id: waiting,
+            answer: "x".into(),
+        },
+    ));
+    assert!(refused.into_result().is_err());
+    assert!(driver.waiting().is_empty());
+}
+
+/// Handoff 018b-12, item 3: **what the start found `running` and left as it is holds no place.** No
+/// step runs it and none will, so a task created after it starts, and the runtime's own check does
+/// not count it. A task that is not `running` is not touched.
+/// (`mutation: the task the start left as it is is not marked`)
+#[test]
+fn req_sched_001_a_task_the_start_left_as_it_is_holds_no_place() {
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let driver = Driver::with_line(Arc::clone(driver.runtime()));
+    let left = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/a", false)))
+            .into_result()
+            .unwrap(),
+    );
+    let held = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/c", true)))
+            .into_result()
+            .unwrap(),
+    );
+    // The next start: a driver that knows of no task, over a store that says `left` is running.
+    let driver = Driver::with_line(Arc::clone(driver.runtime()));
+    driver.runtime().clear_stepless(left);
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![left]);
+    driver.leave_as_is(&[left, held]);
+    assert!(driver.runtime().running_tasks().unwrap().is_empty());
+    assert_eq!(driver.runtime().running_in_store().unwrap(), vec![left]);
+    let marked = driver.runtime().stepless();
+    assert!(
+        !marked.lock().unwrap().contains(&held),
+        "a task that is not running is not marked"
+    );
+    // A task created now starts at once, and a resume is not refused for it.
+    let runs = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/b", false)))
+            .into_result()
+            .unwrap(),
+    );
+    assert!(driver.queued(runs).is_none());
+    assert!(driver.owns(runs));
+    assert!(!driver.owns(left), "nothing drives it");
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![runs]);
+    // The task that was `created` is not marked: it holds the place once it runs.
+    driver.runtime().cancel_task(&h.session, runs).unwrap();
+    driver
+        .handle(request(
+            &h,
+            Request::ResumeTask {
+                task_id: held,
+                extend: None,
+            },
+        ))
+        .into_result()
+        .unwrap();
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![held]);
+}
+
+/// Handoff 018b-12, item 3: a runtime that holds another's set of the tasks no step runs counts what
+/// that one counts (a daemon's probe builds a runtime of its own over the store): a task marked
+/// later by the driver is out of both counts.
+/// (`mutation: the probe's runtime counts the store`)
+#[test]
+fn req_sched_001_a_runtime_sharing_the_set_counts_what_the_other_counts() {
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let id = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/a", false)))
+            .into_result()
+            .unwrap(),
+    );
+    let other = Runtime::new(RuntimeDeps {
+        persistence: h.persistence.clone(),
+        backend: h.backend.clone(),
+        backend_name: "default".to_owned(),
+        workspaces: h.workspaces.clone(),
+        policy: Policy::shipped(),
+        ids: Arc::new(ScriptedIds::starting_at(900_000)),
+        clock: h.clock.clone(),
+        runtime_version: "0.1.0-test".into(),
+        rules: PlatformRules::Posix,
+        probe: crate::confine::Probe::unavailable("no backend in tests"),
+        secrets: vec![],
+        context_chars: crate::limits::LIM_C1_CONTEXT_CHARS,
+        output_bytes: crate::limits::LIM_S4_OUTPUT_BYTES as usize,
+    })
+    .unwrap()
+    .sharing_stepless(driver.runtime().stepless());
+    assert_eq!(other.running_tasks().unwrap(), vec![id]);
+    driver.runtime().mark_stepless(id);
+    assert!(other.running_tasks().unwrap().is_empty());
+    assert_eq!(other.running_in_store().unwrap(), vec![id]);
+}
+
+/// Handoff 018b-12, item 4: the `conflict` of LIM-X1 names the task that holds the place.
+/// (`mutation: the conflict does not name the task`)
+#[test]
+fn req_sched_001_the_conflict_of_lim_x1_names_the_task_that_holds_the_place() {
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let holder = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/a", false)))
+            .into_result()
+            .unwrap(),
+    );
+    let held = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/b", true)))
+            .into_result()
+            .unwrap(),
+    );
+    let refused = driver.handle(request(
+        &h,
+        Request::ResumeTask {
+            task_id: held,
+            extend: None,
+        },
+    ));
+    let Err(RuntimeError::Conflict { detail }) = refused.into_result() else {
+        panic!("not a conflict")
+    };
+    assert_eq!(
+        detail,
+        format!(
+            "task {holder} is running, and mimlys runs 1 at a time (LIM-X1): pause or cancel the running one (mimlys task pause <task>), then resume this one"
+        )
+    );
 }

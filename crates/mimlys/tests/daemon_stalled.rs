@@ -1004,3 +1004,397 @@ fn req_cli_008_served_daemon_restart_json_says_a_task_stalled_again_and_only_the
     assert_eq!(entry["state"], "halted", "{restarted}");
     assert!(entry.get("stalled_again").is_none(), "{restarted}");
 }
+
+// ---- Handoff 018b-12 -------------------------------------------------------------------------
+
+const AUTO_RESUME: &str = "[policy.recovery]\nauto_resume = true\n";
+
+/// A model request that takes `ms` and then writes: a step that holds the place for that long.
+fn slow_write(ms: u64) -> Value {
+    json!({"raw": "{\"decision\":\"act\",\"tool\":\"write_file\",\"arguments\":{\"path\":\"notes/out.txt\",\"content\":\"hello\"}}",
+           "delay_ms": ms})
+}
+
+fn ask() -> Value {
+    json!({"decision": "ask_user", "question": "Which branch?"})
+}
+
+/// The tasks of `ids` that are in the daemon's line, from `daemon status`, each with what it waits
+/// behind.
+fn queued_of(env: &Env) -> Vec<(String, String)> {
+    env.json(&["daemon", "status"])["daemon"]["queued"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| {
+            (
+                q["task_id"].as_str().unwrap().to_owned(),
+                q["behind"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// Waits, within a bound, until exactly one task is in the line.
+fn until_one_is_queued(env: &Env) -> (String, String) {
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_secs(60) {
+        let queued = queued_of(env);
+        if let [only] = queued.as_slice() {
+            return only.clone();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("no task waits in line: {}", env.json(&["daemon", "status"]));
+}
+
+/// **Two tasks `running` when a daemon is killed, and a start that recovers both under
+/// `auto_resume`**: the first of them to be driven holds the place for a long step, and the other
+/// waits to be driven, in line behind it (`running` in the store, no step). Returns (the one that
+/// waits, the one that holds the place), as `daemon status` says them. The second decision of the
+/// script's first run is long: it is the first step of the new daemon.
+fn one_waits_to_be_driven() -> (Env, String, String) {
+    let env = Env::with(
+        &json!([slow_write(8_000), write(), slow_read(), write(), write()]),
+        AUTO_RESUME,
+    );
+    env.start();
+    let first = env.waiting_task(1);
+    let second = env.waiting_task(2);
+    let (code, stdout, stderr) = env.run(&["approve", &first, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_state(&first, "running");
+    // The first one's slow request is in flight when the second is approved: it waits.
+    std::thread::sleep(Duration::from_millis(1_500));
+    let (code, stdout, stderr) = env.run(&["approve", &second, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_state(&second, "running");
+    env.kill_the_daemon();
+    env.start();
+    let (waits, behind) = until_one_is_queued(&env);
+    assert!([&first, &second].contains(&&waits), "{waits}");
+    assert!([&first, &second].contains(&&behind), "{behind}");
+    (env, waits, behind)
+}
+
+/// Handoff 018b-12, item 1: **a task that waits to be driven is at its boundary: a pause pauses it at
+/// once** (`running` to `paused`) and takes it out of the line, and nothing drives it afterwards; it
+/// is resumed as any paused task. (Before, the pause was noted and no step came to take it: the task
+/// stayed `running`, in line.)
+#[test]
+fn req_sched_001_a_pause_takes_a_task_that_waits_to_be_driven_at_its_boundary() {
+    let (env, waits, behind) = one_waits_to_be_driven();
+    let (code, stdout, stderr) = env
+        .run_within(&["task", "pause", &waits], 40)
+        .unwrap_or_else(|| panic!("`task pause` did not end: {}", env.json(&["daemon", "status"])));
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    // At once: it is `paused` as the command ends, out of the line, and holds no place.
+    let view = env.view(&waits);
+    assert_eq!(view["task"]["state"], "paused", "{view}");
+    assert_eq!(queued_of(&env), Vec::<(String, String)>::new());
+    // The other task goes on with its step; the paused one is not driven when it ends.
+    let steps = |env: &Env| env.events(&waits).iter().filter(|e| *e == "step.started").count();
+    let steps_before = steps(&env);
+    env.until_state(&behind, "waiting_user");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(env.view(&waits)["task"]["state"], "paused");
+    assert_eq!(steps(&env), steps_before, "no step of it ran after the pause");
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(status["daemon"]["running_tasks"], json!([]), "{status}");
+    // A paused task is resumed as any: it takes the place and its step runs.
+    let (code, stdout, stderr) = env.run(&["task", "resume", &waits, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_state(&waits, "waiting_user");
+}
+
+/// Handoff 018b-12, item 1: **`daemon stop` lists a task that waited to be driven among the paused
+/// tasks**, with how to resume it, and it is `paused` in the store. (Before, the stop named it
+/// nowhere and left it `running`.)
+#[test]
+fn req_cli_005_served_daemon_stop_lists_a_task_that_waited_to_be_driven_as_paused() {
+    let (env, waits, _behind) = one_waits_to_be_driven();
+    let (code, stdout, stderr) = env.run(&["daemon", "stop"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let lines: Vec<&str> = stdout.lines().filter(|l| l.contains(&waits)).collect();
+    assert_eq!(lines.len(), 1, "{stdout}");
+    assert!(lines[0].contains("paused task"), "{stdout}");
+    assert!(
+        lines[0].contains(&format!("mimlys task resume {waits}")),
+        "{stdout}"
+    );
+    assert!(!lines[0].contains("stalled"), "{stdout}");
+    assert_eq!(env.view(&waits)["task"]["state"], "paused");
+}
+
+/// Handoff 018b-12, item 1: **`daemon restart` resumes it**: it is among the tasks the stop paused,
+/// and the restart resumes exactly those.
+#[test]
+fn req_cli_008_served_daemon_restart_resumes_a_task_that_waited_to_be_driven() {
+    let (env, waits, behind) = one_waits_to_be_driven();
+    let restarted = env.json(&["daemon", "restart"]);
+    let resumed: Vec<&str> = restarted["daemon"]["resumed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(resumed.contains(&waits.as_str()), "{restarted}");
+    assert!(resumed.contains(&behind.as_str()), "{restarted}");
+    assert!(restarted["daemon"].get("stalled").is_none(), "{restarted}");
+}
+
+/// A daemon, a task A that runs a slow step, and a task B that waits for the user (waiting for what
+/// `script` asked: an approval or a question), as (the environment, A, B). A's first step after
+/// its approval takes 6 s.
+fn a_runs_a_slow_step_b_waits(script: &Value, b_first: bool) -> (Env, String, String) {
+    let env = Env::new(script);
+    env.start();
+    let (a, b) = if b_first {
+        let b = env.waiting_task(1);
+        (env.waiting_task(2), b)
+    } else {
+        let a = env.waiting_task(1);
+        (a, env.waiting_task(2))
+    };
+    let (code, stdout, stderr) = env.run(&["approve", &a, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_state(&a, "running");
+    // The slow request is in flight.
+    std::thread::sleep(Duration::from_millis(1_500));
+    (env, a, b)
+}
+
+/// What B's decision leaves, with the place held by A: the command says it is queued behind A (the
+/// existing words), the store says both are `running` but `daemon status` shows one running and one
+/// queued, and B's step does not begin before A's step ends. Its first step after the decision then
+/// runs, whatever the decision.
+fn assert_b_waits_for_a(env: &Env, a: &str, b: &str, decided: (i32, String, String)) {
+    let (code, stdout, stderr) = decided;
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains(&format!("task {b}: queued behind task {a}")),
+        "{stdout}\n{stderr}"
+    );
+    assert_eq!(env.view(b)["task"]["state"], "running");
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(status["daemon"]["running_tasks"], json!([a]), "{status}");
+    assert_eq!(queued_of(env), vec![(b.to_owned(), a.to_owned())]);
+    let (_, text, _) = env.run(&["daemon", "status"]);
+    assert!(text.contains("tasks: 1 running, 1 queued"), "{text}");
+    // It runs its step once A's has ended: B reaches its next wait, and A its own.
+    env.until_state(b, "waiting_user");
+    env.until_state(a, "waiting_user");
+    let at = |id: &str, name: &str, from: Option<i64>| -> Vec<i64> {
+        let all = env.json(&["events", id]);
+        all.as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["record"]["event"] == name)
+            .map(|e| {
+                mimlys_core::clock::Instant::parse(e["record"]["at"].as_str().unwrap())
+                    .unwrap()
+                    .unix_millis()
+            })
+            .filter(|t| from.is_none_or(|limit| *t >= limit))
+            .collect()
+    };
+    let decided_at = at(b, "task.line_changed", None)[0];
+    // A's step that was in flight when B was decided ends first; B's first step event comes after.
+    let a_ended = at(a, "step.finished", Some(decided_at))[0];
+    let authorized = at(b, "action.authorized", Some(decided_at));
+    let started = at(b, "step.started", Some(decided_at));
+    let b_resumed = *authorized
+        .first()
+        .or_else(|| started.first())
+        .expect("B's step ran");
+    assert!(
+        b_resumed >= a_ended,
+        "B's step ({b_resumed}) began before A's ended ({a_ended})"
+    );
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(status["daemon"]["running_tasks"], json!([]), "{status}");
+    assert_eq!(status["daemon"]["queued"], json!([]), "{status}");
+}
+
+/// Handoff 018b-12, item 2: **an approval waits for the place.** A runs a slow step; B, waiting for
+/// approval, is approved: recorded at once, B's command says it is queued behind A, `daemon status`
+/// shows one running and one queued, and B's step comes after A's ends. (Before, `daemon status`
+/// said two were running, and the command said nothing of a wait.)
+#[test]
+fn req_sched_001_an_approval_waits_for_the_place_behind_the_task_that_holds_it() {
+    let (env, a, b) = a_runs_a_slow_step_b_waits(
+        &json!([write(), write(), slow_read(), write(), write()]),
+        false,
+    );
+    let decided = env.run(&["approve", &b, "--detach"]);
+    assert_b_waits_for_a(&env, &a, &b, decided);
+}
+
+/// Handoff 018b-12, item 2: the same for a rejection (the task goes on: the profile's `on_reject`).
+#[test]
+fn req_sched_001_a_rejection_waits_for_the_place_behind_the_task_that_holds_it() {
+    let (env, a, b) = a_runs_a_slow_step_b_waits(
+        &json!([write(), write(), slow_read(), write(), write()]),
+        false,
+    );
+    let decided = env.run(&["reject", &b, "--detach"]);
+    assert_b_waits_for_a(&env, &a, &b, decided);
+}
+
+/// Handoff 018b-12, item 2: the same for an answer: B waits for a question, A for an approval.
+#[test]
+fn req_sched_001_an_answer_waits_for_the_place_behind_the_task_that_holds_it() {
+    let (env, a, b) = a_runs_a_slow_step_b_waits(
+        &json!([ask(), write(), slow_read(), write(), write()]),
+        true,
+    );
+    let decided = env.run(&["answer", &b, "main", "--detach"]);
+    assert_b_waits_for_a(&env, &a, &b, decided);
+}
+
+/// Handoff 018b-12, item 2: a revocation that sets a task running (it rejects the action that used the
+/// revoked grant) waits for the place the same way, and the command says so: its reply is the grant,
+/// so the line is read for it. B's events say it waited behind A.
+#[test]
+fn req_sched_001_a_revocation_waits_for_the_place_behind_the_task_that_holds_it() {
+    let (env, a, b) = a_runs_a_slow_step_b_waits(
+        &json!([write(), write(), slow_read(), write(), write()]),
+        false,
+    );
+    let shown = env.view(&b);
+    let grant = shown["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["kind"].to_string().contains("write_file"))
+        .unwrap_or_else(|| panic!("no grant of write_file: {shown}"))["grant_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (code, stdout, stderr) = env
+        .run_within(&["revoke", &b, &grant], 90)
+        .unwrap_or_else(|| panic!("`revoke` did not end: {}", env.json(&["daemon", "status"])));
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains(&format!("task {b}: queued behind task {a}")),
+        "{stdout}\n{stderr}"
+    );
+    let line: Vec<Value> = env
+        .json(&["events", &b])
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["record"]["event"] == "task.line_changed")
+        .cloned()
+        .collect();
+    assert_eq!(line[0]["record"]["state"], "waiting", "{line:?}");
+    assert_eq!(line[0]["record"]["behind"], a.as_str(), "{line:?}");
+    // At no time were both running with a step each: A's step ended before B's began (B's wait is
+    // over), and nothing is left in line.
+    env.until_state(&a, "waiting_user");
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(status["daemon"]["queued"], json!([]), "{status}");
+}
+
+/// Handoff 018b-12, item 2: **with the place free, nothing changes**: an approval runs its task at
+/// once, the command does not say it waits, and `daemon status` never shows it queued.
+#[test]
+fn req_sched_001_an_approval_with_the_place_free_runs_at_once() {
+    let env = Env::new(&json!([write(), slow_read(), write()]));
+    env.start();
+    let id = env.waiting_task(1);
+    let (code, stdout, stderr) = env.run(&["approve", &id, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert!(!stderr.contains("queued behind"), "{stdout}\n{stderr}");
+    env.until_state(&id, "running");
+    let status = env.json(&["daemon", "status"]);
+    assert_eq!(status["daemon"]["running_tasks"], json!([id]), "{status}");
+    assert_eq!(status["daemon"]["queued"], json!([]), "{status}");
+}
+
+/// Handoff 018b-12, item 3: **a daemon's `model probe` is not refused while a task is stalled**: a
+/// stalled task holds no place, and the probe's own runtime counts what LIM-X1 counts. (Before, the
+/// daemon's pre-check named the stalled task, and the probe's runtime would have refused it too.)
+#[test]
+fn req_mdl_011_a_daemons_model_probe_is_not_refused_while_a_task_is_stalled() {
+    let env = Env::new(&json!([write(), write()]));
+    env.start();
+    let stalled = env.waiting_task(1);
+    env.remove_the_workspace(&stalled);
+    let (code, stdout, stderr) = env.run(&["approve", &stalled, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_stalled(&stalled);
+    let (code, stdout, stderr) = env.run(&["--json", "model", "probe"]);
+    assert!(
+        !stdout.contains("conflict") && !stderr.contains("conflict"),
+        "the probe was refused for a task no step runs: {code}\n{stdout}\n{stderr}"
+    );
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    // The stalled task is as it was, and the daemon goes on.
+    let view = env.view(&stalled);
+    assert_eq!(view["task"]["state"], "running", "{view}");
+    assert!(view["stalled"]["error"].is_string(), "{view}");
+}
+
+/// Handoff 018b-12, item 4: **`recovery.auto_resume` is a daemon's.** Embedded, a run that was killed
+/// while its step ran leaves a task the next command's recovery halts `recovered` (as with
+/// `auto_resume = false`): `run` of another task runs, and `task resume` continues the first. (Before,
+/// the recovery set the task `running`, nothing drove it, and every new task was refused.)
+#[test]
+fn req_pers_007_an_embedded_recovery_halts_a_task_whatever_auto_resume_says() {
+    let env = Env::with(&json!([slow_read(), json!({"decision": "complete", "summary": "done"})]), AUTO_RESUME);
+    let scope = env.world.dir.path().join("scope1");
+    std::fs::create_dir_all(&scope).unwrap();
+    let mut child = env
+        .world
+        .command(
+            Some(&env.config),
+            &["run", "first", "--scope", scope.to_str().unwrap(), "--profile", PROFILE],
+        )
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // The step is in flight (its model request takes 6 s): the process is killed as a crash would.
+    let begun = Instant::now();
+    let first = loop {
+        let listed = env.run(&["--json", "task", "list"]).1;
+        let started = serde_json::from_str::<Value>(listed.trim())
+            .ok()
+            .and_then(|l| l.as_array().and_then(|a| a.first().cloned()))
+            .and_then(|t| t["task_id"].as_str().map(str::to_owned))
+            .filter(|id| env.events(id).iter().any(|e| e == "step.started"));
+        if let Some(id) = started {
+            break id;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(60), "the run never began its step");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(env.view(&first)["task"]["state"], "running");
+
+    // The next command that writes recovers it: halted `recovered`, whatever `auto_resume` says.
+    let other = env.world.dir.path().join("scope2");
+    std::fs::create_dir_all(&other).unwrap();
+    let (code, stdout, stderr) = env
+        .run_within(
+            &["--json", "run", "second", "--scope", other.to_str().unwrap(), "--profile", PROFILE],
+            120,
+        )
+        .expect("`run` of another task did not end");
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let second: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(second["task"]["state"], "completed", "{second}");
+    let view = env.view(&first);
+    assert_eq!(view["task"]["state"], "halted", "{view}");
+    assert_eq!(view["task"]["halt_reason"], "recovered", "{view}");
+    // The user resumes it as any recovered task.
+    let (code, stdout, stderr) = env
+        .run_within(&["--json", "task", "resume", &first], 120)
+        .expect("`task resume` did not end");
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert_eq!(env.view(&first)["task"]["state"], "completed");
+}

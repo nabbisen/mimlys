@@ -232,12 +232,12 @@ fn req_sec_010_a_creation_that_is_refused_contacts_nothing() {
     assert!(server.requests().is_empty(), "{:?}", server.requests());
 }
 
-/// REQ-SEC-010: a recovered task under `recovery.auto_resume` is a start: a run that was killed
-/// with its first request in flight leaves a task the next start recovers to `running`, and
-/// when the backend has become remote meanwhile, the task halts `policy` at its first step and
-/// the mock receives nothing more.
+/// REQ-SEC-010: a recovered task that is resumed is a start: a run that was killed with its first
+/// request in flight leaves a task the next command's recovery halts `recovered` (`recovery.auto_resume`
+/// is a daemon's: handoff 018b-12, item 4), and when the backend has become remote meanwhile, the task
+/// halts `policy` at its first step after the resume and the mock receives nothing more.
 #[test]
-fn req_sec_010_a_recovered_task_under_auto_resume_is_checked() {
+fn req_sec_010_a_recovered_task_that_is_resumed_is_checked() {
     // The first request is held for far longer than the test waits.
     let server = MockServer::start(
         MockConfig::default(),
@@ -267,10 +267,10 @@ fn req_sec_010_a_recovered_task_under_auto_resume_is_checked() {
     let received = server.requests().len();
 
     rig.write(true);
-    // `revoke` is a command that drives a task that is running: the next start recovers it
-    // (`auto_resume`: back to `running`), then drives it. It has no probe of its own.
-    let grant = shown["grants"][0]["grant_id"].as_str().unwrap().to_owned();
-    let (code, stdout, stderr) = rig.run(&["revoke", &id, &grant]);
+    // The next command that writes recovers the task and halts it `recovered`, whatever the file says
+    // of `auto_resume` (an embedded command has nothing to drive a task it set running); `task resume`
+    // then starts it, and its first step is checked.
+    let (code, stdout, stderr) = rig.run(&["task", "resume", &id]);
     assert_eq!(code, 0, "{stderr}\n{stdout}");
     let (_, after) = rig.json(&["task", "show", &id]);
     assert_eq!(after["task"]["state"], "halted", "{stdout}");

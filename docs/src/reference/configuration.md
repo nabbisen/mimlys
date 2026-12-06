@@ -105,7 +105,7 @@ materialize = [".git/", ".hg/", ".svn/", "target/", "node_modules/"]            
 secrets = [".env", ".env.*", "*.pem", "*.key", "id_*", ".ssh/", ".aws/", ".gnupg/"]  # LIM-W5
 
 [policy.recovery]
-auto_resume = false             # return a cleanly recovered task to running
+auto_resume = false             # return a cleanly recovered task to running (honoured at a daemon's start only: a command that runs by itself halts it `recovered`)
 
 [host_tools.cargo_test]         # a declared host tool; see Host tools
 command = "~/.cargo/bin/cargo"  # absolute, or a name resolved in the read paths that are a bin directory or hold one, never the inherited PATH
@@ -360,7 +360,10 @@ compare its declaration with.
 **At every start, not only at the creation.** The rule about a remote backend and a
 profile with `external = false` is checked again at every start of a task: `task
 resume`, an approval, a rejection or an answer that sets it running again, and a
-task a restart recovered under `recovery.auto_resume`. The file is read when mimlys
+task a daemon's start recovered under `recovery.auto_resume` (**the option is honoured at a
+daemon's start only:** a daemon drives the task it set running, and a command that runs by itself
+has nothing to drive it, so its recovery halts the task `recovered`, as with
+`auto_resume = false`, whatever the file says; you resume it as any recovered task). The file is read when mimlys
 starts, so a task made while the backend was local can meet it declared `remote` at
 its next start; it then halts with the reason `policy`, with a line that names the
 backend and the profile, and nothing is sent to the backend, not even the probe. To
@@ -382,7 +385,7 @@ that would set the task running is refused before anything is recorded, `invalid
 `profile <name> is not in the policy`: `approve` (of an action and of a plan), `answer`, `reject`
 (including `--halt`) and `task resume`. The task stays as it was; put the profile back and the
 same command goes through. A task that is running anyway under a profile that is gone (a `revoke`
-that rejected its pending action, or a task a restart recovered under `recovery.auto_resume` after
+that rejected its pending action, or a task a daemon's start recovered under `recovery.auto_resume` after
 you edited the file) is halted `policy` at its next step, with a line that names the profile, and
 nothing is sent. `resume` it once the profile is back.
 
