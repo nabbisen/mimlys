@@ -68,18 +68,34 @@ mimlys daemon stop                               # pause what runs, list it, end
   start made of it, once the start is done: `task <id>, stalled before the restart, is now
   <state>`, in the words `task show` uses for it, read from the store and never assumed (usually
   `halted: recovered after a restart; resume to continue`; `running` where `recovery.auto_resume`
-  is set). In `--json`, `stalled: [{task_id, error, state, halt_reason?}]`, left out when no task
-  was stalled. If the state cannot be read, standard error says so and names
+  is set, and then the new daemon drives it, see below). A task the start drove and whose step
+  failed again is said so, with the failure: `task <id>, stalled before the restart, is now
+  running, and stalled again: no step runs it (<failure>); …`, as `task show` says it. In `--json`,
+  `stalled: [{task_id, error, state, halt_reason?, stalled_again?}]`, left out when no task was
+  stalled; `stalled_again: {error}` is there only for a task that stalled again. If the state cannot be read, standard error says so and names
   `mimlys task show <id>`.
 - **`daemon status`** shows the daemon's process, version, uptime and where it listens (a socket
   on Linux and macOS, a named pipe on Windows), whether your configuration file differs from the
   one it read, its clients (counted as processes, with their connections beside them), the tasks
   it runs and those in line, and **each stalled task** (see `daemon stop` above), with the failure
   of its step and that the next start recovers it, in the same words (`stalled` in `--json`, left
-  out when no task is stalled). A stalled task is still `running` in the store, so it is also in
-  the list of running tasks. `--log` adds the tail of its log. **It looks once and waits for
+  out when no task is stalled). A stalled task is still `running` in the store, but it is not one of
+  the tasks the daemon runs: it is not in the list of running tasks, and it holds no place (see
+  below). `--log` adds the tail of its log. **It looks once and waits for
   nothing:** a daemon that holds the store and does not answer is named, with its process id, as
   starting or ending. `status` says the same.
+
+**A stalled task holds no place.** A daemon runs one task at a time, and counts the tasks a step
+runs. A task whose step failed is not one of them, though the store says `running`: the next task
+in line starts, and a task you start or resume later does not wait behind it. It stays stalled,
+with its failure, until the daemon's next start recovers it.
+
+**A task a start recovered is driven.** With `recovery.auto_resume = true`, a start that recovers a
+task to `running` (a daemon that was killed while its step ran) drives it: in the order the
+recovery found them, each takes the place or waits in line as a resumed task does, and its step
+runs, with no command naming it. A task whose step fails stalls, as above, and the line goes on.
+This was a defect of 0.14.0: such a task was left `running` with no step, and held the place for
+the daemon's life.
 
 **A command that meets a daemon as it ends** (its idle time, or a `stop`) before it has sent its
 request runs as it would have with no daemon. Under `manual` it waits for the daemon to let the

@@ -68,6 +68,14 @@ impl InProcess {
         &self.driver
     }
 
+    /// Hands the driver the tasks the start's recovery set running, in the order the recovery found
+    /// them, and wakes its loop (the daemon, at its start: [`Driver::drive_recovered`]).
+    pub fn drive_recovered(&self, session: &mimlys_core::runtime::Session, recovered: &[TaskId]) {
+        self.driver.drive_recovered(session, recovered);
+        self.ensure_driving();
+        self.notify();
+    }
+
     /// Starts the driver's loop now, on the executor of the caller (the daemon starts it at its
     /// own start: its requests arrive on threads that have no executor).
     pub fn start_driving(&self) {

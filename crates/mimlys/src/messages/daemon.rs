@@ -299,6 +299,15 @@ pub fn daemon_stalled_now(task_id: &str, state: &str) -> String {
     format!("task {task_id}, stalled before the restart, is now {state}")
 }
 
+/// `daemon restart`: the start drove the task it recovered, and its step failed again: it is
+/// `running` in the store and no step runs it (handoff 018b-11). `state` is the words `task show`
+/// uses, and the clause is the one its `stalled` line says.
+pub fn daemon_stalled_again_now(task_id: &str, state: &str, error: &str) -> String {
+    format!(
+        "task {task_id}, stalled before the restart, is now {state}, and stalled again: no step runs it ({error}); it stays `running`, and the next start recovers it"
+    )
+}
+
 /// `daemon restart`, on standard error: the state of a task the stop found stalled could not be
 /// read after the start. The restart goes on.
 pub fn daemon_stalled_unread(task_id: &str, why: &str) -> String {

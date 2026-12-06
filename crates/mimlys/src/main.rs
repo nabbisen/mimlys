@@ -1047,8 +1047,10 @@ fn changes_task(command: &Command) -> Option<&str> {
 /// item 3). A step is driven only by the commands that end in `commands::finish`, which follows a
 /// task that is running: `run`, `task new` (without `--hold`), `task resume`, `approve`, `reject`,
 /// `answer`, and `grant` and `revoke` (a grant or a revocation that invalidates a pending approval
-/// sets the task running, and a task recovered under `recovery.auto_resume` is driven by the first
-/// of these commands). That is the list of starts of handoff 015a (item 3, and item 3 of 015a-5); it is
+/// sets the task running). **A task the start's recovery set running (`recovery.auto_resume`) is
+/// driven by the daemon at its start** (handoff 018b-11); in embedded mode no start drives it: only
+/// a `grant` or `revoke` that names that task follows it, and so steps it (reported in 018b-11,
+/// item 4b, and not changed). That is the list of starts of handoff 015a (item 3, and item 3 of 015a-5); it is
 /// not kept by hand here: [`Steps::of`] matches **every** command, with no wildcard, so that a command
 /// that is added does not compile until it says which it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

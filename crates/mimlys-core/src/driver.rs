@@ -86,6 +86,10 @@ struct LineState {
     joined: HashMap<TaskId, Instant>,
     /// Since when the driver has run each task it owns.
     since: HashMap<TaskId, Instant>,
+    /// The tasks in `waiting` that are `running` in the store already (a task the start's
+    /// recovery set running, handoff 018b-11): their turn **hands them to the driver**; it does
+    /// not resume them, for there is nothing to resume.
+    drives: std::collections::HashSet<TaskId>,
 }
 
 impl Driver {
@@ -181,18 +185,25 @@ impl Driver {
     /// Empties the line, which then starts nothing (a daemon that stops): the tasks that waited,
     /// in order. They stay as they were, `created`, `paused` or `halted`, for the user to resume.
     pub fn drain_waiting(&self) -> Vec<TaskId> {
-        let drained: Vec<TaskId> = self
+        let (drained, driven): (Vec<TaskId>, Vec<TaskId>) = self
             .line()
             .map(|mut l| {
-                l.waiting
+                let ids: Vec<TaskId> = l
+                    .waiting
                     .drain(..)
                     .filter_map(|e| e.request.task_id())
-                    .collect()
+                    .collect();
+                let drives = std::mem::take(&mut l.drives);
+                ids.into_iter().partition(|id| !drives.contains(id))
             })
             .unwrap_or_default();
-        for task_id in &drained {
+        for task_id in drained.iter().chain(&driven) {
             self.end_wait(*task_id, LineChange::Left, Actor::Runtime);
         }
+        // A task that waited to be driven is `running` in the store and stays so, with no step
+        // and no place: it is not resumed (there is nothing to resume), so it is not in the list
+        // of tasks to start again, and it stays out of what LIM-X1 counts. The next start's
+        // recovery finds it, as it finds a stalled task.
         drained
     }
 
@@ -210,17 +221,12 @@ impl Driver {
     }
 
     /// Records that `task_id` joined the line, behind the task `behind` (`task.line_changed`).
-    fn begin_wait(&self, task_id: TaskId, behind: TaskId, envelope: &Envelope) {
+    fn begin_wait(&self, task_id: TaskId, behind: TaskId, actor: Actor) {
         if let Some(mut l) = self.line() {
             l.joined.insert(task_id, self.runtime.now());
         }
-        self.runtime.record_line_change(
-            envelope.session.actor(),
-            task_id,
-            LineChange::Waiting,
-            Some(behind),
-            None,
-        );
+        self.runtime
+            .record_line_change(actor, task_id, LineChange::Waiting, Some(behind), None);
     }
 
     /// The tasks the driver owns, running or about to run.
@@ -245,8 +251,13 @@ impl Driver {
             if self.ahead_of(task_id).is_some() {
                 return;
             }
-            if let Some(mut l) = self.line() {
+            let drives = self.line().is_some_and(|mut l| {
                 l.waiting.pop_front();
+                l.drives.remove(&task_id)
+            });
+            if drives {
+                self.drive_in_turn(task_id);
+                continue;
             }
             let request_id = next.request_id;
             let response = self.runtime.handle(next);
@@ -269,6 +280,72 @@ impl Driver {
         }
     }
 
+    /// The turn of a task that waited to be driven: it is handed to the driver if it is still
+    /// `running` in the store, and let go if it is not (a cancel or a delete came meanwhile).
+    fn drive_in_turn(&self, task_id: TaskId) {
+        let running = matches!(
+            self.runtime.persistence().load_task(task_id),
+            Ok(Some(task)) if task.state == TaskState::Running
+        );
+        if running {
+            self.end_wait(task_id, LineChange::Started, Actor::Runtime);
+            self.hand_over(task_id);
+        } else {
+            self.end_wait(task_id, LineChange::Left, Actor::Runtime);
+            self.runtime.clear_stepless(task_id);
+        }
+    }
+
+    /// **A daemon drives every task its start's recovery set running** (handoff 018b-11; external
+    /// design §19; `recovery.auto_resume`): `recovered` is the tasks the recovery found, in the
+    /// order it found them. Each that is `running` in the store takes the place, or waits in line
+    /// behind the task that has it, as a resumed task does; its step then runs. A task the recovery
+    /// halted is left as the recovery left it.
+    ///
+    /// **The line's form for such a task:** it is `running` already, so there is nothing for the
+    /// runtime to resume. It waits as an entry of the line like any other (its wait is recorded,
+    /// `task.line_changed`; `daemon status` shows it queued), marked as one that is driven in its
+    /// turn, and the runtime is told that no step runs it meanwhile ([`Runtime::mark_stepless`]),
+    /// so that it holds no place. Neither the store nor the wire changes.
+    ///
+    /// Called once, at the daemon's start, before it serves any client.
+    pub fn drive_recovered(&self, session: &crate::runtime::Session, recovered: &[TaskId]) {
+        let running: Vec<TaskId> = recovered
+            .iter()
+            .copied()
+            .filter(|id| {
+                matches!(
+                    self.runtime.persistence().load_task(*id),
+                    Ok(Some(task)) if task.state == TaskState::Running
+                )
+            })
+            .collect();
+        // Every one is out of what LIM-X1 counts before the first is placed: the order of the
+        // store's list must not decide which one a task waits behind.
+        for task_id in &running {
+            self.runtime.mark_stepless(*task_id);
+        }
+        for task_id in running {
+            let Some(line) = self.ahead_of(task_id) else {
+                self.hand_over(task_id);
+                continue;
+            };
+            let start = Envelope {
+                request_id: RequestId::new(&SystemIds),
+                session: session.clone(),
+                request: Request::ResumeTask {
+                    task_id,
+                    extend: None,
+                },
+            };
+            if let Some(mut l) = self.line() {
+                l.waiting.push_back(start);
+                l.drives.insert(task_id);
+            }
+            self.begin_wait(task_id, line.behind, Actor::Runtime);
+        }
+    }
+
     /// Takes a request that ends a task's wait in line out of the line: the client cancelled,
     /// paused or deleted the task, which then is not started.
     fn leave_line(&self, envelope: &Envelope) {
@@ -277,9 +354,18 @@ impl Driver {
             Request::CancelTask { .. } | Request::PauseTask { .. } | Request::DeleteTask { .. }
         ) && let (Some(task_id), Some(mut line)) = (envelope.request.task_id(), self.line())
         {
+            // A task that waits to be driven is `running` already: a pause is taken at its first
+            // step boundary, as it is for any running task, and it keeps its place in line, for
+            // without a step nothing would take the pause. A cancel and a delete end it.
+            if matches!(envelope.request, Request::PauseTask { .. })
+                && line.drives.contains(&task_id)
+            {
+                return;
+            }
             let before = line.waiting.len();
             line.waiting
                 .retain(|e| e.request.task_id() != Some(task_id));
+            line.drives.remove(&task_id);
             let left = line.waiting.len() < before;
             drop(line);
             if left {
@@ -367,7 +453,7 @@ impl Driver {
             },
         };
         self.line()?.waiting.push_back(start);
-        self.begin_wait(task.task_id, line.behind, envelope);
+        self.begin_wait(task.task_id, line.behind, envelope.session.actor());
         Some(Response {
             request_id: envelope.request_id,
             outcome: Outcome::Done(Reply::Queued { task, line }),
@@ -407,7 +493,7 @@ impl Driver {
         if joins {
             // A decision that sets the task going again ends what an earlier refusal of it left.
             self.failures().remove(task_id);
-            self.begin_wait(*task_id, line.behind, envelope);
+            self.begin_wait(*task_id, line.behind, envelope.session.actor());
         }
         Some(Response {
             request_id: envelope.request_id,
@@ -420,13 +506,21 @@ impl Driver {
 
     /// Takes the task over, if it is not owned already: **a decision handed the task over**, and
     /// what a failed step of it left (its failure, its stall) is over.
+    ///
+    /// **A task that waits in line to be driven is not handed over here** (a pause, a follower or a
+    /// reply that shows it `running` would take it out of its turn): the line hands it over when
+    /// its turn comes.
     pub fn hand_over(&self, task_id: TaskId) {
+        if self.line().is_some_and(|l| l.drives.contains(&task_id)) {
+            return;
+        }
         if let Some(mut line) = self.line() {
             let now = self.runtime.now();
             line.since.entry(task_id).or_insert(now);
         }
         self.failures().remove(&task_id);
         self.stalled().remove(&task_id);
+        self.runtime.clear_stepless(task_id);
         let mut owned = self.owned();
         if !owned.contains(&task_id) {
             owned.push_back(task_id);
@@ -461,7 +555,7 @@ impl Driver {
         if ids.is_empty() {
             return Vec::new();
         }
-        let running = self.runtime.running_tasks().unwrap_or_default();
+        let running = self.runtime.running_in_store().unwrap_or_default();
         let failures = self.failures();
         let mut stalled: Vec<Stalled> = ids
             .into_iter()
@@ -535,6 +629,9 @@ impl Driver {
             Err(error) => {
                 self.failures().insert(task_id, error);
                 self.stalled().insert(task_id);
+                // `running` in the store, and no step runs it: it holds no place (LIM-X1), and
+                // the next task in line starts (handoff 018b-11).
+                self.runtime.mark_stepless(task_id);
                 Turn::Failed(task_id)
             }
         }

@@ -461,6 +461,7 @@ fn ed_19_a_stalled_task_that_was_read_is_said_with_its_state_and_its_entry_carri
     let halted = serde_json::json!({"state": "halted", "halt_reason": "recovered"});
     let (entry, said) = super::after_start_of(
         Ok(("halted: recovered after a restart".to_owned(), halted)),
+        None,
         &task,
     );
     assert_eq!(
@@ -477,7 +478,7 @@ fn ed_19_a_stalled_task_that_was_read_is_said_with_its_state_and_its_entry_carri
     );
     // Running again: a state and no halt reason.
     let running = serde_json::json!({"state": "running"});
-    let (entry, said) = super::after_start_of(Ok(("running".to_owned(), running)), &task);
+    let (entry, said) = super::after_start_of(Ok(("running".to_owned(), running)), None, &task);
     assert_eq!(
         said,
         Ok("task t, stalled before the restart, is now running".to_owned())
@@ -495,7 +496,7 @@ fn ed_19_a_stalled_task_that_was_read_is_said_with_its_state_and_its_entry_carri
 #[test]
 fn ed_19_a_stalled_task_that_could_not_be_read_is_said_on_standard_error_with_no_state() {
     let task = stalled("t", "no workspace for the task");
-    let (entry, said) = super::after_start_of(Err("the store is gone".to_owned()), &task);
+    let (entry, said) = super::after_start_of(Err("the store is gone".to_owned()), None, &task);
     let diagnostic = said.expect_err("nothing is said on standard output");
     assert!(diagnostic.contains("could not be read"), "{diagnostic}");
     assert!(diagnostic.contains("the store is gone"), "{diagnostic}");
@@ -505,4 +506,49 @@ fn ed_19_a_stalled_task_that_could_not_be_read_is_said_on_standard_error_with_no
         entry,
         serde_json::json!({"task_id": "t", "error": "no workspace for the task"})
     );
+}
+
+/// Handoff 018b-11: a task that the start drove and whose step failed again is `running` in the
+/// record, and the daemon says that no step runs it: the line says so with the failure, and the
+/// entry carries `stalled_again: {error}` beside `state`. A task that is not `running` is never said
+/// to have stalled again, and with no answer of the daemon there is no `stalled_again`.
+/// (`mutation: the restart reads the store alone`; `mutation: stalled_again for a halted task`)
+#[test]
+fn ed_19_a_stalled_task_the_start_drove_and_that_stalled_again_is_said_to_be() {
+    let task = stalled("t", "no workspace for the task");
+    let again = stalled("t", "no workspace for the task, again");
+    let running = serde_json::json!({"state": "running"});
+    let (entry, said) = super::after_start_of(
+        Ok(("running".to_owned(), running.clone())),
+        Some(&again),
+        &task,
+    );
+    let line = said.expect("said on standard output");
+    assert!(
+        line.starts_with("task t, stalled before the restart, is now running, and stalled again: "),
+        "{line}"
+    );
+    assert!(line.contains("no workspace for the task, again"), "{line}");
+    assert!(line.contains("the next start recovers it"), "{line}");
+    assert_eq!(
+        entry,
+        serde_json::json!({"task_id": "t", "error": "no workspace for the task",
+            "state": "running", "stalled_again": {"error": "no workspace for the task, again"}})
+    );
+    // Not read as stalled by the daemon: no `stalled_again`, the plain line.
+    let (entry, said) = super::after_start_of(Ok(("running".to_owned(), running)), None, &task);
+    assert_eq!(
+        said,
+        Ok("task t, stalled before the restart, is now running".to_owned())
+    );
+    assert!(entry.get("stalled_again").is_none(), "{entry}");
+    // A task the record does not have `running` is not stalled, whatever a list says.
+    let halted = serde_json::json!({"state": "halted", "halt_reason": "recovered"});
+    let (entry, said) = super::after_start_of(
+        Ok(("halted: recovered after a restart".to_owned(), halted)),
+        Some(&again),
+        &task,
+    );
+    assert!(entry.get("stalled_again").is_none(), "{entry}");
+    assert!(!said.unwrap().contains("stalled again"));
 }

@@ -35,7 +35,7 @@ use crate::spi::{
     WorkspaceError, WorkspaceProvider,
 };
 use crate::task::{HaltDetail, StateError, Task};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 /// The session the control API acts under (v1: the CLI process).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -455,6 +455,13 @@ pub struct Runtime {
     /// The tasks whose last execution went on unadmitted, so that the event and the warning are
     /// made once while it lasts, not at every execution.
     unadmitted: std::sync::Mutex<std::collections::HashSet<TaskId>>,
+    /// The tasks that are `running` in the store and that no step runs: a task whose step failed
+    /// and that nothing has handed over since (a stalled task), and a task that waits in a
+    /// daemon's line for the place of a recovered task's first step (handoff 018b-11). **LIM-X1
+    /// counts the tasks a step runs, and these are not among them.** The driver is the only one
+    /// that writes it ([`Runtime::mark_stepless`], [`Runtime::clear_stepless`]); embedded mode has
+    /// no such task, and the set stays empty.
+    stepless: std::sync::Mutex<std::collections::HashSet<TaskId>>,
     /// The configured backends by name, where a task's backend other than `deps.backend` is found
     /// (REQ-CFG-007, REQ-MDL-010); none in a runtime built without one, which then has the one
     /// backend of `deps` and no other.
@@ -662,6 +669,7 @@ impl Runtime {
             admission: None,
             engine_gate: None,
             unadmitted: std::sync::Mutex::new(std::collections::HashSet::new()),
+            stepless: std::sync::Mutex::new(std::collections::HashSet::new()),
             backends: None,
             levels: crate::effort::Levels::shipped(),
             cancel_grace_ms: crate::limits::LIM_O2_CANCEL_MS,
@@ -905,6 +913,7 @@ impl Runtime {
             .lock()
             .expect("unadmitted lock")
             .remove(&task_id);
+        self.clear_stepless(task_id);
         // What the providers count for the task (the restarts of LIM-X3) ends with it.
         self.deps.workspaces.task_ended(task_id);
     }
@@ -924,9 +933,43 @@ impl Runtime {
         self.deps.persistence.as_ref()
     }
 
-    /// The tasks in `running` now, the ones LIM-X1 counts.
+    /// The tasks a step runs now, the ones LIM-X1 counts: the tasks `running` in the store, but
+    /// the ones no step runs (see [`Runtime::mark_stepless`]).
     pub fn running_tasks(&self) -> Result<Vec<TaskId>, RuntimeError> {
+        let stepless = self.stepless.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(self
+            .deps
+            .persistence
+            .tasks_in_state("running")?
+            .into_iter()
+            .filter(|id| !stepless.contains(id))
+            .collect())
+    }
+
+    /// The tasks in `running` in the store, whether or not a step runs them: what a restart's
+    /// recovery finds, and what holds a store for another runtime over it (a probe's).
+    pub fn running_in_store(&self) -> Result<Vec<TaskId>, RuntimeError> {
         Ok(self.deps.persistence.tasks_in_state("running")?)
+    }
+
+    /// Says that no step runs the task although the store has it `running`: it holds no place
+    /// under LIM-X1 until [`Runtime::clear_stepless`] (handoff 018b-11; external design §19, "A
+    /// stalled task holds no place"). **The driver tells the runtime**, at the places where it
+    /// gives a task up (its step failed) or lets one wait in line for its first step, so that the
+    /// runtime's own check of LIM-X1 (`resume_task`) reads the same tasks the driver's line does.
+    pub fn mark_stepless(&self, task_id: TaskId) {
+        self.stepless
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(task_id);
+    }
+
+    /// Says that a step runs the task again, or that it is not `running` any more.
+    pub fn clear_stepless(&self, task_id: TaskId) {
+        self.stepless
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&task_id);
     }
 
     pub(crate) fn event(
