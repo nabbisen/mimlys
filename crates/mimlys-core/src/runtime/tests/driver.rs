@@ -469,3 +469,163 @@ fn req_sched_002_a_stalled_task_that_a_cancel_ended_is_no_longer_named() {
     assert_eq!(h.state(id), TaskState::Cancelled);
     assert!(driver.stalled_tasks().is_empty(), "no longer `running`");
 }
+
+/// A creation at `root`, started (`hold` false) or held.
+fn create_at(root: &str, hold: bool) -> Request {
+    match create(hold) {
+        Request::CreateTask(mut create) => {
+            create.scope.root = root.into();
+            Request::CreateTask(create)
+        }
+        other => other,
+    }
+}
+
+/// Handoff 018b-11, item 1 (REQ-SCHED-001, LIM-X1), in the daemon's line: **a stalled task holds no
+/// place.** It is `running` in the store, and LIM-X1 counts the tasks a step runs: a task created
+/// after it starts, one resumed after that waits behind the task that runs and not behind the
+/// stalled one, and the store still lists both as `running`.
+/// (`mutation: the driver counts a stalled task again`; `mutation: resume_task counts a stalled task
+/// again`)
+#[test]
+fn req_sched_001_a_stalled_task_holds_no_place_in_the_daemons_line() {
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let driver = Driver::with_line(Arc::clone(driver.runtime()));
+    let stalled = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/a", false)))
+            .into_result()
+            .unwrap(),
+    );
+    h.persistence.fail_write("step_started");
+    assert_eq!(futures_block(driver.step_once()), Turn::Failed(stalled));
+
+    // A task created now starts: it is not queued behind the stalled one.
+    let runs = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/b", false)))
+            .into_result()
+            .unwrap(),
+    );
+    assert_eq!(h.state(runs), TaskState::Running);
+    assert!(driver.queued(runs).is_none());
+    assert!(driver.owns(runs));
+    // The store lists both as `running`; the runtime counts the one a step runs.
+    assert_eq!(driver.runtime().running_in_store().unwrap().len(), 2);
+    assert_eq!(driver.runtime().running_tasks().unwrap(), vec![runs]);
+    // The stalled task is still named, with its failure.
+    assert_eq!(driver.stalled_tasks().len(), 1);
+    // A task resumed later waits behind the one that runs.
+    let held = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/c", true)))
+            .into_result()
+            .unwrap(),
+    );
+    let resume = Request::ResumeTask {
+        task_id: held,
+        extend: None,
+    };
+    let Reply::Queued { line, .. } = driver.handle(request(&h, resume)).into_result().unwrap()
+    else {
+        panic!("not queued")
+    };
+    assert_eq!(
+        line.behind, runs,
+        "behind the task that runs, not the stalled one"
+    );
+}
+
+/// Handoff 018b-11, item 1, without a line (embedded mode has none): the runtime's own check of
+/// LIM-X1 does not count a task the driver gave up on, so a creation is not refused `conflict` for
+/// it. (`mutation: resume_task counts a stalled task again`)
+#[test]
+fn req_sched_001_the_runtimes_own_check_does_not_count_a_stalled_task() {
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let stalled = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/a", false)))
+            .into_result()
+            .unwrap(),
+    );
+    h.persistence.fail_write("step_started");
+    assert_eq!(futures_block(driver.step_once()), Turn::Failed(stalled));
+    let reply = driver
+        .handle(request(&h, create_at("/home/u/b", false)))
+        .into_result()
+        .expect("the creation is not refused for a task no step runs");
+    assert!(matches!(reply, Reply::Task(task) if task.state == TaskState::Running));
+    // A decision that hands the stalled task over again counts it again.
+    driver.hand_over(stalled);
+    assert_eq!(driver.runtime().running_tasks().unwrap().len(), 2);
+}
+
+/// Handoff 018b-11, item 2: **every task the start's recovery set running is driven, in order,** the
+/// first taking the place and the others waiting in line behind it, as a resumed task does; the one
+/// that waits starts when the one ahead leaves `running`, and is then handed to the driver, not
+/// resumed (it is `running` already). A task that is not `running` is left alone.
+/// (`mutation: the start drives no recovered task`; `mutation: the recovered tasks not set out of
+/// LIM-X1 before the first is placed`; `mutation: a recovered task that waits is resumed in its
+/// turn`)
+#[test]
+fn req_sched_001_a_start_drives_what_its_recovery_set_running_in_order() {
+    let (driver, h) = driven(vec![], Policy::shipped());
+    // Two tasks `running` in the store, as a crash leaves them when one had stalled.
+    let first = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/a", false)))
+            .into_result()
+            .unwrap(),
+    );
+    h.persistence.fail_write("step_started");
+    assert_eq!(futures_block(driver.step_once()), Turn::Failed(first));
+    let second = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/b", false)))
+            .into_result()
+            .unwrap(),
+    );
+    let held = task_of(
+        driver
+            .handle(request(&h, create_at("/home/u/c", true)))
+            .into_result()
+            .unwrap(),
+    );
+    // The next start: a driver that knows of no stall, over a runtime that counts what the store says.
+    let runtime = Arc::clone(driver.runtime());
+    runtime.clear_stepless(first);
+    let driver = Driver::with_line(Arc::clone(&runtime));
+    assert_eq!(runtime.running_in_store().unwrap().len(), 2);
+
+    driver.drive_recovered(&h.session, &[first, second, held]);
+    assert!(driver.owns(first), "the first takes the place");
+    assert!(!driver.owns(second), "the second waits");
+    assert!(
+        !driver.owns(held),
+        "a task that is not running is left alone"
+    );
+    let waiting = driver.waiting();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!((waiting[0].0, waiting[0].1.behind), (second, first));
+    assert_eq!(runtime.running_tasks().unwrap(), vec![first]);
+    assert!(driver.stalled_tasks().is_empty());
+
+    // The one ahead leaves `running`: the next turn starts the one that waits.
+    runtime.cancel_task(&h.session, first).unwrap();
+    let _ = futures_block(driver.step_once());
+    assert!(driver.queued(second).is_none(), "its turn came");
+    assert!(driver.waiting().is_empty());
+    assert_eq!(runtime.running_tasks().unwrap(), vec![second]);
+    assert_eq!(h.state(second), TaskState::Running);
+}
+
+/// Handoff 018b-11, item 2: with nothing recovered, nothing is driven.
+#[test]
+fn req_sched_001_a_start_with_nothing_recovered_drives_nothing() {
+    let (driver, h) = driven(vec![], Policy::shipped());
+    let driver = Driver::with_line(Arc::clone(driver.runtime()));
+    driver.drive_recovered(&h.session, &[]);
+    assert!(driver.owned_tasks().is_empty());
+    assert!(driver.waiting().is_empty());
+    assert_eq!(futures_block(driver.step_once()), Turn::Idle);
+}

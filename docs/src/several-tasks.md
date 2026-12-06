@@ -94,7 +94,7 @@ mimlys events <task> --follow
 
 ## With a daemon: the line
 
-A daemon runs one task at a time and puts the next ones in line. `mimlys task show <id>` of a task that waits says what it waits behind, and `mimlys status` lists the line. A client that closes does not stop its task. Ctrl-C in the client that follows it pauses the task at its next boundary. `mimlys daemon stop` pauses what runs, lists it, and resumes none: nothing resumes by itself.
+A daemon runs one task at a time and puts the next ones in line. A task whose step failed (it is `running` in the store, and `task show` says it is stalled) is not one that runs, and holds no place. `mimlys task show <id>` of a task that waits says what it waits behind, and `mimlys status` lists the line. A client that closes does not stop its task. Ctrl-C in the client that follows it pauses the task at its next boundary. `mimlys daemon stop` pauses what runs, lists it, and resumes none: nothing resumes by itself.
 
 ## What to look at
 
