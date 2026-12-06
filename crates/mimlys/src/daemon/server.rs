@@ -12,7 +12,7 @@
 //! in-process transport does. A request never waits behind another's, so that a stop signal's
 //! request is not held by a request that waits for the step in flight.
 
-use crate::app::{App, AppError, Fault, os_user};
+use crate::app::{App, AppError, Fault, Host, os_user};
 use crate::backends::Backend;
 use crate::client::Transport as _;
 use crate::config::Loaded;
@@ -818,13 +818,11 @@ impl Served {
         // tasks are looked at: its task is the probe's, deleted when it ends, never a task the
         // user paused.
         self.stop_probes();
-        let queued: Vec<String> = self
-            .transport
-            .driver()
-            .drain_waiting()
-            .into_iter()
-            .map(|id| id.to_string())
-            .collect();
+        // The line starts nothing more. A task that waited in it to be resumed stays as it was; a
+        // task that waited to be driven (no step in flight: at its boundary) is paused at once
+        // (handoff 018b-12, item 1) and listed with the tasks this stop paused.
+        let drained = self.transport.driver().drain_waiting(&self.session());
+        let queued: Vec<String> = drained.queued.into_iter().map(|id| id.to_string()).collect();
         let runtime = &self.runtime;
         // A task whose step failed is `running` in the store with nothing to run it: no step will
         // take a pause for it, so the stop does not wait for one (handoff 018b-7). It stays as it
@@ -888,6 +886,7 @@ impl Served {
                 )
             })
             .map(ToString::to_string)
+            .chain(drained.paused.into_iter().map(|id| id.to_string()))
             .collect();
         let stalled = self.stalled_report();
         tracing::info!(
@@ -946,11 +945,12 @@ impl Served {
         };
         // One task runs at a time (LIM-X1), the probe's own included: with one running, the
         // runtime would refuse the probe's task with no name to give. Said here, naming it.
-        // The store's own list: the probe's runtime counts the tasks `running` in the store, a
-        // stalled one among them, which no step runs but which it cannot tell from one that runs.
+        // The tasks a step runs, which is what the probe's runtime counts too (it holds this
+        // runtime's own set of the tasks no step runs): a stalled task holds no place and does not
+        // refuse the probe (handoff 018b-12, item 3).
         if let Some(running) = self
             .runtime
-            .running_in_store()
+            .running_tasks()
             .ok()
             .and_then(|r| r.first().copied())
         {
@@ -1006,6 +1006,7 @@ impl Served {
             plan.remote_named.is_some(),
             &stop,
             clock,
+            Some(self.runtime.stepless()),
         ));
         self.probes
             .lock()
@@ -1148,7 +1149,7 @@ pub fn open_the_store(loaded: Loaded) -> Result<(App, Option<Handle>), AppError>
     let mut record = None;
     let mut gave_up = false;
     hold_at_the_store("before");
-    let app = App::open_by(loaded, None, None, |data_dir| {
+    let app = App::open_by(loaded, None, None, Host::Daemon, |data_dir| {
         mimlys_persist::sqlite::open_unless(
             data_dir,
             wait,
@@ -1308,6 +1309,15 @@ pub async fn serve(
     let runtime = Arc::clone(app.runtime()?);
     let transport = InProcess::with_line(Arc::clone(&runtime));
     transport.start_driving();
+    // **What the start found `running` and left as it is** (a record of theirs holds a word a newer
+    // release wrote) holds no place either (handoff 018b-12, item 3): no step runs it.
+    transport.driver().leave_as_is(
+        &app.left_as_is
+            .iter()
+            .map(|l| l.task_id)
+            .collect::<Vec<_>>(),
+    );
+    // (That comes first: the tasks driven next are placed by what LIM-X1 counts.)
     // **Every task the start's recovery set running is driven** (handoff 018b-11; external design
     // §19, `recovery.auto_resume`), in the order the recovery found them, before any client is
     // served: each takes the place or waits in line, and its step runs. Without it nothing would

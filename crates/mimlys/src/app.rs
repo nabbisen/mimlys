@@ -722,6 +722,30 @@ pub fn store_in_use(data_dir: &Path) -> AppError {
     }
 }
 
+/// Who opens the app, and so whose recovery runs at its start (handoff 018b-12, item 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    /// A command of its own (embedded mode).
+    Command,
+    /// The daemon (external design §19.5).
+    Daemon,
+}
+
+impl Host {
+    /// The recovery options the start's recovery runs under. **`recovery.auto_resume` is a
+    /// daemon's** (external design §16.3, §19): only a daemon, at its start, drives the task the
+    /// recovery sets running ([`mimlys_core::driver::Driver::drive_recovered`]); a command's
+    /// recovery has no driver to give it a step, and a task it set `running` would hold the
+    /// place with nothing to run it. A command's recovery halts the task `recovered`, as with
+    /// `auto_resume = false`, and the user resumes it as any recovered task.
+    fn recovery(self, configured: mimlys_core::policy::Recovery) -> mimlys_core::policy::Recovery {
+        match self {
+            Host::Daemon => configured,
+            Host::Command => mimlys_core::policy::Recovery { auto_resume: false },
+        }
+    }
+}
+
 impl App {
     /// Removes the socket a daemon that died left for this data directory (external design
     /// §19.5). **For an embedded command's app, which holds the store's lock**, and for no other:
@@ -754,15 +778,23 @@ impl App {
         backend: Option<Arc<dyn ModelBackend>>,
         registry: Option<PathBuf>,
     ) -> Result<Self, AppError> {
-        Self::open_by(loaded, backend, registry, mimlys_persist::sqlite::open)
+        Self::open_by(
+            loaded,
+            backend,
+            registry,
+            Host::Command,
+            mimlys_persist::sqlite::open,
+        )
     }
 
     /// As [`App::open_in`], the store of the data directory opened by `open_store`: the daemon
     /// does not wait for a store that another daemon holds (`daemon::server::open_the_store`).
+    /// `host` says whose recovery runs ([`Host`]).
     pub fn open_by(
         loaded: Loaded,
         backend: Option<Arc<dyn ModelBackend>>,
         registry: Option<PathBuf>,
+        host: Host,
         open_store: impl FnOnce(&Path) -> Result<Store, PersistenceError>,
     ) -> Result<Self, AppError> {
         let confinement = mimlys_exec::confine::platform();
@@ -774,6 +806,7 @@ impl App {
         mimlys_exec::confine::create_private_dir(&data_dir)
             .map_err(|e| data_dir_error(&data_dir, e))?;
         let policy = config.resolve_policy()?;
+        let recovery = host.recovery(policy.recovery);
         // Every writer opens the store here; while another process holds it, each is refused with
         // the holder named (LIM-O3), by the one function (`store_in_use`).
         let store = open_store(&data_dir).map_err(|e| match e {
@@ -967,7 +1000,7 @@ impl App {
                 ids: &ids,
                 now,
                 policy_hash: policy.hash(),
-                recovery: policy.recovery,
+                recovery,
             },
             &*workspaces,
         )?;
@@ -994,7 +1027,7 @@ impl App {
                 ids: &ids,
                 now,
                 policy_hash: policy.hash(),
-                recovery: policy.recovery,
+                recovery,
             },
             &*workspaces,
         )?;
@@ -1021,7 +1054,7 @@ impl App {
             ids: &ids,
             now,
             policy_hash: policy.hash(),
-            recovery: policy.recovery,
+            recovery,
         };
         recover_snapshot_journals(
             &store,

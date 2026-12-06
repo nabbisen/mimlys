@@ -510,14 +510,29 @@ impl Client {
         task_id: TaskId,
         kind: GrantKind,
     ) -> Result<Applied<Grant>, RuntimeError> {
-        self.applied(
+        let applied = self.applied(
             "grant_capability",
             Request::GrantCapability { task_id, kind },
             |reply| match reply {
                 Reply::Grant(grant) => Ok(grant),
                 other => Err(Box::new(other)),
             },
-        )
+        )?;
+        self.say_if_queued(task_id);
+        Ok(applied)
+    }
+
+    /// A grant or a revocation can set a task running, and then it waits in the daemon's line
+    /// behind the task that holds the place (handoff 018b-12, item 2): the reply is the grant, so
+    /// the line is asked for, and said once, as a resume that waits says it.
+    fn say_if_queued(&self, task_id: TaskId) {
+        if let Some(line) = self.queued(task_id) {
+            crate::output::diag(crate::messages::daemon_queued_line(
+                &task_id.to_string(),
+                &line.behind.to_string(),
+                &line.running_since.to_rfc3339(),
+            ));
+        }
     }
 
     /// `revoke_capability`.
@@ -526,14 +541,16 @@ impl Client {
         task_id: TaskId,
         grant_id: GrantId,
     ) -> Result<Applied<Grant>, RuntimeError> {
-        self.applied(
+        let applied = self.applied(
             "revoke_capability",
             Request::RevokeCapability { task_id, grant_id },
             |reply| match reply {
                 Reply::Grant(grant) => Ok(grant),
                 other => Err(Box::new(other)),
             },
-        )
+        )?;
+        self.say_if_queued(task_id);
+        Ok(applied)
     }
 
     /// `rollback_workspace`.

@@ -1151,12 +1151,14 @@ impl Runtime {
         // At most LIM-X1 tasks run at once (REQ-SCHED-001). **The tasks a step runs:** a stalled
         // task is `running` in the store, and holds no place (handoff 018b-11).
         let running = self.running_tasks()?;
-        if running.len() >= LIM_X1_RUNNING_TASKS && !running.contains(&task_id) {
+        if running.len() >= LIM_X1_RUNNING_TASKS
+            && !running.contains(&task_id)
+            && let Some(holder) = running.first()
+        {
+            // The task that holds the place is named (handoff 018b-12, item 4).
             return Err(RuntimeError::Conflict {
                 detail: format!(
-                    "{} task(s) already running, and mimlys runs {} at a time (LIM-X1): pause or cancel the running one (mimlys task pause <task>), then resume this one",
-                    running.len(),
-                    LIM_X1_RUNNING_TASKS
+                    "task {holder} is running, and mimlys runs {LIM_X1_RUNNING_TASKS} at a time (LIM-X1): pause or cancel the running one (mimlys task pause <task>), then resume this one",
                 ),
             });
         }

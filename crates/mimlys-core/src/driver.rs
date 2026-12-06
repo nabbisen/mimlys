@@ -16,9 +16,9 @@ use crate::clock::Instant;
 use crate::event::{Actor, LineState as LineChange};
 use crate::ids::{RequestId, SystemIds, TaskId};
 use crate::limits::LIM_X1_RUNNING_TASKS;
-use crate::runtime::{Runtime, RuntimeError};
+use crate::runtime::{Runtime, RuntimeError, Session};
 use crate::step::StepOutcome;
-use crate::task::TaskState;
+use crate::task::{Task, TaskState};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -56,6 +56,15 @@ pub struct Stalled {
     pub task_id: TaskId,
     /// The failure of its step.
     pub error: RuntimeError,
+}
+
+/// What a daemon's stop took out of the line ([`Driver::drain_waiting`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Drained {
+    /// The tasks that waited to be resumed, in order: they stay as they were.
+    pub queued: Vec<TaskId>,
+    /// The tasks that waited to be driven and were paused at once.
+    pub paused: Vec<TaskId>,
 }
 
 /// The driver of the tasks one runtime owns.
@@ -182,10 +191,17 @@ impl Driver {
             .collect()
     }
 
-    /// Empties the line, which then starts nothing (a daemon that stops): the tasks that waited,
-    /// in order. They stay as they were, `created`, `paused` or `halted`, for the user to resume.
-    pub fn drain_waiting(&self) -> Vec<TaskId> {
-        let (drained, driven): (Vec<TaskId>, Vec<TaskId>) = self
+    /// Empties the line, which then starts nothing (a daemon that stops).
+    ///
+    /// **The tasks that waited to be resumed** stay as they were, `created`, `paused` or `halted`,
+    /// for the user to resume: they are `queued`, in order. **A task that waited to be driven** (a
+    /// recovered task, a task a decision set running: `running` in the store, no step in flight)
+    /// **is at its boundary** (handoff 018b-12, item 1): it is paused at once, as the loop pauses a
+    /// task at the first boundary of a step, and listed as `paused`, so that the stop names it and a
+    /// restart resumes it. A task whose pause could not be recorded stays `running` as it was, out
+    /// of the line and of what LIM-X1 counts, and is not listed: the next start's recovery finds it.
+    pub fn drain_waiting(&self, session: &Session) -> Drained {
+        let (queued, driven): (Vec<TaskId>, Vec<TaskId>) = self
             .line()
             .map(|mut l| {
                 let ids: Vec<TaskId> = l
@@ -197,14 +213,50 @@ impl Driver {
                 ids.into_iter().partition(|id| !drives.contains(id))
             })
             .unwrap_or_default();
-        for task_id in drained.iter().chain(&driven) {
+        for task_id in &queued {
             self.end_wait(*task_id, LineChange::Left, Actor::Runtime);
         }
-        // A task that waited to be driven is `running` in the store and stays so, with no step
-        // and no place: it is not resumed (there is nothing to resume), so it is not in the list
-        // of tasks to start again, and it stays out of what LIM-X1 counts. The next start's
-        // recovery finds it, as it finds a stalled task.
-        drained
+        let mut paused = Vec::new();
+        for task_id in driven {
+            let stop = Envelope {
+                request_id: RequestId::new(&SystemIds),
+                session: session.clone(),
+                request: Request::StopAtBoundary { task_id },
+            };
+            if let Outcome::Failed(error) = self.runtime.handle(stop).outcome {
+                tracing::warn!(%task_id, "a task that waited to be driven could not be paused by the stop: {error}");
+                self.end_wait(task_id, LineChange::Left, session.actor());
+                continue;
+            }
+            if self
+                .pause_taken_from_line(task_id, session.actor())
+                .is_some_and(|task| task.state == TaskState::Paused)
+            {
+                paused.push(task_id);
+            }
+        }
+        Drained { queued, paused }
+    }
+
+    /// The pause of a task that waited to be driven, whose request is recorded and which is out of
+    /// the line: its wait is over, and the pause is taken at once ([`Runtime::pause_at_boundary`]).
+    /// A task that cannot be paused here is handed to the driver, whose first step takes the pause
+    /// (`None`). Otherwise the task as it is.
+    fn pause_taken_from_line(&self, task_id: TaskId, actor: Actor) -> Option<Task> {
+        self.end_wait(task_id, LineChange::Left, actor);
+        match self.runtime.pause_at_boundary(task_id) {
+            Ok(task) => {
+                if task.state != TaskState::Running {
+                    self.runtime.clear_stepless(task_id);
+                }
+                Some(task)
+            }
+            Err(error) => {
+                tracing::warn!(%task_id, "the pause of a task that waited to be driven is left to its step: {error}");
+                self.hand_over(task_id);
+                None
+            }
+        }
     }
 
     /// Records that `task_id`'s wait in the line is over (`task.line_changed`: it `started`, or
@@ -330,19 +382,39 @@ impl Driver {
                 self.hand_over(task_id);
                 continue;
             };
-            let start = Envelope {
-                request_id: RequestId::new(&SystemIds),
-                session: session.clone(),
-                request: Request::ResumeTask {
-                    task_id,
-                    extend: None,
-                },
-            };
-            if let Some(mut l) = self.line() {
-                l.waiting.push_back(start);
-                l.drives.insert(task_id);
-            }
-            self.begin_wait(task_id, line.behind, Actor::Runtime);
+            self.wait_to_be_driven(session, task_id, line.behind, Actor::Runtime);
+        }
+    }
+
+    /// Puts a task that is `running` in the store, with no step to run it, in line behind `behind`,
+    /// as an entry the line hands over in its turn (see [`Driver::drive_recovered`]). The caller has
+    /// set it out of what LIM-X1 counts ([`Runtime::mark_stepless`]).
+    fn wait_to_be_driven(&self, session: &Session, task_id: TaskId, behind: TaskId, actor: Actor) {
+        let start = Envelope {
+            request_id: RequestId::new(&SystemIds),
+            session: session.clone(),
+            request: Request::ResumeTask {
+                task_id,
+                extend: None,
+            },
+        };
+        if let Some(mut l) = self.line() {
+            l.waiting.push_back(start);
+            l.drives.insert(task_id);
+        }
+        self.begin_wait(task_id, behind, actor);
+    }
+
+    /// **What the start found `running` and left as it is** (handoff 018b-12, item 3; the tasks of
+    /// `RecoveryPass::left`: a record of theirs holds a word a newer release wrote) **holds no
+    /// place.** No step runs it, and nothing here will: the release that wrote the word acts on it.
+    /// Each that is `running` in the store is set out of what LIM-X1 counts, so that it does not
+    /// hold the place for the daemon's life. Called once, at the daemon's start, before it serves
+    /// any client.
+    pub fn leave_as_is(&self, left: &[TaskId]) {
+        let running = self.runtime.running_in_store().unwrap_or_default();
+        for task_id in left.iter().filter(|id| running.contains(id)) {
+            self.runtime.mark_stepless(*task_id);
         }
     }
 
@@ -354,9 +426,9 @@ impl Driver {
             Request::CancelTask { .. } | Request::PauseTask { .. } | Request::DeleteTask { .. }
         ) && let (Some(task_id), Some(mut line)) = (envelope.request.task_id(), self.line())
         {
-            // A task that waits to be driven is `running` already: a pause is taken at its first
-            // step boundary, as it is for any running task, and it keeps its place in line, for
-            // without a step nothing would take the pause. A cancel and a delete end it.
+            // A task that waits to be driven is `running` already, with no step in flight: it is
+            // at its boundary, and a pause takes it out of the line **after the pause is
+            // recorded** ([`Driver::pause_in_line`]), not before. A cancel and a delete end it.
             if matches!(envelope.request, Request::PauseTask { .. })
                 && line.drives.contains(&task_id)
             {
@@ -395,13 +467,131 @@ impl Driver {
         if let Some(response) = self.queue_creation(&envelope, notice) {
             return response;
         }
+        let pausing = self.waits_to_be_driven_and_paused_by(&envelope.request);
+        let deciding = self.begin_decision(&envelope);
+        let session = envelope.session.clone();
         let response = self.runtime.handle_noticing(envelope, notice);
+        if let Some(task_id) = pausing
+            && let Some(response) = self.pause_in_line(task_id, &session, &response)
+        {
+            return response;
+        }
+        if let Some((task_id, line)) = deciding {
+            return self.place_decided(task_id, line, &session, response);
+        }
         if let Outcome::Done(Reply::Task(task) | Reply::Noted(task)) = &response.outcome
             && task.state == TaskState::Running
         {
             self.hand_over(task.task_id);
         }
         response
+    }
+
+    /// The task a pause or a stop's pause names, when it waits in the line to be driven: it has no
+    /// step in flight, so it is at its boundary (handoff 018b-12, item 1).
+    fn waits_to_be_driven_and_paused_by(&self, request: &Request) -> Option<TaskId> {
+        let (Request::PauseTask { task_id } | Request::StopAtBoundary { task_id }) = request else {
+            return None;
+        };
+        self.line()?.drives.contains(task_id).then_some(*task_id)
+    }
+
+    /// **A pause of a task that waits to be driven is taken at once** (handoff 018b-12, item 1).
+    /// The runtime has recorded the request (`pause_requested`); no step will come to take it, so the
+    /// task leaves the line and is paused, `running` to `paused`, as the loop takes a pause at the
+    /// first boundary of a step. The reply then says the task as it is: `paused`.
+    ///
+    /// `None` when the request was refused, or the line had handed the task over in the meantime
+    /// (its first step takes the pause, as for any running task): the response is then the
+    /// runtime's own.
+    fn pause_in_line(
+        &self,
+        task_id: TaskId,
+        session: &Session,
+        response: &Response,
+    ) -> Option<Response> {
+        let Outcome::Done(Reply::Task(_) | Reply::Noted(_)) = &response.outcome else {
+            return None;
+        };
+        let took = self.line().is_some_and(|mut l| {
+            let before = l.waiting.len();
+            l.waiting
+                .retain(|e| e.request.task_id() != Some(task_id));
+            l.drives.remove(&task_id) && l.waiting.len() < before
+        });
+        if !took {
+            return None;
+        }
+        let task = self.pause_taken_from_line(task_id, session.actor())?;
+        Some(Response {
+            request_id: response.request_id,
+            outcome: Outcome::Done(Reply::Task(Box::new(task))),
+        })
+    }
+
+    /// A decision (an approval, a rejection, an answer, a grant or a revocation) that is about to
+    /// set a task waiting for the user running, **while another task holds the place** (handoff
+    /// 018b-12, item 2; REQ-SCHED-001): the task is set out of what LIM-X1 counts **before** the
+    /// request is handled, so that the store never says two tasks run while the line is held, and
+    /// the place it waits behind is returned. `None` when the place is free, in embedded mode, and
+    /// for any other request: nothing then changes from what a decision always did.
+    ///
+    /// The caller serializes it with the other requests that start a task (a creation, a resume).
+    fn begin_decision(&self, envelope: &Envelope) -> Option<(TaskId, Line)> {
+        self.line.as_ref()?;
+        let (Request::ApproveAction { task_id, .. }
+        | Request::RejectAction { task_id, .. }
+        | Request::AnswerQuestion { task_id, .. }
+        | Request::GrantCapability { task_id, .. }
+        | Request::RevokeCapability { task_id, .. }) = &envelope.request
+        else {
+            return None;
+        };
+        // Only a task waiting for the user can be set running by a decision.
+        let waiting = matches!(
+            self.runtime.persistence().load_task(*task_id),
+            Ok(Some(task)) if matches!(task.state, TaskState::WaitingUser { .. })
+        );
+        if !waiting {
+            return None;
+        }
+        let line = self.ahead_of(*task_id)?;
+        self.runtime.mark_stepless(*task_id);
+        Some((*task_id, line))
+    }
+
+    /// The end of [`Driver::begin_decision`]. The decision is recorded, as it always is. When it set
+    /// the task `running`, the task waits in line behind the one that holds the place, in the form
+    /// of a task that waits to be driven (it is `running` in the store, marked, an entry the line
+    /// hands over in its turn), and a reply that is a task says so ([`Reply::Queued`]); a decision
+    /// that left it elsewhere (a rejection that halts, a refusal) leaves nothing marked.
+    fn place_decided(
+        &self,
+        task_id: TaskId,
+        line: Line,
+        session: &Session,
+        response: Response,
+    ) -> Response {
+        let running = matches!(
+            self.runtime.persistence().load_task(task_id),
+            Ok(Some(task)) if task.state == TaskState::Running
+        );
+        let Outcome::Done(reply) = response.outcome.clone() else {
+            self.runtime.clear_stepless(task_id);
+            return response;
+        };
+        if !running {
+            self.runtime.clear_stepless(task_id);
+            return response;
+        }
+        self.wait_to_be_driven(session, task_id, line.behind, session.actor());
+        match reply {
+            Reply::Task(task) => Response {
+                request_id: response.request_id,
+                outcome: Outcome::Done(Reply::Queued { task, line }),
+            },
+            _ => response,
+        }
     }
 
     /// What a task started now would wait behind: the task that runs, when LIM-X1 is full.

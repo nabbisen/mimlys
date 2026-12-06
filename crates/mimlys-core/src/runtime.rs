@@ -460,8 +460,10 @@ pub struct Runtime {
     /// daemon's line for the place of a recovered task's first step (handoff 018b-11). **LIM-X1
     /// counts the tasks a step runs, and these are not among them.** The driver is the only one
     /// that writes it ([`Runtime::mark_stepless`], [`Runtime::clear_stepless`]); embedded mode has
-    /// no such task, and the set stays empty.
-    stepless: std::sync::Mutex<std::collections::HashSet<TaskId>>,
+    /// no such task, and the set stays empty. **Shared, not copied** ([`Runtime::sharing_stepless`]):
+    /// a daemon's probe builds a runtime of its own over the same store, and counts what LIM-X1
+    /// counts by holding this very set (handoff 018b-12, item 3).
+    stepless: Stepless,
     /// The configured backends by name, where a task's backend other than `deps.backend` is found
     /// (REQ-CFG-007, REQ-MDL-010); none in a runtime built without one, which then has the one
     /// backend of `deps` and no other.
@@ -473,6 +475,10 @@ pub struct Runtime {
     /// has to end after a cancel. A cancel's wait for the step in flight follows it (LIM-O19).
     cancel_grace_ms: u64,
 }
+
+/// The tasks that are `running` in the store and that no step runs (see [`Runtime::mark_stepless`]),
+/// shared between the runtimes over one store that must count the same tasks under LIM-X1.
+pub type Stepless = Arc<std::sync::Mutex<std::collections::HashSet<TaskId>>>;
 
 /// Why a backend name was not found.
 enum BackendLookup {
@@ -669,7 +675,7 @@ impl Runtime {
             admission: None,
             engine_gate: None,
             unadmitted: std::sync::Mutex::new(std::collections::HashSet::new()),
-            stepless: std::sync::Mutex::new(std::collections::HashSet::new()),
+            stepless: Stepless::default(),
             backends: None,
             levels: crate::effort::Levels::shipped(),
             cancel_grace_ms: crate::limits::LIM_O2_CANCEL_MS,
@@ -962,6 +968,24 @@ impl Runtime {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(task_id);
+    }
+
+    /// The set of tasks no step runs, to hand to another runtime over the same store
+    /// ([`Runtime::sharing_stepless`]).
+    #[must_use]
+    pub fn stepless(&self) -> Stepless {
+        Arc::clone(&self.stepless)
+    }
+
+    /// Makes this runtime count what another one counts under LIM-X1: it holds **that runtime's own
+    /// set** of the tasks no step runs, not a copy, so that a task the driver marks later is out of
+    /// both counts at once (handoff 018b-12, item 3). A daemon's probe builds a runtime of its own
+    /// over the daemon's store; without this, its creation would count a stalled task, which holds
+    /// no place, and be refused `conflict`.
+    #[must_use]
+    pub fn sharing_stepless(mut self, stepless: Stepless) -> Self {
+        self.stepless = stepless;
+        self
     }
 
     /// Says that a step runs the task again, or that it is not `running` any more.

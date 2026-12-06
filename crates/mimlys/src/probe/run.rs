@@ -116,12 +116,16 @@ impl Drop for Scope {
 /// that sets `external` in the probe's profile, so a remote backend that reached here without it
 /// (which the plan never lets) is refused by REQ-SEC-010 when the task is created, and nothing is
 /// sent.
+///
+/// `stepless` is the daemon's runtime's own set of the tasks no step runs, when a daemon runs the
+/// probe ([`mimlys_core::runtime::Runtime::sharing_stepless`]); `None` for a command's own.
 pub async fn probe_backend(
     app: &App,
     backend: &Backend,
     remote_named: bool,
     stop: &Arc<Stop>,
     clock: Arc<dyn Clock>,
+    stepless: Option<mimlys_core::runtime::Stepless>,
 ) -> Result<Ended, AppError> {
     let config = app.config();
     let ids = SystemIds;
@@ -170,8 +174,16 @@ pub async fn probe_backend(
         context_chars: backend.section.context_chars,
         output_bytes: config.sandbox.output_bytes as usize,
     })?;
-    let runtime = Arc::new(match gate {
+    let runtime = match gate {
         Some(gate) => runtime.with_engine_gate(gate),
+        None => runtime,
+    };
+    // A daemon's probe counts what the daemon's runtime counts under LIM-X1: it holds the very set
+    // of the tasks no step runs (a stalled task holds no place), so that the probe's task is not
+    // refused `conflict` for a task that nothing runs (handoff 018b-12, item 3). A command's probe
+    // has none: the process it runs in has no such task.
+    let runtime = Arc::new(match stepless {
+        Some(stepless) => runtime.sharing_stepless(stepless),
         None => runtime,
     });
     let mut left = Vec::new();

@@ -119,6 +119,23 @@ impl Runtime {
         }
     }
 
+    /// **The boundary of a task that waits in a daemon's line with no step in flight** (handoff
+    /// 018b-12, item 1): a pause that was recorded for it (`pause_requested`) is taken at once,
+    /// `running` to `paused`, as the loop takes it at the first boundary of a step. The driver calls
+    /// it for the task it has taken out of the line: no step will come to take the pause. The task
+    /// as it is when it is not `running` with a pause requested (another request moved it), and a
+    /// refusal as `state` when a step began in the meantime, which takes the pause itself.
+    pub fn pause_at_boundary(&self, task_id: TaskId) -> Result<Task, RuntimeError> {
+        let _held = self.held_without_step(task_id, "pause_task")?;
+        let task = self.load(task_id)?;
+        if task.state != TaskState::Running || !task.pause_requested {
+            return Ok(task);
+        }
+        let paused = task.transition(crate::task::TaskInput::Pause, self.deps.clock.now())?;
+        self.persist_task(&task, &paused)?;
+        Ok(paused)
+    }
+
     /// The request's verb, with the arguments it carries.
     fn apply(
         &self,

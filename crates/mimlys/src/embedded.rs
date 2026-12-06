@@ -100,6 +100,30 @@ impl InProcess {
         self.wake.notify_one();
         self.changed.notify_one();
     }
+
+    /// Whether the request may set a task running, and so takes its place or waits for it in turn
+    /// with the others that do (`starting`): a creation, a resume, and **a decision** (an approval,
+    /// a rejection, an answer: handoff 018b-12, item 2). A grant or a revocation is one only when
+    /// the task waits for the user: then there is no step in flight for it to wait for, and the
+    /// lock is held for an instant; otherwise it may wait for the step that runs, which must not hold
+    /// up every creation behind it.
+    fn takes_a_place(&self, request: &mimlys_core::api::Request) -> bool {
+        use mimlys_core::api::Request;
+        match request {
+            Request::CreateTask(_)
+            | Request::ResumeTask { .. }
+            | Request::ApproveAction { .. }
+            | Request::RejectAction { .. }
+            | Request::AnswerQuestion { .. } => true,
+            Request::GrantCapability { task_id, .. } | Request::RevokeCapability { task_id, .. } => {
+                matches!(
+                    self.driver.runtime().persistence().load_task(*task_id),
+                    Ok(Some(task)) if matches!(task.state, mimlys_core::task::TaskState::WaitingUser { .. })
+                )
+            }
+            _ => false,
+        }
+    }
 }
 
 /// The driver's loop. It holds the transport only while it steps, so that the loop ends with it.
@@ -135,7 +159,8 @@ impl Transport for InProcess {
         envelope: Envelope,
         notice: &dyn Fn(Notice),
     ) -> Result<Response, ConnectionBroken> {
-        let _one_at_a_time = matches!(envelope.request.name(), "create_task" | "resume_task")
+        let _one_at_a_time = self
+            .takes_a_place(&envelope.request)
             .then(|| self.starting.lock().unwrap_or_else(PoisonError::into_inner));
         let response = self.driver.handle_noticing(envelope, notice);
         // The request may have made a task `running`, or ended the wait of a task.
