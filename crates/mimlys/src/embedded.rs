@@ -115,7 +115,8 @@ impl InProcess {
             | Request::ApproveAction { .. }
             | Request::RejectAction { .. }
             | Request::AnswerQuestion { .. } => true,
-            Request::GrantCapability { task_id, .. } | Request::RevokeCapability { task_id, .. } => {
+            Request::GrantCapability { task_id, .. }
+            | Request::RevokeCapability { task_id, .. } => {
                 matches!(
                     self.driver.runtime().persistence().load_task(*task_id),
                     Ok(Some(task)) if matches!(task.state, mimlys_core::task::TaskState::WaitingUser { .. })

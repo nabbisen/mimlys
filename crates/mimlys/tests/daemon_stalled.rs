@@ -1086,19 +1086,33 @@ fn req_sched_001_a_pause_takes_a_task_that_waits_to_be_driven_at_its_boundary() 
     let (env, waits, behind) = one_waits_to_be_driven();
     let (code, stdout, stderr) = env
         .run_within(&["task", "pause", &waits], 40)
-        .unwrap_or_else(|| panic!("`task pause` did not end: {}", env.json(&["daemon", "status"])));
+        .unwrap_or_else(|| {
+            panic!(
+                "`task pause` did not end: {}",
+                env.json(&["daemon", "status"])
+            )
+        });
     assert_eq!(code, 0, "{stdout}\n{stderr}");
     // At once: it is `paused` as the command ends, out of the line, and holds no place.
     let view = env.view(&waits);
     assert_eq!(view["task"]["state"], "paused", "{view}");
     assert_eq!(queued_of(&env), Vec::<(String, String)>::new());
     // The other task goes on with its step; the paused one is not driven when it ends.
-    let steps = |env: &Env| env.events(&waits).iter().filter(|e| *e == "step.started").count();
+    let steps = |env: &Env| {
+        env.events(&waits)
+            .iter()
+            .filter(|e| *e == "step.started")
+            .count()
+    };
     let steps_before = steps(&env);
     env.until_state(&behind, "waiting_user");
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(env.view(&waits)["task"]["state"], "paused");
-    assert_eq!(steps(&env), steps_before, "no step of it ran after the pause");
+    assert_eq!(
+        steps(&env),
+        steps_before,
+        "no step of it ran after the pause"
+    );
     let status = env.json(&["daemon", "status"]);
     assert_eq!(status["daemon"]["running_tasks"], json!([]), "{status}");
     // A paused task is resumed as any: it takes the place and its step runs.
@@ -1342,14 +1356,27 @@ fn req_mdl_011_a_daemons_model_probe_is_not_refused_while_a_task_is_stalled() {
 /// the recovery set the task `running`, nothing drove it, and every new task was refused.)
 #[test]
 fn req_pers_007_an_embedded_recovery_halts_a_task_whatever_auto_resume_says() {
-    let env = Env::with(&json!([slow_read(), json!({"decision": "complete", "summary": "done"})]), AUTO_RESUME);
+    let env = Env::with(
+        &json!([
+            slow_read(),
+            json!({"decision": "complete", "summary": "done"})
+        ]),
+        AUTO_RESUME,
+    );
     let scope = env.world.dir.path().join("scope1");
     std::fs::create_dir_all(&scope).unwrap();
     let mut child = env
         .world
         .command(
             Some(&env.config),
-            &["run", "first", "--scope", scope.to_str().unwrap(), "--profile", PROFILE],
+            &[
+                "run",
+                "first",
+                "--scope",
+                scope.to_str().unwrap(),
+                "--profile",
+                PROFILE,
+            ],
         )
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -1368,7 +1395,10 @@ fn req_pers_007_an_embedded_recovery_halts_a_task_whatever_auto_resume_says() {
         if let Some(id) = started {
             break id;
         }
-        assert!(begun.elapsed() < Duration::from_secs(60), "the run never began its step");
+        assert!(
+            begun.elapsed() < Duration::from_secs(60),
+            "the run never began its step"
+        );
         std::thread::sleep(Duration::from_millis(100));
     };
     std::thread::sleep(Duration::from_millis(500));
@@ -1381,7 +1411,15 @@ fn req_pers_007_an_embedded_recovery_halts_a_task_whatever_auto_resume_says() {
     std::fs::create_dir_all(&other).unwrap();
     let (code, stdout, stderr) = env
         .run_within(
-            &["--json", "run", "second", "--scope", other.to_str().unwrap(), "--profile", PROFILE],
+            &[
+                "--json",
+                "run",
+                "second",
+                "--scope",
+                other.to_str().unwrap(),
+                "--profile",
+                PROFILE,
+            ],
             120,
         )
         .expect("`run` of another task did not end");

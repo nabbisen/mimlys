@@ -822,7 +822,11 @@ impl Served {
         // task that waited to be driven (no step in flight: at its boundary) is paused at once
         // (handoff 018b-12, item 1) and listed with the tasks this stop paused.
         let drained = self.transport.driver().drain_waiting(&self.session());
-        let queued: Vec<String> = drained.queued.into_iter().map(|id| id.to_string()).collect();
+        let queued: Vec<String> = drained
+            .queued
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
         let runtime = &self.runtime;
         // A task whose step failed is `running` in the store with nothing to run it: no step will
         // take a pause for it, so the stop does not wait for one (handoff 018b-7). It stays as it
@@ -1311,12 +1315,9 @@ pub async fn serve(
     transport.start_driving();
     // **What the start found `running` and left as it is** (a record of theirs holds a word a newer
     // release wrote) holds no place either (handoff 018b-12, item 3): no step runs it.
-    transport.driver().leave_as_is(
-        &app.left_as_is
-            .iter()
-            .map(|l| l.task_id)
-            .collect::<Vec<_>>(),
-    );
+    transport
+        .driver()
+        .leave_as_is(&app.left_as_is.iter().map(|l| l.task_id).collect::<Vec<_>>());
     // (That comes first: the tasks driven next are placed by what LIM-X1 counts.)
     // **Every task the start's recovery set running is driven** (handoff 018b-11; external design
     // §19, `recovery.auto_resume`), in the order the recovery found them, before any client is

@@ -267,9 +267,23 @@ fn req_sec_010_a_recovered_task_that_is_resumed_is_checked() {
     let received = server.requests().len();
 
     rig.write(true);
-    // The next command that writes recovers the task and halts it `recovered`, whatever the file says
-    // of `auto_resume` (an embedded command has nothing to drive a task it set running); `task resume`
-    // then starts it, and its first step is checked.
+    // The next command that writes recovers the task: embedded, it halts it `recovered`, whatever the
+    // file says of `auto_resume` (a command has nothing to drive a task it set running); served, the
+    // daemon's start drives it, and its first step halts it `policy` at once. Either way the task is
+    // not `running` when the command ends or soon after; then `task resume` starts it, and its first
+    // step is checked again.
+    // (A command that writes and names no task of the user's: it is refused for the task it names, and
+    // the start has recovered by then. A new task would be refused too: the backend is remote.)
+    let (code, _, stderr) = rig.run(&["task", "cancel", "no-such-task"]);
+    assert_eq!(code, 1, "{stderr}");
+    let begun = std::time::Instant::now();
+    while rig.json(&["task", "show", &id]).1["task"]["state"] == "running" {
+        assert!(
+            begun.elapsed() < Duration::from_secs(60),
+            "the recovered task is still running"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let (code, stdout, stderr) = rig.run(&["task", "resume", &id]);
     assert_eq!(code, 0, "{stderr}\n{stdout}");
     let (_, after) = rig.json(&["task", "show", &id]);

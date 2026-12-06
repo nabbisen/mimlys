@@ -86,7 +86,9 @@ pub async fn probe(app: &App, named: Option<&str>, out: &Output) -> Result<(), A
         let asked = tokio::task::block_in_place(|| app.client.probe(&backend.name, &stop));
         let ended = match asked {
             Some(answer) => answer?,
-            None => probe_backend(app, backend, remote_named, &stop, Arc::clone(&clock), None).await?,
+            None => {
+                probe_backend(app, backend, remote_named, &stop, Arc::clone(&clock), None).await?
+            }
         };
         match ended {
             Ended::Measured { last, left } => {

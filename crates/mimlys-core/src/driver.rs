@@ -515,8 +515,7 @@ impl Driver {
         };
         let took = self.line().is_some_and(|mut l| {
             let before = l.waiting.len();
-            l.waiting
-                .retain(|e| e.request.task_id() != Some(task_id));
+            l.waiting.retain(|e| e.request.task_id() != Some(task_id));
             l.drives.remove(&task_id) && l.waiting.len() < before
         });
         if !took {
