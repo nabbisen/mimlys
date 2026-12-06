@@ -240,7 +240,7 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 
 ## After review: 018b-9
 
-**Status (2026-12-06): ready.** Small, one PR, on `main` at or after the commit that carries this section. §19 is amended first: `daemon status` names the stalled tasks.
+**Status (2026-12-06): done** (landed at `0c50bb2`). Small, one PR, on `main` at or after the commit that carries this section. §19 is amended first: `daemon status` names the stalled tasks.
 
 1. **`daemon status` names the stalled tasks** (the lead's point 3). The daemon's status frame already carries them for `task show` and `task list`, but a person who runs `daemon status` is told nothing. Each stalled task gets a line, with its failure and that the next start recovers it, in the words `daemon stop` uses. In `--json`: `daemon.stalled: [{task_id, error}]`, absent when none.
 2. **Read `daemon restart`'s output once** (the lead's point 5). It prints the stalled lines of the stop it makes, then starts. Paste its text and `--json` with one paused task and one stalled. Say whether a reader can tell what was paused and resumed, what was stalled, and what the new daemon's start recovered. If a line misleads, fix its words.
@@ -260,3 +260,31 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 2. `stalled` present in `--json` when empty: item 1's test fails.
 
 **Return:** `.git-exclude/review-requests/018b-9-after-review/README.md`, with CI's skips against the baseline, and a CHANGELOG line under `### Changed` for item 1 (or under the 018b-8 entry, if that is where it reads best). Every commit is signed off (`git commit -s`).
+
+## After review: 018b-10
+
+**Status (2026-12-06): ready.** Small, one PR, on `main` at or after the commit that carries this section. §19 is amended first: `daemon restart` says what its start made of each stalled task.
+
+1. **`daemon restart` says what became of a stalled task** (018b-9's item 2, the finding of the request). Today the stop's line says the task "stays `running`, and the next start recovers it", and nothing after the start says what the start did. A reader who stops at the end may think the task is still stalled.
+   - **Text:** after the start's line, and before the resumptions, one line per task the stop found stalled: `task <id>, stalled before the restart, is now <state>`, where `<state>` is the words `task show` uses for the task's state (for example `halted (recovered after a restart; resume to continue)`). Use the existing state words; do not write new ones.
+   - **Read, never assume.** The state is read after the start, as `task show` reads it through the daemon. A recovery may leave the task `halted` (`recovered` or `unknown_outcome`), or `running` again under `recovery.auto_resume` (`plan_recovery`). No word in the line may name a state that was not read.
+   - **A read that fails** is said on standard error, naming `mimlys task show <id>`, and the restart goes on, as a resumption that fails does today. The entry in `--json` then has no `state`.
+   - **`--json`:** `daemon.stalled: [{task_id, error, state, halt_reason?}]`, with `error` the failure the stop reported, and `state` and `halt_reason` the task record's after the start. Absent when the stop found none, as in a stop's report.
+   - **Not resumed.** A stalled task is not resumed by the restart; only what the stop paused is. Do not change that.
+2. **Read it once with `recovery.auto_resume = true`.** Paste `daemon restart`'s text and `--json` with one stalled task, and say what the line says and what `task show` says just after. If the recovered task runs and stalls again, say so; do not hide it, and do not fix it here.
+
+**Answered:**
+- **018b-9's item 2:** accepted. The two gaps were omissions, and leaving a contract change to the review was right. Item 1 above is that change.
+- **The lead's point 2** (`daemon status` counts a stalled task as `running`): accepted as it is. The count and `running_tasks` are the store's, as in `task list`, and the stalled line under them says the task stays `running`.
+- **The lead's point 3** (`status` says nothing of a stalled task): accepted. `status` names no task in any state: it is the runtime's overview, and `daemon status` and `task list` name the tasks.
+- **The lead's point 4** (two refused commands worked round): a command the harness refuses is reported in the request and left, not run again in another form, even when the refusal looks mistaken. The owner decides whether to allow it. Saying so in the request was right. Keep to the rules on `cd` and on one temperature reading per cargo command, too.
+
+**Tests:**
+- item 1: served, `daemon restart` with one paused and one stalled task. The text has the stalled task's line after the start's line, with the state `task show --json` gives for the same task just after. `--json` has `stalled` with one entry, its `error` the stop's, and its `state` equal to `task show --json`'s. With nothing stalled, there is no such line, and no `stalled` key.
+
+**Mutations:**
+1. the lines after the start left out: item 1's test fails;
+2. the state written as `halted` without reading the task: item 1's test fails if the test also runs the `recovery.auto_resume` case. If that case cannot be held without timing, say so and keep the comparison with `task show`;
+3. `stalled` present in `--json` when empty: item 1's test fails.
+
+**Return:** `.git-exclude/review-requests/018b-10-after-review/README.md`, with CI's skips against the baseline, and the CHANGELOG line of 018b-9 extended (or a new one under `### Changed`). Every commit is signed off (`git commit -s`).
