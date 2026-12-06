@@ -1412,6 +1412,9 @@ pub fn restart(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
     let Some(stopped) = stopped else {
         return Ok(());
     };
+    // What the start made of each task the stop found stalled, read now (handoff 018b-10): the
+    // lines come before the resumptions, which are for the stop's other tasks.
+    let after_start = say_stalled_after_start(loaded, out, &stopped.stalled);
     let Some(mut daemon) = find(loaded, Gone::Quiet)? else {
         return Err(unusable("the daemon that was started does not answer"));
     };
@@ -1472,10 +1475,89 @@ pub fn restart(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
             resumed.push(id.clone());
         }
     }
-    out.value(&json!({
-        "daemon": { "restarted": true, "resumed": resumed, "back_in_line": back_in_line }
-    }));
+    let mut daemon = json!({ "restarted": true, "resumed": resumed, "back_in_line": back_in_line });
+    // Present only when the stop found a task stalled, as in a stop's report.
+    if !after_start.is_empty() {
+        daemon["stalled"] = json!(after_start);
+    }
+    out.value(&json!({ "daemon": daemon }));
     Ok(())
+}
+
+/// The state of a task the stop found stalled, as `task show` reads it after the start: the words
+/// it uses for the line, and the task's record, whose `state` and `halt_reason` the report copies.
+fn state_after_start(
+    app: &Result<crate::app::ReadApp, String>,
+    task_id: &str,
+) -> Result<(String, serde_json::Value), String> {
+    use mimlys_core::runtime::TaskShown;
+    let app = app.as_ref().map_err(Clone::clone)?;
+    let id = uuid::Uuid::parse_str(task_id)
+        .map(TaskId::from_uuid)
+        .map_err(|e| e.to_string())?;
+    match app.reader.show_task(id).map_err(|e| e.to_string())? {
+        TaskShown::Whole { view, .. } => {
+            let record = serde_json::to_value(&view.task).map_err(|e| e.to_string())?;
+            Ok((
+                messages::state_text_after(&view.task.state, view.rollback_failed),
+                record,
+            ))
+        }
+        TaskShown::Newer { .. } => Err("its record was written by a newer release".to_owned()),
+    }
+}
+
+/// `daemon restart`: one line for each task the stop found stalled, after the start's line, with
+/// the state the task is in now, read from the store as `task show` reads it. A read that fails is
+/// said on standard error naming `mimlys task show <id>`, and the restart goes on. Returns the
+/// entries of `daemon.stalled`: the failure the stop reported, and the state and halt reason read
+/// (neither, for a task that could not be read).
+fn say_stalled_after_start(
+    loaded: &Loaded,
+    out: &Output,
+    stalled: &[wire::StalledTask],
+) -> Vec<serde_json::Value> {
+    if stalled.is_empty() {
+        return Vec::new();
+    }
+    let app = crate::app::ReadApp::open(loaded.clone()).map_err(|e| e.to_string());
+    stalled
+        .iter()
+        .map(|task| {
+            let (entry, said) = after_start_of(state_after_start(&app, &task.task_id), task);
+            match said {
+                Ok(line) => out.line(line),
+                Err(diagnostic) => crate::output::diag(diagnostic),
+            }
+            entry
+        })
+        .collect()
+}
+
+/// What `restart` says of one stalled task, from what was read of it after the start: the entry of
+/// `daemon.stalled`, and the line for standard output (`Ok`) or for standard error (`Err`, the read
+/// failed). The entry carries `state` and `halt_reason` only when the task was read.
+fn after_start_of(
+    read: Result<(String, serde_json::Value), String>,
+    task: &wire::StalledTask,
+) -> (serde_json::Value, Result<String, String>) {
+    let mut entry = json!({ "task_id": task.task_id, "error": task.error });
+    match read {
+        Ok((words, record)) => {
+            entry["state"] = record["state"].clone();
+            if let Some(reason) = record.get("halt_reason") {
+                entry["halt_reason"] = reason.clone();
+            }
+            (
+                entry,
+                Ok(messages::daemon_stalled_now(&task.task_id, &words)),
+            )
+        }
+        Err(why) => (
+            entry,
+            Err(messages::daemon_stalled_unread(&task.task_id, &why)),
+        ),
+    }
 }
 
 /// What a report finds of the daemon, in one look (external design §19.5, "What reports, never

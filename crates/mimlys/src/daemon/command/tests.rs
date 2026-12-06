@@ -450,3 +450,59 @@ fn ed_19_5_a_silent_daemon_is_named_by_the_holder_first() {
     }
     assert_eq!(super::named(Held::Free, None), None);
 }
+
+/// Handoff 018b-10: a stalled task that was read after the start is said with the state read, and
+/// its entry carries `state` and `halt_reason` of the record; a halt reason is carried only when the
+/// record has one. (`mutation: the entry has no state`; `mutation: the state words not the ones
+/// read`)
+#[test]
+fn ed_19_a_stalled_task_that_was_read_is_said_with_its_state_and_its_entry_carries_it() {
+    let task = stalled("t", "no workspace for the task");
+    let halted = serde_json::json!({"state": "halted", "halt_reason": "recovered"});
+    let (entry, said) = super::after_start_of(
+        Ok(("halted: recovered after a restart".to_owned(), halted)),
+        &task,
+    );
+    assert_eq!(
+        said,
+        Ok(
+            "task t, stalled before the restart, is now halted: recovered after a restart"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        entry,
+        serde_json::json!({"task_id": "t", "error": "no workspace for the task",
+            "state": "halted", "halt_reason": "recovered"})
+    );
+    // Running again: a state and no halt reason.
+    let running = serde_json::json!({"state": "running"});
+    let (entry, said) = super::after_start_of(Ok(("running".to_owned(), running)), &task);
+    assert_eq!(
+        said,
+        Ok("task t, stalled before the restart, is now running".to_owned())
+    );
+    assert_eq!(
+        entry,
+        serde_json::json!({"task_id": "t", "error": "no workspace for the task", "state": "running"})
+    );
+}
+
+/// Handoff 018b-10: a read that fails says nothing of a state: the line goes to standard error and
+/// names `mimlys task show <id>`, and the entry has the failure of the stop and no `state`.
+/// (`mutation: a failed read still says a state`; `mutation: the failed read's line on standard
+/// output`)
+#[test]
+fn ed_19_a_stalled_task_that_could_not_be_read_is_said_on_standard_error_with_no_state() {
+    let task = stalled("t", "no workspace for the task");
+    let (entry, said) = super::after_start_of(Err("the store is gone".to_owned()), &task);
+    let diagnostic = said.expect_err("nothing is said on standard output");
+    assert!(diagnostic.contains("could not be read"), "{diagnostic}");
+    assert!(diagnostic.contains("the store is gone"), "{diagnostic}");
+    assert!(diagnostic.contains("`mimlys task show t`"), "{diagnostic}");
+    assert!(!diagnostic.contains("is now"), "{diagnostic}");
+    assert_eq!(
+        entry,
+        serde_json::json!({"task_id": "t", "error": "no workspace for the task"})
+    );
+}

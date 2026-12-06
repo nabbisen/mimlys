@@ -49,14 +49,28 @@ struct Env {
 impl Env {
     /// The fake backend plays `script`, one decision per step, whichever task asks.
     fn new(script: &Value) -> Self {
+        Self::with(script, "")
+    }
+
+    /// As [`Env::new`], with `more` at the end of the configuration.
+    fn with(script: &Value, more: &str) -> Self {
         let world = World::new();
         let script_path = world.dir.path().join("script.json");
         std::fs::write(&script_path, serde_json::to_string(script).unwrap()).unwrap();
         let config = world.config(&format!(
-            "[backends.default]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.{PROFILE}]\ntools = [\"write_file\", \"read_file\"]\napproval_tools = [\"write_file\"]\n",
+            "[backends.default]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.{PROFILE}]\ntools = [\"write_file\", \"read_file\"]\napproval_tools = [\"write_file\"]\n{more}",
             script_path.to_string_lossy()
         ));
         Self { world, config }
+    }
+
+    /// As [`Env::two_writes_then_a_slow_request`], and a task that a restart recovers is set
+    /// running again (`recovery.auto_resume`).
+    fn two_writes_then_a_slow_request_auto_resuming() -> Self {
+        Self::with(
+            &json!([write(), write(), slow_read()]),
+            "[policy.recovery]\nauto_resume = true\n",
+        )
     }
 
     /// Two writes that wait for approval, then a model request that takes a few seconds and asks
@@ -449,6 +463,184 @@ fn req_cli_008_served_daemon_status_names_a_stalled_task_and_has_none_to_name_ot
         headline.contains("mode: served by the daemon"),
         "{headline}"
     );
+}
+
+/// What `task show` says of a task's state: the words after `state`.
+fn shown_state(env: &Env, id: &str) -> String {
+    let (code, text, stderr) = env.run(&["task", "show", id]);
+    assert_eq!(code, 0, "{stderr}");
+    text.lines()
+        .find_map(|l| l.strip_prefix("state "))
+        .unwrap_or_else(|| panic!("no state line: {text}"))
+        .trim()
+        .to_owned()
+}
+
+/// What `restart` said of the stalled task (the lines that name it as stalled before the restart).
+fn restart_lines_of<'a>(stdout: &'a str, id: &str) -> Vec<&'a str> {
+    stdout
+        .lines()
+        .filter(|l| l.contains(id) && l.contains("stalled before the restart"))
+        .collect()
+}
+
+/// Handoff 018b-10, text: `daemon restart` says what the start made of the task the stop found
+/// stalled: one line, after the start's line and before the resumption of the task the stop paused,
+/// in the words `task show` uses for the task's state just after. The stalled task is not resumed.
+#[test]
+fn req_cli_008_served_daemon_restart_says_what_the_start_made_of_a_stalled_task() {
+    let env = Env::two_writes_then_a_slow_request();
+    let (stalled, running) = one_stalled_one_running(&env);
+
+    let (code, stdout, stderr) = env.run(&["daemon", "restart"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    assert_eq!(stderr, "", "nothing is wrong: {stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    let place = |needle: &str| {
+        lines
+            .iter()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("no line with {needle:?}: {stdout}"))
+    };
+    let stop_says = place(&format!("task {stalled} is stalled: no step runs it"));
+    let started = place("started (mimlys");
+    let now = place("stalled before the restart");
+    let resumed = place(&format!("resumed task {running}"));
+    assert!(
+        stop_says < started && started < now && now < resumed,
+        "the stop's line, the start's, what became of the task, the resumption: {stdout}"
+    );
+    // One line, for the stalled task alone, in the words of `task show`, read just after.
+    let said = restart_lines_of(&stdout, &stalled);
+    assert_eq!(said.len(), 1, "{stdout}");
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|l| l.contains("stalled before the restart"))
+            .count(),
+        1,
+        "{stdout}"
+    );
+    let shown = shown_state(&env, &stalled);
+    assert_eq!(
+        said[0],
+        format!("task {stalled}, stalled before the restart, is now {shown}"),
+        "{stdout}"
+    );
+    assert!(shown.starts_with("halted: recovered"), "{shown}");
+    assert_eq!(env.view(&stalled)["task"]["state"], "halted");
+    // The restart resumed what the stop paused, and not the stalled task.
+    assert_eq!(
+        lines.iter().filter(|l| l.contains("resumed task")).count(),
+        1
+    );
+    assert!(
+        !stdout.contains(&format!("resumed task {stalled}")),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains(&format!("task {stalled} is back in line")),
+        "{stdout}"
+    );
+}
+
+/// Handoff 018b-10, `--json`: `daemon.stalled: [{task_id, error, state, halt_reason}]`, the failure
+/// the stop reported and the state and halt reason `task show --json` gives just after; and the
+/// resumed task is the paused one alone.
+#[test]
+fn req_cli_008_served_daemon_restart_json_has_the_stalled_task_with_its_state() {
+    let env = Env::two_writes_then_a_slow_request();
+    let (stalled, running) = one_stalled_one_running(&env);
+
+    let restarted = env.json(&["daemon", "restart"]);
+    let daemon = &restarted["daemon"];
+    assert_eq!(daemon["restarted"], true, "{restarted}");
+    assert_eq!(daemon["resumed"], json!([running]), "{restarted}");
+    let list = daemon["stalled"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{restarted}");
+    let entry = &list[0];
+    assert_eq!(entry["task_id"], stalled, "{restarted}");
+    assert!(
+        entry["error"].as_str().unwrap().contains(FAILURE),
+        "{restarted}"
+    );
+    // The state is the record's, as `task show --json` gives it.
+    let shown = env.view(&stalled);
+    assert_eq!(entry["state"], shown["task"]["state"], "{restarted}");
+    assert_eq!(entry["state"], "halted", "{restarted}");
+    assert_eq!(
+        entry["halt_reason"], shown["task"]["halt_reason"],
+        "{restarted}"
+    );
+    assert_eq!(entry["halt_reason"], "recovered", "{restarted}");
+    assert_eq!(
+        entry.as_object().unwrap().len(),
+        4,
+        "the task, its failure, its state and its halt reason: {restarted}"
+    );
+}
+
+/// Handoff 018b-10, `recovery.auto_resume = true`: the start sets the recovered task running again,
+/// and the line says so, because it reads the task and does not assume that a recovery halts it. It
+/// says what `task show` says just after, and the task is still not resumed by the restart.
+#[test]
+fn req_cli_008_served_daemon_restart_reads_the_state_a_recovery_under_auto_resume_leaves() {
+    let env = Env::two_writes_then_a_slow_request_auto_resuming();
+    let (stalled, running) = one_stalled_one_running(&env);
+
+    let (code, stdout, stderr) = env.run(&["daemon", "restart"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let said = restart_lines_of(&stdout, &stalled);
+    assert_eq!(said.len(), 1, "{stdout}");
+    let shown = shown_state(&env, &stalled);
+    assert_eq!(
+        said[0],
+        format!("task {stalled}, stalled before the restart, is now {shown}"),
+        "{stdout}"
+    );
+    // Not the state of the default: nothing in the line is written without reading the task.
+    assert!(!shown.starts_with("halted"), "{shown}");
+    assert_eq!(env.view(&stalled)["task"]["state"], "running");
+    // What the stop paused is the restart's to resume (it is said by name, in whichever words the
+    // daemon's answer gives); the stalled task never is.
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.contains(&running) && !l.contains("stalled")),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains(&format!("resumed task {stalled}")),
+        "{stdout}"
+    );
+}
+
+/// Handoff 018b-10: with nothing stalled, `daemon restart` has no such line and its `--json` no
+/// `stalled` key: with no task at all, and with one that the stop paused.
+#[test]
+fn req_cli_008_served_daemon_restart_says_nothing_of_stalled_tasks_when_none_was() {
+    {
+        let env = Env::one_write_then_a_slow_request();
+        env.start();
+        let (code, stdout, stderr) = env.run(&["daemon", "restart"]);
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+        assert!(!stdout.contains("stalled"), "{stdout}");
+        let restarted = env.json(&["daemon", "restart"]);
+        assert!(restarted["daemon"].get("stalled").is_none(), "{restarted}");
+    }
+    let env = Env::one_write_then_a_slow_request();
+    env.start();
+    let running = env.waiting_task(1);
+    let (code, stdout, stderr) = env.run(&["approve", &running, "--detach"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    env.until_state(&running, "running");
+    let restarted = env.json(&["daemon", "restart"]);
+    assert_eq!(
+        restarted["daemon"]["resumed"],
+        json!([running]),
+        "{restarted}"
+    );
+    assert!(restarted["daemon"].get("stalled").is_none(), "{restarted}");
 }
 
 /// Item 1, through the daemon: **every follower of a task whose step failed is answered with the

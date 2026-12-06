@@ -292,6 +292,21 @@ pub fn daemon_stalled(task_id: &str, error: &str) -> String {
     )
 }
 
+/// `daemon restart`: what the new daemon's start made of a task the stop found stalled, after the
+/// start's line (external design §19; handoff 018b-10). `state` is the words `task show` uses,
+/// read from the store after the start.
+pub fn daemon_stalled_now(task_id: &str, state: &str) -> String {
+    format!("task {task_id}, stalled before the restart, is now {state}")
+}
+
+/// `daemon restart`, on standard error: the state of a task the stop found stalled could not be
+/// read after the start. The restart goes on.
+pub fn daemon_stalled_unread(task_id: &str, why: &str) -> String {
+    format!(
+        "task {task_id}, stalled before the restart, could not be read after the start: {why}; see `mimlys task show {task_id}`"
+    )
+}
+
 /// `daemon stop` waits for an action that cannot be undone (external design §19.5): which action
 /// of which task, why it is waited for, and until when at the latest (its own deadline, within the
 /// stop's own limit).
