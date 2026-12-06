@@ -644,6 +644,21 @@ fn two_recovered() -> (Driver, Harness, TaskId, TaskId) {
     (driver, h, first, second)
 }
 
+/// Handoff 018b-11, item 2: a task that waits to be driven and is no longer `running` when its
+/// turn comes (something else ended it) is let go, not handed to the driver.
+/// (`mutation: a task whose turn comes is handed over whatever its state`)
+#[test]
+fn req_sched_001_a_task_that_waited_to_be_driven_and_ended_meanwhile_is_let_go() {
+    let (driver, h, first, second) = two_recovered();
+    let runtime = Arc::clone(driver.runtime());
+    runtime.cancel_task(&h.session, second).unwrap();
+    runtime.cancel_task(&h.session, first).unwrap();
+    let _ = futures_block(driver.step_once());
+    assert!(!driver.owns(second), "it ended: nothing is driven");
+    assert!(driver.waiting().is_empty());
+    assert_eq!(h.state(second), TaskState::Cancelled);
+}
+
 /// Handoff 018b-11, item 2: **a stop does not list a task that waited to be driven** as one to
 /// resume (it is `running` in the store: a resume would be refused), and it is still out of what
 /// LIM-X1 counts and of what the stop waits for, so that nothing waits for a pause no step takes.
