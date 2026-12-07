@@ -14,7 +14,7 @@ repository.workspace = true
 test-server = ["dep:rustix"]
 
 [dependencies]
-mimlys-core = { path = "../mimlys-core", version = "0.14.0" }
+mimlys-core = { path = "../mimlys-core", version = "0.15.0-rc.1" }
 rmcp = { version = "=3.9.0", default-features = false, features = ["client", "transport-child-process"] }
 serde.workspace = true
 serde_json.workspace = true
