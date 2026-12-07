@@ -16,6 +16,9 @@ announced here under "Changed".
   - **Two critical ones apply to any module Cranelift compiles** (RUSTSEC-2026-0634 and -0637). A very large function, or code near 2 GiB, could be compiled wrongly, and the guest could reach memory outside its own. `run_wasm` compiles a module the model wrote, up to 64 MiB (LIM-S5). The engine runs inside the confined worker, so such a module reached at most what that worker may, as for 0.11.1's advisories: its task's tree and temporary folder, and the read set. It never reached another task's tree or the user's other files.
   - **Fuel amplification** (RUSTSEC-2026-0638). A module could do much more work than the fuel it was charged. Its execution's deadline (LIM-S2, by epoch) still ended it.
   - **`memory.copy` and `memory.fill` without Spectre guards** (RUSTSEC-2026-0639). They apply only where the engine checks bounds explicitly; mimlys uses Wasmtime's default, guard pages on 64-bit hosts.
+- All crates: **`serde_json` is 1.0.157** (from 1.0.154, a change of `Cargo.lock` alone), for two advisories published on 2026-12-07. **Neither reached mimlys.** Both concern `RawValue`, which exists only with serde_json's `raw_value` feature. Neither mimlys nor any crate it depends on turns that feature on, so the code the advisories describe is not in mimlys's build.
+  - RUSTSEC-2026-0649: a `RawValue` deserialized from a `Map` could hold text that is not one JSON value.
+  - RUSTSEC-2026-0650: a crafted input could pass the parser's nesting limit and overflow the stack. Without `raw_value`, mimlys's parsing of what a model or an MCP server sends keeps the limit (128 levels).
 
 ### Added
 
