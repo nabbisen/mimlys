@@ -195,7 +195,9 @@ jobs:
       # never archived as ready. The archive is unpacked as a user would and its two binaries read:
       #   - Linux: no `GLIBC_` symbol above the floor the Install page states (GLIBC_FLOOR, 2.34;
       #     not the runner's own 2.35); the highest is printed. A binary in which no `GLIBC_` symbol
-      #     is found fails too (`-z "$highest"`): a file that was not read is not a pass;
+      #     is found fails too (`-z "$highest"`): a file that was not read is not a pass. The reads
+      #     (`objdump`, `grep`; on macOS `otool`) cannot end the step themselves, so that each
+      #     failure prints its own line and both binaries are always read;
       #   - Windows: no DLL of the Visual C++ runtime (`vcruntime*`, `msvcp*`) among the names the
       #     files refer to (their import table among them): the C runtime is linked statically.
       #     `kernel32.dll` must be among the names (every Windows program imports it): a file in
@@ -222,7 +224,10 @@ jobs:
               Linux)
                 file "$f"
                 ldd "$f" || true
-                highest="$(objdump -T "$f" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)"
+                # Neither `objdump` nor `grep` may end the step at this line (`set -e`, `pipefail`):
+                # a read that failed or found nothing is the `-z` branch's own line below, and the
+                # second binary is read all the same.
+                highest="$({ objdump -T "$f" || true; } | { grep -o 'GLIBC_[0-9][0-9.]*' || true; } | sed 's/^GLIBC_//' | sort -uV | tail -n 1)"
                 echo "highest glibc symbol version asked for: GLIBC_${highest}"
                 # No `GLIBC_` symbol found at all is a failure too: the file was not read.
                 if [ -z "$highest" ]; then
@@ -237,9 +242,11 @@ jobs:
                 ;;
               macOS)
                 file "$f"
-                otool -L "$f"
-                otool -l "$f" | grep -A6 -E 'cmd LC_(BUILD_VERSION|VERSION_MIN_MACOSX)' || true
-                minimum="$(otool -l "$f" | awk '
+                # None of the three `otool` reads may end the step (`set -e`, `pipefail`): a file that
+                # is not read leaves `minimum` empty, and the FAIL line below says so for each binary.
+                { otool -L "$f" || true; }
+                { otool -l "$f" || true; } | { grep -A6 -E 'cmd LC_(BUILD_VERSION|VERSION_MIN_MACOSX)' || true; }
+                minimum="$({ otool -l "$f" || true; } | awk '
                   $1 == "cmd" { mode = ($2 == "LC_BUILD_VERSION") ? "build" : (($2 == "LC_VERSION_MIN_MACOSX") ? "min" : "") ; next }
                   mode == "build" && $1 == "minos" { print $2; exit }
                   mode == "min" && $1 == "version" { print $2; exit }')"
