@@ -339,7 +339,7 @@ A race is not shown by a mutation: for item 3, say how the new wait was exercise
 
 ## After review: 018b-12
 
-**Status (2026-12-07): ready.** One PR, on `main` at or after the commit that carries this section. The specification is amended first:
+**Status (2026-12-07): done** (landed at `fa1b91f`). One PR, on `main` at or after the commit that carries this section. The specification is amended first:
 - §19, four bullets after "A daemon drives every task its start's recovery set running";
 - the transition table and §16.3's recovery (`recovery.auto_resume` at a daemon's start only);
 - REQ-SCHED-001 and REQ-PERS-007.
@@ -405,3 +405,24 @@ This round closes what 018b-11 found. Every item keeps the form 018b-11 built: a
 5. the embedded recovery honours `auto_resume`: item 4's test fails.
 
 **Return:** `.git-exclude/review-requests/018b-12-after-review/README.md`, with CI's skips against the baseline, and CHANGELOG lines under `### Fixed` (items 2 and 4; item 1 may share 018b-11's line). Every commit is signed off (`git commit -s`).
+
+## After review: 018b-13
+
+**Status (2026-12-07): ready.** Small, one PR, on `main` at or after the commit that carries this section. No change to the specification. This is the last round of 018b; the release candidate (018f) follows.
+
+1. **A task that is not `running` is never marked** as no step running it.
+   - **Why:** the architect's mutation of 018b-12 survived the core tests. In `place_decided`, the mark was left on a task that a decision did not set running (a rejection that halts it).
+   - **Why it did no harm:** every later path that sets the task running goes through `hand_over`, which clears the mark, and the task's end clears it too.
+   - **Wanted:** the state is still never left wrong. Assert, in the core tests of a decision that halts the task and of a refused decision, that the task is not marked afterwards.
+   - **Mutation:** the `clear_stepless` in `place_decided`'s `!running` branch removed. The test fails.
+2. **Show the idle-exit test's race gone.** Run `req_cli_008_an_idle_daemon_exits_by_itself_and_says_so_in_its_log` 30 times on `main`'s head, under the machine's limit, while the rest of `daemon_lifecycle` runs beside it (`RUST_TEST_THREADS=3`). Report the count. If it fails once, say how, and do not fix it before the review.
+
+**Answered:**
+- **Mutation 8** (the `waiting_user` check before marking a decided task): accepted. A task with a step in flight is in what LIM-X1 counts, so `ahead_of` returns none for it, and a refusal clears the mark.
+- **Mutation 10** (the grant's `say_if_queued` with no case): accepted, and kept. A grant does not set a task running today. If one ever does, the client then says that it waits, at the cost of one short request. Robustness is worth that.
+- **Mutation 11** (the embedded `starting` lock for decisions): accepted. The CLI makes one request per process.
+- **The rewritten `start_check` test:** accepted. Item 4 of 018b-12 made the old path impossible by design.
+- **Writing the request into the main checkout:** the request's own folder, `.git-exclude/review-requests/`, is where a request belongs, and the lead read it there. Do as the lead's brief says, and say in the request when you also copy it.
+- **The temperature polled in a loop:** acceptable, if the cargo command follows a reading of its own. Say so in the request.
+
+**Return:** `.git-exclude/review-requests/018b-13-after-review/README.md`, with CI's skips against the baseline. No CHANGELOG line: nothing changes for a user. Every commit is signed off (`git commit -s`).
