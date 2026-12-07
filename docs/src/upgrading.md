@@ -22,6 +22,26 @@ mimlys daemon restart
 
 The sections are from the release notes as they stood in this book's README until 0.15; the [changelog](https://github.com/nabbisen/mimlys/blob/main/CHANGELOG.md) has the rest.
 
+### Upgrading from 0.14.0
+
+0.15.0 is about the first hour: ready-made archives (see [Install](./install.md)), `mimlys demo` (a task shown with no model), `mimlys init` (a first configuration for your model), a `status` that opens with whether a task can run now, and this book. **Read first:**
+
+- **Upgrade for the engine's sake.** 0.14.0 pins a Wasmtime with two critical advisories (RUSTSEC-2026-0634 and -0637). The worker's confinement contained them, as the Security section of the [changelog](https://github.com/nabbisen/mimlys/blob/main/CHANGELOG.md) says; 0.15.0 has the fixed Wasmtime. No vulnerability of 0.14.0 in mimlys's own code is fixed in 0.15.0.
+- **`recovery.auto_resume` is honoured at a daemon's start only.** If you set it and use no daemon, a command that finds a task left `running` now halts it `recovered`, and you resume it with `mimlys task resume`; 0.14.0 set it `running` again, with nothing to drive it, and refused every later task with a conflict.
+- **If you script mimlys and read `kind`:** `internal` now means a defect of mimlys and nothing else. What said `internal` and was a refusal, a missing setting or a daemon that cannot be used now says `invalid_request`, `unavailable` (with `detail.component: "daemon"` for a daemon) or `denied`; the [changelog](https://github.com/nabbisen/mimlys/blob/main/CHANGELOG.md) lists each. The exit code is still 1.
+- **The approval card's `[r]eject` follows the profile's `on_reject`.** Under the default, `continue`, the model proposes again, as before; under `halt` the task halts.
+- **`status` opens with `ready:` and `next:`.** In `--json`, `ready`, `reason` and `next` are new, and every other field is as it was. `daemon status`, `daemon stop`, `daemon restart`, `task show` and `task list` now name a task whose step failed (a "stalled" task); `--json` adds `stalled`.
+
+The store's schema is unchanged (version 4), `config_version` stays 2, and the event and action schemas, the worker's protocol and the daemon's frame version are unchanged. A client and a daemon of different releases still refuse each other, so **restart your daemon after you upgrade** (`mimlys daemon restart`).
+
+**Before going back to 0.14.0.** 0.14.0 opens a store that 0.15.0 wrote, reads all of it, and in every case tried did no damage. Three things to do first:
+
+1. **A task halted because its profile is no longer in your configuration.** 0.15.0 halted it `policy` and said "nothing was sent: the task's profile ... is not in the configuration". 0.14.0 shows it as `halted` with `halt_detail.rule ... (unknown to this release)` and will not act on it: `task resume`, `task cancel`, `task pause` and `task delete` answer `error (state): task holds halt_detail.rule ... which is unknown to this release: the release of mimlys that wrote it is needed`. **Put the profile back in your configuration, and resume, cancel or delete the task with 0.15.0, before you go back.** Every other task and every new run work in 0.14.0.
+2. **A daemon running.** 0.14.0 and a 0.15.0 daemon do not talk to each other: `status` still reads the store and says "this mimlys is 0.14.0 and the daemon runs 0.15.0; they do not talk to each other: run `mimlys daemon restart` to restart it under this version", and `run`, `task pause`, `daemon status` and `daemon start` fail with that sentence. **Stop the daemon with 0.15.0's `mimlys daemon stop` first:** it names a task whose step failed, which 0.14.0's does not (such a task stays `running` and is recovered by the next command that writes).
+3. **`recovery.auto_resume = true` and no daemon.** Set it to `false` before you go back. Otherwise 0.14.0 resumes a task it recovers and nothing drives it: the task sits `running`, and every later `run` or `task resume` fails with a conflict (`1 task(s) already running; LIM-X1 allows 1`).
+
+Also: **a configuration that `mimlys init` wrote loads in 0.14.0**, as it is. **A `demo/` folder in your data directory** (a demo you kept, or one that was stopped) is ignored by 0.14.0, which does not list it, count it or refuse because of it; remove `demo/` by hand when you want the space.
+
 ### 0.14.0, in short
 
 Release 0.14.0 (milestones M1 to M9: 0.13.0, which is 0.12.0 plus adaptive effort, part one, plus the local daemon, RFC 014: a task followed, approved, answered or cancelled from any terminal, `--detach`, and one queue for your tasks, opt-in; upgrade from 0.13.0) is the deterministic core, the sandbox, the transactional workspace, a local model behind any
