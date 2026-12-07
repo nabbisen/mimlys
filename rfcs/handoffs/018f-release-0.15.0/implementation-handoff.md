@@ -1,6 +1,6 @@
 # Handoff 018f — Release candidate 0.15.0
 
-**Status (2026-12-07): written; the dev team can start.**
+**Status (2026-12-08): §1 landed at `45c1585` (#301); Part A continues with 018f-2 below.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
 
 **Scope.** `ROADMAP.md`, "Release 0.15"; RFC 018's 018f row. 018a to 018e and 018g are landed on `main` with every follow-up (018b is done at `d6391a9`).
 
@@ -21,7 +21,7 @@ Nothing is private, so the candidate branch is pushed for CI as usual.
 ## How the release goes (for the order; the steps after A are not yours)
 
 1. **Part A** is reviewed and landed on `main`.
-2. **The owner signs `0.15.0-rc.1`** on that commit, if they decide to; the architect asks them. The release workflow's tag path then runs for the first time on a tag that is not the release.
+2. **The owner signs `0.15.0-rc.1`** on that commit (authorized 2026-12-08). The release workflow's tag path then runs for the first time on a tag that is not the release.
    - **The draft it makes is marked pre-release.** It is never the latest.
    - **Its archives are what the walk-through installs.** The draft is deleted when the walk-through is done (external design §22.1, amended).
 3. **The walk-through** (scope §5).
@@ -30,7 +30,7 @@ Nothing is private, so the candidate branch is pushed for CI as usual.
    - **Then:** the architect turns each entry into a fix or a stated limit. The fixes come to you as follow-ups 018f-N.
 4. **Part B** is reviewed and landed. The owner gives the Go and signs `0.15.0`. The architect publishes the draft and the crates.
 
-**If the owner signs no pre-release:**
+**If the owner had signed no pre-release** (not the case; kept for the next release):
 - the candidate is at `0.15.0` from the start, and Part B is only its last commit;
 - the walk-through installs from a pull request's dry-run artifacts, which are kept for three days.
 
@@ -192,3 +192,34 @@ No security advisory, as for 0.10.0 to 0.14.0, unless you think the owner's reas
 - anything you could not do.
 
 The commands that push to `main`, sign or push a tag, publish a crate, and create, publish or delete a release are not yours. Close your throwaway pull requests and delete their branches when their result is in the request.
+
+## After review: 018f-2
+
+The review of 2026-12-08 (`.git-exclude/reviewed/handoff-018f/README.md`) did three things:
+- **landed §1 at `45c1585`** (#301);
+- **accepted the research on going back;**
+- **landed `serde_json` 1.0.157 at `5bb093f`** (#302, the architect's). Its two advisories were published on 2026-12-07 and turned `main`'s audit red from `1a511ec`. Neither reaches mimlys: both need `serde_json`'s `raw_value` feature, which nothing in the graph turns on. The CHANGELOG's `### Security` now has a second entry, after Wasmtime's.
+
+**The owner authorized `0.15.0-rc.1`,** so Part A is at that version, as §2 says. Base Part A on `main` at `5bb093f` or later. Add these to it.
+
+1. **The floors step says why it fails, for every binary** (the architect's check).
+   - **What is wrong:** the step runs under `set -euo pipefail`. Two reads end the step at the line itself, with no message, before the second binary is read:
+     - **Linux:** `highest="$(objdump -T "$f" | grep -o … | …)"`, when `grep` finds no `GLIBC_` symbol or `objdump` fails. So the `-z "$highest"` branch, with its message, is never reached;
+     - **macOS:** `minimum="$(otool -l "$f" | awk …)"`, when `otool` fails.
+   - **Change:** these reads cannot end the step, for example `{ objdump -T "$f" || true; } | { grep -o '…' || true; } | …`. Then each failure is its branch's own line, and both binaries are always read and printed. The Windows branch already reads so (`|| true`).
+   - **Shown on the pull request's dry run, each on a throwaway commit, reverted after:**
+     - Linux reads an empty file in place of the binary: `FAIL: mimlys: no GLIBC_ symbol found, so the file was not read`, then the same line for `mimlys-worker`;
+     - macOS gives `otool` a file that is not Mach-O: the macOS failure line for each binary.
+
+     Give each run's id and its lines.
+2. **Going back, in the Upgrading section and the notes,** from the research (`.git-exclude/review-requests/018f-going-back/README.md`).
+   - **"Before going back to 0.14.0", three rules,** each with the words a person will see:
+     - **a task halted because its profile is no longer in the configuration:** put the profile back, then resume, cancel or delete the task with 0.15. 0.14.0 reads such a task but refuses to act on it;
+     - **a daemon running:** stop it with 0.15's `daemon stop`, which names a stalled task. 0.14.0's does not;
+     - **`recovery.auto_resume = true` with no daemon:** set it `false`. Otherwise 0.14.0 resumes a recovered task that nothing drives, and every later start fails with `conflict`.
+   - **Also say:**
+     - a configuration `mimlys init` wrote loads in 0.14.0;
+     - `demo/` in the data directory is ignored by 0.14.0, and you remove it by hand when you want the space.
+3. **Case 4 again, with real versions:** a 0.14.0 command against a daemon of Part A's `0.15.0-rc.1`, with no seam. Give the words of `status`, a writer, `daemon stop` and `daemon restart`. One run on Linux is enough.
+
+**Return:** the candidate's request, `.git-exclude/review-requests/018f-release-0.15.0/README.md` (§6), with these in it.
