@@ -944,12 +944,32 @@ fn req_sched_001_a_decision_with_the_place_free_runs_at_once() {
     assert_eq!(driver.runtime().running_tasks().unwrap(), vec![waiting]);
 }
 
-/// Handoff 018b-12, item 2: a decision that does not set the task running (a rejection that halts)
-/// leaves nothing marked: the task is not in line, and counts nothing.
+/// Handoff 018b-12, item 2 (and 018b-13, item 1): a decision that does not set the task running (a
+/// rejection that halts, a refusal) leaves nothing marked: the task is not in line, counts nothing,
+/// and is not marked as a task no step runs, whichever way the decision ended.
+/// (`mutation: the clear_stepless in place_decided's !running branch removed`; `mutation: the
+/// clear_stepless of a decision that is not done removed`)
 #[test]
 fn req_sched_001_a_decision_that_halts_the_task_leaves_it_out_of_the_line() {
+    let marked =
+        |driver: &Driver, task: TaskId| driver.runtime().stepless().lock().unwrap().contains(&task);
     let (driver, h, waiting, holder) =
         waiting_and_holder(vec![act("write_file", "a")], approval_policy());
+    // A refused decision (the task waits for an approval, not for an answer) marks nothing.
+    let refused = driver.handle(request(
+        &h,
+        Request::AnswerQuestion {
+            task_id: waiting,
+            answer: "x".into(),
+        },
+    ));
+    assert!(refused.into_result().is_err());
+    assert!(driver.waiting().is_empty());
+    assert!(
+        !marked(&driver, waiting),
+        "a refused decision left the task marked"
+    );
+    assert!(matches!(h.state(waiting), TaskState::WaitingUser { .. }));
     let reply = driver
         .handle(request(
             &h,
@@ -964,7 +984,11 @@ fn req_sched_001_a_decision_that_halts_the_task_leaves_it_out_of_the_line() {
     assert!(matches!(reply, Reply::Task(task) if task.state != TaskState::Running));
     assert!(driver.waiting().is_empty());
     assert_eq!(driver.runtime().running_tasks().unwrap(), vec![holder]);
-    // A refused decision (not waiting for an answer) marks nothing either.
+    assert!(
+        !marked(&driver, waiting),
+        "a decision that halted the task left it marked"
+    );
+    // A decision on a task that no longer waits is refused, and marks nothing either.
     let refused = driver.handle(request(
         &h,
         Request::AnswerQuestion {
@@ -974,6 +998,7 @@ fn req_sched_001_a_decision_that_halts_the_task_leaves_it_out_of_the_line() {
     ));
     assert!(refused.into_result().is_err());
     assert!(driver.waiting().is_empty());
+    assert!(!marked(&driver, waiting));
 }
 
 /// Handoff 018b-12, item 3: **what the start found `running` and left as it is holds no place.** No
