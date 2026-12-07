@@ -1,0 +1,194 @@
+# Handoff 018f — Release candidate 0.15.0
+
+**Status (2026-12-07): written; the dev team can start.**
+
+**Scope.** `ROADMAP.md`, "Release 0.15"; RFC 018's 018f row. 018a to 018e and 018g are landed on `main` with every follow-up (018b is done at `d6391a9`).
+
+**The owner authorized preparing the release on 2026-12-07.** The tag, the publish and the GitHub release are the architect's after the candidate's review, and wait for the owner's Go.
+
+**Model.** Handoff 014e (0.14.0), with two differences.
+- **The archives are new.** 0.15.0 is the first release with ready-made archives (018c).
+- **The owner's walk-through comes before the tag** (RFC 018 decision 10).
+
+So the work comes in two parts:
+- **Part A, now:** the candidate, at the version `0.15.0-rc.1`.
+- **Part B, after the walk-through:** the commit that makes it `0.15.0`.
+
+Nothing is private, so the candidate branch is pushed for CI as usual.
+
+**The machine's limit:** the handoffs' common rule, nice 40 and the thermal guard. Read the temperature in its own command.
+
+## How the release goes (for the order; the steps after A are not yours)
+
+1. **Part A** is reviewed and landed on `main`.
+2. **The owner signs `0.15.0-rc.1`** on that commit, if they decide to; the architect asks them. The release workflow's tag path then runs for the first time on a tag that is not the release.
+   - **The draft it makes is marked pre-release.** It is never the latest.
+   - **Its archives are what the walk-through installs.** The draft is deleted when the walk-through is done (external design §22.1, amended).
+3. **The walk-through** (scope §5).
+   - **Who and how:** the owner, on a clean account per platform, from the README and the book at `/dev/` alone. Until the tag, the book's root is 0.14.0's.
+   - **What comes back:** two lists, every stumble and every place the owner used something the page did not say.
+   - **Then:** the architect turns each entry into a fix or a stated limit. The fixes come to you as follow-ups 018f-N.
+4. **Part B** is reviewed and landed. The owner gives the Go and signs `0.15.0`. The architect publishes the draft and the crates.
+
+**If the owner signs no pre-release:**
+- the candidate is at `0.15.0` from the start, and Part B is only its last commit;
+- the walk-through installs from a pull request's dry-run artifacts, which are kept for three days.
+
+The review says which way it goes.
+
+## 1. The floors step fails closed (from the review of 018c-2; external design §22.1, amended)
+
+In `.github/workflows/release.yml`, the step "what the binaries ask of the machine, and the floors". It runs on this branch's pull request, because the branch changes the workflow.
+
+1. **The glibc limit is the floor the book states, 2.34,** not the runner's 2.35.
+   - **Why:** the Install page, the README and getting started all say "glibc 2.34 or later". A binary that asks for 2.35 passes today's check, and the page is then wrong.
+   - **Change:**
+     - one value, named once in the step, such as `GLIBC_FLOOR=2.34`, with a comment that the Install page states the same;
+     - the workflow's two comments that say 2.35 (the build job's and the step's) corrected.
+2. **A runner whose system the step does not know fails.**
+   - **Why:** the `case "$RUNNER_OS"` has no `*)` arm. A system it does not know checks nothing, and the step passes.
+   - **Change:** a `*)` arm that names the system and fails.
+3. **A Windows binary in which no DLL name is found fails.**
+   - **Why:** a read that found nothing (a wrong path, a packed file, a grep that matched nothing) says "ok: no vcruntime or msvcp DLL".
+   - **Change:** `kernel32.dll`, matched case-insensitively, must be among the names. Every Windows program imports it. The failure says that the file was not read.
+4. **Linux, the same rule:** a binary in which no `GLIBC_` symbol is found fails already (`-z "$highest"`). Keep it, and say so in the comment.
+
+**Shown, not argued.** On the pull request's dry run, show each refusal once, each on a throwaway commit of its own:
+- the limit set to 2.33 (Linux fails, naming the binary's 2.34);
+- `RUNNER_OS` taken as an unknown name (every job fails at the `*)` arm);
+- the required name changed to one no binary has (Windows fails).
+
+Give each run's id and the failing line. Then revert the throwaway commits, so that the branch's last dry run is green.
+
+## 2. Versions and the CHANGELOG
+
+**Versions.**
+- **Part A:** make every crate `0.15.0-rc.1`, with every inter-crate pin and `Cargo.lock` agreeing.
+- **Part B:** `0.15.0`.
+- **The tag must equal the workspace version** at its commit (`scripts/verify-release-tag.sh`). Check that nothing in the code or the tests reads the version as three numbers only. `--version`, `status`, the probe's report, the daemon's greeting and the MCP client's name all carry it.
+
+**`RELEASE_RUSTC`.** Set it to the `rustc` of this branch's green CI run, as the workflow's comment says. Give the run's id and the line of its log that names the release.
+
+**The section.**
+- **Part A:** it stays `## [Unreleased]`.
+- **Part B:** it becomes `## [0.15.0] - <date of the green run>`.
+
+**It describes 0.15.0 against 0.14.0, not the history of the branch.**
+- **Entries this release corrected within itself are folded into one,** so that a reader learns the final behaviour once. Examples:
+  - 018a-5's "error kinds again … this release's own earlier change in the same unreleased section, corrected";
+  - 018a-4's corrections of 018a.
+- **Handoff numbers stay as references.**
+- **No behaviour is dropped.** List in the request what you folded into what.
+
+**`### Security` leads.**
+- **Wasmtime 50.0.4 stays first** (written; check it against `Cargo.lock`).
+- **What 0.15 adds, in a user's words, with each residual:**
+  - **the release archives:** what they are built from; what a user checks (`SHA256SUMS`, `gh attestation verify`); what neither check proves. The owner's signed tag is the human approval;
+  - **`mimlys init`'s look for an engine:** it connects on loopback only, to llama-server's and Ollama's ports, and only when asked;
+  - **`mimlys demo`:** a directory of its own under the data directory, no engine, no network;
+  - **`SECURITY.md`:** the way to report a vulnerability privately.
+- **What 0.15 fixes:** say whether any fix closes a vulnerability of 0.14.0, from the review files of 0.15 (`handoff-018a` to `handoff-018b-13`, `handoff-018c*`, `handoff-018d*`, `handoff-018e*`, `handoff-018g*`; not `audit-*` or `scope-*`).
+  - If none does, say so in one sentence, and do not invent one.
+  - A task that a daemon never drove (018b-11) is a defect of availability, not of confinement; say which you judge it.
+
+**"Changed" leads with what an upgrading user meets first:**
+- **ready-made archives,** and the Install page that checks them (the entry is under "Added"; this is one line that points to it);
+- **error kinds, for scripts that read `kind`:** what said `internal` and was not a defect now says `invalid_request` or `unavailable`. List each, as one table or one list, after folding;
+- **`status` opens with `ready`, `reason` and `next`** (additive in `--json`);
+- **`recovery.auto_resume` is honoured at a daemon's start only** (018b-12). An embedded command no longer resumes a task at its start.
+  - It is under "Fixed" today. Keep it there, and add one line under "Changed": a person who set `auto_resume` and uses no daemon sees a different start.
+- **the approval card's `[r]eject` follows the profile's `on_reject`** (018b-4);
+- **the book's address** in the commands' messages and in `init`'s template;
+- **`daemon status`, `daemon stop`, `daemon restart`, `task show` and `task list` name the stalled tasks** (additive in `--json`).
+
+**The versions sentence.** Check each against the code at the candidate's head:
+- `CONFIG_VERSION` 2, `SCHEMA_VERSION` 4, `EVENT_SCHEMA_VERSION`, `ACTION_SCHEMA_VERSION`, `RECORD_VERSION`, the worker's `PROTOCOL_VERSION` and the daemon's frame version 1: unchanged, or say what moved;
+- the new fields of `--json`, listed once, additive.
+
+**Going back to 0.14.0, checked with the real 0.14.0 binary** (built from the tag, or `cargo install mimlys --version 0.14.0 --locked` into a directory of its own), as 014e did. Write down what happens:
+- **on a store that 0.15 wrote,** with every event, field or word 0.15 writes and 0.14.0 does not know. List them from the code (a diff of the event and field names since `0.14.0`), not from memory;
+- **with a configuration `mimlys init` wrote:** does 0.14.0 load it?
+- **with a data directory that holds `demo/`,** a demo kept or left by a kill;
+- **with a 0.15 daemon running on the store:** the 0.14.0 command's words;
+- **for a person who uses `recovery.auto_resume` without a daemon:** what changes back.
+
+## 3. Documents
+
+**Part A.**
+- **The book's "Upgrading" page:** a section for 0.15.0, in the shape of 0.14.0's. It says what to read first, what scripts meet, and going back (§2). The README's "Upgrading" pointer, if it has one.
+- **Every page a review file of 0.15 names** as waiting for the release: read the review files and list the pages you touched, or say there are none.
+- **The threat register's review row for 0.15 is the architect's;** leave it.
+
+**Part B** (only what is true once 0.15.0 is out):
+- **the README's release line;**
+- **ROADMAP's status line:** 0.15.0 released. Its milestone table says M10 is in 0.15;
+- **RFC 018 moves from `accepted/` to `done/`,** since the walk-through completes it. Its Status line says so;
+- **the book's getting-started version sentence,** if it names one.
+
+## 4. The gate
+
+**On the branch, under the machine's limit:**
+- fmt;
+- clippy on Linux, and for macOS and Windows with the C compiler stubbed;
+- `cargo test --workspace --all-features --no-fail-fast`, with the signal tests alone;
+- the served run (`MIMLYS_TEST_SERVED=1`);
+- `cargo deny check`;
+- the scripts, including `check-book-blocks.sh`, `check-dco.sh origin/main HEAD` and `check-doc-refs.sh`;
+- `mdbook build docs`;
+- `cargo publish --workspace --dry-run` **on a clean registry cache**: in Part A at `0.15.0-rc.1`, and again in Part B at `0.15.0`. The demo's sample project and `init`'s template must be inside the crate they are packaged with; say what the dry run packaged for them.
+
+**Then CI on the draft pull request, every job:**
+- **the embedded skips:** 0 everywhere but windows-latest's 2;
+- **`not served on …`:** against 018b-13's baseline (28, 28, 21, 25);
+- **other skips of the served run:** 0, 0, 0, 2;
+- **the delegated step's clause lines** on the Ubuntu job;
+- **the `verus` job and the `interpreters` workflow;**
+- **the release workflow's dry run:** five archives, each smoke test, the floors with their printed values, and `SHA256SUMS`;
+- **the Book workflow's dry run:** it runs, since the branch changes `docs/**`.
+
+## 5. The release notes
+
+`release-notes-0.15.0.md`, beside the request, built from the CHANGELOG.
+
+**Read this first:**
+- ready-made archives now exist; how to check one before running it; what macOS and Windows show for an unsigned program;
+- for scripts: the error kinds that changed;
+- `recovery.auto_resume` and a daemon;
+- 0.14.0 pins a Wasmtime with two critical advisories, contained by the worker's confinement, as the Security entry says. Upgrade;
+- going back to 0.14.0 (§2).
+
+**Install:** the archives, as the Install page says; `cargo install` as the other way.
+
+**What is new:**
+- `mimlys demo`;
+- `mimlys init`;
+- `status`'s first two lines;
+- the book at `https://nabbisen.github.io/mimlys/`, with Install, "What mimlys may do to your machine", "When something goes wrong", Uninstalling, Upgrading, and a glossary;
+- how to report a vulnerability and how to contribute.
+
+**Changed, if you script mimlys:** the kinds, the new `--json` fields, and the stalled tasks named.
+
+**Platforms:**
+- each archive's floor (glibc 2.34, macOS 11, Windows 64-bit with no runtime to install);
+- the Intel Mac archive is tested under Rosetta 2 only.
+
+**Known limitations:**
+- no paid signing: Gatekeeper and SmartScreen warn;
+- the tests that cannot go through a daemon, said once;
+- the residuals of the threat register that still stand.
+
+No security advisory, as for 0.10.0 to 0.14.0, unless you think the owner's reason no longer holds. Say so either way, in one line.
+
+## 6. Return
+
+`.git-exclude/review-requests/018f-release-0.15.0/README.md`, with the notes beside it. It holds:
+- the branch's head and its commits; Part B as one commit on a branch of its own above A, its pull request a draft;
+- the floors step's refusals (§1): each run's id and failing line;
+- the CI runs, and the skip and `not served` lines;
+- `RELEASE_RUSTC` and the run it was read from;
+- the gate's results, and the dry run's tail at each version;
+- the CHANGELOG's folds;
+- the 0.14.0 checks;
+- anything you could not do.
+
+The commands that push to `main`, sign or push a tag, publish a crate, and create, publish or delete a release are not yours. Close your throwaway pull requests and delete their branches when their result is in the request.

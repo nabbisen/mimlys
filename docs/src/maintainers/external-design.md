@@ -1264,6 +1264,7 @@ Every task records the decision, event and action schema versions, the policy ha
 
 - **When it runs.**
   - **On a pushed tag** of the form `X.Y.Z` (or `X.Y.Z-<pre>`), no `v`: the whole workflow, and a draft release.
+  - **A pre-release tag** (`X.Y.Z-<pre>`, e.g. `0.15.0-rc.1`) is checked as any other: its name is the workspace version at its commit on `main`, so that commit says `version = "0.15.0-rc.1"`. Its draft is marked pre-release and is never published as the latest; its archives are what a walk-through before the release installs, and the draft is deleted when that is done. The owner decides per release whether to sign one; the first release with archives (0.15.0) is proposed to, so that the tag path's first run is not the release's.
   - **On every pull request that changes the workflow or its scripts:** everything except the attestation and the release (a dry run), so a tag is never its first run. The archives are kept as the run's artifacts for three days.
 - **1. The tag is checked** (`scripts/verify-release-tag.sh <tag>`, one job, before any build). It refuses, naming the reason:
   - a tag that is not annotated;
@@ -1279,7 +1280,7 @@ Every task records the decision, event and action schema versions, the policy ha
 
   | Target | Runner | Note |
   |---|---|---|
-  | `x86_64-unknown-linux-gnu` | the oldest Ubuntu runner GitHub offers (`ubuntu-22.04` when written) | glibc floor: the binaries' highest `GLIBC_` symbol (2.34 at 0.15), never above the runner's (2.35) |
+  | `x86_64-unknown-linux-gnu` | the oldest Ubuntu runner GitHub offers (`ubuntu-22.04` when written) | glibc floor: the floor the Install page states (2.34 at 0.15), which the binaries' highest `GLIBC_` symbol may not pass; the runner's own glibc (2.35) is not the limit |
   | `aarch64-unknown-linux-gnu` | its arm runner (`ubuntu-22.04-arm`) | the same floor |
   | `x86_64-pc-windows-msvc` | `windows-latest` | |
   | `aarch64-apple-darwin` | `macos-latest` | |
@@ -1289,12 +1290,12 @@ Every task records the decision, event and action schema versions, the policy ha
 - **3. The smoke test,** on the runner that built it, from the unpacked archive, in a temporary data directory and never the runner's own:
   - `mimlys --version` names the tag's version;
   - `mimlys demo --yes --json` says `outcome: "completed"` and `promoted: true`: the binary, the worker, the store, the workspace and the card, with no model;
-  - **what the binaries ask of the machine,** checked:
-    - on Linux, no `GLIBC_` symbol above 2.35;
-    - on Windows, no import of `VCRUNTIME140.dll`;
+  - **what the binaries ask of the machine,** checked against the floors the Install page states, so that the page cannot be wrong while the release is built:
+    - on Linux, no `GLIBC_` symbol above 2.34, the stated floor. A build that asks for more fails, and the page and this limit change together or not at all;
+    - on Windows, no DLL of the Visual C++ runtime (`vcruntime*`, `msvcp*`) among the DLL names in either `.exe`, **and `kernel32.dll` among them.** Every Windows program names it, so a file in which it is not found was not read, and fails;
     - on macOS, a minimum of 11.0.
 
-    Each is printed with the binaries' other needs.
+    **The step fails closed:** a runner whose system it does not know fails, as does a floor it cannot read. Each is printed with the binaries' other needs.
 - **4. The publication** (on a tag only, after every build and smoke test passed):
   - **`SHA256SUMS`:** one line per archive, `<sha256>  <file name>`, sorted by name. It is written by a read-only job, which the pull request's dry run also runs, and checked again by the publication;
   - **one attestation naming every archive by its digest** (`actions/attest-build-provenance` on `dist/*.tar.gz` and `dist/*.zip`), binding each to this repository, this workflow and the tag's commit. `gh attestation verify <archive>` checks one archive against it;

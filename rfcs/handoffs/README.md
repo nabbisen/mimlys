@@ -112,6 +112,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 25 | [018b-11 After review: a stalled task holds no place; a daemon drives what its recovery set running](./018b-demo-and-init/implementation-handoff.md#after-review-018b-11) | RFC 018, REQ-SCHED-001 | 018b-10 |
 | 26 | [018b-12 After review: a waiting task is at its boundary; a decision waits for the place; auto_resume is a daemon's](./018b-demo-and-init/implementation-handoff.md#after-review-018b-12) | RFC 018, REQ-SCHED-001 | 018b-11 |
 | 27 | [018b-13 After review: no task that is not running is marked; the idle-exit race shown gone](./018b-demo-and-init/implementation-handoff.md#after-review-018b-13) | RFC 018 | 018b-12 |
+| 28 | [018f Release candidate 0.15.0: the floors step fails closed, `0.15.0-rc.1` then `0.15.0`, the walk-through before the tag](./018f-release-0.15.0/implementation-handoff.md) | RFC 018 | 018a to 018e, 018g |
 
 ## Release 0.14
 
