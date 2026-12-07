@@ -113,7 +113,8 @@ jobs:
   # 2 and 3. One job per target: the build, the archive, and the smoke test of the unpacked archive
   # on the runner that built it. The Linux targets are built on the oldest Ubuntu runner GitHub
   # offers (`ubuntu-22.04`, glibc 2.35), so that the binary runs on every Linux that has at least
-  # that glibc; the Intel Mac build is made on the arm runner and run under Rosetta 2 only.
+  # the glibc floor the Install page states (2.34: the step "what the binaries ask of the machine,
+  # and the floors" checks it, and the runner's own 2.35 is not the limit); the Intel Mac build is made on the arm runner and run under Rosetta 2 only.
   build:
     name: archive (${{ matrix.target }})
     needs: tag
@@ -192,11 +193,16 @@ jobs:
       # What the binaries ask of the machine they run on (external design 22.1, step 3): printed with
       # their other needs, and each floor CHECKED, so that a build that raises one fails here and is
       # never archived as ready. The archive is unpacked as a user would and its two binaries read:
-      #   - Linux: no `GLIBC_` symbol above 2.35 (the runner's own glibc); the highest is printed;
+      #   - Linux: no `GLIBC_` symbol above the floor the Install page states (GLIBC_FLOOR, 2.34;
+      #     not the runner's own 2.35); the highest is printed. A binary in which no `GLIBC_` symbol
+      #     is found fails too (`-z "$highest"`): a file that was not read is not a pass;
       #   - Windows: no DLL of the Visual C++ runtime (`vcruntime*`, `msvcp*`) among the names the
-      #     files refer to (their import table among them): the C runtime is linked statically;
+      #     files refer to (their import table among them): the C runtime is linked statically.
+      #     `kernel32.dll` must be among the names (every Windows program imports it): a file in
+      #     which no such name is found was not read, and that fails;
       #   - macOS: the build's minimum is 11.0, read from `LC_BUILD_VERSION` (`minos`) or, in the
       #     older form the Intel build may use, `LC_VERSION_MIN_MACOSX` (`version`).
+      # A runner system this step does not know fails: it never checks nothing and passes.
       - name: what the binaries ask of the machine, and the floors
         shell: bash
         run: |
@@ -205,6 +211,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/needs" && rm -rf "$RUNNER_TEMP/needs/"*
           name="mimlys-${VERSION}-${TARGET}"
           if [ "$EXT" = zip ]; then 7z x -y -o"$(cygpath -m "$RUNNER_TEMP/needs")" "${name}.zip" > /dev/null; else tar -xzf "${name}.tar.gz" -C "$RUNNER_TEMP/needs"; fi
+          # The glibc floor: the one the Install page, the README and getting started state
+          # ("glibc 2.34 or later"). The page and this value change together or not at all.
+          GLIBC_FLOOR=2.34
           failed=0
           for bin in mimlys mimlys-worker; do
             f="$RUNNER_TEMP/needs/${name}/${bin}${EXE}"
@@ -215,11 +224,15 @@ jobs:
                 ldd "$f" || true
                 highest="$(objdump -T "$f" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)"
                 echo "highest glibc symbol version asked for: GLIBC_${highest}"
-                if [ -z "$highest" ] || [ "$(printf '%s\n' "$highest" 2.35 | sort -V | tail -n 1)" != 2.35 ]; then
-                  echo "FAIL: ${bin} asks for glibc ${highest:-?}, above the floor 2.35" >&2
+                # No `GLIBC_` symbol found at all is a failure too: the file was not read.
+                if [ -z "$highest" ]; then
+                  echo "FAIL: ${bin}: no GLIBC_ symbol found, so the file was not read" >&2
+                  failed=1
+                elif [ "$(printf '%s\n' "$highest" "$GLIBC_FLOOR" | sort -V | tail -n 1)" != "$GLIBC_FLOOR" ]; then
+                  echo "FAIL: ${bin} asks for glibc ${highest}, above the floor ${GLIBC_FLOOR}" >&2
                   failed=1
                 else
-                  echo "ok: glibc ${highest} is not above the floor 2.35"
+                  echo "ok: glibc ${highest} is not above the floor ${GLIBC_FLOOR}"
                 fi
                 ;;
               macOS)
@@ -244,13 +257,22 @@ jobs:
                 echo "DLL names in the file:"
                 printf '%s\n' "$dlls"
                 runtime="$(printf '%s\n' "$dlls" | grep -Ei 'vcruntime|msvcp' || true)"
-                if [ -n "$runtime" ]; then
+                # Every Windows program imports kernel32.dll: without it the file was not read
+                # (a wrong path, a packed file, a pattern that matched nothing).
+                if ! printf '%s\n' "$dlls" | grep -Eqi '^kernel32\.dll$'; then
+                  echo "FAIL: ${bin}${EXE}: no kernel32.dll among the DLL names found, so the file was not read" >&2
+                  failed=1
+                elif [ -n "$runtime" ]; then
                   echo "FAIL: ${bin}${EXE} names the Visual C++ runtime, so the machine would need the Redistributable:" >&2
                   printf '%s\n' "$runtime" >&2
                   failed=1
                 else
                   echo "ok: no vcruntime or msvcp DLL: the C runtime is linked statically"
                 fi
+                ;;
+              *)
+                echo "FAIL: the runner's system '${RUNNER_OS}' is not one this step knows (Linux, macOS, Windows), so no floor was checked" >&2
+                failed=1
                 ;;
             esac
           done
