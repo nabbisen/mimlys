@@ -717,6 +717,16 @@ fn req_sched_001_a_pause_takes_a_task_that_waits_to_be_driven_at_its_boundary() 
     assert!(driver.waiting().is_empty());
     assert!(!driver.owns(second));
     assert_eq!(driver.runtime().running_tasks().unwrap(), vec![first]);
+    // It is no longer marked as a task that no step runs: when the person resumes it, it counts.
+    assert!(
+        !driver
+            .runtime()
+            .stepless()
+            .lock()
+            .unwrap()
+            .contains(&second),
+        "a task paused out of the line stays marked"
+    );
     // The line does not start it when the place is free: it is paused.
     driver.runtime().cancel_task(&h.session, first).unwrap();
     let _ = futures_block(driver.step_once());
