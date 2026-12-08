@@ -2,7 +2,7 @@
 
 **Status (2026-12-03): landed at `ee6036d`** (`.git-exclude/reviewed/handoff-018e/README.md`); **018e-2 landed at `8471c1b`** (`.git-exclude/reviewed/handoff-018e-2/README.md`). Nothing further is open in this handoff.
 
-**RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 9. **From.** The scope of 0.15, authorized by the owner on 2026-11-30:
+**RFC.** [RFC 018](../../done/018-the-first-hour.md), decision 9. **From.** The scope of 0.15, authorized by the owner on 2026-11-30:
 - contributions accepted, under the DCO;
 - private vulnerability reporting turned on, with the owner's authorization.
 

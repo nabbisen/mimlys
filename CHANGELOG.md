@@ -7,7 +7,7 @@ external contract (task states, decision fields, tool names and schemas,
 effects, rejection codes, event names, CLI commands, JSON output fields) is
 announced here under "Changed".
 
-## [Unreleased]
+## [0.15.0] - 2026-12-08
 
 ### Security
 

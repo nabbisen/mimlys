@@ -2,7 +2,7 @@
 
 **Status (2026-12-02): items 1 to 6 landed at `f6d6a33`** (`.git-exclude/reviewed/handoff-018c/README.md`); **018c-2 landed at `f242daa`** (`.git-exclude/reviewed/handoff-018c-2/README.md`). **018c is done**; three small edges of the floors step are carried to 018f (RFC 018's 018f row).
 
-**RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decision 7, with its refinement of 2026-12-02. **From.** The scope of 0.15, authorized by the owner on 2026-11-30, whose answers fix the shape:
+**RFC.** [RFC 018](../../done/018-the-first-hour.md), decision 7, with its refinement of 2026-12-02. **From.** The scope of 0.15, authorized by the owner on 2026-11-30, whose answers fix the shape:
 - the owner's signed tag is the human approval, and CI automates the rest;
 - CI never holds the owner's key;
 - no paid signing.
