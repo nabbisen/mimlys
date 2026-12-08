@@ -40,15 +40,46 @@ fn ed_19_5_a_holder_is_a_daemon_only_by_a_live_record_of_its_process_and_directo
     );
     std::fs::create_dir_all(&data).unwrap();
     std::fs::create_dir_all(&other).unwrap();
-    assert!(!is_daemon(&run, &data, &holder(7)), "no registry yet");
+    assert_eq!(
+        is_daemon(&run, &data, &holder(7)),
+        Some(false),
+        "no registry yet"
+    );
     let live = record(&run, &data, 7);
-    assert!(is_daemon(&run, &data, &holder(7)));
+    assert_eq!(is_daemon(&run, &data, &holder(7)), Some(true));
     // The same directory, spelled otherwise.
-    assert!(is_daemon(&run, &data.join("..").join("data"), &holder(7)));
-    assert!(!is_daemon(&run, &data, &holder(8)), "another process");
-    assert!(!is_daemon(&run, &other, &holder(7)), "another directory");
+    assert_eq!(
+        is_daemon(&run, &data.join("..").join("data"), &holder(7)),
+        Some(true)
+    );
+    assert_eq!(
+        is_daemon(&run, &data, &holder(8)),
+        Some(false),
+        "another process"
+    );
+    assert_eq!(
+        is_daemon(&run, &other, &holder(7)),
+        Some(false),
+        "another directory"
+    );
     drop(live);
-    assert!(!is_daemon(&run, &data, &holder(7)), "its record is gone");
+    assert_eq!(
+        is_daemon(&run, &data, &holder(7)),
+        Some(false),
+        "its record is gone"
+    );
+}
+
+/// External design §19.5 (018f-4): **a registry that cannot be read says nothing**, where one
+/// that was read and names no daemon says "no". Here the registry's directory is a file, which
+/// cannot be listed. (`mutation: a registry that cannot be read named no daemon`)
+#[test]
+fn ed_19_5_a_registry_that_cannot_be_read_names_no_daemon_and_no_other_either() {
+    let dir = tempfile::tempdir().unwrap();
+    let (run, data) = (dir.path().join("run"), dir.path().join("data"));
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(&run, b"not a directory").unwrap();
+    assert_eq!(is_daemon(&run, &data, &holder(7)), None);
 }
 
 /// External design §19.5: a record that a killed daemon left, whose lock nobody holds, matches
@@ -81,48 +112,70 @@ fn ed_19_5_a_record_that_nobody_holds_matches_nothing() {
             .any(|e| e.path().extension().is_some_and(|x| x == "daemon")),
         "the record is there"
     );
-    assert!(!is_daemon(&run, &data, &holder(7)));
+    assert_eq!(is_daemon(&run, &data, &holder(7)), Some(false));
 }
 
-/// External design §19.5: what the lock's test says, and whose the holder is. A lock that is held
-/// with no record to read (a reader's test of it, for an instant, or a holder that has not
-/// written yet) is no daemon's, and one that cannot be tested is claimed by nobody.
+/// External design §19.5 (018f-4, "A holder that cannot be told is not taken for something
+/// else"): what the lock's test says, and whose the holder is. **Only a holder that was read, and
+/// that a registry that was read names no daemon of, is another's;** a lock that cannot be tested,
+/// a lock that is held with no record to read (a holder that has not written yet, or whose record
+/// is not whole), and a registry that cannot be read, are each told as what could not be told.
+/// (`mutation: Unknown acted on as Other again`; `mutation: a registry that cannot be read named
+/// no daemon`)
 #[test]
 fn ed_19_5_who_holds_the_store_is_told_from_the_lock_and_the_record() {
-    let yes = |_: &Holder| true;
-    let no = |_: &Holder| false;
-    assert_eq!(judge(LockState::Free, yes), Held::Free);
+    let yes = |_: &Holder| Some(true);
+    let no = |_: &Holder| Some(false);
+    let cannot = |_: &Holder| None;
+    let never = |_: &Holder| -> Option<bool> { panic!("no holder was read: no registry is asked") };
+    assert_eq!(judge(LockState::Free, never), Held::Free);
     assert_eq!(
         judge(LockState::Held(Some(holder(7))), yes),
         Held::Daemon(7)
     );
+    assert_eq!(judge(LockState::Held(Some(holder(7))), no), Held::Other(7));
     assert_eq!(
-        judge(LockState::Held(Some(holder(7))), no),
-        Held::Other(Some(7))
+        judge(LockState::Held(Some(holder(7))), cannot),
+        Held::Unknown(Untold::Registry)
     );
-    assert_eq!(judge(LockState::Held(None), yes), Held::Other(None));
-    assert_eq!(judge(LockState::Unknown, yes), Held::Unknown);
+    assert_eq!(
+        judge(LockState::Held(None), never),
+        Held::Unknown(Untold::Record)
+    );
+    assert_eq!(
+        judge(LockState::Unknown, never),
+        Held::Unknown(Untold::Lock)
+    );
 }
 
-/// External design §19.5: **a store held with no daemon behind it is taken as another's only
-/// once it has stayed so**, so that a reader's test of the lock, and a daemon between taking the
-/// lock and recording itself, are not; anything else is taken at once, and a break starts the
-/// time again. (`mutation: another's taken at once`; `mutation: the time not started again`)
+/// External design §19.5: **a store held with no daemon behind it, or by what cannot be told, is
+/// acted on only once it has stayed so**, so that a reader's test of the lock, a daemon between
+/// taking the lock and recording itself, and a look that fails once, are not; anything else is
+/// taken at once, and a break starts the time again. (`mutation: another's taken at once`;
+/// `mutation: the time not started again`)
 #[test]
 fn ed_19_5_a_store_is_another_s_only_once_it_has_stayed_so() {
     let start = Instant::now();
     let at = |ms: u64| start + Duration::from_millis(ms);
     let whole = u64::try_from(CONFIRM.as_millis()).unwrap();
-    let other = Held::Other(Some(7));
+    let other = Held::Other(7);
     let mut confirm = Confirm::default();
     assert_eq!(confirm.look(other, at(0)), None);
     assert_eq!(confirm.look(other, at(whole - 1)), None);
     assert_eq!(confirm.look(other, at(whole)), Some(other));
-    for seen in [Held::Free, Held::Daemon(7), Held::Unknown] {
-        let mut confirm = Confirm::default();
-        assert_eq!(confirm.look(other, at(0)), None);
-        assert_eq!(confirm.look(seen, at(1)), Some(seen));
-        assert_eq!(confirm.look(other, at(whole)), None, "after {seen:?}");
-        assert_eq!(confirm.look(other, at(2 * whole)), Some(other));
+    // What cannot be told is waited out as what is read to be no daemon's is.
+    let untold = Held::Unknown(Untold::Registry);
+    let mut confirm = Confirm::default();
+    assert_eq!(confirm.look(untold, at(0)), None);
+    assert_eq!(confirm.look(untold, at(whole - 1)), None);
+    assert_eq!(confirm.look(untold, at(whole)), Some(untold));
+    for seen in [Held::Free, Held::Daemon(7)] {
+        for first in [other, untold] {
+            let mut confirm = Confirm::default();
+            assert_eq!(confirm.look(first, at(0)), None);
+            assert_eq!(confirm.look(seen, at(1)), Some(seen));
+            assert_eq!(confirm.look(first, at(whole)), None, "after {seen:?}");
+            assert_eq!(confirm.look(first, at(2 * whole)), Some(first));
+        }
     }
 }

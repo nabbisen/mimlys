@@ -44,7 +44,8 @@ pub(super) struct StillHeld {
 }
 
 /// Who holds the store, for a `stop` that found no daemon answering: nobody, or a daemon, as soon
-/// as that is seen; something else only once it has stayed so ([`Confirm`]).
+/// as that is seen; something else, or what cannot be told, only once it has stayed so
+/// ([`Confirm`]). What cannot be told comes back as [`Held::Unknown`], not as "nobody".
 pub(super) fn first_holder(looks: &mut impl Looks) -> Held {
     let mut confirm = Confirm::default();
     loop {

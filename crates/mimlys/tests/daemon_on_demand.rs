@@ -456,6 +456,42 @@ fn req_cli_008_a_start_waits_while_a_daemon_holds_the_store_without_answering() 
     assert_eq!(env.status()["running"], true);
 }
 
+/// REQ-CLI-008, external design §19.5 (018f-4, "A holder that cannot be told is not taken for
+/// something else"): **`daemon start` whose daemon lost the store to a registered holder waits
+/// while it cannot be told who holds the store,** as it waits for a daemon that does not answer:
+/// the lock cannot be tested for a time, or the registry cannot be read for a time (the debug
+/// seams), and the holder then releases the store, and the command starts a daemon. A start that
+/// fails on such a look is the failure of 018f-3's run on Windows. (`mutation: Unknown acted on as
+/// Other again`; `mutation: a registry that cannot be read named no daemon`)
+#[test]
+fn req_cli_008_a_start_waits_while_who_holds_the_store_cannot_be_told() {
+    for seam in [
+        "MIMLYS_PRETEND_LOCK_UNTESTED_MS",
+        "MIMLYS_PRETEND_REGISTRY_UNREAD_MS",
+    ] {
+        let env = Env::new(None);
+        let held = AtTheStore::new(&env);
+        let data = env.data.path().join("data");
+        held.go("before");
+        let holding = common::holding::Holding::daemon(&env.registry.path(), &data);
+        // The look cannot tell for 1.5 s from the command's first look; the holder releases the
+        // store after 2 s from the daemon's giving up. A command that acts on what it could not
+        // tell has ended by then.
+        let mut envs = held.envs().to_vec();
+        envs.push((seam, "1500"));
+        let out = std::thread::scope(|s| {
+            let client = s.spawn(|| env.run_with(&["--json", "daemon", "start"], &envs));
+            held.reached("gave-up");
+            held.go("gave-up");
+            std::thread::sleep(Duration::from_secs(2));
+            drop(holding);
+            client.join().unwrap()
+        });
+        assert_eq!(out.code(), 0, "{seam}: {}\n{}", out.stdout, out.stderr);
+        assert_eq!(env.status()["running"], true, "{seam}");
+    }
+}
+
 /// REQ-CLI-008 (item 1): **`daemon start` beside a command that runs embedded fails,** as it
 /// did, naming the holder, and does not wait for it beyond the daemon's own wait for the lock
 /// (LIM-O3). (`mutation: a start waits for a store that no daemon holds`)

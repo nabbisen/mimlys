@@ -528,6 +528,8 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool, gone: Gone) -> Result<
     // Why the last process started here lost the store to another, when one did.
     let mut lost: Option<AppError> = None;
     let mut confirm = holder::Confirm::default();
+    // What the last look at who holds the store could not tell, when it could not (§19.5).
+    let mut untold: Option<holder::Untold> = None;
     loop {
         if let Some(s) = spawned.as_mut()
             && let Ok(Some(status)) = s.child.try_wait()
@@ -570,13 +572,16 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool, gone: Gone) -> Result<
         }
         // The process started here lost the store: to a daemon, which is waited for to serve or
         // to end; to nothing any more, and another is started; or to something that is no daemon,
-        // which is why the start fails.
+        // which is why the start fails. A holder that cannot be told is none of these: it is
+        // waited for as a daemon is, within LIM-O23.
         if spawned.is_none() {
+            untold = None;
             match confirm.look(holder::who_holds(&run_dir, &data_dir), Instant::now()) {
                 Some(Held::Free) => spawned = Some(spawn_daemon(loaded)?),
-                Some(Held::Other(_) | Held::Unknown) => {
+                Some(Held::Other(_)) => {
                     return Err(lost.expect("no process runs only once one lost the store"));
                 }
+                Some(Held::Unknown(why)) => untold = Some(why),
                 Some(Held::Daemon(_)) | None => {}
             }
         }
@@ -584,6 +589,11 @@ fn start_with(loaded: &Loaded, out: &Output, value: bool, gone: Gone) -> Result<
             if let Some(mut s) = spawned.take() {
                 let _ = s.child.kill();
                 let _ = s.child.wait();
+            } else if let Some(why) = untold {
+                return Err(unusable(messages::daemon_start_holder_untold(
+                    LIM_O23_DAEMON_START_MS,
+                    why,
+                )));
             } else if let Some(why) = lost {
                 return Err(why);
             }
@@ -1175,8 +1185,8 @@ fn stop_daemon(daemon: Box<Daemon>, loaded: &Loaded) -> Result<Stopped, AppError
 /// What a stop that found no daemon answering came to.
 enum Unanswered {
     /// No daemon runs. `holder`: the store is held all the same, by a process that is no daemon
-    /// (a command that runs embedded), named when it can be.
-    None { holder: Option<Option<u32>> },
+    /// (a command that runs embedded), which was read and is named.
+    None { holder: Option<u32> },
     /// A daemon that held the store answered after all, and was stopped.
     Stopped(Stopped),
     /// A daemon held the store, none answered, and the store is held still.
@@ -1195,12 +1205,15 @@ fn stop_unanswered(loaded: &Loaded) -> Result<Unanswered, AppError> {
         stopped: None,
     };
     match stop_wait::first_holder(&mut looks) {
-        Held::Free | Held::Unknown => return Ok(Unanswered::None { holder: None }),
+        Held::Free => return Ok(Unanswered::None { holder: None }),
         Held::Other(holder) => {
             return Ok(Unanswered::None {
                 holder: Some(holder),
             });
         }
+        // Whether a daemon holds the store could not be told: "no daemon runs" is not said
+        // (§19.5, "A holder that cannot be told is not taken for something else").
+        Held::Unknown(why) => return Err(unusable(messages::daemon_stop_holder_untold(why))),
         Held::Daemon(_) => {}
     }
     let until = Instant::now() + stop_wait_limit();
@@ -1363,7 +1376,7 @@ pub fn wait_for_stopped(
 }
 
 /// Says that no daemon runs, naming the process that holds the store when one does.
-fn say_none_to_stop(out: &Output, holder: Option<Option<u32>>) {
+fn say_none_to_stop(out: &Output, holder: Option<u32>) {
     let mut daemon = json!({ "running": false });
     match holder {
         Some(holder) => {

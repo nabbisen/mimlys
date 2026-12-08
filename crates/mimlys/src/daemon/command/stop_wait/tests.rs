@@ -1,5 +1,5 @@
 use super::*;
-use crate::daemon::holder::CONFIRM;
+use crate::daemon::holder::{CONFIRM, Untold};
 use mimlys_persist::sqlite::Holder;
 
 const POLL: Duration = Duration::from_millis(50);
@@ -52,8 +52,9 @@ impl<S: FnMut(Duration) -> LockState> Looks for Fake<S> {
         match self.lock() {
             LockState::Free => Held::Free,
             LockState::Held(Some(h)) if self.daemons.contains(&h.pid) => Held::Daemon(h.pid),
-            LockState::Held(h) => Held::Other(h.map(|h| h.pid)),
-            LockState::Unknown => Held::Unknown,
+            LockState::Held(Some(h)) => Held::Other(h.pid),
+            LockState::Held(None) => Held::Unknown(Untold::Record),
+            LockState::Unknown => Held::Unknown(Untold::Lock),
         }
     }
 
@@ -191,7 +192,7 @@ fn ed_19_5_a_stop_with_no_daemon_answering_looks_whose_the_store_is() {
     let mut fake = Fake::new(&[7], |_| LockState::Free);
     assert_eq!(first_holder(&mut fake), Held::Free);
     let mut fake = Fake::new(&[7], |_| held(9));
-    assert_eq!(first_holder(&mut fake), Held::Other(Some(9)));
+    assert_eq!(first_holder(&mut fake), Held::Other(9));
     assert!(
         fake.passed >= CONFIRM && fake.passed <= CONFIRM + POLL,
         "{:?}",
@@ -215,4 +216,23 @@ fn ed_19_5_a_stop_with_no_daemon_answering_looks_whose_the_store_is() {
         }
     });
     assert_eq!(first_holder(&mut fake), Held::Free);
+    // A lock that cannot be tested is not taken for a free one, nor for another's: it is looked at
+    // for the same brief time, and then said to be untold (018f-4). (`mutation: Unknown acted on
+    // as free`)
+    let mut fake = Fake::new(&[7], |_| LockState::Unknown);
+    assert_eq!(first_holder(&mut fake), Held::Unknown(Untold::Lock));
+    assert!(
+        fake.passed >= CONFIRM && fake.passed <= CONFIRM + POLL,
+        "{:?}",
+        fake.passed
+    );
+    // A look that fails once, and then reads a daemon, is a daemon's hold.
+    let mut fake = Fake::new(&[7], |at| {
+        if at < ms(100) {
+            LockState::Unknown
+        } else {
+            held(7)
+        }
+    });
+    assert_eq!(first_holder(&mut fake), Held::Daemon(7));
 }

@@ -177,9 +177,8 @@ fn ed_19_5_what_a_command_waits_for_before_it_goes_on_without_a_daemon() {
     assert!(super::waits(None, || Held::Daemon(7)));
     for held in [
         Held::Free,
-        Held::Other(Some(7)),
-        Held::Other(None),
-        Held::Unknown,
+        Held::Other(7),
+        Held::Unknown(crate::daemon::holder::Untold::Lock),
     ] {
         assert!(!super::waits(None, || held), "{held:?}");
     }
@@ -245,7 +244,7 @@ fn ed_19_5_a_look_that_fails_while_a_daemon_is_waited_out_is_looked_at_again() {
     assert_eq!(made, 2);
     // A failure after an answer is a new one.
     let (end, made) = waited_out(vec![
-        (did_not_greet(), Held::Other(None)),
+        (did_not_greet(), Held::Other(7)),
         (Ok(Some(true)), daemon),
         (did_not_greet(), Held::Free),
         (Ok(None), Held::Free),
@@ -265,7 +264,7 @@ fn ed_19_5_a_look_that_fails_for_good_while_a_daemon_is_waited_out_is_said() {
     use crate::daemon::plat::SocketError;
     let never = || (Ok(None), Held::Free);
     let (end, made) = waited_out(vec![
-        (did_not_greet(), Held::Other(Some(9))),
+        (did_not_greet(), Held::Other(9)),
         (did_not_greet(), Held::Free),
         never(),
     ]);
@@ -445,7 +444,11 @@ fn ed_19_5_a_silent_daemon_is_named_by_the_holder_first() {
     use crate::daemon::holder::Held;
     assert_eq!(super::named(Held::Daemon(7), Some(9)), Some(7));
     assert_eq!(super::named(Held::Daemon(7), None), Some(7));
-    for held in [Held::Free, Held::Other(Some(7)), Held::Unknown] {
+    for held in [
+        Held::Free,
+        Held::Other(7),
+        Held::Unknown(crate::daemon::holder::Untold::Registry),
+    ] {
         assert_eq!(super::named(held, Some(9)), Some(9));
     }
     assert_eq!(super::named(Held::Free, None), None);

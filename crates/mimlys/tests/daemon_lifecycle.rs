@@ -1110,6 +1110,43 @@ fn req_cli_008_stop_beside_an_embedded_command_says_no_daemon_runs_and_names_it(
     );
 }
 
+/// External design §19.5 (018f-4): **a `stop` (or `restart`) that cannot tell who holds the store
+/// does not say that no daemon runs:** it fails, says what could not be told, and names what to
+/// run. The lock cannot be tested, or the registry cannot be read (the debug seams), beside a
+/// store that a registered daemon holds. (`mutation: Unknown acted on as Other again`;
+/// `mutation: Unknown read as no daemon runs`)
+#[test]
+fn req_cli_008_stop_that_cannot_tell_who_holds_the_store_does_not_say_no_daemon_runs() {
+    for (seam, what) in [
+        (
+            "MIMLYS_PRETEND_LOCK_UNTESTED_MS",
+            "the store's lock could not be tested",
+        ),
+        (
+            "MIMLYS_PRETEND_REGISTRY_UNREAD_MS",
+            "the registry of daemons could not be read",
+        ),
+    ] {
+        let env = Env::new();
+        let data = env.data.path().join("data");
+        let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+        for verb in ["stop", "restart"] {
+            let out = env.run_with(&["--json", "daemon", verb], &[(seam, "600000")]);
+            let said = format!("{}\n{}", out.stdout, out.stderr);
+            assert_eq!(out.code(), 1, "{seam} {verb}: {said}");
+            assert!(
+                !said.contains("no daemon is running"),
+                "{seam} {verb}: {said}"
+            );
+            assert!(
+                said.contains(what) && said.contains("mimlys daemon status"),
+                "{seam} {verb}: {said}"
+            );
+        }
+        drop(holding);
+    }
+}
+
 /// External design §19.5 (item 3): a `stop` that found no daemon answering waits while a daemon
 /// holds the store; **one that releases it leaves none to stop,** and `restart` then starts one.
 /// (The seam holds the command once it has seen the daemon's hold.)

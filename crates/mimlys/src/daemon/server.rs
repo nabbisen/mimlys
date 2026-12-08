@@ -1158,10 +1158,12 @@ pub fn open_the_store(loaded: Loaded) -> Result<(App, Option<Handle>), AppError>
             data_dir,
             wait,
             &mut |holder| {
+                // A registry that cannot be read does not make the daemon give up: it waits for
+                // the lock as it does for any holder it cannot tell is a daemon (LIM-O3).
                 gave_up = matches!(
                     (&run_dir, holder),
                     (Some(run_dir), Some(holder))
-                        if crate::daemon::holder::is_daemon(run_dir, data_dir, holder)
+                        if crate::daemon::holder::is_daemon(run_dir, data_dir, holder) == Some(true)
                 );
                 gave_up
             },

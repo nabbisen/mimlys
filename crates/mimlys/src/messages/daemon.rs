@@ -1,6 +1,7 @@
 //! The daemon's words (external design §19.5, §20; REQ-SEC-016, REQ-CLI-008): each line of §20's
 //! rows for the daemon, and the lines of `mimlys daemon`. They name the thing and what to do next.
 
+use crate::daemon::holder::Untold;
 #[cfg(unix)]
 use crate::daemon::socket::{Fault, SocketError};
 
@@ -264,10 +265,40 @@ pub const DAEMON_WAITED_FOR: &str =
     "a daemon holds the store and takes no request now (it is starting or ending): waiting for it";
 
 /// `daemon stop`: no daemon runs, and the store is held by something that is none (§19.5).
-pub fn daemon_none_to_stop_store_held(holder: Option<u32>) -> String {
+pub fn daemon_none_to_stop_store_held(holder: u32) -> String {
     format!(
         "{DAEMON_NONE_TO_STOP}; the store is held by {}, a command that runs embedded, which `daemon stop` does not end",
-        the_holder(holder)
+        the_holder(Some(holder))
+    )
+}
+
+/// What could not be told of who holds the store (§19.5, "A holder that cannot be told is not
+/// taken for something else").
+fn untold_words(why: Untold) -> &'static str {
+    match why {
+        Untold::Lock => "the store's lock could not be tested",
+        Untold::Record => "the record of the process that holds the store could not be read",
+        Untold::Registry => "the registry of daemons could not be read",
+    }
+}
+
+/// `daemon start` whose daemon lost the store to a holder that could not be told, past LIM-O23:
+/// it was waited for as a daemon is, and the start does not say that something else holds the
+/// store, which was not read.
+pub fn daemon_start_holder_untold(ms: u64, why: Untold) -> String {
+    format!(
+        "the daemon did not start: the store is held, and for {} s it could not be told by what ({}), so it was waited for as a daemon is and is not said to be another process's; `mimlys daemon status` shows what runs for this data directory, and the command can be run again",
+        ms / 1000,
+        untold_words(why)
+    )
+}
+
+/// `daemon stop` (and `restart`) that found no daemon answering, with the store held by what
+/// could not be told: it does not say that no daemon runs.
+pub fn daemon_stop_holder_untold(why: Untold) -> String {
+    format!(
+        "whether a daemon holds the store could not be told ({}), so mimlys does not say that no daemon runs: run `mimlys daemon status`, then `mimlys daemon stop` again",
+        untold_words(why)
     )
 }
 
