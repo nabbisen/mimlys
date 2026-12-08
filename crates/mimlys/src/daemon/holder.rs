@@ -54,9 +54,21 @@ pub fn is_daemon(run_dir: &Path, data_dir: &Path, holder: &Holder) -> bool {
 
 /// Who holds the lock of the store in `data_dir` now.
 pub fn who_holds(run_dir: &Path, data_dir: &Path) -> Held {
-    judge(mimlys_persist::lock_state(data_dir), |holder| {
-        is_daemon(run_dir, data_dir, holder)
-    })
+    // THROWAWAY: say which reading it was.
+    let state = mimlys_persist::lock_state(data_dir);
+    let shown = format!("{state:?}");
+    let held = judge(state, |holder| {
+        let registry = Registry::new(run_dir.to_path_buf(), Bounds::default(), Arc::new(SystemClock)).daemons();
+        let answer = registry.as_ref().map(|d| matches(d, data_dir, holder)).unwrap_or(false);
+        if !answer {
+            eprintln!("DIAG not a daemon: holder {holder:?}; registry {registry:?}");
+        }
+        answer
+    });
+    if matches!(held, Held::Other(_) | Held::Unknown) {
+        eprintln!("DIAG who_holds: state {shown} -> {held:?}");
+    }
+    held
 }
 
 /// [`who_holds`] of a lock already tested.
