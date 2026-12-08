@@ -53,6 +53,7 @@ pub fn is_daemon(run_dir: &Path, data_dir: &Path, holder: &Holder) -> bool {
 }
 
 /// Who holds the lock of the store in `data_dir` now.
+#[allow(clippy::print_stderr)]
 pub fn who_holds(run_dir: &Path, data_dir: &Path) -> Held {
     // THROWAWAY: say which reading it was.
     let state = mimlys_persist::lock_state(data_dir);
