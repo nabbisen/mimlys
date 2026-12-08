@@ -492,6 +492,30 @@ fn req_cli_008_a_start_waits_while_who_holds_the_store_cannot_be_told() {
     }
 }
 
+/// REQ-CLI-008, external design §19.5 (018f-4): **a holder with no record to read is not taken
+/// for something else.** A holder on its way out removes its record before it releases the lock,
+/// and a slow close keeps it so for longer than a look is confirmed in: this is what failed on
+/// Windows (`Held(None)`, five looks). (`mutation: a holder with no record named no daemon`)
+#[test]
+fn req_cli_008_a_start_waits_while_the_holder_has_no_record() {
+    let env = Env::new(None);
+    let held = AtTheStore::new(&env);
+    let data = env.data.path().join("data");
+    held.go("before");
+    let holding = common::holding::Holding::daemon(&env.registry.path(), &data);
+    let out = std::thread::scope(|s| {
+        let client = s.spawn(|| env.run_with(&["--json", "daemon", "start"], &held.envs()));
+        held.reached("gave-up");
+        std::fs::remove_file(data.join(mimlys_persist::sqlite::HOLDER_FILE)).unwrap();
+        held.go("gave-up");
+        std::thread::sleep(Duration::from_secs(2));
+        drop(holding);
+        client.join().unwrap()
+    });
+    assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
+    assert_eq!(env.status()["running"], true);
+}
+
 /// REQ-CLI-008 (item 1): **`daemon start` beside a command that runs embedded fails,** as it
 /// did, naming the holder, and does not wait for it beyond the daemon's own wait for the lock
 /// (LIM-O3). (`mutation: a start waits for a store that no daemon holds`)
