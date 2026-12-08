@@ -203,7 +203,8 @@ jobs:
       #     `kernel32.dll` must be among the names (every Windows program imports it): a file in
       #     which no such name is found was not read, and that fails;
       #   - macOS: the build's minimum is 11.0, read from `LC_BUILD_VERSION` (`minos`) or, in the
-      #     older form the Intel build may use, `LC_VERSION_MIN_MACOSX` (`version`).
+      #     older form the Intel build may use, `LC_VERSION_MIN_MACOSX` (`version`). A binary in
+      #     which no minimum is found fails with a line of its own (the file was not read).
       # A runner system this step does not know fails: it never checks nothing and passes.
       - name: what the binaries ask of the machine, and the floors
         shell: bash
@@ -243,7 +244,8 @@ jobs:
               macOS)
                 file "$f"
                 # None of the three `otool` reads may end the step (`set -e`, `pipefail`): a file that
-                # is not read leaves `minimum` empty, and the FAIL line below says so for each binary.
+                # is not read leaves `minimum` empty, and the first FAIL line below says that the file
+                # was not read, for each binary; a minimum that is read and differs has its own line.
                 { otool -L "$f" || true; }
                 { otool -l "$f" || true; } | { grep -A6 -E 'cmd LC_(BUILD_VERSION|VERSION_MIN_MACOSX)' || true; }
                 minimum="$({ otool -l "$f" || true; } | awk '
@@ -251,8 +253,13 @@ jobs:
                   mode == "build" && $1 == "minos" { print $2; exit }
                   mode == "min" && $1 == "version" { print $2; exit }')"
                 echo "minimum macOS asked for: ${minimum:-none found}"
-                if [ "$minimum" != "11.0" ]; then
-                  echo "FAIL: ${bin} asks for macOS ${minimum:-?}, not 11.0" >&2
+                # No minimum found at all is a failure of its own, as on Linux and Windows: the file
+                # was not read, which is not the same as a minimum that was read and differs.
+                if [ -z "$minimum" ]; then
+                  echo "FAIL: ${bin}: no minimum macOS version found, so the file was not read" >&2
+                  failed=1
+                elif [ "$minimum" != "11.0" ]; then
+                  echo "FAIL: ${bin} asks for macOS ${minimum}, not 11.0" >&2
                   failed=1
                 else
                   echo "ok: the minimum is macOS 11.0"
