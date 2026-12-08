@@ -114,6 +114,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 27 | [018b-13 After review: no task that is not running is marked; the idle-exit race shown gone](./018b-demo-and-init/implementation-handoff.md#after-review-018b-13) | RFC 018 | 018b-12 |
 | 28 | [018f Release candidate 0.15.0: the floors step fails closed, `0.15.0-rc.1` then `0.15.0`, the walk-through before the tag](./018f-release-0.15.0/implementation-handoff.md) | RFC 018 | 018a to 018e, 018g |
 | 29 | [018f-2 After review: the floors step says why it fails; going back in the Upgrading section; the daemon refusal with real versions](./018f-release-0.15.0/implementation-handoff.md#after-review-018f-2) | RFC 018 | 018f |
+| 30 | [018f-3 After review: Part B (`0.15.0`) prepared; the macOS floor says when the file was not read](./018f-release-0.15.0/implementation-handoff.md#after-review-018f-3) | RFC 018 | 018f-2 |
 
 ## Release 0.14
 

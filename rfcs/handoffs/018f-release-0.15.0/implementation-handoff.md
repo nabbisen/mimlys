@@ -1,6 +1,6 @@
 # Handoff 018f — Release candidate 0.15.0
 
-**Status (2026-12-08): §1 landed at `45c1585` (#301); Part A continues with 018f-2 below.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
+**Status (2026-12-08): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303); Part B is prepared now (018f-3 below) and lands after the walk-through.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
 
 **Scope.** `ROADMAP.md`, "Release 0.15"; RFC 018's 018f row. 018a to 018e and 018g are landed on `main` with every follow-up (018b is done at `d6391a9`).
 
@@ -223,3 +223,40 @@ The review of 2026-12-08 (`.git-exclude/reviewed/handoff-018f/README.md`) did th
 3. **Case 4 again, with real versions:** a 0.14.0 command against a daemon of Part A's `0.15.0-rc.1`, with no seam. Give the words of `status`, a writer, `daemon stop` and `daemon restart`. One run on Linux is enough.
 
 **Return:** the candidate's request, `.git-exclude/review-requests/018f-release-0.15.0/README.md` (§6), with these in it.
+
+## After review: 018f-3
+
+The review of 2026-12-08 (`.git-exclude/reviewed/handoff-018f/README.md`, "Part A") landed Part A with 018f-2 at `835807a` (#303). `main` is at `0.15.0-rc.1`.
+
+**What comes next:**
+- the owner signs `0.15.0-rc.1` on `835807a`, once `main`'s CI on it is green;
+- the architect checks the tag's run and its draft, which is marked pre-release;
+- the walk-through installs from that draft.
+
+**Prepare Part B now,** as a draft pull request from `main`: one commit, or two if item 1 is kept apart. Rebase it on any fix the walk-through brings (018f-4 onward).
+
+1. **The macOS floor says when the file was not read.**
+   - **Today:** a binary in which no minimum is found prints `FAIL: mimlys asks for macOS ?, not 11.0`, which reads as a wrong minimum.
+   - **Change:** an empty `minimum` gets a line of its own, `FAIL: <bin>: no minimum macOS version found, so the file was not read`, as Linux and Windows have. The `asks for macOS …, not 11.0` line stays for a minimum that is read and differs.
+   - **Show it once** on a throwaway pull request, as in 018f-2.
+2. **The Book entry's tag** under "Changed" still says "**words, and the commands' address for the book**". The entry beside it says rightly that the commands' messages name a page, not an address. Make the tag "**words, and the book's address**".
+
+   (The handoff's "the book's address in the commands' messages" was loose wording: RFC 018's 018d row meant `init`'s template, which you found.)
+3. **Part B as §2 and §3 say:**
+   - every crate `0.15.0`;
+   - `## [0.15.0] - <date of the green run>`;
+   - the README's release line;
+   - ROADMAP's status line, with M10 in 0.15;
+   - RFC 018 to `done/`, with its Status line;
+   - the getting-started version sentence, if there is one;
+   - `RELEASE_RUSTC` checked against Part B's own green run (set again if the compiler moved);
+   - `cargo publish --workspace --dry-run` at `0.15.0` on a clean registry cache.
+4. **The release notes:** correct them for anything Part B or the walk-through changes. They already describe `0.15.0`.
+
+**Not yours:** the threat register's review row for 0.15, which the architect writes with the release.
+
+**Return:** `.git-exclude/review-requests/018f-3-part-b/README.md`. It holds:
+- the pull request and its head;
+- the throwaway's run and line;
+- CI and the dry runs;
+- the publish dry run's tail.
