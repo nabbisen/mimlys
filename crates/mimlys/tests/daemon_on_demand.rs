@@ -437,23 +437,39 @@ fn req_cli_008_a_client_whose_daemon_lost_to_one_that_ended_starts_another() {
 /// store`)
 #[test]
 fn req_cli_008_a_start_waits_while_a_daemon_holds_the_store_without_answering() {
-    let env = Env::new(None);
-    let held = AtTheStore::new(&env);
-    let data = env.data.path().join("data");
-    held.go("before");
-    let holding = common::holding::Holding::daemon(&env.registry.path(), &data);
-    let out = std::thread::scope(|s| {
-        let client = s.spawn(|| env.run_with(&["--json", "daemon", "start"], &held.envs()));
-        held.reached("gave-up");
-        held.go("gave-up");
-        // The command has the time to see its daemon gone while the store is held; one that
-        // does not wait has ended by then. A machine too slow passes the test, never fails it.
-        std::thread::sleep(Duration::from_secs(2));
-        drop(holding);
-        client.join().unwrap()
-    });
-    assert_eq!(out.code(), 0, "{}\n{}", out.stdout, out.stderr);
-    assert_eq!(env.status()["running"], true);
+    // THROWAWAY (not for merge): the test 30 times, counting failures.
+    let mut failures = Vec::new();
+    for i in 0..30 {
+        let env = Env::new(None);
+        let held = AtTheStore::new(&env);
+        let data = env.data.path().join("data");
+        held.go("before");
+        let holding = common::holding::Holding::daemon(&env.registry.path(), &data);
+        let out = std::thread::scope(|s| {
+            let client = s.spawn(|| env.run_with(&["--json", "daemon", "start"], &held.envs()));
+            held.reached("gave-up");
+            held.go("gave-up");
+            std::thread::sleep(Duration::from_secs(2));
+            drop(holding);
+            client.join().unwrap()
+        });
+        let running = env.status()["running"] == true;
+        if out.code() != 0 || !running {
+            failures.push(format!(
+                "iteration {i}: code {} running {running}\n{}\n{}",
+                out.code(),
+                out.stdout,
+                out.stderr
+            ));
+        }
+    }
+    println!("THROWAWAY: 30 iterations, {} failed", failures.len());
+    assert!(
+        failures.is_empty(),
+        "THROWAWAY: 30 iterations, {} failed:\n{}",
+        failures.len(),
+        failures.join("\n----\n")
+    );
 }
 
 /// REQ-CLI-008, external design §19.5 (018f-4, "A holder that cannot be told is not taken for
