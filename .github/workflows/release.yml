@@ -221,6 +221,8 @@ jobs:
           for bin in mimlys mimlys-worker; do
             f="$RUNNER_TEMP/needs/${name}/${bin}${EXE}"
             echo "== ${bin}${EXE}"
+            # THROWAWAY: a file that is not Mach-O in place of the binary (never to be merged).
+            if [ "$RUNNER_OS" = macOS ]; then printf 'this is not a Mach-O file\n' > "$f"; fi
             case "$RUNNER_OS" in
               Linux)
                 file "$f"
