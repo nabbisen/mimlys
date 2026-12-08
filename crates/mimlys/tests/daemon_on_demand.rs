@@ -455,11 +455,21 @@ fn req_cli_008_a_start_waits_while_a_daemon_holds_the_store_without_answering() 
         });
         let running = env.status()["running"] == true;
         if out.code() != 0 || !running {
-            failures.push(format!("iteration {i}: code {} running {running}\n{}\n{}", out.code(), out.stdout, out.stderr));
+            failures.push(format!(
+                "iteration {i}: code {} running {running}\n{}\n{}",
+                out.code(),
+                out.stdout,
+                out.stderr
+            ));
         }
     }
     println!("THROWAWAY: 30 iterations, {} failed", failures.len());
-    assert!(failures.is_empty(), "THROWAWAY: 30 iterations, {} failed:\n{}", failures.len(), failures.join("\n----\n"));
+    assert!(
+        failures.is_empty(),
+        "THROWAWAY: 30 iterations, {} failed:\n{}",
+        failures.len(),
+        failures.join("\n----\n")
+    );
 }
 
 /// REQ-CLI-008 (item 1): **`daemon start` beside a command that runs embedded fails,** as it
