@@ -115,6 +115,7 @@ The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written
 | 28 | [018f Release candidate 0.15.0: the floors step fails closed, `0.15.0-rc.1` then `0.15.0`, the walk-through before the tag](./018f-release-0.15.0/implementation-handoff.md) | RFC 018 | 018a to 018e, 018g |
 | 29 | [018f-2 After review: the floors step says why it fails; going back in the Upgrading section; the daemon refusal with real versions](./018f-release-0.15.0/implementation-handoff.md#after-review-018f-2) | RFC 018 | 018f |
 | 30 | [018f-3 After review: Part B (`0.15.0`) prepared; the macOS floor says when the file was not read](./018f-release-0.15.0/implementation-handoff.md#after-review-018f-3) | RFC 018 | 018f-2 |
+| 31 | [018f-4 After review: a start that cannot tell who holds the store waits instead of failing](./018f-release-0.15.0/implementation-handoff.md#after-review-018f-4-before-part-b-lands) | RFC 018, REQ-CLI-008 | 018f-3 |
 
 ## Release 0.14
 

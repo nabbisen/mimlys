@@ -1,6 +1,6 @@
 # Handoff 018f — Release candidate 0.15.0
 
-**Status (2026-12-08): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303); Part B is prepared now (018f-3 below) and lands after the walk-through.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
+**Status (2026-12-08): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303), tagged `0.15.0-rc.1`; Part B is prepared (#307, 018f-3) and lands after 018f-4 and the walk-through.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
 
 **Scope.** `ROADMAP.md`, "Release 0.15"; RFC 018's 018f row. 018a to 018e and 018g are landed on `main` with every follow-up (018b is done at `d6391a9`).
 
@@ -260,3 +260,46 @@ The review of 2026-12-08 (`.git-exclude/reviewed/handoff-018f/README.md`, "Part 
 - the throwaway's run and line;
 - CI and the dry runs;
 - the publish dry run's tail.
+
+## After review: 018f-4 (before Part B lands)
+
+The review of 2026-12-08 (`.git-exclude/reviewed/handoff-018f/README.md`, "Part B") accepted Part B as prepared (#307, `35570a1`). It stays a draft until the walk-through is done.
+
+**`0.15.0-rc.1` is signed on `835807a` and pushed.** The release workflow's tag path is running on it.
+
+**One defect first:** the Windows failure your lead read, in the first attempt of run 48016181784. External design §19.5 is amended ("A holder that cannot be told is not taken for something else").
+
+1. **A start that cannot tell who holds the store fails instead of waiting.**
+   - **The failure:** `req_cli_008_a_start_waits_while_a_daemon_holds_the_store_without_answering` failed with `conflict`, `holder_pid` 5040, where the test's holder is a registered daemon that releases the store after 2 s.
+   - **Which line returned it** (read in the code):
+     - the error is the spawned daemon's own refusal, which has `holder_pid`, so `lost_the_store` was true and `start_with` did not return at `command.rs:540`;
+     - it returned at `command.rs:577-578`, where `Held::Other(_) | Held::Unknown` fails the start with that refusal.
+   - **Two readings reach that line, and neither knows the holder is no daemon:**
+     - **`Held::Unknown`:** the lock could not be tested (`lock_state`'s `TryLockError::Error`). It is acted on at once, with no confirmation;
+     - **`Held::Other` from a holder that could not be identified:** `is_daemon` is `daemons().is_ok_and(…)`, and `daemons()` is bounded by LIM-O11. So a registry scan that errs or runs out of time on a loaded runner names no daemon. `read_holder` that fails gives `Other(None)` the same way. After `CONFIRM` (200 ms) of such readings, the start fails.
+
+     Find which of the two it was, or say that you cannot. Then fix both.
+   - **Change** (§19.5, amended):
+     - `holder::judge` and `who_holds` tell **"read, and no daemon"** (`Other`) from **"could not tell"** (`Unknown`). A registry or a holder's record that cannot be read in time is `Unknown`;
+     - `start_with` waits on `Unknown` within LIM-O23, as it waits for `Held::Daemon`. Past LIM-O23 its failure says what could not be told;
+     - `Other`, read and confirmed, still fails at once (`req_cli_008_a_start_beside_an_embedded_command_fails_naming_it` stays as it is);
+     - `stop_unanswered` (`command.rs:1198`) no longer reads `Unknown` as `None`, "no daemon runs". It says that whether a daemon holds the store could not be told, and what to run.
+
+     Check every other caller of `who_holds`, `is_daemon` and `Confirm` for the same reading, and list them.
+   - **Tests, by state, with a debug-only seam:**
+     - the lock test gives `Unknown` for a time;
+     - the registry scan fails for a time.
+
+     A start through either, beside a registered holder that then releases, starts a daemon and exits 0. A `daemon stop` through `Unknown` does not say that no daemon runs.
+   - **Mutations:**
+     - `Unknown` acted on as `Other` again;
+     - a registry that cannot be read named no daemon again.
+
+     Say which test kills each.
+   - **Stability:**
+     - run the failed test 30 times on `windows-latest`, on a throwaway pull request, and give the count;
+     - look in `main`'s and the pull requests' CI history since 018g-3 for earlier failures of this test, and say what you find.
+   - **The CHANGELOG:** a line in the existing 018g-3 entry under "Fixed", if this changes what a user sees. Nothing of 0.14.0 is involved; the wait itself is new in 0.15.
+2. **Then rebase Part B (#307) on it.** Its CI must be green without a re-run, or say why it is not.
+
+**Return:** `.git-exclude/review-requests/018f-4-an-untold-holder/README.md`.
