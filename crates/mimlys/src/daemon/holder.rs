@@ -56,17 +56,22 @@ fn matches(daemons: &[DaemonEntry], data_dir: &Path, holder: &Holder) -> bool {
 }
 
 /// Whether `holder` is a daemon of `data_dir`, by the registry in `run_dir`: `Some(false)` when
-/// the registry was read and names none, `None` when it could not be read (or not in time,
-/// LIM-O11), which says nothing either way.
+/// the registry was read, every record of it, and names none; `None` when it could not be read
+/// (or not in time, LIM-O11), or a record in it could not and no other matches, which says nothing
+/// either way.
 pub fn is_daemon(run_dir: &Path, data_dir: &Path, holder: &Holder) -> Option<bool> {
-    Registry::new(
+    let seen = Registry::new(
         run_dir.to_path_buf(),
         Bounds::default(),
         Arc::new(SystemClock),
     )
-    .daemons()
-    .ok()
-    .map(|daemons| matches(&daemons, data_dir, holder))
+    .daemons_seen()
+    .ok()?;
+    if matches(&seen.live, data_dir, holder) {
+        Some(true)
+    } else {
+        seen.all_read.then_some(false)
+    }
 }
 
 /// The test seams of a look at the store (a debug build only, as `MIMLYS_RUN_DIR` is; a release
@@ -136,18 +141,32 @@ pub const CONFIRM: Duration = Duration::from_millis(200);
 pub struct Confirm {
     /// Since when it has been seen held by no daemon, or untold, without a break.
     since: Option<Instant>,
+    /// Since when it has been **read** to be no daemon's, without a break.
+    read_since: Option<Instant>,
 }
 
 impl Confirm {
-    /// `held`, seen at `now`, as it can be acted on: `None` while a store held by no daemon, or
-    /// by what cannot be told, has not been so for [`CONFIRM`]. What is acted on is the last
-    /// look: [`Held::Other`] if it read, [`Held::Unknown`] if it could not.
+    /// `held`, seen at `now`, as it can be acted on. [`Held::Other`] is acted on once it has been
+    /// read so for [`CONFIRM`]: a look that could not tell counts for nothing towards it.
+    /// [`Held::Unknown`] is acted on once the store has been neither free nor a daemon's for that
+    /// long, so that looks that alternate between the two still come to an answer. `None` until
+    /// then; anything else is taken at once.
     pub fn look(&mut self, held: Held, now: Instant) -> Option<Held> {
-        if !matches!(held, Held::Other(_) | Held::Unknown(_)) {
-            self.since = None;
-            return Some(held);
-        }
-        (now.duration_since(*self.since.get_or_insert(now)) >= CONFIRM).then_some(held)
+        let from = match held {
+            Held::Free | Held::Daemon(_) => {
+                *self = Self::default();
+                return Some(held);
+            }
+            Held::Other(_) => {
+                self.since.get_or_insert(now);
+                *self.read_since.get_or_insert(now)
+            }
+            Held::Unknown(_) => {
+                self.read_since = None;
+                *self.since.get_or_insert(now)
+            }
+        };
+        (now.duration_since(from) >= CONFIRM).then_some(held)
     }
 }
 

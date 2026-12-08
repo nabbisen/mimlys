@@ -27,7 +27,7 @@ mod daemon;
 mod tests;
 
 pub use admission::{Wait, gate, gate_in, slots, slots_in};
-pub use daemon::{DAEMON_ENTRY_VERSION, DaemonEntry};
+pub use daemon::{DAEMON_ENTRY_VERSION, DaemonEntry, Daemons};
 
 use mimlys_core::clock::{Clock, Instant};
 use mimlys_core::limits::LIM_O11_REGISTRY_MS;

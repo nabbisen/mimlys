@@ -82,6 +82,87 @@ fn ed_19_5_a_registry_that_cannot_be_read_names_no_daemon_and_no_other_either() 
     assert_eq!(is_daemon(&run, &data, &holder(7)), None);
 }
 
+/// The record or the lock file (`extension`) of the one daemon in `run`, made unreadable for as
+/// long as what is returned lives.
+#[cfg(unix)]
+fn unreadable(run: &Path, extension: &str) -> Box<dyn std::any::Any> {
+    use std::os::unix::fs::PermissionsExt;
+    struct Restored(std::path::PathBuf);
+    impl Drop for Restored {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+    let path = only(run, extension);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    Box::new(Restored(path))
+}
+
+#[cfg(windows)]
+fn unreadable(run: &Path, extension: &str) -> Box<dyn std::any::Any> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Opened with no sharing: every other open fails until this one is closed.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(only(run, extension))
+        .unwrap();
+    Box::new(file)
+}
+
+fn only(run: &Path, extension: &str) -> std::path::PathBuf {
+    std::fs::read_dir(run)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == extension))
+        .expect("the daemon's file")
+}
+
+/// External design §19.5 (018f-4): **a record that cannot be read says nothing** of a holder that
+/// no other record names, neither the record's own text nor its holder's probe; it takes nothing
+/// from a record that does name the holder, and a daemon that records itself meanwhile does not
+/// remove it. (`mutation: a record that cannot be read skipped`; `mutation: a record that cannot
+/// be read removed`)
+#[test]
+fn ed_19_5_a_record_that_cannot_be_read_leaves_the_holder_untold() {
+    #[cfg(unix)]
+    if rustix::process::geteuid().is_root() {
+        return; // The mode does not keep root out.
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (run, data) = (dir.path().join("run"), dir.path().join("data"));
+    std::fs::create_dir_all(&data).unwrap();
+    // Windows keeps a lock file that is held from being opened with no sharing: the record's own
+    // text is what is made unreadable there.
+    let extensions: &[&str] = if cfg!(windows) {
+        &["daemon"]
+    } else {
+        &["daemon", "lock"]
+    };
+    let live = record(&run, &data, 7);
+    for extension in extensions {
+        let held = unreadable(&run, extension);
+        assert_eq!(is_daemon(&run, &data, &holder(7)), None, "{extension}");
+        assert_eq!(is_daemon(&run, &data, &holder(8)), None, "{extension}");
+        // A second record, which can be read and names the holder.
+        let other = record(&run, &data, 9);
+        assert_eq!(
+            is_daemon(&run, &data, &holder(9)),
+            Some(true),
+            "{extension}"
+        );
+        drop(other);
+        drop(held);
+        assert_eq!(
+            is_daemon(&run, &data, &holder(7)),
+            Some(true),
+            "{extension}"
+        );
+    }
+    drop(live);
+}
+
 /// External design §19.5: a record that a killed daemon left, whose lock nobody holds, matches
 /// nothing, though its text names the holder's process.
 #[test]
@@ -169,6 +250,19 @@ fn ed_19_5_a_store_is_another_s_only_once_it_has_stayed_so() {
     assert_eq!(confirm.look(untold, at(0)), None);
     assert_eq!(confirm.look(untold, at(whole - 1)), None);
     assert_eq!(confirm.look(untold, at(whole)), Some(untold));
+    // A look that could not tell counts for nothing towards "read, and no daemon" (018f-4): one
+    // such reading after many that could not tell is not yet confirmed.
+    let mut confirm = Confirm::default();
+    assert_eq!(confirm.look(untold, at(0)), None);
+    assert_eq!(confirm.look(other, at(whole)), None, "read once");
+    assert_eq!(confirm.look(other, at(2 * whole - 1)), None);
+    assert_eq!(confirm.look(other, at(2 * whole)), Some(other));
+    // Looks that alternate still come to an answer, which is that it cannot be told.
+    let mut confirm = Confirm::default();
+    assert_eq!(confirm.look(other, at(0)), None);
+    assert_eq!(confirm.look(untold, at(whole / 2)), None);
+    assert_eq!(confirm.look(other, at(whole)), None);
+    assert_eq!(confirm.look(untold, at(whole + 1)), Some(untold));
     for seen in [Held::Free, Held::Daemon(7)] {
         for first in [other, untold] {
             let mut confirm = Confirm::default();

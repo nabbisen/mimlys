@@ -36,41 +36,66 @@ pub struct DaemonEntry {
 
 const SUFFIX: &str = ".daemon";
 
-fn read_daemon(dir: &Path, stem: &str) -> Result<DaemonEntry, Reason> {
-    let path = dir.join(format!("{stem}{SUFFIX}"));
-    let meta = std::fs::symlink_metadata(&path).map_err(|e| io_reason("reading", &path, &e))?;
-    is_own_file(&meta)?;
-    if meta.len() > MAX_ENTRY_BYTES {
-        return Err(format!("it is larger than {MAX_ENTRY_BYTES} bytes"));
+/// Why a record is not taken for a daemon's.
+enum Fault {
+    /// The system did not let it be read: it may be a running daemon's.
+    Unread,
+    /// It was read, or is gone, and is no record this release uses.
+    Unusable,
+}
+
+/// A record that is gone since it was listed is no daemon's; any other failure says nothing.
+fn unread(e: &std::io::Error) -> Fault {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        Fault::Unusable
+    } else {
+        Fault::Unread
     }
-    let mut file = open_no_follow(&path, OpenOptions::new().read(true))
-        .map_err(|e| io_reason("opening", &path, &e))?;
+}
+
+fn read_daemon(dir: &Path, stem: &str) -> Result<DaemonEntry, Fault> {
+    let path = dir.join(format!("{stem}{SUFFIX}"));
+    let meta = std::fs::symlink_metadata(&path).map_err(|e| unread(&e))?;
+    is_own_file(&meta).map_err(|_| Fault::Unusable)?;
+    if meta.len() > MAX_ENTRY_BYTES {
+        return Err(Fault::Unusable);
+    }
+    let mut file = open_no_follow(&path, OpenOptions::new().read(true)).map_err(|e| unread(&e))?;
     let mut bytes = Vec::new();
     (&mut file)
         .take(MAX_ENTRY_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| io_reason("reading", &path, &e))?;
+        .map_err(|e| unread(&e))?;
     if bytes.len() as u64 > MAX_ENTRY_BYTES {
-        return Err(format!("it is larger than {MAX_ENTRY_BYTES} bytes"));
+        return Err(Fault::Unusable);
     }
-    let entry: DaemonEntry =
-        serde_json::from_slice(&bytes).map_err(|_| "its text cannot be parsed".to_owned())?;
+    let entry: DaemonEntry = serde_json::from_slice(&bytes).map_err(|_| Fault::Unusable)?;
     if entry.v != DAEMON_ENTRY_VERSION {
-        return Err(format!(
-            "its version {} is not {DAEMON_ENTRY_VERSION}",
-            entry.v
-        ));
+        return Err(Fault::Unusable);
     }
     Ok(entry)
 }
 
+/// What a scan of the daemons' records found.
+pub struct Daemons {
+    /// The daemons whose holder is alive.
+    pub live: Vec<DaemonEntry>,
+    /// Whether every record could be read and its holder probed. When not, a daemon that is not
+    /// in `live` may run all the same.
+    pub all_read: bool,
+}
+
 /// The daemons whose holder is alive; with `reap`, the records whose holder is gone, or that
-/// cannot be used, are removed.
-fn scan_daemons(dir: &Path, reap: bool) -> Result<Vec<DaemonEntry>, Reason> {
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
+/// cannot be used, are removed. One that could not be read is not.
+fn scan_daemons(dir: &Path, reap: bool) -> Result<Daemons, Reason> {
+    let mut all_read = true;
     let mut live = Vec::new();
+    if !dir
+        .try_exists()
+        .map_err(|e| io_reason("reading", dir, &e))?
+    {
+        return Ok(Daemons { live, all_read });
+    }
     for name in file_names(dir)? {
         let Some(stem) = name.strip_suffix(SUFFIX) else {
             continue;
@@ -78,11 +103,16 @@ fn scan_daemons(dir: &Path, reap: bool) -> Result<Vec<DaemonEntry>, Reason> {
         if !stem.starts_with("daemon-") {
             continue;
         }
-        let seen = read_daemon(dir, stem)
-            .and_then(|entry| holder_alive(dir, stem).map(|gone| (entry, gone)));
+        let seen = read_daemon(dir, stem).and_then(|entry| {
+            holder_alive(dir, stem)
+                .map(|gone| (entry, gone))
+                .map_err(|_| Fault::Unread)
+        });
         match seen {
             Ok((entry, None)) => live.push(entry),
-            Ok((_, Some(_))) | Err(_) => {
+            // Not read: it may be a running daemon's, so it is neither listed nor removed.
+            Err(Fault::Unread) => all_read = false,
+            Ok((_, Some(_))) | Err(Fault::Unusable) => {
                 if reap {
                     let _ = std::fs::remove_file(dir.join(&name));
                     if lock_may_go(dir, stem) {
@@ -93,7 +123,7 @@ fn scan_daemons(dir: &Path, reap: bool) -> Result<Vec<DaemonEntry>, Reason> {
         }
     }
     live.sort_by_key(|d| d.pid);
-    Ok(live)
+    Ok(Daemons { live, all_read })
 }
 
 impl Registry {
@@ -142,6 +172,11 @@ impl Registry {
 
     /// The daemons that run, read and changed by no one.
     pub fn daemons(&self) -> Result<Vec<DaemonEntry>, Reason> {
+        Ok(self.daemons_seen()?.live)
+    }
+
+    /// [`Registry::daemons`], with whether every record could be read.
+    pub fn daemons_seen(&self) -> Result<Daemons, Reason> {
         let dir = self.dir.clone();
         bounded(self.bounds, move |_| scan_daemons(&dir, false))
     }
