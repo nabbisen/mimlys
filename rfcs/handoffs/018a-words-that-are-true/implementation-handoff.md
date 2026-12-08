@@ -2,7 +2,7 @@
 
 **Status (2026-12-01): items 1 to 6 landed at `e972904`** (`.git-exclude/reviewed/handoff-018a/README.md`); **018a-4 landed at `60b9de9`** (`.git-exclude/reviewed/handoff-018a-4/README.md`); **018a-5 landed at `a7e363b`** (`.git-exclude/reviewed/handoff-018a-5/README.md`). **018a is done.**
 
-**RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 1 to 4. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
+**RFC.** [RFC 018](../../done/018-the-first-hour.md), decisions 1 to 4. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
 **Specification** (amended before this handoff):
 - **CLR-13** (requirements §2.1): a message to a person.

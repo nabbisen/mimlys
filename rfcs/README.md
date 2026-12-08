@@ -22,7 +22,6 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 | ID | Title | Accepted on |
 |----|-------|-------------|
 | 015 | [Adaptive effort, part one](./accepted/015-adaptive-effort.md) | 2026-11-10 (M8, after 0.10) |
-| 018 | [The first hour](./accepted/018-the-first-hour.md) | 2026-11-30 (M10, 0.15) |
 
 ## Implemented
 
@@ -45,6 +44,7 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 | 014 | [The local daemon](./done/014-local-daemon.md) | 0.14.0 (M9) |
 | 016 | [Formal proofs with Verus, kept narrow](./done/016-formal-proofs-with-verus.md) | 0.10.0 (the permission-lock decision proved; the rules for any other proof) |
 | 017 | [Admit the worker and the interpreter modules by their files, not their directories](./done/017-admit-files-not-their-directories.md) | 0.10.0 |
+| 018 | [The first hour](./done/018-the-first-hour.md) | 0.15.0 (M10) |
 
 ## Archive
 

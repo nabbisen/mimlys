@@ -2,7 +2,7 @@
 
 **Status (2026-12-02): items 1 to 5 landed at `414e774`** (as three commits, `957b7e3`, `08ae1e9`, `414e774`; `.git-exclude/reviewed/handoff-018b/README.md`); **018b-4 landed at `786222e`** (`.git-exclude/reviewed/handoff-018b-4/README.md`); **018b-5 landed at `a9a52e0`** (`.git-exclude/reviewed/handoff-018b-5/README.md`); **018b-6 landed at `3fe8f1d`** (`.git-exclude/reviewed/handoff-018b-6/README.md`); **018b-7 landed at `fac52e8`** (`.git-exclude/reviewed/handoff-018b-7/README.md`); **018b-8 landed at `c5d6f21`** (`.git-exclude/reviewed/handoff-018b-8/README.md`); **018b-9 landed at `0c50bb2`**, **018b-10 at `e6190d8`**, **018b-11 at `a12837b`**, **018b-12 at `fa1b91f`** and **018b-13 at `6018e3f`** (each with its review in `.git-exclude/reviewed/handoff-018b-<n>/README.md`). **018b is done (2026-12-07).**
 
-**RFC.** [RFC 018](../../accepted/018-the-first-hour.md), decisions 5 and 6, with the note of 2026-12-02 on decision 5. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
+**RFC.** [RFC 018](../../done/018-the-first-hour.md), decisions 5 and 6, with the note of 2026-12-02 on decision 5. **From.** The scope of 0.15 (`ROADMAP.md`, "Release 0.15"), authorized by the owner on 2026-11-30.
 
 **Specification** (written before this handoff):
 - **REQ-CLI-011** (the demonstration) and **REQ-CLI-012** (the first configuration);
