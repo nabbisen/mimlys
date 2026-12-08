@@ -1,3 +1,12 @@
+# Changelog
+
+All notable changes to mimlys are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+semantic versioning; tags carry no `v` prefix. Before 1.0.0, a change to the
+external contract (task states, decision fields, tool names and schemas,
+effects, rejection codes, event names, CLI commands, JSON output fields) is
+announced here under "Changed".
+
 ## [Unreleased]
 
 ### Security
