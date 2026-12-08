@@ -1,6 +1,6 @@
 # Handoff 018f — Release candidate 0.15.0
 
-**Status (2026-12-08): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303), tagged `0.15.0-rc.1`; Part B is prepared (#307, 018f-3) and lands after 018f-4 and the walk-through.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
+**Status (2026-12-09): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303), tagged `0.15.0-rc.1`; 018f-4 landed at `211c957` (#309); Part B is prepared (#307, 018f-3) and lands after 018f-5 and the walk-through.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
 
 **Scope.** `ROADMAP.md`, "Release 0.15"; RFC 018's 018f row. 018a to 018e and 018g are landed on `main` with every follow-up (018b is done at `d6391a9`).
 
@@ -303,3 +303,46 @@ The review of 2026-12-08 (`.git-exclude/reviewed/handoff-018f/README.md`, "Part 
 2. **Then rebase Part B (#307) on it.** Its CI must be green without a re-run, or say why it is not.
 
 **Return:** `.git-exclude/review-requests/018f-4-an-untold-holder/README.md`.
+
+## After review: 018f-5 (before Part B lands)
+
+The review of 2026-12-09 (`.git-exclude/reviewed/handoff-018f/README.md`, "018f-4") landed 018f-4 at `211c957` (#309).
+- **Its diagnosis is the one that counts:** `Held(None)`, a held lock whose holder's record was already gone, on a holder on its way out. It was read on the unfixed code, 1 failure in 30.
+- **The fix is the test of that state itself,** killed by M6, and by the architect's own mutation (`Confirm::look` keeping `read_since` on `Unknown`, killed by `ed_19_5_a_store_is_another_s_only_once_it_has_stayed_so`).
+
+The lead put three questions to the architect. The answers are yes, and so is a fourth point found in the review. External design §19.5 is amended: "A holder that cannot be told is not taken for something else" now names every reader, and a new bullet, "A holder's record goes in the instant its lock does", gives item 1.
+
+1. **The holder's record goes after the database closes, also when a `Store` is dropped.**
+   - **Today:** `release_the_lock` closes the database, removes `mimlys.holder`, then unlocks. `Drop for Store` removes the record first, and the database closes after, when the field drops. A WAL checkpoint can make that close long, and the Windows failure was that window.
+   - **Change:** `drop` does what `release_the_lock` does, in its order, when the store was not released: close, remove the record, unlock. Share the code rather than copy it.
+   - **Test, by state:**
+     - **the order:** while a dropped store's database is closing, its record is still there. Use a seam that holds the close, debug builds only, or show the order another way you can name;
+     - **REQ-PERS-013's rule holds:** a new holder's record is never removed.
+2. **`lock_state` claims `Free` only when the lock file is absent.**
+   - **Today:** `mimlys_persist::lock_state` (`reader.rs:141`) returns `Free` when `mimlys.lock` cannot be opened, for any reason.
+   - **Change:** `NotFound` is `Free`; any other failure is `Unknown`, which a caller reads as "cannot tell".
+   - **Check every caller of `lock_state` and `probe_lock`,** and say in the request what each does with `Unknown` now, and that none of them goes on from it as from `Free`. On `211c957` they are: `mimlys-persist/src/reader.rs:80`; `mimlys/src/app.rs:697`; `app/read.rs:142` and `:154`; `commands/events.rs:64`; `daemon/holder.rs:103`; `daemon/command.rs:322`, `:637` and `:1118`; `daemon/connect.rs:451`.
+   - **Test:** a lock file that exists and cannot be opened (Unix: mode 000, as a user that is not root; Windows: a file opened with no sharing) reads `Unknown`, not `Free`.
+3. **A command that meets an ending daemon waits on "cannot tell" as it waits for a daemon.**
+   - **Today:** `waits` (`command.rs:135`, used by `find_past_an_ending_one`) and `Failing::look_again` take `Held::Unknown` for "no daemon". A command beside a holder on its way out then goes on without one, and meets the store's lock (`conflict`), where it would have waited for a daemon.
+   - **Change:**
+     - in both, `Unknown` is waited on as `Daemon` is, within the same bound (LIM-O23, `stop_wait_limit`);
+     - past the bound, what the command found is said, as now;
+     - `Other`, read and confirmed, is still "no daemon".
+   - **Test:** through `MIMLYS_PRETEND_LOCK_UNTESTED_MS`, a command beside an ending daemon waits and then runs; `waits` is tested by state for each `Held`.
+4. **A stop waits on "cannot tell" before it says so** (found in this review).
+   - **Today:** `stop_wait::first_holder` confirms `Unknown` after `CONFIRM` (200 ms), and the stop then fails "could not be told". A daemon whose end outlasts 200 ms, the very case of 018f-4, would make `daemon stop` fail where it should report the store free a moment later.
+   - **Change:** the stop waits on `Unknown` within its own bound (`stop_wait_limit`), as for a daemon that holds the store without answering. Only past that bound does it say what could not be told.
+   - **Test:** with `MIMLYS_PRETEND_LOCK_UNTESTED_MS` below the bound, `daemon stop` ends with the store free and says that no daemon runs. With it above the bound (shorten the bound with `MIMLYS_DAEMON_STOP_WAIT_MS`), it says what could not be told. The present test keeps its meaning.
+
+**Mutations, each with the test that kills it:**
+- `drop` removing the record first again;
+- `lock_state` `Free` on any open failure again;
+- `waits` or `look_again` taking `Unknown` for no daemon again;
+- `first_holder` acting on `Unknown` at `CONFIRM` again.
+
+**The CHANGELOG:** under "Fixed", extend the two entries that name 018f-4 and 018g-3 ("a command that met a daemon as it ended…" and "`daemon stop` could report the daemon stopped…") with what a user sees: a command beside a daemon that is ending waits, and `daemon stop` does not fail while a daemon ends slowly. Nothing of 0.14.0 is involved.
+
+**Then rebase Part B (#307) on it.** Its CI must be green, and a re-run is said and explained.
+
+**Return:** `.git-exclude/review-requests/018f-5-untold-everywhere/README.md`.
