@@ -24,8 +24,6 @@ crash-injection = []
 [dev-dependencies]
 mimlys-core = { path = "../mimlys-core", version = "0.15.0-rc.1", features = ["test-support"] }
 tempfile = "3"
-# A function whose closure is dropped as the connection closes: how a test sees the close.
-rusqlite = { workspace = true, features = ["functions"] }
 
 [lints]
 workspace = true

@@ -198,6 +198,8 @@ impl Store {
         }
         // In its place, one with nothing in it; the store's own closes, still under the lock.
         *conn = Connection::open_in_memory().map_err(storage("release"))?;
+        #[cfg(test)]
+        tests::after_the_close(&self.data_dir);
         let _ = fs::remove_file(self.data_dir.join(HOLDER_FILE));
         self.released.store(true, Ordering::SeqCst);
         self.lock.unlock().map_err(|e| PersistenceError::Storage {
@@ -352,5 +354,32 @@ pub(crate) fn io(detail: &'static str) -> impl Fn(std::io::Error) -> Persistence
 pub(crate) fn poisoned() -> PersistenceError {
     PersistenceError::Storage {
         detail: "connection_poisoned".into(),
+    }
+}
+
+/// What a test looks at as a store's database has closed and nothing else of its end is done.
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    type Look = Box<dyn Fn(&Path)>;
+
+    thread_local! {
+        static AFTER_THE_CLOSE: RefCell<Option<Look>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `look` once the database of a store ended on this thread has closed, and before its
+    /// holder record is removed.
+    pub(crate) fn look_after_the_close(look: impl Fn(&Path) + 'static) {
+        AFTER_THE_CLOSE.with(|hook| *hook.borrow_mut() = Some(Box::new(look)));
+    }
+
+    pub(super) fn after_the_close(data_dir: &Path) {
+        AFTER_THE_CLOSE.with(|hook| {
+            if let Some(look) = hook.borrow().as_ref() {
+                look(data_dir);
+            }
+        });
     }
 }

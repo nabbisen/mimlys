@@ -584,62 +584,28 @@ fn ed_19_5_a_store_given_up_is_free_while_its_handle_lives() {
     assert_eq!(crate::lock_state(&data), crate::LockState::Free);
 }
 
-/// What was there as a store's database closed: whether the holder's record was, and who held the
-/// lock. The database sees its own close through a function whose closure is dropped with it.
-struct AtClose {
-    data: std::path::PathBuf,
-    seen: Seen,
-}
+/// What was there as a store's database had closed: whether the holder's record was, and who held
+/// the lock.
+type Seen = std::rc::Rc<std::cell::RefCell<Vec<(bool, crate::LockState)>>>;
 
-/// What was seen as the database closed: the record there or not, and the lock's state.
-type Seen = std::sync::Arc<std::sync::Mutex<Vec<(bool, crate::LockState)>>>;
-
-impl Drop for AtClose {
-    fn drop(&mut self) {
-        let seen = (
-            self.data.join(HOLDER_FILE).exists(),
-            crate::lock_state(&self.data),
-        );
-        self.seen.lock().unwrap().push(seen);
-    }
-}
-
-/// A store opened so that what is there as its database closes is told, with what it saw.
-fn open_watching_the_close(data: &std::path::Path) -> (crate::sqlite::Store, Seen) {
-    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let at_close = AtClose {
-        data: data.to_path_buf(),
-        seen: seen.clone(),
-    };
-    let store = open_through(
-        data,
-        std::time::Duration::from_millis(LIM_O3_LOCK_WAIT_MS),
-        &mut |_| false,
-        &mut || {},
-        move |data| {
-            let conn = open_database(data)?;
-            conn.create_scalar_function(
-                "watch_the_close",
-                0,
-                rusqlite::functions::FunctionFlags::SQLITE_UTF8,
-                move |_| {
-                    let _ = &at_close;
-                    Ok(0_i64)
-                },
-            )
-            .map_err(crate::sqlite::storage("function"))?;
-            Ok(conn)
-        },
-    )
-    .unwrap();
-    (store, seen)
+/// Looks, each time a store ends on this thread, at what is there once its database has closed.
+fn watch_the_close() -> Seen {
+    let seen = Seen::default();
+    let into = seen.clone();
+    crate::sqlite::tests::look_after_the_close(move |data| {
+        into.borrow_mut()
+            .push((data.join(HOLDER_FILE).exists(), crate::lock_state(data)));
+    });
+    seen
 }
 
 /// External design §19.5 (handoff 018f-5, item 1): **a holder's record goes in the instant its lock
-/// does**, whether the store is released or dropped. The database closes first, and while it
-/// closes (a WAL checkpoint can make that long) the record is still there and the lock still held;
-/// only then the record goes, and then the lock. A store that is dropped does as one that is
-/// released; a store that was released does not close, remove or unlock again.
+/// does**, whether the store is released or dropped. The database closes first (a WAL checkpoint
+/// can make that long), and once it has, the record is still there and the lock still held; only
+/// then the record goes, and then the lock. A store that is dropped does as one that is released;
+/// a store that was released does not close, remove or unlock again. The test looks through a
+/// hook that runs between the close and the removal (compiled in tests only), so it shows the
+/// order and does not hold the close itself.
 /// (`mutation: drop removes the record before the database closes`; `mutation: drop closes the
 /// database after the lock is released`; `mutation: release removes the record before the database
 /// closes`)
@@ -648,21 +614,22 @@ fn ed_19_5_a_store_ends_by_closing_then_removing_its_record_then_unlocking() {
     for released in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("data");
-        let (store, seen) = open_watching_the_close(&data);
+        let seen = watch_the_close();
+        let store = open(&data).unwrap();
         assert!(data.join(HOLDER_FILE).exists());
-        assert!(seen.lock().unwrap().is_empty(), "the database is open");
+        assert!(seen.borrow().is_empty(), "nothing has ended");
         if released {
             store.release_the_lock().unwrap();
-            assert_eq!(seen.lock().unwrap().len(), 1, "closed by the release");
+            assert_eq!(seen.borrow().len(), 1, "closed by the release");
         }
         drop(store);
-        let seen = seen.lock().unwrap();
+        let seen = seen.borrow();
         assert_eq!(seen.len(), 1, "closed once (released: {released})");
         let (record, lock) = &seen[0];
-        assert!(record, "the record was there as the database closed");
+        assert!(record, "the record was there once the database had closed");
         assert!(
             matches!(lock, crate::LockState::Held(Some(_))),
-            "the lock was held as it closed: {lock:?}"
+            "the lock was held then: {lock:?}"
         );
         assert!(!data.join(HOLDER_FILE).exists());
         assert_eq!(crate::lock_state(&data), crate::LockState::Free);
