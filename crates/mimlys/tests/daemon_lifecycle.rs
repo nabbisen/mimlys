@@ -1115,8 +1115,7 @@ fn req_cli_008_stop_beside_an_embedded_command_says_no_daemon_runs_and_names_it(
 /// run. The lock cannot be tested, or the registry cannot be read (the debug seams), beside a
 /// store that a registered daemon holds. (`mutation: Unknown acted on as Other again`;
 /// `mutation: Unknown read as no daemon runs`)
-#[test]
-fn req_cli_008_stop_that_cannot_tell_who_holds_the_store_does_not_say_no_daemon_runs() {
+fn req_cli_008_stop_that_cannot_tell_who_holds_the_store_does_not_say_no_daemon_runs_once() {
     for (seam, what) in [
         (
             "MIMLYS_PRETEND_LOCK_UNTESTED_MS",
@@ -1164,8 +1163,7 @@ fn req_cli_008_stop_that_cannot_tell_who_holds_the_store_does_not_say_no_daemon_
 /// (the debug seam), and the registered holder goes at 1 s; the stop, with its bound at 20 s, ends
 /// with the store free, and says that no daemon runs. (`mutation: first_holder acts on Unknown at
 /// CONFIRM`)
-#[test]
-fn req_cli_008_stop_waits_on_a_holder_it_cannot_tell_and_finds_the_store_free() {
+fn req_cli_008_stop_waits_on_a_holder_it_cannot_tell_and_finds_the_store_free_once() {
     for restart in [false, true] {
         let env = Env::new();
         let data = env.data.path().join("data");
@@ -1470,8 +1468,7 @@ fn ed_19_5_a_command_beside_a_daemon_that_has_closed_and_not_released_waits() {
 /// has closed and not released; the command's look at the holder cannot tell for 6 s (the debug
 /// seam), and the daemon releases the store at once. A command that read "cannot tell" as "no
 /// daemon" would not wait. (`mutation: waits takes Unknown for no daemon`)
-#[test]
-fn ed_19_5_a_command_beside_an_ending_daemon_waits_while_it_cannot_tell_who_holds() {
+fn ed_19_5_a_command_beside_an_ending_daemon_waits_while_it_cannot_tell_who_holds_once() {
     let env = Env::new();
     let ending = Ending::start(&env);
     for step in ["refusing", "listening", "unlinked"] {
@@ -2730,4 +2727,25 @@ fn req_cli_008_a_killed_daemon_leaves_no_pipe_and_the_next_command_goes_on() {
     std::fs::create_dir_all(&scope).unwrap();
     let ran = env.run(&["run", "goal", "--scope", scope.to_str().unwrap()]);
     assert_eq!(ran.code(), 0, "{}\n{}", ran.stdout, ran.stderr);
+}
+
+#[test]
+fn req_cli_008_stop_waits_on_a_holder_it_cannot_tell_and_finds_the_store_free() {
+    for _ in 0..30 {
+        req_cli_008_stop_waits_on_a_holder_it_cannot_tell_and_finds_the_store_free_once();
+    }
+}
+
+#[test]
+fn req_cli_008_stop_that_cannot_tell_who_holds_the_store_does_not_say_no_daemon_runs() {
+    for _ in 0..30 {
+        req_cli_008_stop_that_cannot_tell_who_holds_the_store_does_not_say_no_daemon_runs_once();
+    }
+}
+
+#[test]
+fn ed_19_5_a_command_beside_an_ending_daemon_waits_while_it_cannot_tell_who_holds() {
+    for _ in 0..30 {
+        ed_19_5_a_command_beside_an_ending_daemon_waits_while_it_cannot_tell_who_holds_once();
+    }
 }

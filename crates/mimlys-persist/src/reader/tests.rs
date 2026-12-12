@@ -508,8 +508,7 @@ fn req_ws_013_holdings_come_from_the_records() {
 /// `Unknown`, which a caller reads as "cannot tell" (Unix: a mode that allows nothing, with the
 /// test skipped for a user that the mode does not keep out; Windows: a file opened with no
 /// sharing). (`mutation: lock_state Free on any open failure`)
-#[test]
-fn ed_19_5_a_lock_file_that_cannot_be_opened_is_not_a_free_store() {
+fn ed_19_5_a_lock_file_that_cannot_be_opened_is_not_a_free_store_once() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     drop(open(&data).unwrap());
@@ -555,4 +554,11 @@ fn ed_19_5_a_lock_file_that_cannot_be_opened_is_not_a_free_store() {
     );
     drop(keep);
     assert_eq!(lock_state(&data), LockState::Free);
+}
+
+#[test]
+fn ed_19_5_a_lock_file_that_cannot_be_opened_is_not_a_free_store() {
+    for _ in 0..30 {
+        ed_19_5_a_lock_file_that_cannot_be_opened_is_not_a_free_store_once();
+    }
 }

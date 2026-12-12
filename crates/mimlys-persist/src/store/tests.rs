@@ -643,8 +643,7 @@ fn open_watching_the_close(data: &std::path::Path) -> (crate::sqlite::Store, See
 /// (`mutation: drop removes the record before the database closes`; `mutation: drop closes the
 /// database after the lock is released`; `mutation: release removes the record before the database
 /// closes`)
-#[test]
-fn ed_19_5_a_store_ends_by_closing_then_removing_its_record_then_unlocking() {
+fn ed_19_5_a_store_ends_by_closing_then_removing_its_record_then_unlocking_once() {
     for released in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("data");
@@ -675,8 +674,7 @@ fn ed_19_5_a_store_ends_by_closing_then_removing_its_record_then_unlocking() {
 /// gives this is told by `ed_19_5_a_store_ends_by_closing_then_removing_its_record_then_unlocking`;
 /// the instant between the removal and the unlock cannot be held from outside, so this test shows
 /// the rule through a holder that waits for the lock.
-#[test]
-fn ed_19_5_a_store_dropped_leaves_the_next_holder_s_record() {
+fn ed_19_5_a_store_dropped_leaves_the_next_holder_s_record_once() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     let first = open(&data).unwrap();
@@ -1822,4 +1820,18 @@ fn req_pers_005_the_sweep_removes_only_a_blob_file_without_a_row() {
             .removed
             .is_empty()
     );
+}
+
+#[test]
+fn ed_19_5_a_store_ends_by_closing_then_removing_its_record_then_unlocking() {
+    for _ in 0..30 {
+        ed_19_5_a_store_ends_by_closing_then_removing_its_record_then_unlocking_once();
+    }
+}
+
+#[test]
+fn ed_19_5_a_store_dropped_leaves_the_next_holder_s_record() {
+    for _ in 0..30 {
+        ed_19_5_a_store_dropped_leaves_the_next_holder_s_record_once();
+    }
 }
