@@ -163,25 +163,56 @@ fn ed_19_5_a_process_that_lost_the_store_is_told_by_what_it_said() {
     )));
 }
 
-/// External design §19.5, "A daemon met while it ends" (handoff 018g-3, item 5): **a command that
-/// acts waits for a daemon that refuses because it is ending,** and for a daemon that holds the
-/// store and answers nobody. A daemon that answers otherwise, a store that is free or held by
-/// something else, is not waited for. (`mutation: an ending daemon is not waited for`;
-/// `mutation: any holder is waited for`; `mutation: any daemon that answers is waited for`)
+/// External design §19.5, "A daemon met while it ends" (handoff 018g-3, item 5; 018f-5, item 3):
+/// **a command that acts waits for a daemon that refuses because it is ending,** and for a daemon
+/// that holds the store and answers nobody, **and for a holder that cannot be told**, as for that
+/// daemon. A daemon that answers otherwise, a store that is free or held by something that was
+/// read and is no daemon, is not waited for. (`mutation: an ending daemon is not waited for`;
+/// `mutation: any holder is waited for`; `mutation: any daemon that answers is waited for`;
+/// `mutation: waits takes Unknown for no daemon`)
 #[test]
 fn ed_19_5_what_a_command_waits_for_before_it_goes_on_without_a_daemon() {
-    use crate::daemon::holder::Held;
+    use crate::daemon::holder::{Held, Untold};
     let not_looked = || -> Held { panic!("a daemon answered: the holder is not looked at") };
     assert!(super::waits(Some(true), not_looked));
     assert!(!super::waits(Some(false), not_looked));
     assert!(super::waits(None, || Held::Daemon(7)));
-    for held in [
-        Held::Free,
-        Held::Other(7),
-        Held::Unknown(crate::daemon::holder::Untold::Lock),
-    ] {
+    for untold in [Untold::Lock, Untold::Record, Untold::Registry] {
+        assert!(super::waits(None, || Held::Unknown(untold)), "{untold:?}");
+    }
+    for held in [Held::Free, Held::Other(7)] {
         assert!(!super::waits(None, || held), "{held:?}");
     }
+}
+
+/// External design §19.5 (018f-5, item 3): **a look that fails is looked at again, for each
+/// state of the holder as `waits` reads it:** while a daemon holds the store, and while it cannot
+/// be told whose the store is; once more after a store that is free, or another's that was read,
+/// and then it is the answer. (`mutation: look_again takes Unknown for no daemon`)
+#[test]
+fn ed_19_5_a_failed_look_is_looked_at_again_while_the_holder_is_not_told() {
+    use crate::daemon::holder::{Held, Untold};
+    for held in [
+        Held::Daemon(7),
+        Held::Unknown(Untold::Lock),
+        Held::Unknown(Untold::Record),
+        Held::Unknown(Untold::Registry),
+    ] {
+        let mut failing = super::Failing::default();
+        for _ in 0..3 {
+            assert!(failing.look_again(held), "{held:?}");
+        }
+    }
+    for held in [Held::Free, Held::Other(7)] {
+        let mut failing = super::Failing::default();
+        assert!(failing.look_again(held), "once more: {held:?}");
+        assert!(!failing.look_again(held), "then said: {held:?}");
+    }
+    // What cannot be told, after a store that was free, is looked at again, as a daemon is.
+    let mut failing = super::Failing::default();
+    assert!(failing.look_again(Held::Free));
+    assert!(failing.look_again(Held::Unknown(Untold::Record)));
+    assert!(failing.look_again(Held::Unknown(Untold::Record)));
 }
 
 /// A wait over scripted looks: the daemon first met is ending (`true` is a daemon that is), each

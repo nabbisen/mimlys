@@ -113,9 +113,11 @@ struct Failing {
 }
 
 impl Failing {
-    /// Whether to look again after a look that failed, `held` being whose the store then is.
+    /// Whether to look again after a look that failed, `held` being whose the store then is. A
+    /// holder that cannot be told is waited on as a daemon is (§19.5, "A holder that cannot be
+    /// told is not taken for something else"): it may be the daemon that is ending.
     fn look_again(&mut self, held: Held) -> bool {
-        let daemon = matches!(held, Held::Daemon(_));
+        let daemon = matches!(held, Held::Daemon(_) | Held::Unknown(_));
         let again = daemon || !self.without_a_daemon;
         self.without_a_daemon = !daemon;
         again
@@ -131,11 +133,13 @@ impl Failing {
 /// §19.5, "A daemon met while it ends"): for a daemon that refuses because it is ending (`ending`;
 /// one that answers otherwise is not waited for); and with no daemon answering while a daemon
 /// holds the store, as one does that has removed its socket and not yet released the store, and
-/// one that is starting.
+/// one that is starting. A holder that cannot be told is waited for as a daemon is: it is not
+/// taken for no daemon (§19.5, "A holder that cannot be told is not taken for something else");
+/// only a holder that was read, and is none, is not waited for.
 fn waits(ending: Option<bool>, held: impl FnOnce() -> Held) -> bool {
     match ending {
         Some(ending) => ending,
-        None => matches!(held(), Held::Daemon(_)),
+        None => matches!(held(), Held::Daemon(_) | Held::Unknown(_)),
     }
 }
 
@@ -1204,19 +1208,21 @@ fn stop_unanswered(loaded: &Loaded) -> Result<Unanswered, AppError> {
         loaded,
         stopped: None,
     };
-    match stop_wait::first_holder(&mut looks) {
+    // One bound for all of it: a holder that cannot be told is waited on within it, and so is a
+    // daemon's hold of the store after that.
+    let until = Instant::now() + stop_wait_limit();
+    match stop_wait::first_holder(&mut looks, until) {
         Held::Free => return Ok(Unanswered::None { holder: None }),
         Held::Other(holder) => {
             return Ok(Unanswered::None {
                 holder: Some(holder),
             });
         }
-        // Whether a daemon holds the store could not be told: "no daemon runs" is not said
-        // (§19.5, "A holder that cannot be told is not taken for something else").
+        // Whether a daemon holds the store could not be told within the bound: "no daemon runs"
+        // is not said (§19.5, "A holder that cannot be told is not taken for something else").
         Held::Unknown(why) => return Err(unusable(messages::daemon_stop_holder_untold(why))),
         Held::Daemon(_) => {}
     }
-    let until = Instant::now() + stop_wait_limit();
     hold_stop_seam();
     let held = stop_wait::until_free(&mut looks, until).err();
     Ok(after_unanswered(looks.stopped, held))
