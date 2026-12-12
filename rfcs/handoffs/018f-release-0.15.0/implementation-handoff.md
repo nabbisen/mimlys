@@ -1,6 +1,6 @@
 # Handoff 018f — Release candidate 0.15.0
 
-**Status (2026-12-09): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303), tagged `0.15.0-rc.1`; 018f-4 landed at `211c957` (#309); Part B is prepared (#307, 018f-3) and lands after 018f-5 and the walk-through.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
+**Status (2026-12-09): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303), tagged `0.15.0-rc.1`; 018f-4 landed at `211c957` (#309); `serde` 1.0.230 landed at `eeae602` (#314); Part B is prepared (#307, 018f-3) and lands after 018f-5 and the walk-through.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
 
 **Scope.** `ROADMAP.md`, "Release 0.15"; RFC 018's 018f row. 018a to 018e and 018g are landed on `main` with every follow-up (018b is done at `d6391a9`).
 
@@ -344,5 +344,7 @@ The lead put three questions to the architect. The answers are yes, and so is a 
 **The CHANGELOG:** under "Fixed", extend the two entries that name 018f-4 and 018g-3 ("a command that met a daemon as it ended…" and "`daemon stop` could report the daemon stopped…") with what a user sees: a command beside a daemon that is ending waits, and `daemon stop` does not fail while a daemon ends slowly. Nothing of 0.14.0 is involved.
 
 **Then rebase Part B (#307) on it.** Its CI must be green, and a re-run is said and explained.
+
+**The yanked `serde` (the lead's note of 2026-12-13).** `serde`, `serde_core` and `serde_derive` 1.0.229 are yanked, which failed the dependency audit on every branch. The architect moved `Cargo.lock` to 1.0.230 in its own change, landed at `eeae602` (#314), with its CHANGELOG line. Rebase #311 and #307 on `eeae602`, and keep its `Cargo.lock` lines. The audit is then expected green; it is no longer a known failure.
 
 **Return:** `.git-exclude/review-requests/018f-5-untold-everywhere/README.md`.
