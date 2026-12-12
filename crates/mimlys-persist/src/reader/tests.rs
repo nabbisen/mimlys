@@ -502,3 +502,57 @@ fn req_ws_013_holdings_come_from_the_records() {
     // Largest first: A (15 + 28 + 100) holds more than B (17 + 7 + 40).
     assert_eq!(holdings.tasks[0].task.task_id, a.task_id);
 }
+
+/// External design §19.5 (handoff 018f-5, item 2): **only a lock file that is absent says that the
+/// store is free.** One that exists and cannot be opened says nothing of who holds it, so it is
+/// `Unknown`, which a caller reads as "cannot tell" (Unix: a mode that allows nothing, with the
+/// test skipped for a user that the mode does not keep out; Windows: a file opened with no
+/// sharing). (`mutation: lock_state Free on any open failure`)
+#[test]
+fn ed_19_5_a_lock_file_that_cannot_be_opened_is_not_a_free_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    drop(open(&data).unwrap());
+    let lock = data.join("mimlys.lock");
+    assert_eq!(lock_state(&data), LockState::Free, "a lock nobody holds");
+
+    // Absent: never taken.
+    let absent = dir.path().join("none");
+    std::fs::create_dir_all(&absent).unwrap();
+    assert_eq!(lock_state(&absent), LockState::Free);
+
+    #[cfg(unix)]
+    let keep = {
+        use std::os::unix::fs::PermissionsExt;
+        struct Restored(std::path::PathBuf);
+        impl Drop for Restored {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let keep = Restored(lock.clone());
+        if File::open(&lock).is_ok() {
+            return; // The mode does not keep this user out (root).
+        }
+        keep
+    };
+    #[cfg(windows)]
+    let keep = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Opened with no sharing: every other open fails until this one is closed.
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&lock)
+            .unwrap()
+    };
+    assert_eq!(lock_state(&data), LockState::Unknown);
+    assert_eq!(
+        open_read_only(&data).unwrap().probe_lock(),
+        LockState::Unknown,
+        "a reader's probe says the same"
+    );
+    drop(keep);
+    assert_eq!(lock_state(&data), LockState::Free);
+}

@@ -180,6 +180,12 @@ fn ed_19_5_the_wait_has_one_bound_however_many_daemons_are_stopped() {
     }
 }
 
+/// [`first_holder`], with a bound of `WAIT` from now.
+fn first(fake: &mut Fake<impl FnMut(Duration) -> LockState>) -> Held {
+    let until = fake.until();
+    first_holder(fake, until)
+}
+
 /// External design §19.5: a stop that found no daemon answering takes a daemon's hold of the
 /// store at once, and a free store; something else only once it has stayed so, so that a daemon
 /// that had not yet recorded itself, and a reader's test of the lock, are not taken for it.
@@ -187,12 +193,12 @@ fn ed_19_5_the_wait_has_one_bound_however_many_daemons_are_stopped() {
 #[test]
 fn ed_19_5_a_stop_with_no_daemon_answering_looks_whose_the_store_is() {
     let mut fake = Fake::new(&[7], |_| held(7));
-    assert_eq!(first_holder(&mut fake), Held::Daemon(7));
+    assert_eq!(first(&mut fake), Held::Daemon(7));
     assert_eq!(fake.passed, ms(0));
     let mut fake = Fake::new(&[7], |_| LockState::Free);
-    assert_eq!(first_holder(&mut fake), Held::Free);
+    assert_eq!(first(&mut fake), Held::Free);
     let mut fake = Fake::new(&[7], |_| held(9));
-    assert_eq!(first_holder(&mut fake), Held::Other(9));
+    assert_eq!(first(&mut fake), Held::Other(9));
     assert!(
         fake.passed >= CONFIRM && fake.passed <= CONFIRM + POLL,
         "{:?}",
@@ -206,7 +212,7 @@ fn ed_19_5_a_stop_with_no_daemon_answering_looks_whose_the_store_is() {
             held(7)
         }
     });
-    assert_eq!(first_holder(&mut fake), Held::Daemon(7));
+    assert_eq!(first(&mut fake), Held::Daemon(7));
     // Held for an instant by a reader's test.
     let mut fake = Fake::new(&[7], |at| {
         if at < ms(50) {
@@ -215,17 +221,51 @@ fn ed_19_5_a_stop_with_no_daemon_answering_looks_whose_the_store_is() {
             LockState::Free
         }
     });
-    assert_eq!(first_holder(&mut fake), Held::Free);
-    // A lock that cannot be tested is not taken for a free one, nor for another's: it is looked at
-    // for the same brief time, and then said to be untold (018f-4). (`mutation: Unknown acted on
-    // as free`)
+    assert_eq!(first(&mut fake), Held::Free);
+    // A lock that cannot be tested is not taken for a free one, nor for another's: it is waited
+    // on as a daemon's hold is, within the bound, and only then said to be untold (018f-5).
+    // (`mutation: first_holder acts on Unknown at CONFIRM`; `mutation: Unknown acted on as free`)
     let mut fake = Fake::new(&[7], |_| LockState::Unknown);
-    assert_eq!(first_holder(&mut fake), Held::Unknown(Untold::Lock));
+    assert_eq!(first(&mut fake), Held::Unknown(Untold::Lock));
     assert!(
-        fake.passed >= CONFIRM && fake.passed <= CONFIRM + POLL,
+        fake.passed >= WAIT && fake.passed <= WAIT + POLL,
         "{:?}",
         fake.passed
     );
+    // The same for a holder with no record.
+    let mut fake = Fake::new(&[7], |_| LockState::Held(None));
+    assert_eq!(first(&mut fake), Held::Unknown(Untold::Record));
+    assert!(fake.passed >= WAIT && fake.passed <= WAIT + POLL);
+    // What cannot be told for longer than CONFIRM, and then is free: the store is free, not untold.
+    let mut fake = Fake::new(&[7], |at| {
+        if at < CONFIRM * 10 {
+            LockState::Unknown
+        } else {
+            LockState::Free
+        }
+    });
+    assert_eq!(first(&mut fake), Held::Free);
+    assert!(fake.passed >= CONFIRM * 10 && fake.passed < WAIT);
+    // ... or a daemon's.
+    let mut fake = Fake::new(&[7], |at| {
+        if at < CONFIRM * 10 {
+            LockState::Held(None)
+        } else {
+            held(7)
+        }
+    });
+    assert_eq!(first(&mut fake), Held::Daemon(7));
+    assert!(fake.passed >= CONFIRM * 10 && fake.passed < WAIT);
+    // Another's, read and confirmed, is acted on at CONFIRM as before, and not waited on.
+    let mut fake = Fake::new(&[7], |at| {
+        if at < ms(100) {
+            LockState::Unknown
+        } else {
+            held(9)
+        }
+    });
+    assert_eq!(first(&mut fake), Held::Other(9));
+    assert!(fake.passed < WAIT, "{:?}", fake.passed);
     // A look that fails once, and then reads a daemon, is a daemon's hold.
     let mut fake = Fake::new(&[7], |at| {
         if at < ms(100) {
@@ -234,5 +274,5 @@ fn ed_19_5_a_stop_with_no_daemon_answering_looks_whose_the_store_is() {
             held(7)
         }
     });
-    assert_eq!(first_holder(&mut fake), Held::Daemon(7));
+    assert_eq!(first(&mut fake), Held::Daemon(7));
 }

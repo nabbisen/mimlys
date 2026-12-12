@@ -135,12 +135,15 @@ fn schema_version(conn: &Connection) -> Result<u32, PersistenceError> {
 }
 
 /// Tests the lock without keeping it: a shared try-lock on the lock file,
-/// released at once. A lock file that does not exist was never taken. The
-/// database is not opened, so the answer is the lock's own whatever the
-/// database's schema is.
+/// released at once. Only a lock file that does not exist says that the lock
+/// was never taken: one that exists and cannot be opened says nothing of it,
+/// and is [`LockState::Unknown`]. The database is not opened, so the answer is
+/// the lock's own whatever the database's schema is.
 pub fn lock_state(data_dir: &Path) -> LockState {
-    let Ok(file) = File::open(data_dir.join("mimlys.lock")) else {
-        return LockState::Free;
+    let file = match File::open(data_dir.join("mimlys.lock")) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return LockState::Free,
+        Err(_) => return LockState::Unknown,
     };
     match file.try_lock_shared() {
         Ok(()) => {

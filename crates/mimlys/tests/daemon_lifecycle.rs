@@ -1131,8 +1131,19 @@ fn req_cli_008_stop_that_cannot_tell_who_holds_the_store_does_not_say_no_daemon_
         let data = env.data.path().join("data");
         let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
         for verb in ["stop", "restart"] {
-            let out = env.run_with(&["--json", "daemon", verb], &[(seam, "600000")]);
+            // The look cannot tell for good, and the stop's own bound is shortened (018f-5: it
+            // waits on what it cannot tell for that bound, not for the 200 ms of a confirmation).
+            let begun = std::time::Instant::now();
+            let out = env.run_with(
+                &["--json", "daemon", verb],
+                &[(seam, "600000"), ("MIMLYS_DAEMON_STOP_WAIT_MS", "1500")],
+            );
             let said = format!("{}\n{}", out.stdout, out.stderr);
+            assert!(
+                begun.elapsed() >= Duration::from_millis(1500),
+                "{seam} {verb}: it waited for its bound: {:?}",
+                begun.elapsed()
+            );
             assert_eq!(out.code(), 1, "{seam} {verb}: {said}");
             assert!(
                 !said.contains("no daemon is running"),
@@ -1144,6 +1155,45 @@ fn req_cli_008_stop_that_cannot_tell_who_holds_the_store_does_not_say_no_daemon_
             );
         }
         drop(holding);
+    }
+}
+
+/// External design §19.5 (018f-5, item 4): **a `stop` waits on what it cannot tell before it says
+/// so,** as on a daemon that holds the store without answering. The holder is one whose end takes
+/// longer than a confirmation (200 ms), the case of 018f-4: the lock cannot be told for 1.5 s
+/// (the debug seam), and the registered holder goes at 1 s; the stop, with its bound at 20 s, ends
+/// with the store free, and says that no daemon runs. (`mutation: first_holder acts on Unknown at
+/// CONFIRM`)
+#[test]
+fn req_cli_008_stop_waits_on_a_holder_it_cannot_tell_and_finds_the_store_free() {
+    for restart in [false, true] {
+        let env = Env::new();
+        let data = env.data.path().join("data");
+        let holding = common::holding::Holding::daemon(&env.socket_dir(), &data);
+        let verb = if restart { "restart" } else { "stop" };
+        let envs = [
+            ("MIMLYS_PRETEND_LOCK_UNTESTED_MS", "1500"),
+            ("MIMLYS_DAEMON_STOP_WAIT_MS", "20000"),
+        ];
+        let out = std::thread::scope(|s| {
+            let command = s.spawn(|| env.run_with(&["--json", "daemon", verb], &envs));
+            std::thread::sleep(Duration::from_secs(1));
+            drop(holding);
+            command.join().unwrap()
+        });
+        let said = format!("{}\n{}", out.stdout, out.stderr);
+        if restart {
+            // A restart with no daemon starts one.
+            assert_eq!(out.code(), 0, "{said}");
+            assert!(!said.contains("could not be told"), "{said}");
+        } else {
+            assert_eq!(out.code(), 0, "{said}");
+            assert_eq!(
+                serde_json::from_str::<Value>(out.stdout.trim()).unwrap(),
+                serde_json::json!({"daemon": {"running": false}}),
+                "{said}"
+            );
+        }
     }
 }
 
@@ -1412,6 +1462,34 @@ fn ed_19_5_a_command_beside_a_daemon_that_has_closed_and_not_released_waits() {
     let mut command = started_new_task(&env, &[]);
     wait_until_it_waits(&mut command);
     ending.go_all();
+    assert_made_one_task(&env, &mut command);
+}
+
+/// External design §19.5 (018f-5, item 3): **a command that finds no daemon, and cannot tell who
+/// holds the store, waits as for a daemon,** and runs embedded once the store is free. The daemon
+/// has closed and not released; the command's look at the holder cannot tell for 6 s (the debug
+/// seam), and the daemon releases the store at once. A command that read "cannot tell" as "no
+/// daemon" would not wait. (`mutation: waits takes Unknown for no daemon`)
+#[test]
+fn ed_19_5_a_command_beside_an_ending_daemon_waits_while_it_cannot_tell_who_holds() {
+    let env = Env::new();
+    let ending = Ending::start(&env);
+    for step in ["refusing", "listening", "unlinked"] {
+        ending.go(step);
+    }
+    ending.wait("holding");
+    let seam = std::ffi::OsStr::new("6000");
+    let mut command = started_new_task(&env, &[("MIMLYS_PRETEND_LOCK_UNTESTED_MS", seam)]);
+    wait_until_it_waits(&mut command);
+    // The daemon is gone, and the store is free; what the command's look says is not yet told.
+    ending.go_all();
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(
+        command.child.try_wait().unwrap().is_none(),
+        "it waited while it could not tell: {}\n{}",
+        command.stdout(),
+        command.stderr()
+    );
     assert_made_one_task(&env, &mut command);
 }
 

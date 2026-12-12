@@ -584,6 +584,122 @@ fn ed_19_5_a_store_given_up_is_free_while_its_handle_lives() {
     assert_eq!(crate::lock_state(&data), crate::LockState::Free);
 }
 
+/// What was there as a store's database closed: whether the holder's record was, and who held the
+/// lock. The database sees its own close through a function whose closure is dropped with it.
+struct AtClose {
+    data: std::path::PathBuf,
+    seen: Seen,
+}
+
+/// What was seen as the database closed: the record there or not, and the lock's state.
+type Seen = std::sync::Arc<std::sync::Mutex<Vec<(bool, crate::LockState)>>>;
+
+impl Drop for AtClose {
+    fn drop(&mut self) {
+        let seen = (
+            self.data.join(HOLDER_FILE).exists(),
+            crate::lock_state(&self.data),
+        );
+        self.seen.lock().unwrap().push(seen);
+    }
+}
+
+/// A store opened so that what is there as its database closes is told, with what it saw.
+fn open_watching_the_close(data: &std::path::Path) -> (crate::sqlite::Store, Seen) {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let at_close = AtClose {
+        data: data.to_path_buf(),
+        seen: seen.clone(),
+    };
+    let store = open_through(
+        data,
+        std::time::Duration::from_millis(LIM_O3_LOCK_WAIT_MS),
+        &mut |_| false,
+        &mut || {},
+        move |data| {
+            let conn = open_database(data)?;
+            conn.create_scalar_function(
+                "watch_the_close",
+                0,
+                rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+                move |_| {
+                    let _ = &at_close;
+                    Ok(0_i64)
+                },
+            )
+            .map_err(crate::sqlite::storage("function"))?;
+            Ok(conn)
+        },
+    )
+    .unwrap();
+    (store, seen)
+}
+
+/// External design §19.5 (handoff 018f-5, item 1): **a holder's record goes in the instant its lock
+/// does**, whether the store is released or dropped. The database closes first, and while it
+/// closes (a WAL checkpoint can make that long) the record is still there and the lock still held;
+/// only then the record goes, and then the lock. A store that is dropped does as one that is
+/// released; a store that was released does not close, remove or unlock again.
+/// (`mutation: drop removes the record before the database closes`; `mutation: drop closes the
+/// database after the lock is released`; `mutation: release removes the record before the database
+/// closes`)
+#[test]
+fn ed_19_5_a_store_ends_by_closing_then_removing_its_record_then_unlocking() {
+    for released in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let (store, seen) = open_watching_the_close(&data);
+        assert!(data.join(HOLDER_FILE).exists());
+        assert!(seen.lock().unwrap().is_empty(), "the database is open");
+        if released {
+            store.release_the_lock().unwrap();
+            assert_eq!(seen.lock().unwrap().len(), 1, "closed by the release");
+        }
+        drop(store);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "closed once (released: {released})");
+        let (record, lock) = &seen[0];
+        assert!(record, "the record was there as the database closed");
+        assert!(
+            matches!(lock, crate::LockState::Held(Some(_))),
+            "the lock was held as it closed: {lock:?}"
+        );
+        assert!(!data.join(HOLDER_FILE).exists());
+        assert_eq!(crate::lock_state(&data), crate::LockState::Free);
+    }
+}
+
+/// External design §19.5 (018f-5, item 1): **a store that is dropped leaves a new holder's record
+/// alone**, as one that is released does (REQ-PERS-013): the record goes while the lock is still
+/// the dropped store's, so a holder that takes the lock next records itself after. The order that
+/// gives this is told by `ed_19_5_a_store_ends_by_closing_then_removing_its_record_then_unlocking`;
+/// the instant between the removal and the unlock cannot be held from outside, so this test shows
+/// the rule through a holder that waits for the lock.
+#[test]
+fn ed_19_5_a_store_dropped_leaves_the_next_holder_s_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let first = open(&data).unwrap();
+    let waiting = {
+        let data = data.clone();
+        std::thread::spawn(move || {
+            open_unless(
+                &data,
+                std::time::Duration::from_secs(10),
+                &mut |_| false,
+                &mut || {},
+            )
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    drop(first);
+    let next = waiting.join().unwrap().unwrap();
+    let record = crate::reader::read_holder(&data).expect("the next holder's record");
+    assert_eq!(record.pid, std::process::id());
+    drop(next);
+    assert!(!data.join(HOLDER_FILE).exists());
+}
+
 /// External design §19.5: **the holder is recorded before the database is touched**, after what
 /// the caller does once the lock is its own, so that who holds the store is known while it opens
 /// and migrates; and a database that is refused leaves no record. (`mutation: the holder recorded

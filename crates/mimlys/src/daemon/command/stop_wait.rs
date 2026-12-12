@@ -44,13 +44,18 @@ pub(super) struct StillHeld {
 }
 
 /// Who holds the store, for a `stop` that found no daemon answering: nobody, or a daemon, as soon
-/// as that is seen; something else, or what cannot be told, only once it has stayed so
-/// ([`Confirm`]). What cannot be told comes back as [`Held::Unknown`], not as "nobody".
-pub(super) fn first_holder(looks: &mut impl Looks) -> Held {
+/// as that is seen; something else only once it has stayed so ([`Confirm`]). What cannot be told
+/// is waited on as a daemon's hold is, until `until`: it may be the daemon that is ending, whose
+/// record is gone and whose lock is not yet. Only past `until` does it come back as
+/// [`Held::Unknown`], never as "nobody".
+pub(super) fn first_holder(looks: &mut impl Looks, until: Instant) -> Held {
     let mut confirm = Confirm::default();
     loop {
         let held = looks.who();
-        if let Some(held) = confirm.look(held, looks.now()) {
+        let now = looks.now();
+        if let Some(held) = confirm.look(held, now)
+            && (!matches!(held, Held::Unknown(_)) || now >= until)
+        {
             return held;
         }
         looks.pause();

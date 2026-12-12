@@ -7,8 +7,8 @@ use mimlys_core::spi::PersistenceError;
 use rusqlite::Connection;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The schema version this runtime writes and understands.
@@ -140,11 +140,16 @@ pub(crate) fn open_database(data_dir: &Path) -> Result<Connection, PersistenceEr
 }
 
 impl Drop for Store {
-    /// The holder record goes while the lock is still held (the field is
-    /// released after this runs), so a new holder's record is never removed. A store that was
-    /// released removed it then: what is there now is another's.
+    /// A store that was not given up is given up as [`Store::release_the_lock`] does it, in its
+    /// order: the database closes, the holder record goes, and then the lock is released. The
+    /// record goes while the lock is still held, so a new holder's record is never removed, and
+    /// it goes after the close, which can be long (a WAL checkpoint), so that the store is not
+    /// held without a record for that time. A store that was released did all of it then: what
+    /// is there now is another's.
     fn drop(&mut self) {
-        if !self.released.load(Ordering::SeqCst) {
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.give_up(conn).is_err() && !self.released.load(Ordering::SeqCst) {
+            // No database could be put in its place: the record still goes, as the lock does.
             let _ = fs::remove_file(self.data_dir.join(HOLDER_FILE));
         }
     }
@@ -180,7 +185,14 @@ impl Store {
     /// now, so that no transaction is cut. A second call does nothing.
     pub fn release_the_lock(&self) -> Result<(), PersistenceError> {
         // Held for all of it: nothing uses the database between its close and the lock's release.
-        let mut conn = self.conn.lock().map_err(|_| poisoned())?;
+        let conn = self.conn.lock().map_err(|_| poisoned())?;
+        self.give_up(conn)
+    }
+
+    /// The end of a store, for [`Store::release_the_lock`] and for `drop`, so that both do it in
+    /// one order: the database closes, the holder record is removed, the lock is released. Does
+    /// nothing for a store already given up.
+    fn give_up(&self, mut conn: MutexGuard<'_, Connection>) -> Result<(), PersistenceError> {
         if self.released.load(Ordering::SeqCst) {
             return Ok(());
         }
