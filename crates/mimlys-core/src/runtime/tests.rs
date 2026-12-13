@@ -26,6 +26,7 @@ mod effort_levels;
 mod engine_gate;
 mod halt_detail;
 mod handler;
+mod holder_refusal;
 mod in_flight;
 mod interrupt;
 mod long_lived;
@@ -3618,6 +3619,44 @@ fn req_ws_006_a_promotions_backup_is_not_a_rollback_target() {
     let record = h.runtime.rollback_workspace(&h.session, id, None).unwrap();
     assert_ne!(record.snapshot_id, promotion.backup_snapshot);
     assert_ne!(record.reason, crate::snapshot::SnapshotReason::Backup);
+}
+
+/// REQ-WS-006: a backup snapshot that no promotion record names (the record is gone) is still no
+/// target of `rollback --snapshot`; the advice names the task, which is known, and leaves `<id>`,
+/// which is not (handoff 018f-6, walk-through S3).
+#[test]
+fn req_ws_006_the_advice_for_a_backup_of_no_known_promotion_names_the_task() {
+    let h = Harness::new(vec![json!({"decision": "complete", "summary": "done"})]);
+    let id = h.create();
+    h.step(id);
+    let plan = one_file_plan(&h, id);
+    let promotion = h.runtime.promote_workspace(&h.session, id, &plan).unwrap();
+    let mut orphan = h
+        .persistence
+        .load_snapshots(id)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.snapshot_id == promotion.backup_snapshot)
+        .unwrap();
+    orphan.snapshot_id = crate::ids::SnapshotId::new(&ScriptedIds::starting_at(900));
+    let event = h
+        .persistence
+        .events_since(0, Some(id), 1)
+        .unwrap()
+        .remove(0)
+        .record;
+    h.persistence.record_snapshot(&orphan, &[], &event).unwrap();
+    let err = h
+        .runtime
+        .rollback_workspace(&h.session, id, Some(orphan.snapshot_id))
+        .unwrap_err();
+    assert_eq!(err.kind(), "invalid_request");
+    let text = err.to_string();
+    assert!(
+        text.contains(&format!("`mimlys rollback {id} --promotion <id>`")),
+        "{text}"
+    );
+    assert!(!text.contains("<task>"), "{text}");
 }
 
 /// REQ-WS-006: a promotion's backup holds only the project's changed paths, so it is not the

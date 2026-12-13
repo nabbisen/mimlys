@@ -3,7 +3,7 @@
 //! verb acts under a `Session`, writes one transition with its event, and
 //! never submits a decision, validates an action or executes anything.
 
-use super::loop_::{PROVIDER, state_changed};
+use super::loop_::{HolderState, PROVIDER, state_changed};
 use super::{MODEL_BACKEND, Runtime, RuntimeError, Session};
 use crate::action::{Action, ActionInput, ActionStatus, EffectKind, can_be_undone};
 use crate::approval::{ApprovalRequest, ApprovalStatus, InvalidationReason, UserDecision};
@@ -267,6 +267,39 @@ impl Drop for Creation<'_> {
     }
 }
 
+/// The words of the refusal of an overlapping scope held by `task` (REQ-TASK-012; external design
+/// §5.4): the task, its state in words, and the ways on for that state. `mimlys task cancel`
+/// ends any of them.
+pub(super) fn holder_refusal(task: TaskId, state: HolderState) -> String {
+    let (state, way) = match state {
+        HolderState::Running => ("running", "let it finish".to_owned()),
+        HolderState::Paused => (
+            "paused",
+            format!("resume it with `mimlys task resume {task}`"),
+        ),
+        HolderState::Waiting => (
+            "waiting for you",
+            format!("answer it as `mimlys task show {task}` says"),
+        ),
+        HolderState::Halted => (
+            "halted",
+            format!("resume it as `mimlys task show {task}` says"),
+        ),
+        HolderState::Created => (
+            "created and not started",
+            format!("start it with `mimlys task resume {task}`"),
+        ),
+        HolderState::Recovering => ("recovering after a restart", "wait for it".to_owned()),
+        HolderState::Unknown => (
+            "in a state this version of mimlys does not know",
+            format!("see it with `mimlys task show {task}`"),
+        ),
+    };
+    format!(
+        "task {task} is {state} and holds an overlapping scope; {way}, or end it with `mimlys task cancel {task}`"
+    )
+}
+
 /// What a snapshot is asked for, to word the refusal of a promotion's backup.
 #[derive(Clone, Copy)]
 enum BackupUse {
@@ -302,8 +335,9 @@ impl Runtime {
                         "reverse the promotion with `mimlys rollback {task_id} --promotion {}`",
                         p.promotion_id
                     ),
-                    None => "reverse the promotion with `mimlys rollback <task> --promotion <id>`"
-                        .to_owned(),
+                    None => format!(
+                        "reverse the promotion with `mimlys rollback {task_id} --promotion <id>`"
+                    ),
                 };
                 ("a target of `rollback --snapshot`", advice)
             }
@@ -420,15 +454,19 @@ impl Runtime {
             };
             if other.active && other.scope.overlaps(&request.scope) {
                 // A halted source still holds its scope (REQ-TASK-012): its fork on that
-                // scope is refused, and the refusal names both ways on (REQ-TASK-004).
-                let detail = if request.from_task == Some(other.task_id) && other.halted {
+                // scope is refused, and the refusal names both ways on (REQ-TASK-004). Any
+                // other holder is named with its state and the ways on for it (external design
+                // §5.4); the kind is not said here, the error's own words say it once.
+                let detail = if request.from_task == Some(other.task_id)
+                    && other.state == HolderState::Halted
+                {
                     format!(
                         "task {source} is halted and still holds this scope, so a fork of it cannot use the same scope; \
                          fork with another --scope, or run `mimlys task cancel {source}` first",
                         source = other.task_id
                     )
                 } else {
-                    format!("task {} is active on an overlapping scope", other.task_id)
+                    holder_refusal(other.task_id, other.state)
                 };
                 return Err(RuntimeError::Conflict { detail });
             }
@@ -1158,7 +1196,7 @@ impl Runtime {
             // The task that holds the place is named (handoff 018b-12, item 4).
             return Err(RuntimeError::Conflict {
                 detail: format!(
-                    "task {holder} is running, and mimlys runs {LIM_X1_RUNNING_TASKS} at a time (LIM-X1): pause or cancel the running one (mimlys task pause <task>), then resume this one",
+                    "task {holder} is running, and mimlys runs {LIM_X1_RUNNING_TASKS} at a time (LIM-X1): pause or cancel the running one (mimlys task pause {holder}), then resume this one",
                 ),
             });
         }

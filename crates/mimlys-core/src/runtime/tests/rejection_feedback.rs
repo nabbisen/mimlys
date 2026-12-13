@@ -594,10 +594,18 @@ fn req_task_004_the_fork_of_a_halted_source_names_both_ways_on() {
             effort: None,
         },
     );
+    // Any holder is named with its state and the way on (external design §5.4); only the fork of
+    // the halted source is given the fork's own words, `--scope` elsewhere.
     let message = other.unwrap_err().to_string();
     assert!(
-        !message.contains("mimlys task cancel"),
-        "only a fork of the halted task is given the remedies: {message}"
+        message.contains(&format!(
+            "task {source} is halted and holds an overlapping scope"
+        )) && message.contains(&format!("mimlys task cancel {source}")),
+        "{message}"
+    );
+    assert!(
+        !message.contains("--scope") && !message.contains("fork"),
+        "only a fork of the halted task is given the fork's words: {message}"
     );
     // The first way on: another scope.
     let elsewhere = fork("/home/u/elsewhere").unwrap();

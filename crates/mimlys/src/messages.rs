@@ -1919,9 +1919,9 @@ pub const PROMOTE_NOT_CONFIRMED: &str =
 /// `promote`: nothing to do.
 pub const PROMOTE_NOTHING: &str = "the workspace equals the project: nothing to promote";
 /// `promote`: done.
-pub fn promoted(id: &str, files: usize, backup: &str) -> String {
+pub fn promoted(task: &str, id: &str, files: usize, backup: &str) -> String {
     format!(
-        "promotion {id}: {files} path(s) written; backup snapshot {backup} (reverse with `mimlys rollback <task> --promotion {id}`)"
+        "promotion {id}: {files} path(s) written; backup snapshot {backup} (reverse with `mimlys rollback {task} --promotion {id}`)"
     )
 }
 /// `task delete`: the plan.
@@ -1975,10 +1975,10 @@ pub fn prune_plan(found: &[crate::commands::prune::Candidate], audit: bool) -> V
                 bytes_text(c.bytes())
             ),
             Some(why) => format!(
-                "  {}  {:<10}  {:>5}  kept: {why} (`mimlys rollback <task> --promotion <id>` reverses it; `mimlys task delete <task>` deletes anyway)",
-                c.task_id,
+                "  {task}  {:<10}  {:>5}  kept: {why} (`mimlys rollback {task} --promotion <id>` reverses it; `mimlys task delete {task}` deletes anyway)",
                 c.state,
-                age_text(c.age_seconds)
+                age_text(c.age_seconds),
+                task = c.task_id
             ),
         });
     }
@@ -2349,10 +2349,26 @@ pub fn interpreter_too_large(language: &str, from: Option<&std::path::Path>, byt
 /// An error of the control API, for humans. An `internal` one ends with what to do
 /// ([`INTERNAL_NEXT`]); the others carry their next step in their words.
 pub fn error_line(kind: &str, message: &str) -> String {
+    let message = without_kind_words(kind, message);
     if kind == "internal" {
         format!("error ({kind}): {}", with_internal_next(message))
     } else {
         format!("error ({kind}): {message}")
+    }
+}
+
+/// `message` without the kind's own words at its start (`conflict: `, `invalid request: `): the
+/// control API's errors begin with them, and `error (<kind>): ` already says the kind, so it is
+/// said once (handoff 018f-6). Only the kind's words followed by a colon are taken, and only at
+/// the start.
+fn without_kind_words<'a>(kind: &str, message: &'a str) -> &'a str {
+    let words = kind.replace('_', " ");
+    match message.strip_prefix(words.as_str()) {
+        Some(rest) => match rest.strip_prefix(": ") {
+            Some(rest) if !rest.is_empty() => rest,
+            _ => message,
+        },
+        None => message,
     }
 }
 /// A recovered task at startup.
@@ -2932,5 +2948,139 @@ mod tests {
                 "{kind}"
             );
         }
+    }
+
+    /// The kind is said once (handoff 018f-6): a runtime error's own words begin with the kind's
+    /// (`conflict: `, `invalid request: `), and `error (<kind>): ` says it, so the line does not.
+    /// Every `RuntimeError` is rendered the way a command renders it, and none says its kind twice.
+    #[test]
+    fn the_kind_of_an_error_is_said_once() {
+        use mimlys_core::runtime::RuntimeError as E;
+        use mimlys_core::spi::{BackendError, PersistenceError, WorkspaceError};
+        use mimlys_core::task::StateError;
+        let errors = vec![
+            E::InvalidRequest {
+                detail: "the goal is empty".into(),
+            },
+            E::NotFound {
+                what: "task".into(),
+            },
+            E::State(StateError::Illegal {
+                from: "paused".into(),
+                input: "approve".into(),
+            }),
+            E::Denied {
+                detail: "steps 9 exceed the ceiling 5".into(),
+            },
+            E::Conflict {
+                detail: "task t is paused and holds an overlapping scope".into(),
+            },
+            E::Unavailable {
+                component: "model_backend".into(),
+            },
+            E::DaemonUnusable {
+                detail: "the daemon does not answer".into(),
+            },
+            E::DaemonLost {
+                reason: "not_sent".into(),
+                detail: "the daemon went away".into(),
+            },
+            E::DaemonRefused {
+                reason: "own_tree".into(),
+                detail: "the daemon refuses its own tree".into(),
+            },
+            E::Persistence(PersistenceError::NotFound {
+                what: "task".into(),
+            }),
+            E::Workspace(WorkspaceError::ScopeNotFound),
+            E::Workspace(WorkspaceError::NotFound {
+                what: "snapshot".into(),
+            }),
+            E::Workspace(WorkspaceError::Conflict {
+                paths: vec!["a.txt".into()],
+            }),
+            E::Backend(BackendError::Timeout),
+            E::Recorded {
+                event: "workspace.promotion_failed".into(),
+                reason: "conflict: a.txt was edited".into(),
+                error_kind: Some("conflict".into()),
+                error_detail: None,
+            },
+        ];
+        // A new variant fails to compile here until the list above has one of it.
+        for error in &errors {
+            match error {
+                E::InvalidRequest { .. }
+                | E::NotFound { .. }
+                | E::State(_)
+                | E::Denied { .. }
+                | E::Conflict { .. }
+                | E::Unavailable { .. }
+                | E::DaemonUnusable { .. }
+                | E::DaemonLost { .. }
+                | E::DaemonRefused { .. }
+                | E::Persistence(_)
+                | E::Workspace(_)
+                | E::PromotionFailed { .. }
+                | E::Recorded { .. }
+                | E::Backend(_) => {}
+            }
+        }
+        for error in &errors {
+            let line = error_line(error.kind(), &error.to_string());
+            let words = error.kind().replace('_', " ");
+            let said = line.matches(&format!("{words}: ")).count()
+                + line.matches(&format!("({}): ", error.kind())).count();
+            assert_eq!(said, 1, "the kind is said once: {line}");
+            assert!(
+                line.starts_with(&format!("error ({}): ", error.kind())),
+                "{line}"
+            );
+        }
+        // What is left after the kind's words is the sentence.
+        assert_eq!(
+            error_line("conflict", "conflict: task t is paused"),
+            "error (conflict): task t is paused"
+        );
+        assert_eq!(
+            error_line("invalid_request", "invalid request: the goal is empty"),
+            "error (invalid_request): the goal is empty"
+        );
+        assert_eq!(
+            error_line(
+                "not_found",
+                &E::NotFound {
+                    what: "snapshot".into()
+                }
+                .to_string()
+            ),
+            "error (not_found): snapshot not found"
+        );
+        // Only the kind's own words at the start, and a sentence of its own after them.
+        assert_eq!(
+            error_line("conflict", "the conflict: is here"),
+            "error (conflict): the conflict: is here"
+        );
+        assert_eq!(
+            error_line("conflict", "conflict: "),
+            "error (conflict): conflict: "
+        );
+        assert_eq!(
+            error_line("conflict", "conflicts abound"),
+            "error (conflict): conflicts abound"
+        );
+    }
+
+    /// `promote`'s last line names the task it was run for (handoff 018f-6; walk-through S3).
+    #[test]
+    fn promoted_names_the_task_to_roll_back() {
+        let line = promoted("01a27009-aaaa", "01a2700a-bbbb", 2, "01a2700b-cccc");
+        assert!(
+            line.ends_with(
+                "(reverse with `mimlys rollback 01a27009-aaaa --promotion 01a2700a-bbbb`)"
+            ),
+            "{line}"
+        );
+        assert!(!line.contains('<'), "{line}");
     }
 }

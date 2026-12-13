@@ -1125,7 +1125,7 @@ fn req_sched_001_the_conflict_of_lim_x1_names_the_task_that_holds_the_place() {
     assert_eq!(
         detail,
         format!(
-            "task {holder} is running, and mimlys runs 1 at a time (LIM-X1): pause or cancel the running one (mimlys task pause <task>), then resume this one"
+            "task {holder} is running, and mimlys runs 1 at a time (LIM-X1): pause or cancel the running one (mimlys task pause {holder}), then resume this one"
         )
     );
 }

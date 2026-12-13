@@ -92,6 +92,7 @@ pub fn run(
         return Ok(());
     };
     out.line(messages::promoted(
+        &id.to_string(),
         &promotion.promotion_id.to_string(),
         promotion.files.len(),
         &promotion.backup_snapshot.to_string(),

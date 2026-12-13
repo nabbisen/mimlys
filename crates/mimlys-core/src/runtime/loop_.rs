@@ -2634,7 +2634,7 @@ impl Runtime {
             Read::Known(task) => Some(ScopeHolder {
                 task_id,
                 active: !task.state.is_terminal(),
-                halted: matches!(task.state, TaskState::Halted { .. }),
+                state: HolderState::of(&task.state),
                 scope: task.scope,
             }),
             Read::Newer(newer) => {
@@ -2651,7 +2651,11 @@ impl Runtime {
                 scope.map(|scope| ScopeHolder {
                     task_id,
                     active: !terminal,
-                    halted: !newer.is_unknown("state") && newer.text("state") == Some("halted"),
+                    state: if newer.is_unknown("state") {
+                        HolderState::Unknown
+                    } else {
+                        HolderState::of_name(newer.text("state"))
+                    },
                     scope,
                 })
             }
@@ -2757,6 +2761,51 @@ pub(crate) struct ScopeHolder {
     pub(crate) scope: crate::task::ScopeSpec,
     /// The task is not terminal.
     pub(crate) active: bool,
-    /// The task is `halted`.
-    pub(crate) halted: bool,
+    /// The task's state, for the words of a refusal that names it.
+    pub(crate) state: HolderState,
+}
+
+/// The state of the task that holds a scope, as far as the refusal of an overlapping scope says
+/// it (external design §5.4): one word for the person, and the ways on for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HolderState {
+    Created,
+    Running,
+    Paused,
+    /// Waits for the person: an approval, an answer or a plan's approval.
+    Waiting,
+    Halted,
+    Recovering,
+    /// A state of a newer release, or one that this release cannot read.
+    Unknown,
+}
+
+impl HolderState {
+    fn of(state: &TaskState) -> Self {
+        match state {
+            TaskState::Created => Self::Created,
+            TaskState::Running => Self::Running,
+            TaskState::WaitingUser { .. } => Self::Waiting,
+            TaskState::Paused => Self::Paused,
+            TaskState::Halted { .. } => Self::Halted,
+            TaskState::Recovering => Self::Recovering,
+            // A terminal task does not hold a scope; the word is never asked of one.
+            TaskState::Completed { .. } | TaskState::Failed { .. } | TaskState::Cancelled => {
+                Self::Unknown
+            }
+        }
+    }
+
+    /// The state a newer release's record names, when this release knows the name.
+    pub(crate) fn of_name(name: Option<&str>) -> Self {
+        match name {
+            Some("created") => Self::Created,
+            Some("running") => Self::Running,
+            Some("waiting_user") => Self::Waiting,
+            Some("paused") => Self::Paused,
+            Some("halted") => Self::Halted,
+            Some("recovering") => Self::Recovering,
+            _ => Self::Unknown,
+        }
+    }
 }

@@ -117,6 +117,15 @@ fn req_ws_014_a_reversible_promotion_is_kept() {
             .any(|l| l.contains(&found[1].task_id) && l.contains("kept: promotion reversible")),
         "{lines:?}"
     );
+    // The way back names the task (walk-through S3): `<id>` is the only placeholder left, because
+    // a task may have several promotions.
+    let kept = found[1].task_id.as_str();
+    assert!(
+        lines.iter().any(|l| l.contains(&format!(
+            "`mimlys rollback {kept} --promotion <id>` reverses it; `mimlys task delete {kept}` deletes anyway"
+        ))),
+        "{lines:?}"
+    );
     let total: u64 = to_delete(&found).iter().map(|c| c.bytes()).sum();
     assert!(
         lines

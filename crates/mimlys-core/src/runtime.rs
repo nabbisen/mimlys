@@ -101,7 +101,7 @@ pub enum RuntimeError {
         detail: String,
     },
     /// Unknown task, action or grant.
-    #[error("not found: {what}")]
+    #[error("{what} not found")]
     NotFound {
         /// What.
         what: String,
@@ -122,7 +122,7 @@ pub enum RuntimeError {
         detail: String,
     },
     /// Backend, worker or workspace not available.
-    #[error("unavailable: {component}")]
+    #[error("{component} is unavailable")]
     Unavailable {
         /// Which component.
         component: String,
