@@ -1,6 +1,6 @@
 # Handoff 018f — Release candidate 0.15.0
 
-**Status (2026-12-13): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303), tagged `0.15.0-rc.1`; 018f-4 landed at `211c957` (#309); `serde` 1.0.230 landed at `eeae602` (#314); 018f-5 landed at `82087fa` (#311); Part B is prepared (#307, 018f-3) and lands after the owner's walk-through and its review; the date of `## [0.15.0]` is set in the release commit.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
+**Status (2026-12-14): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303), tagged `0.15.0-rc.1`; 018f-4 landed at `211c957` (#309); `serde` 1.0.230 landed at `eeae602` (#314); 018f-5 landed at `82087fa` (#311); the walk-through done by the architect (RFC 018 decision 10, amended), its entries are 018f-6; Part B is prepared (#307, 018f-3) and lands after 018f-6 and its review; the date of `## [0.15.0]` is set in the release commit.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
 
 **Scope.** `ROADMAP.md`, "Release 0.15"; RFC 018's 018f row. 018a to 018e and 018g are landed on `main` with every follow-up (018b is done at `d6391a9`).
 
@@ -348,3 +348,43 @@ The lead put three questions to the architect. The answers are yes, and so is a 
 **The yanked `serde` (the lead's note of 2026-12-13).** `serde`, `serde_core` and `serde_derive` 1.0.229 are yanked, which failed the dependency audit on every branch. The architect moved `Cargo.lock` to 1.0.230 in its own change, landed at `eeae602` (#314), with its CHANGELOG line. Rebase #311 and #307 on `eeae602`, and keep its `Cargo.lock` lines. The audit is then expected green; it is no longer a known failure.
 
 **Return:** `.git-exclude/review-requests/018f-5-untold-everywhere/README.md`.
+
+## After review: 018f-6 (the walk-through's entries; before Part B lands)
+
+The walk-through (RFC 018 decision 10, amended at `3083ac5`) was done by the architect on 2026-12-13 and 14: Linux in full, in a clean Ubuntu 24.04 container, with a real model (Qwen2.5-7B-Instruct Q4_K_M on `llama-server`); macOS and Windows by reading. Its entries are in `.git-exclude/reviewed/walkthrough-0.15.0-rc.1/README.md`, "Entries". Each becomes one of the items below. All of them are on `main` as on the rc.
+
+1. **The model's file is named as its publisher names it** (S1, N1).
+   - **Today:** Getting started §5 and Configuration (`reference/configuration.md`, the blocks at about lines 186, 233, 238, 418, 430 and 501) name `Qwen2.5-7B-Instruct-Q4_K_M.gguf` and `Qwen2.5-14B-Instruct-Q4_K_M.gguf`, files the publisher's listing does not have. The listing has `qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf` and `-00002-of-00002.gguf` (Hugging Face's API, 2026-12-14). Check the 14B parts the same way.
+   - **Change:**
+     - the pages say which files to download, and that the parts go side by side in one folder;
+     - the `llama-server` lines name the first part;
+     - a `model =` that names what `llama-server` serves uses the name the engine lists. `mimlys init` wrote `qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf` in the walk. Or the page says that `model` is the name the engine lists, and that `init` fills it in;
+     - **Ollama's Modelfile (`FROM`):** find out whether `ollama create` takes a split file, and say what you ran. If it does not, the page says what to do instead. Do not write a step that nobody ran.
+2. **The refusal of an overlapping scope says who holds it, in what state, and the way on** (S2; external design §5.4, amended).
+   - **Today:** `error (conflict): conflict: task <id> is active on an overlapping scope`, for a task that was `paused`. The kind is said twice, "active" is not the task's state, and no way on is named.
+   - **Change:**
+     - name the holding task and its state in words;
+     - name the ways on for that state: `task resume` for a paused task; what `task show` says for one that waits for you; `task cancel` for any;
+     - keep the fork case's words;
+     - say the kind once. Check every `RuntimeError` variant rendered through `error_line` for the same doubling, and fix it where the doubling is made, not at each message.
+   - **`--json`:** unchanged except the message. `detail.with` stays.
+   - **Test by state:** paused, waiting for you, running, halted. One test drives the binary: a task whose `run` was cut off (paused), then a `run` on the same folder.
+   - **The book:** "When something goes wrong" gets an entry with the new words.
+3. **`promote`'s last line names the task** (S3). `messages::promoted` writes `mimlys rollback <task> --promotion <id>` with `<task>` left as a placeholder. Fill in the task's id. Test it.
+4. **Getting started §6 says that the model may ask a question** (N2). In the walk, Qwen 7B asked for the test file's path before it acted, in both runs. Say the following, in a sentence or two:
+   - **the question:** a question shows as "Question from the model"; you type your answer and press Enter;
+   - **avoiding it:** a goal that names the file avoids it.
+   
+   Do not change the measured goal's words elsewhere.
+5. **Install, Linux: how to put `~/.local/bin` on `PATH`** (N3). One line for bash (`~/.bashrc`), one for zsh (`~/.zshrc`). Also say that on many distributions `~/.profile` adds the folder at the next login.
+6. **The release notes state the walk's limit:** "The path from install to a first task was walked by the project on Linux, with a real model. On macOS and Windows it was read against the program. The system's warning for a program downloaded in a browser was not seen on a real machine."
+7. **The CHANGELOG:** one line under "Fixed" each for items 2 and 3. The pages need none of their own; 0.15's book entry already covers them.
+
+**Mutations, each with the test that kills it:**
+- the kind said twice again;
+- the holding task's state left out;
+- `<task>` left in `promote`'s line.
+
+**Then rebase Part B (#307) on it.** Its CI must be green, and a re-run is said and explained.
+
+**Return:** `.git-exclude/review-requests/018f-6-the-walk/README.md`.

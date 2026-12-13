@@ -216,7 +216,7 @@ created ──▶ running ──▶ completed | failed | cancelled        termin
 
 ### 5.4 Fork (REQ-TASK-004)
 
-`create_task{from_task, from_snapshot?}` creates a new task from a snapshot of a terminal or halted task; the source is untouched. A halted source still holds its scope (§5.1, REQ-TASK-012), so a fork onto an overlapping scope is a `conflict` whose detail names the source and both remedies: `--scope` elsewhere, or `mimlys task cancel <source>` first.
+`create_task{from_task, from_snapshot?}` creates a new task from a snapshot of a terminal or halted task; the source is untouched. A halted source still holds its scope (§5.1, REQ-TASK-012), so a fork onto an overlapping scope is a `conflict` whose detail names the source and both remedies: `--scope` elsewhere, or `mimlys task cancel <source>` first. **Any task that holds an overlapping scope is refused the same way** (from the walk-through of 0.15.0): the refusal names the task that holds it, says its state in words (running, paused, waiting for you), and names the ways on for that state. A paused task can be resumed with `mimlys task resume <task>`; a task that waits for you can be answered as `mimlys task show <task>` says; and any of them can be ended with `mimlys task cancel <task>`. The kind is said once: `error (conflict): …`, never `conflict: conflict:`.
 
 ---
 
