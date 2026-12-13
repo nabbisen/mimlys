@@ -69,7 +69,6 @@ On Linux and macOS:
 ```sh,untested=machine
 mkdir -p ~/.local/bin
 cp "mimlys-$version-$target/mimlys" "mimlys-$version-$target/mimlys-worker" ~/.local/bin/
-# if `mimlys --version` is not found afterwards, add ~/.local/bin to your PATH in your shell's startup file
 ```
 
 On Windows:
@@ -80,6 +79,17 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item "mimlys-$version-$target\mimlys.exe", "mimlys-$version-$target\mimlys-worker.exe" $dir
 # add the folder to your user's PATH (this changes your user's environment, see "Tidying up" in Getting started)
 [Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path', 'User'));$dir", 'User')
+```
+
+On Linux and macOS, if `mimlys --version` is not found afterwards, `~/.local/bin` is not on your `PATH` yet. On many Linux distributions the file `~/.profile` adds the folder by itself at your next login, once it exists; a terminal window opened before that may not have it. To add it yourself, one line in your shell's startup file puts it there for every new terminal:
+
+On Linux and macOS:
+
+```sh,untested=machine,unix-only
+# bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+# zsh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 ```
 
 Open a new terminal, and go on with [Getting started](./getting-started.md#3-check).

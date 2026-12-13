@@ -92,23 +92,23 @@ That card is the real one: every write your own tasks ask for is shown the same 
 
 A real task needs a model that mimlys can ask for each decision. **The model, plainly:** mimlys asks the model for its decision through the engine's native function calling. With it, one model on one task was measured to work: Qwen2.5-7B-Instruct (Q4_K_M) repaired a failing test in a small JavaScript project in 9 of 10 runs, 4 of 5 on llama.cpp and 5 of 5 on Ollama; the run that did not finish ended by asking the user a question. A model that does not return structured calls does not act. That is one model, one task and ten runs on one machine: a result to repeat on your own, not a promise. `mimlys model probe` (below) measures it on yours.
 
-**Which file, and how big.** The Q4_K_M file of Qwen2.5-7B-Instruct is about 4.7 GB (two parts on its publisher's [listing](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF), which `llama-server` reads as one when you name the first). Count on that much memory for the model and more for the context; a 16 384-token context is what mimlys needs of the engine. Ollama downloads its own copy.
+**Which files, and how big.** Qwen's own [listing](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF) holds the Q4_K_M build of Qwen2.5-7B-Instruct in two parts, about 4.7 GB together: `qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf` and `qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf`. Download both, into one folder, and keep their names. `llama-server` reads the second by itself when you name the first. Count on that much memory for the model and more for the context; a 16 384-token context is what mimlys needs of the engine. Ollama has its own way to take a model, below.
 
 **One engine, on this machine.** Pick one:
 
 - **llama.cpp.** Download a release of [llama.cpp](https://github.com/ggml-org/llama.cpp) for your platform and start its server with the context mimlys needs and the chat template that carries tool calls (`--jinja`). Without `--jinja`, `llama-server` refuses the structured calls and mimlys falls back to a format no measured model acted under.
-- **Ollama.** Install [Ollama](https://ollama.com/download), then make a model with a 16 384-token context from a Modelfile; [Configuration](./reference/configuration.md#a-local-model) shows the Modelfile.
+- **Ollama.** Install [Ollama](https://ollama.com/download), then make a model with a 16 384-token context from a Modelfile that names the same two files; [Configuration](./reference/configuration.md#a-local-model) shows the Modelfile.
 
 On Linux and macOS:
 
 ```sh,untested=model
-llama-server -m Qwen2.5-7B-Instruct-Q4_K_M.gguf --port 8080 -c 16384 --jinja
+llama-server -m qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf --port 8080 -c 16384 --jinja
 ```
 
 On Windows:
 
 ```powershell,untested=model
-llama-server.exe -m Qwen2.5-7B-Instruct-Q4_K_M.gguf --port 8080 -c 16384 --jinja
+llama-server.exe -m qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf --port 8080 -c 16384 --jinja
 ```
 
 Leave the engine running in its own terminal. Then in another, let mimlys write the configuration:
@@ -117,7 +117,7 @@ Leave the engine running in its own terminal. Then in another, let mimlys write 
 mimlys init
 ```
 
-`mimlys init` asks which engine, offers to look for one on this machine (its two usual ports only, never beyond your machine), asks which of the models it lists to use, and offers to install the JavaScript interpreter (a download checked against a pinned hash, named before it starts). It writes `config.toml` in your configuration folder (`~/.config/mimlys`, `~/Library/Application Support/mimlys`, `%APPDATA%\mimlys`), **never overwrites or edits a file that is there**, and then measures the model. It never downloads a model. Without a terminal, `mimlys init --engine llama-server --yes` answers for you.
+`mimlys init` asks which engine, offers to look for one on this machine (its two usual ports only, never beyond your machine), asks which of the models it lists to use (what it writes as `model` is the name the engine lists, for `llama-server` the file's name above, so you never type it), and offers to install the JavaScript interpreter (a download checked against a pinned hash, named before it starts). It writes `config.toml` in your configuration folder (`~/.config/mimlys`, `~/Library/Application Support/mimlys`, `%APPDATA%\mimlys`), **never overwrites or edits a file that is there**, and then measures the model. It never downloads a model. Without a terminal, `mimlys init --engine llama-server --yes` answers for you.
 
 `mimlys model probe` is that measurement on its own: one small scripted task against your model, to learn whether it **acts** on this machine (never whether it will finish a task of yours).
 
@@ -137,6 +137,8 @@ mimlys run "fix the failing test in this project" --scope .
 ```
 
 mimlys copies the project (without `.git/`, `target/`, `node_modules/`, secrets and the like) into a private workspace, prints each event as it happens, and stops at a write with the card you saw in the demo, when your profile asks before writes. Press `a` to approve, `r` to reject (the model proposes again), `v` to see every argument in full first. Nothing reaches your project yet.
+
+The model may also ask you a question before it acts (for example for the path of the failing test). It shows as "Question from the model", with the question under it: type your answer and press Enter. A goal that names the file avoids the question, for example `"fix the failing test in tests/sum.test.js"`.
 
 **Without a model: the same task, scripted.** To try the whole path with nothing to install, make a folder with one file that has a spelling mistake, a script of decisions that stands in for the model (one decision per step), and a configuration of its own that points at both and keeps its tasks in that folder:
 

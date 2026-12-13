@@ -80,7 +80,7 @@ mimlys status
   and `mimlys runtime reap` shows and removes what a crash left.
 - **Why a task waits.** A task whose execution cannot start waits for
   admission, as above. A runtime also runs at most one task at a time
-  (`LIM-X1`), so resuming a second is refused with `conflict: task <id> is
+  (`LIM-X1`), so resuming a second is refused with `error (conflict): task <id> is
   running, and mimlys runs 1 at a time (LIM-X1): …`, naming the task that runs, and the task stays as it was (a command
   drives one task, so you rarely meet this); that is a refusal, not a wait.
 

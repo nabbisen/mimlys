@@ -75,6 +75,23 @@ the store is in use by runtime <pid> since <time>: a command that writes (a task
 
 Another mimlys process holds your data directory for writing, usually a task running in another terminal. Wait for it, or follow it from here with `mimlys events <task> --follow`; commands that only read (`status`, `task list`, `task show`) work meanwhile. [Running several tasks](./several-tasks.md) says why, and how a daemon changes it.
 
+## "holds an overlapping scope"
+
+You run a task on a folder, and mimlys refuses:
+
+```text
+error (conflict): task <id> is paused and holds an overlapping scope; resume it with `mimlys task resume <id>`, or end it with `mimlys task cancel <id>`
+```
+
+Another task of yours still holds that folder, or one inside it, or one around it. mimlys lets one task at a time hold a folder, so two tasks never write to the same files. The line names the task and its state in words, and what you can do with it:
+
+- **`paused`:** a run that was cut off (a closed terminal, a lost connection) leaves its task paused, and nothing is lost. Resume it with `mimlys task resume <id>`, or end it with `mimlys task cancel <id>`, which frees the folder.
+- **`waiting for you`:** the task stopped to ask you something, an approval or a question. Answer it as `mimlys task show <id>` says, or end it with `mimlys task cancel <id>`.
+- **`running`:** it is working now, in another terminal or in the daemon. Let it finish, or end it with `mimlys task cancel <id>`.
+- **`halted`:** mimlys stopped it, for a limit or a rule. `mimlys task show <id>` says why and how to go on; `mimlys task cancel <id>` ends it.
+
+`mimlys task list` shows your tasks and their states. `task cancel` ends a task for good; nothing is written to your project, which only `mimlys promote` does.
+
 ## A task is waiting for you
 
 Without a terminal, a task that needs you stops and says:

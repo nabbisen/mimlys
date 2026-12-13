@@ -183,7 +183,7 @@ config_version = 2
 [backends.default]                       # the backend a task runs on
 kind = "openai_compatible"
 url = "http://127.0.0.1:8080/v1"
-model = "Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+model = "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf"
 
 [backends.small]                         # another, on the same machine
 kind = "openai_compatible"
@@ -230,12 +230,12 @@ level. You choose it when you create the task, and it never changes during the t
 [backends.default]
 kind = "openai_compatible"
 url = "http://127.0.0.1:8080/v1"
-model = "Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+model = "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf"
 
 [backends.large]                         # a larger model, on its own engine
 kind = "openai_compatible"
 url = "http://127.0.0.1:8081/v1"
-model = "Qwen2.5-14B-Instruct-Q4_K_M.gguf"
+model = "qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf"
 
 [effort.deep]
 backend = "large"                        # `deep` is the larger model you name
@@ -243,8 +243,10 @@ backend = "large"                        # `deep` is the larger model you name
 
 ```console
 $ mimlys run "fix the failing test" --effort deep
-effort    deep (you chose): steps 40, deadline 2h, backend large (Qwen2.5-14B-Instruct-Q4_K_M.gguf)
+effort    deep (you chose): steps 40, deadline 2h, backend large (qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf)
 ```
+
+`model` is the name the engine lists for the model; `mimlys init` fills it in from that list. For `llama-server` it is the file's name: the first part of a model in parts. Qwen's [listing of the 14B build](https://huggingface.co/Qwen/Qwen2.5-14B-Instruct-GGUF) has three parts, `qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf` to `-00003-of-00003.gguf`; they go side by side, and `llama-server -m` names the first.
 
 - **`quick` stops a task that wanders sooner.** It ships two keys: `steps = 22` and `deadline =
   "10m"` (measured: [the M8 report](../maintainers/m8-report.md)). It does **not** make a task that
@@ -415,8 +417,8 @@ not promise that your model drives a task.
 
 ```sh
 # llama.cpp: a context of 16 384 tokens, the chat template with tools
-llama-server -m Qwen2.5-7B-Instruct-Q4_K_M.gguf --port 8080 -c 16384 --jinja
-# Ollama: the same file, with the context set in a Modelfile (see below)
+llama-server -m qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf --port 8080 -c 16384 --jinja
+# Ollama: the same files, with the context set in a Modelfile (see below)
 ollama serve
 ollama create qwen2.5-7b-instruct-16k -f Modelfile
 ```
@@ -427,7 +429,7 @@ config_version = 2
 [backends.default]
 kind = "openai_compatible"
 url = "http://127.0.0.1:8080/v1"      # Ollama: http://127.0.0.1:11434/v1
-model = "Qwen2.5-7B-Instruct-Q4_K_M.gguf"   # Ollama: qwen2.5-7b-instruct-16k
+model = "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf"   # Ollama: qwen2.5-7b-instruct-16k
 ```
 
 Before a task runs, and for `mimlys status`, mimlys probes the server
@@ -498,15 +500,17 @@ settings say otherwise; a request of a task, with its `tools`, is larger. Set
 create the model from it:
 
 ```text
-FROM ./Qwen2.5-7B-Instruct-Q4_K_M.gguf
+FROM ./qwen2.5-7b-instruct-q4_k_m-*.gguf
 PARAMETER num_ctx 16384
 ```
+
+The `*` matches both parts of the model (`-00001-of-00002.gguf` and `-00002-of-00002.gguf`, from [Qwen's listing](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF)), which stand side by side in the Modelfile's folder; Ollama's own page on importing a model says to name the parts of a split model this way. Naming the first part alone does not work: `ollama create` stops with `invalid split GGUF: … has 1 shards, expected 2`. The project ran `ollama create` (Ollama 0.40.22) with this Modelfile on the two parts of the 7B build, and it made the model, with `num_ctx 16384` and the tools capability; the 14B build, in three parts, was not run with it.
 
 ```sh
 ollama create qwen2.5-7b-instruct-16k -f Modelfile
 ```
 
-This is what run B measured: the GGUF file with its own chat template. `FROM qwen2.5:7b-instruct` (the Ollama library's tag) gives the same weights with Ollama's template, which was not measured, and the spike saw a template change what a model returns.
+This is what run B measured: the GGUF files with their own chat template. `FROM qwen2.5:7b-instruct` (the Ollama library's tag) gives the same weights with Ollama's template, which was not measured, and the spike saw a template change what a model returns.
 
 llama.cpp takes the context length when it starts (`-c 16384`) and needs its chat
 template with tools, which current builds enable by default (`--jinja`). With
