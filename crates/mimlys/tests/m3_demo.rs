@@ -962,6 +962,29 @@ fn m3_fork() {
     assert!(shown.contains("forked    from task"), "{shown}");
 }
 
+/// REQ-WS-007 (handoff 018f-6; the walk-through's S3): the last line of `promote` names the task
+/// and the promotion it reverses, as a person copies it: no placeholder is left in it.
+#[test]
+fn req_ws_007_promote_names_the_task_to_roll_back_in_its_last_line() {
+    let env = Env::new("edit.json");
+    let scope = scope();
+    let (code, value) = env.json(&["run", "edit", "--scope", scope.path().to_str().unwrap()]);
+    assert_eq!(code, 0, "{value}");
+    let id = value["task"]["task_id"].as_str().unwrap().to_owned();
+    let (code, text, stderr) = env.run(&["promote", &id, "--yes"]);
+    assert_eq!(code, 0, "{text}\n{stderr}");
+    let last = text.trim_end().lines().last().unwrap();
+    let (_, view) = env.json(&["task", "show", &id]);
+    let promotion = view["promotions"][0]["promotion_id"].as_str().unwrap();
+    assert!(
+        last.ends_with(&format!(
+            "(reverse with `mimlys rollback {id} --promotion {promotion}`)"
+        )),
+        "{last}"
+    );
+    assert!(!last.contains("<task>"), "{last}");
+}
+
 /// A promoted task, for the tests below: the environment, the project, the task and the
 /// promotion's backup snapshot.
 fn promoted() -> (Env, tempfile::TempDir, String, String) {
