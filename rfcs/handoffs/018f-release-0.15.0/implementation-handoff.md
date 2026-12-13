@@ -25,8 +25,8 @@ Nothing is private, so the candidate branch is pushed for CI as usual.
    - **The draft it makes is marked pre-release.** It is never the latest.
    - **Its archives are what the walk-through installs.** The draft is deleted when the walk-through is done (external design §22.1, amended).
 3. **The walk-through** (scope §5).
-   - **Who and how:** the owner, on a clean account per platform, from the README and the book at `/dev/` alone. Until the tag, the book's root is 0.14.0's.
-   - **What comes back:** two lists, every stumble and every place the owner used something the page did not say.
+   - **Who and how** (amended 2026-12-13, RFC 018 decision 10): the architect, from the README and the book at `/dev/` alone. Linux in full, with a real model; macOS and Windows by reading. The owner may walk a platform, and nothing waits for it. Until the tag, the book's root is 0.14.0's.
+   - **What comes back:** two lists, every stumble and every place where something the page did not say was used.
    - **Then:** the architect turns each entry into a fix or a stated limit. The fixes come to you as follow-ups 018f-N.
 4. **Part B** is reviewed and landed. The owner gives the Go and signs `0.15.0`. The architect publishes the draft and the crates.
 

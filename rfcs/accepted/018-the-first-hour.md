@@ -107,10 +107,11 @@ The review ran 0.14.0 in an empty home and read the README and the book as a new
    - **`SECURITY.md`,** using GitHub's private vulnerability reporting (turned on 2026-11-30, with the owner's authorization).
    - **`CONTRIBUTING.md`:** contributions are accepted, under the Developer Certificate of Origin (`Signed-off-by`), with no CLA; Apache-2.0, inbound = outbound. Every change is reviewed by the architect, and history stays linear.
    - **Templates:** issues (a bug asks for `mimlys --version`, the platform and `mimlys status --json`) and pull requests.
-10. **The walk-through.**
-    - **Before the tag,** the owner follows the README and the book alone on a clean account per platform, without the source.
-    - **They write down two lists:** every stumble, and every place they used something the page did not say.
-    - **The architect turns each entry** into a fix or a stated limit.
+10. **The walk-through** (amended 2026-12-13: the owner's decision was "the owner, perhaps", scope 0.15 §1; this decision had made it a duty).
+    - **Before the tag,** the architect follows the README and the book alone, from nothing to a first real task: on Linux in full, in a clean environment with a real model engine; on macOS and Windows by reading every variant of every step against what the program does. The owner may walk any platform too; nothing waits for it.
+    - **Two lists are written down:** every stumble, and every place where something the page did not say was used.
+    - **The architect turns each entry** into a fix or a stated limit. What no one walked on a real machine (the system's warning for an unsigned program downloaded in a browser, on macOS and Windows) is stated in the release notes.
+    - **Already covered by machine, and not walked again:** each archive unpacks and runs `--version` and the demo on its platform (the release workflow's smoke test); the book's `tested` blocks run on the three systems.
 
 ## Compatibility
 
