@@ -1,6 +1,6 @@
 # Handoff 018f — Release candidate 0.15.0
 
-**Status (2026-12-09): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303), tagged `0.15.0-rc.1`; 018f-4 landed at `211c957` (#309); `serde` 1.0.230 landed at `eeae602` (#314); Part B is prepared (#307, 018f-3) and lands after 018f-5 and the walk-through.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
+**Status (2026-12-13): §1 landed at `45c1585` (#301); Part A with 018f-2 landed at `835807a` (#303), tagged `0.15.0-rc.1`; 018f-4 landed at `211c957` (#309); `serde` 1.0.230 landed at `eeae602` (#314); 018f-5 landed at `82087fa` (#311); Part B is prepared (#307, 018f-3) and lands after the owner's walk-through and its review; the date of `## [0.15.0]` is set in the release commit.** `serde_json` 1.0.157 landed at `5bb093f` (#302). **The owner authorized the pre-release `0.15.0-rc.1` on 2026-12-08.**
 
 **Scope.** `ROADMAP.md`, "Release 0.15"; RFC 018's 018f row. 018a to 018e and 018g are landed on `main` with every follow-up (018b is done at `d6391a9`).
 
