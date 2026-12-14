@@ -232,13 +232,9 @@ fn req_pers_003_a_failed_cancel_leaves_the_approval_pending() {
     still_pending(&h, id);
 }
 
-/// REQ-PERS-003: a cancel of a task whose action is recorded `running` and whose step is open (the
-/// process that ran it is gone) ends the action, its step and the task in one write.
-#[test]
-fn req_pers_003_cancel_with_an_action_running_is_one_write() {
-    let (h, id) = waiting();
-    h.runtime.approve_action(&h.session, id, None).unwrap();
-    // The step began, and the process went away after recording the action `running`.
+/// The step began, and the process went away after recording the action `running`: the approval
+/// consumed, the action `running`, its step open, the task `running`.
+fn leave_action_running(h: &Harness, id: TaskId) {
     let mut approval = h.persistence.load_approvals(id).unwrap().remove(0);
     let action = h.persistence.load_actions(id).unwrap().remove(0);
     approval
@@ -267,6 +263,15 @@ fn req_pers_003_cancel_with_an_action_running_is_one_write() {
     h.persistence
         .record_running(&running, &event(crate::event::Event::ActionStarted))
         .unwrap();
+}
+
+/// REQ-PERS-003: a cancel of a task whose action is recorded `running` and whose step is open (the
+/// process that ran it is gone) ends the action, its step and the task in one write.
+#[test]
+fn req_pers_003_cancel_with_an_action_running_is_one_write() {
+    let (h, id) = waiting();
+    h.runtime.approve_action(&h.session, id, None).unwrap();
+    leave_action_running(&h, id);
     let (w, e) = marks(&h, id);
     let task = h.runtime.cancel_task(&h.session, id).unwrap();
     assert_eq!(task.state, TaskState::Cancelled);
@@ -298,4 +303,252 @@ fn req_pers_003_cancel_with_nothing_pending_is_one_write() {
     let (writes, events) = since(&h, id, w, e);
     assert_eq!(writes, ["task_transition"]);
     assert_eq!(events, ["task.state_changed"]);
+}
+
+/// The grant `list_dir`, which the pending `write_file` does not use.
+fn another_grant() -> GrantKind {
+    GrantKind::Tool {
+        name: "list_dir".into(),
+    }
+}
+
+/// Exactly one request of the task is `pending`, and the action is `waiting_approval` (the
+/// request asked again leaves the task waiting, and `approve` acts on it).
+fn one_request_pending(h: &Harness, id: TaskId) -> crate::approval::ApprovalRequest {
+    let approvals = h.persistence.load_approvals(id).unwrap();
+    let pending: Vec<_> = approvals
+        .iter()
+        .filter(|a| a.status == ApprovalStatus::Pending)
+        .collect();
+    assert_eq!(pending.len(), 1, "{approvals:?}");
+    assert_eq!(
+        h.persistence.load_actions(id).unwrap()[0].status.name(),
+        "waiting_approval"
+    );
+    assert_eq!(
+        h.state(id),
+        TaskState::WaitingUser {
+            wait_kind: WaitKind::Approval
+        }
+    );
+    pending[0].clone()
+}
+
+/// REQ-PERS-003 (handoff 019a-3, item 1): a grant while an approval waits changes the grant set,
+/// and the request is asked again: the old request `invalidated` and the new one `pending` are one
+/// write, with `approval.invalidated` then `approval.requested`.
+#[test]
+fn req_pers_003_a_grant_that_asks_the_request_again_is_one_write() {
+    let (h, id) = waiting();
+    let old = one_request_pending(&h, id);
+    let (w, e) = marks(&h, id);
+    h.runtime
+        .grant_capability(&h.session, id, another_grant())
+        .unwrap();
+    let (writes, events) = since(&h, id, w, e);
+    assert_eq!(writes, ["grant", "approval_request"]);
+    assert_eq!(
+        events,
+        ["grant.issued", "approval.invalidated", "approval.requested"]
+    );
+    let new = one_request_pending(&h, id);
+    assert_ne!(new.approval_id, old.approval_id);
+    let approvals = h.persistence.load_approvals(id).unwrap();
+    assert_eq!(approvals.len(), 2);
+    let withdrawn = approvals
+        .iter()
+        .find(|a| a.approval_id == old.approval_id)
+        .unwrap();
+    assert_eq!(withdrawn.status, ApprovalStatus::Invalidated);
+    assert_eq!(
+        withdrawn.invalidation,
+        Some(crate::approval::InvalidationReason::GrantsChanged)
+    );
+    // The task waits for the new request, and approving it works.
+    let task = h.runtime.approve_action(&h.session, id, None).unwrap();
+    assert_eq!(task.state, TaskState::Running);
+}
+
+/// REQ-PERS-003 (handoff 019a-3, item 1): the same for the revoke of a grant the action did not
+/// use: one write for the request asked again.
+#[test]
+fn req_pers_003_a_revoke_that_asks_the_request_again_is_one_write() {
+    let (h, id) = waiting();
+    let grant = h
+        .runtime
+        .grant_capability(&h.session, id, another_grant())
+        .unwrap();
+    let old = one_request_pending(&h, id);
+    let (w, e) = marks(&h, id);
+    h.runtime
+        .revoke_capability(&h.session, id, grant.grant_id)
+        .unwrap();
+    let (writes, events) = since(&h, id, w, e);
+    assert_eq!(writes, ["grant_status", "approval_request"]);
+    assert_eq!(
+        events,
+        [
+            "grant.revoked",
+            "approval.invalidated",
+            "approval.requested"
+        ]
+    );
+    let new = one_request_pending(&h, id);
+    assert_ne!(new.approval_id, old.approval_id);
+    let approvals = h.persistence.load_approvals(id).unwrap();
+    assert_eq!(
+        approvals
+            .iter()
+            .find(|a| a.approval_id == old.approval_id)
+            .unwrap()
+            .invalidation,
+        Some(crate::approval::InvalidationReason::GrantRevoked)
+    );
+}
+
+/// REQ-PERS-003 (handoff 019a-3, item 1): a write of the request asked again that fails leaves the
+/// old request pending and writes nothing of the new one: the task never waits for neither.
+#[test]
+fn req_pers_003_a_failed_request_asked_again_leaves_the_old_request_pending() {
+    let (h, id) = waiting();
+    let old = one_request_pending(&h, id);
+    h.persistence.fail_write("approval_request");
+    let (w, e) = marks(&h, id);
+    assert!(
+        h.runtime
+            .grant_capability(&h.session, id, another_grant())
+            .is_err()
+    );
+    // The grant's own write stands (it always was its own); nothing of the request's.
+    let (writes, events) = since(&h, id, w, e);
+    assert_eq!(writes, ["grant"]);
+    assert_eq!(events, ["grant.issued"]);
+    assert_eq!(one_request_pending(&h, id).approval_id, old.approval_id);
+    assert_eq!(h.persistence.load_approvals(id).unwrap().len(), 1);
+}
+
+/// A task that waits for the answer to a question.
+fn asking() -> (Harness, TaskId) {
+    let h = Harness::new(vec![
+        json!({"decision": "ask_user", "question": "which one?"}),
+    ]);
+    let id = h.create();
+    assert_eq!(h.step(id).outcome, StepOutcome::Waited);
+    assert_eq!(
+        h.state(id),
+        TaskState::WaitingUser {
+            wait_kind: WaitKind::Question
+        }
+    );
+    (h, id)
+}
+
+/// REQ-PERS-003 (handoff 019a-3, item 2): `task cancel` of a task that waits for a question writes
+/// the question `withdrawn` and the task `cancelled` in one write, with `question.withdrawn` then
+/// `task.state_changed`.
+#[test]
+fn req_pers_003_cancel_withdraws_its_question_in_one_write() {
+    let (h, id) = asking();
+    let (w, e) = marks(&h, id);
+    let task = h.runtime.cancel_task(&h.session, id).unwrap();
+    assert_eq!(task.state, TaskState::Cancelled);
+    let (writes, events) = since(&h, id, w, e);
+    assert_eq!(writes, ["question_update"]);
+    assert_eq!(events, ["question.withdrawn", "task.state_changed"]);
+    let questions = h.persistence.load_questions(id).unwrap();
+    assert_eq!(questions.len(), 1);
+    assert_eq!(
+        questions[0].status,
+        crate::question::QuestionStatus::Withdrawn
+    );
+    assert!(h.persistence.load_pending_question(id).unwrap().is_none());
+    assert_eq!(h.state(id), TaskState::Cancelled);
+}
+
+/// REQ-PERS-003 (handoff 019a-3, item 2): a cancel whose write fails leaves the task waiting and
+/// its question pending, and the person can still answer it.
+#[test]
+fn req_pers_003_a_failed_cancel_leaves_the_question_pending() {
+    let (h, id) = asking();
+    h.persistence.fail_write("question_update");
+    assert!(h.runtime.cancel_task(&h.session, id).is_err());
+    assert!(h.persistence.load_pending_question(id).unwrap().is_some());
+    assert_eq!(
+        h.state(id),
+        TaskState::WaitingUser {
+            wait_kind: WaitKind::Question
+        }
+    );
+    h.persistence.heal_write("question_update");
+    let task = h.runtime.answer_question(&h.session, id, "this").unwrap();
+    assert_eq!(task.state, TaskState::Running);
+}
+
+/// REQ-PERS-003 (handoff 019a-3, item 3): a cancel that withdraws a pending approval records
+/// `task_cancelled`, not `grants_changed`: no grant changed.
+#[test]
+fn req_pers_003_a_cancel_records_task_cancelled_as_its_reason() {
+    let (h, id) = waiting();
+    h.runtime.cancel_task(&h.session, id).unwrap();
+    let approval = h.persistence.load_approvals(id).unwrap().remove(0);
+    assert_eq!(approval.status, ApprovalStatus::Invalidated);
+    assert_eq!(
+        approval.invalidation,
+        Some(crate::approval::InvalidationReason::TaskCancelled)
+    );
+    let json = serde_json::to_value(&approval).unwrap();
+    assert_eq!(json["invalidation"], "task_cancelled");
+}
+
+/// REQ-PERS-003 (handoff 019a-3, item 5): a `running` task with an action not ended, its budget
+/// one step from its end, is cancelled: the step ends `cancelled`, the task is `cancelled` with the
+/// step counted, and no step ends `halted` under a task that was cancelled.
+#[test]
+fn req_pers_003_a_cancel_counts_the_steps_it_ends_in_the_cancelled_task() {
+    let h = Harness::with_policy(vec![act("write_file", "src/lib.rs")], approval_policy());
+    let id = h.create_with(|r| {
+        r.budgets = Some(crate::step::Budgets {
+            steps: 2,
+            ..crate::step::Budgets::default()
+        })
+    });
+    assert_eq!(h.step(id).outcome, StepOutcome::Waited);
+    h.runtime.approve_action(&h.session, id, None).unwrap();
+    leave_action_running(&h, id);
+    assert_eq!(h.state(id), TaskState::Running);
+    let counted = h.runtime.get_task(id).unwrap().task.counters.steps;
+    let task = h.runtime.cancel_task(&h.session, id).unwrap();
+    assert_eq!(task.state, TaskState::Cancelled);
+    assert_eq!(task.counters.steps, counted + 1, "the step it ended counts");
+    let stored = h.runtime.get_task(id).unwrap().task;
+    assert_eq!(stored.state, TaskState::Cancelled);
+    assert_eq!(stored.counters.steps, counted + 1);
+    let steps = h.persistence.load_steps(id).unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].outcome, Some(StepOutcome::Cancelled));
+    assert!(
+        h.persistence
+            .events()
+            .iter()
+            .filter(|e| e.task_id == Some(id))
+            .all(|e| !matches!(
+                e.event,
+                crate::event::Event::StepFinished {
+                    outcome: StepOutcome::Halted
+                }
+            )),
+        "no step ends halted under a cancelled task"
+    );
+    assert!(
+        h.persistence
+            .events()
+            .iter()
+            .filter(|e| e.task_id == Some(id))
+            .any(|e| matches!(
+                e.event,
+                crate::event::Event::StepFinished {
+                    outcome: StepOutcome::Cancelled
+                }
+            ))
+    );
 }

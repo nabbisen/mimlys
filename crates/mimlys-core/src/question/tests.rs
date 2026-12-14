@@ -63,3 +63,29 @@ fn req_apr_006_question_expiry() {
     let back: Question = serde_json::from_value(json).unwrap();
     assert_eq!(back, q);
 }
+
+/// REQ-APR-010, REQ-PERS-003 (handoff 019a-3): a question that waits while its task is cancelled is
+/// withdrawn, once, and only while pending; it is written `withdrawn` and read back so.
+#[test]
+fn req_apr_010_a_cancelled_task_withdraws_its_question() {
+    let (mut q, clock) = question("x?");
+    q.withdraw(clock.now()).unwrap();
+    assert_eq!(q.status, QuestionStatus::Withdrawn);
+    assert_eq!(q.withdraw(clock.now()), Err(QuestionError::NotPending));
+    assert_eq!(
+        q.answer("late", Actor::Runtime, clock.now()),
+        Err(QuestionError::NotPending)
+    );
+    assert!(!q.expire(clock.now()));
+    let json = serde_json::to_value(&q).unwrap();
+    assert_eq!(json["status"], "withdrawn");
+    let back: Question = serde_json::from_value(json).unwrap();
+    assert_eq!(back, q);
+    // An answered question is not withdrawn.
+    let (mut answered, clock) = question("y?");
+    answered.answer("ok", Actor::Runtime, clock.now()).unwrap();
+    assert_eq!(
+        answered.withdraw(clock.now()),
+        Err(QuestionError::NotPending)
+    );
+}

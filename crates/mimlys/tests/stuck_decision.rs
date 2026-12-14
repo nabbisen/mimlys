@@ -238,3 +238,80 @@ fn req_pers_003_a_verb_killed_at_its_write_leaves_the_approval_pending_or_the_ve
         }
     }
 }
+
+fn the_line(id: &str) -> String {
+    format!(
+        "its approval was already decided: its last write was interrupted (by a release before 0.16). Cancel it: mimlys task cancel {id}"
+    )
+}
+
+/// REQ-PERS-003 (handoff 019a-3, item 4): `task show` of a task that a release before 0.16 left
+/// waiting for an approval that was decided prints one line under the state, in its text form
+/// only. `--json` and `status` show the store as they did. A task that waits with its approval
+/// pending prints no such line.
+#[test]
+fn req_pers_003_task_show_says_what_to_do_for_a_decision_already_made() {
+    let env = Env::new();
+    let id = env.waiting_task();
+    // Waiting, with its approval pending: no line, in text or in JSON.
+    let (code, text, stderr) = env.run(&["task", "show", &id]);
+    assert_eq!(code, 0, "{text}\n{stderr}");
+    assert!(
+        text.contains("Approval required"),
+        "the card is shown: {text}"
+    );
+    assert!(!text.contains("already decided"), "{text}");
+    let (_, pending_json) = env.json(&["task", "show", &id]);
+    let (_, pending_status) = env.json(&["status"]);
+
+    env.db()
+        .execute(
+            "UPDATE approvals SET status = 'rejected', record = json_set(record, '$.status', 'rejected')",
+            [],
+        )
+        .unwrap();
+    let (code, text, stderr) = env.run(&["task", "show", &id]);
+    assert_eq!(code, 0, "{text}\n{stderr}");
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("state "))
+        .expect("the state line");
+    assert_eq!(
+        lines[at + 1].trim_start(),
+        the_line(&id),
+        "one line, under the state: {text}"
+    );
+    assert_eq!(
+        text.matches("already decided").count(),
+        1,
+        "once, and only: {text}"
+    );
+    // `--json` shows the store as it is: no word of the line, and no new field.
+    let (code, json) = env.json(&["task", "show", &id]);
+    assert_eq!(code, 0, "{json}");
+    assert!(!json.to_string().contains("already decided"), "{json}");
+    assert_eq!(
+        json.as_object().unwrap().keys().collect::<Vec<_>>(),
+        pending_json.as_object().unwrap().keys().collect::<Vec<_>>(),
+        "the same fields as for a task that waits with its approval pending"
+    );
+    assert!(json["pending_approval"].is_null(), "{json}");
+    // `status` is not changed.
+    let (_, status) = env.json(&["status"]);
+    assert_eq!(
+        status.as_object().unwrap().keys().collect::<Vec<_>>(),
+        pending_status
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>()
+    );
+    let (_, status_text, _) = env.run(&["status"]);
+    assert!(!status_text.contains("already decided"), "{status_text}");
+    // A task that does not wait for an approval prints none, nor a task cancelled after it.
+    let (code, _, _) = env.run(&["task", "cancel", &id]);
+    assert_eq!(code, 0);
+    let (_, text, _) = env.run(&["task", "show", &id]);
+    assert!(!text.contains("already decided"), "{text}");
+}

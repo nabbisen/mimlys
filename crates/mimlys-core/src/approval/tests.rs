@@ -365,3 +365,20 @@ fn req_apr_008_no_inferred_approval() {
         "decide never reads the model's text"
     );
 }
+
+/// REQ-APR-005 (handoff 019a-3): the reasons an invalidated request records are four, named as
+/// they are written; a record that a release before 0.16 wrote with `grants_changed` reads as it is.
+#[test]
+fn req_apr_005_the_invalidation_reasons_are_named() {
+    for (reason, name) in [
+        (InvalidationReason::ActionChanged, "action_changed"),
+        (InvalidationReason::GrantsChanged, "grants_changed"),
+        (InvalidationReason::GrantRevoked, "grant_revoked"),
+        (InvalidationReason::TaskCancelled, "task_cancelled"),
+    ] {
+        let json = serde_json::to_value(reason).unwrap();
+        assert_eq!(json, name);
+        let back: InvalidationReason = serde_json::from_value(json).unwrap();
+        assert_eq!(back, reason);
+    }
+}

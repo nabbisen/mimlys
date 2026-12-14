@@ -160,6 +160,13 @@ impl Proc {
     }
 }
 
+/// A grant the pending `read_file` does not use.
+fn another_grant() -> GrantKind {
+    GrantKind::Tool {
+        name: "list_dir".into(),
+    }
+}
+
 fn act() -> Value {
     json!({"decision": "act", "tool": "read_file", "arguments": {"path": "a"}})
 }
@@ -194,9 +201,18 @@ enum Row {
     /// `task cancel` of a task whose action was recorded `running` and whose step has ended
     /// with the process (handoff 019a-2): the action, its step and the task, in one write.
     CancelRunning,
+    /// A grant issued while an approval waits: the request is asked again under the new grant set,
+    /// the old one `invalidated` and the new one `pending` in one write (handoff 019a-3).
+    Grant,
+    /// The revoke of a grant the pending action did not use: the same, asked again (handoff
+    /// 019a-3).
+    RevokeUnused,
+    /// `task cancel` of a task that waits for a question: the question `withdrawn` with the task
+    /// `cancelled`, in one write (handoff 019a-3).
+    CancelAsk,
 }
 
-const ROWS: [Row; 9] = [
+const ROWS: [Row; 12] = [
     Row::StepEnd,
     Row::Ask,
     Row::ApprovalRequest,
@@ -206,19 +222,24 @@ const ROWS: [Row; 9] = [
     Row::Revoke,
     Row::Cancel,
     Row::CancelRunning,
+    Row::Grant,
+    Row::RevokeUnused,
+    Row::CancelAsk,
 ];
 
 impl Row {
     fn decisions(self) -> Vec<Value> {
         match self {
             Row::StepEnd => vec![complete()],
-            Row::Ask | Row::Answer => vec![ask()],
+            Row::Ask | Row::Answer | Row::CancelAsk => vec![ask()],
             Row::ApprovalRequest
             | Row::Approve
             | Row::Reject
             | Row::Revoke
             | Row::Cancel
-            | Row::CancelRunning => vec![act()],
+            | Row::CancelRunning
+            | Row::Grant
+            | Row::RevokeUnused => vec![act()],
         }
     }
 
@@ -232,13 +253,22 @@ impl Row {
                 | Row::Revoke
                 | Row::Cancel
                 | Row::CancelRunning
+                | Row::Grant
+                | Row::RevokeUnused
+                | Row::CancelAsk
         )
     }
 
     /// Whether the task waits for an approval before the verb (all of the verbs but a cancel of an
-    /// action recorded `running`).
+    /// action recorded `running`, and of a question).
     fn has_approval(self) -> bool {
-        !matches!(self, Row::CancelRunning)
+        !matches!(self, Row::CancelRunning | Row::CancelAsk)
+    }
+
+    /// Whether the verb asks the pending request again (handoff 019a-3): the work stays pending,
+    /// and exactly one request is `pending` at every point, the old one or the new one.
+    fn asks_again(self) -> bool {
+        matches!(self, Row::Grant | Row::RevokeUnused)
     }
 
     /// Whether the verb ends pending work (handoff 019a-2): its approval or action is pending
@@ -262,6 +292,9 @@ impl Row {
             Row::Answer => &["question_update"],
             // The grant's own write, then the one write that ends what it withdrew.
             Row::Revoke => &["task_transition", "work_ended"],
+            // The grant's own write, then the one write of the request asked again.
+            Row::Grant | Row::RevokeUnused => &["task_transition", "approval_request"],
+            Row::CancelAsk => &["question_update"],
         }
     }
 
@@ -271,7 +304,8 @@ impl Row {
             Row::StepEnd => ("running", "completed"),
             Row::Ask | Row::ApprovalRequest => ("running", "waiting_user"),
             Row::Approve | Row::Reject | Row::Answer | Row::Revoke => ("waiting_user", "running"),
-            Row::Cancel => ("waiting_user", "cancelled"),
+            Row::Grant | Row::RevokeUnused => ("waiting_user", "waiting_user"),
+            Row::Cancel | Row::CancelAsk => ("waiting_user", "cancelled"),
             Row::CancelRunning => ("running", "cancelled"),
         }
     }
@@ -314,8 +348,37 @@ impl Row {
                 )
                 .unwrap();
             }
-            Row::Cancel | Row::CancelRunning => {
+            Row::Cancel | Row::CancelRunning | Row::CancelAsk => {
                 send(&p.runtime, &session(), Request::CancelTask { task_id: id }).unwrap();
+            }
+            Row::Grant => {
+                send(
+                    &p.runtime,
+                    &session(),
+                    Request::GrantCapability {
+                        task_id: id,
+                        kind: another_grant(),
+                    },
+                )
+                .unwrap();
+            }
+            Row::RevokeUnused => {
+                let grant = p
+                    .store
+                    .load_grants(id)
+                    .unwrap()
+                    .into_iter()
+                    .find(|g| *g.kind() == another_grant() && g.is_active(p.runtime.now()))
+                    .expect("the setup issued it");
+                send(
+                    &p.runtime,
+                    &session(),
+                    Request::RevokeCapability {
+                        task_id: id,
+                        grant_id: grant.grant_id,
+                    },
+                )
+                .unwrap();
             }
             Row::Revoke => {
                 let grant = p
@@ -367,6 +430,13 @@ impl Row {
                 "task.state_changed",
             ],
             Row::CancelRunning => &["action.finished", "step.finished", "task.state_changed"],
+            Row::Grant => &["grant.issued", "approval.invalidated", "approval.requested"],
+            Row::RevokeUnused => &[
+                "grant.revoked",
+                "approval.invalidated",
+                "approval.requested",
+            ],
+            Row::CancelAsk => &["question.withdrawn", "task.state_changed"],
         }
     }
 }
@@ -479,6 +549,19 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                     if row.setup_runs_a_step() {
                         p.step(id);
                     }
+                    if matches!(row, Row::RevokeUnused) {
+                        // The grant the verb revokes: issued with no crash point set, the
+                        // request asked again once, and the task still waiting.
+                        send(
+                            &p.runtime,
+                            &session(),
+                            Request::GrantCapability {
+                                task_id: id,
+                                kind: another_grant(),
+                            },
+                        )
+                        .unwrap();
+                    }
                     if matches!(row, Row::CancelRunning) {
                         // Approved, and the next step killed once the action is recorded
                         // running: the action and its step stay open, as a kill leaves them.
@@ -504,7 +587,7 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                         "running.after",
                     );
                 }
-                let before = {
+                let (before, pending_before, asked_before) = {
                     let p = Proc::start(&data, vec![], 2_000);
                     let before = story(&p.store, id);
                     assert_eq!(before.row, from, "{row:?}: the state it starts from");
@@ -515,7 +598,15 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                             "{row:?}: what the verb ends is pending before it"
                         );
                     }
-                    before
+                    if row.asks_again() {
+                        assert!(
+                            pending_work(&p.store, id, true),
+                            "{row:?}: the action waits for its approval before the verb"
+                        );
+                    }
+                    let pending = p.store.load_pending_approval(id).unwrap();
+                    let asked = p.store.load_pending_question(id).unwrap();
+                    (before, pending.map(|a| a.approval_id), asked.is_some())
                 };
                 kill_child(
                     "store::one_write_tests::one_write_child",
@@ -544,6 +635,53 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                         "{row:?} {target}: the task is {} and pending work is {}",
                         after.row,
                         if whole { "left" } else { "gone" }
+                    );
+                }
+                if row.asks_again() {
+                    // The request asked again is one write (handoff 019a-3): at every point the
+                    // action waits, with its approval and its step, and exactly one request is
+                    // `pending`: the old one before the write, the new one after it, never none.
+                    let whole = *point == last && phase == "after";
+                    assert!(
+                        pending_work(&p.store, id, true),
+                        "{row:?} {target}: the action no longer waits"
+                    );
+                    let approvals = p.store.load_approvals(id).unwrap();
+                    let pending: Vec<_> = approvals
+                        .iter()
+                        .filter(|a| a.status == mimlys_core::approval::ApprovalStatus::Pending)
+                        .collect();
+                    assert_eq!(pending.len(), 1, "{row:?} {target}: {approvals:?}");
+                    let old = pending_before.expect("the request was pending before the verb");
+                    assert_eq!(
+                        pending[0].approval_id == old,
+                        !whole,
+                        "{row:?} {target}: the pending request is the {}",
+                        if whole { "new one" } else { "old one" }
+                    );
+                    if whole {
+                        let withdrawn = approvals.iter().find(|a| a.approval_id == old).unwrap();
+                        assert_eq!(
+                            withdrawn.status,
+                            mimlys_core::approval::ApprovalStatus::Invalidated
+                        );
+                    }
+                }
+                if matches!(row, Row::CancelAsk) {
+                    // The question is `pending` and answerable, or `withdrawn` with the task
+                    // cancelled; never a cancelled task whose question still waits.
+                    let whole = *point == last && phase == "after";
+                    assert!(asked_before, "{row:?}: the question waits before the verb");
+                    let questions = p.store.load_questions(id).unwrap();
+                    assert_eq!(questions.len(), 1, "{row:?} {target}");
+                    assert_eq!(
+                        questions[0].status,
+                        if whole {
+                            mimlys_core::question::QuestionStatus::Withdrawn
+                        } else {
+                            mimlys_core::question::QuestionStatus::Pending
+                        },
+                        "{row:?} {target}"
                     );
                 }
                 if *point == last && phase == "after" {
@@ -583,6 +721,45 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                 // Positions follow one another: nothing was written out of order.
                 for (i, (position, _)) in after.events.iter().enumerate() {
                     assert_eq!(*position, i as u64 + 1, "{row:?} {target}");
+                }
+                // What the person does next works on what the kill left (handoff 019a-3): the
+                // task waits for the one pending request, and `approve` acts on it; it waits for
+                // its pending question, and `answer` works; a cancelled task's withdrawn
+                // question is not answerable.
+                if row.asks_again() {
+                    send(
+                        &p.runtime,
+                        &session(),
+                        Request::ApproveAction {
+                            task_id: id,
+                            note: None,
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        p.store.load_task(id).unwrap().unwrap().state.name(),
+                        "running",
+                        "{row:?} {target}: approve acted on the pending request"
+                    );
+                }
+                if matches!(row, Row::CancelAsk) {
+                    let whole = *point == last && phase == "after";
+                    let answered = send(
+                        &p.runtime,
+                        &session(),
+                        Request::AnswerQuestion {
+                            task_id: id,
+                            answer: "this one".into(),
+                        },
+                    );
+                    assert_eq!(answered.is_ok(), !whole, "{row:?} {target}: answer");
+                    if !whole {
+                        assert_eq!(
+                            p.store.load_task(id).unwrap().unwrap().state.name(),
+                            "running",
+                            "{row:?} {target}"
+                        );
+                    }
                 }
                 // The next start recovers what it must, and the story stays whole.
                 p.recover(9_500_000);
@@ -651,7 +828,7 @@ fn req_pers_003_the_order_of_events_is_unchanged() {
         "approval.requested",
         "task.state_changed",
     ];
-    let golden: [(Row, Vec<&str>); 8] = [
+    let golden: [(Row, Vec<&str>); 11] = [
         (
             Row::StepEnd,
             with(&["decision.received", "step.finished", "task.state_changed"]),
@@ -733,6 +910,45 @@ fn req_pers_003_the_order_of_events_is_unchanged() {
                 .concat(),
             ),
         ),
+        // Handoff 019a-3: the request asked again, and the cancel of a question.
+        (
+            Row::Grant,
+            with(
+                &[
+                    &waiting_for_approval[..],
+                    &["grant.issued", "approval.invalidated", "approval.requested"],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            Row::RevokeUnused,
+            with(
+                &[
+                    &waiting_for_approval[..],
+                    &[
+                        "grant.issued",
+                        "approval.invalidated",
+                        "approval.requested",
+                        "grant.revoked",
+                        "approval.invalidated",
+                        "approval.requested",
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            Row::CancelAsk,
+            with(&[
+                "decision.received",
+                "question.asked",
+                "step.finished",
+                "task.state_changed",
+                "question.withdrawn",
+                "task.state_changed",
+            ]),
+        ),
     ];
     for (row, expected) in golden {
         let dir = tempfile::tempdir().unwrap();
@@ -741,6 +957,18 @@ fn req_pers_003_the_order_of_events_is_unchanged() {
         let id = p.create(|_| {}).unwrap();
         // The first step is the transition itself (the first three rows) or the setup of it.
         p.step(id);
+        if matches!(row, Row::RevokeUnused) {
+            // The grant that the verb revokes, issued first (it asks the request again once).
+            send(
+                &p.runtime,
+                &session(),
+                Request::GrantCapability {
+                    task_id: id,
+                    kind: another_grant(),
+                },
+            )
+            .unwrap();
+        }
         if row.setup_runs_a_step() {
             row.act(&p, id);
         }
