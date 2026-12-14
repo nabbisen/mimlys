@@ -1,0 +1,737 @@
+//! One transition, one write; a creation whole or absent (REQ-PERS-003; RFC 019 decisions 1 and
+//! 2; handoff 019a). Each row of the handoff's table is run by a runtime over a real store, and the
+//! process is killed (`MIMLYS_CRASH_AT`, REQ-TEST-007) at each write of the transition, before and
+//! after its commit. After the kill the store is reopened, and **the task's state and its events
+//! tell the same story**: the state the task row holds is the state the last `task.state_changed`
+//! names. A transition is there whole (its state and its events) or not at all.
+//!
+//! The transition runs in a child process (this test binary, run again for one test); the setup
+//! that brings the task to the state it starts from runs here, without a crash point set.
+#![cfg_attr(not(feature = "crash-injection"), allow(dead_code, unused_imports))]
+
+use super::*;
+use crate::recovery::{RecoveryContext, recover_all};
+use mimlys_core::action::{EffectKind, EffectView};
+use mimlys_core::api::Request;
+use mimlys_core::api::testing::send;
+use mimlys_core::clock::{Clock, FakeClock};
+use mimlys_core::event::Event;
+use mimlys_core::grant::GrantKind;
+use mimlys_core::ids::{ScriptedIds, TaskId};
+use mimlys_core::path::PlatformRules;
+use mimlys_core::policy::{Policy, Recovery};
+use mimlys_core::runtime::{CreateTask, Runtime, RuntimeDeps, Session};
+use mimlys_core::snapshot::{SnapshotReason, WorkspaceState};
+use mimlys_core::spi::fake::{FakeToolProvider, FakeWorkspaces, ScriptedBackend};
+use mimlys_core::spi::{ExecutionOutcome, PersistenceRead};
+use mimlys_core::task::ScopeSpec;
+use mimlys_core::tool::{Param, ParamSchema, ParamType, Provider, ResourceProfile, ToolDefinition};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    use std::task::{Context, Poll, Waker};
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut future = std::pin::pin!(future);
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
+            return value;
+        }
+    }
+}
+
+fn read_file() -> ToolDefinition {
+    ToolDefinition {
+        name: "read_file".into(),
+        description: "read_file.".into(),
+        input: ParamSchema {
+            params: vec![Param {
+                name: "path".into(),
+                ty: ParamType::WorkspacePath,
+                optional: false,
+                description: "file".into(),
+            }],
+        },
+        output: None,
+        effect: EffectView {
+            kind: EffectKind::WorkspaceRead,
+            reversible: true,
+            idempotent: true,
+        },
+        deadline_ms: 30_000,
+        profile: ResourceProfile::Builtin,
+        destination_arguments: vec![],
+        provider: Provider::Builtin,
+    }
+}
+
+fn session() -> Session {
+    Session {
+        id: "s1".into(),
+        os_user: "tester".into(),
+    }
+}
+
+/// One process: a store opened on `data`, and a runtime whose model says `decisions`. `read_file`
+/// needs the user's approval in the profile `workspace`.
+struct Proc {
+    runtime: Runtime,
+    store: Arc<Store>,
+    tools: Arc<FakeToolProvider>,
+}
+
+impl Proc {
+    fn start(data: &Path, decisions: Vec<Value>, ids_from: u64) -> Self {
+        let store = Arc::new(crate::sqlite::open(data).unwrap());
+        let tools = Arc::new(FakeToolProvider::new(vec![read_file()]));
+        tools.script("read_file", ExecutionOutcome::succeeded(json!({}), 1));
+        let mut policy = Policy::shipped();
+        policy
+            .profiles
+            .get_mut("workspace")
+            .unwrap()
+            .approval_tools
+            .push("read_file".into());
+        let runtime = Runtime::new(RuntimeDeps {
+            persistence: store.clone(),
+            backend: Arc::new(ScriptedBackend::with_decisions(decisions)),
+            backend_name: "default".to_owned(),
+            workspaces: Arc::new(FakeWorkspaces::new(tools.clone())),
+            policy,
+            ids: Arc::new(ScriptedIds::starting_at(ids_from)),
+            clock: Arc::new(FakeClock::default()),
+            runtime_version: "0.1.0-test".into(),
+            rules: PlatformRules::Posix,
+            probe: mimlys_core::confine::Probe::unavailable("no backend in tests"),
+            secrets: vec![],
+            context_chars: mimlys_core::limits::LIM_C1_CONTEXT_CHARS,
+            output_bytes: mimlys_core::limits::LIM_S4_OUTPUT_BYTES as usize,
+        })
+        .unwrap();
+        Self {
+            runtime,
+            store,
+            tools,
+        }
+    }
+
+    fn step(&self, id: TaskId) {
+        block_on(self.runtime.run_step(id)).unwrap();
+    }
+
+    fn recover(&self, ids_from: u64) {
+        let ids = ScriptedIds::starting_at(ids_from);
+        recover_all(
+            &self.store,
+            &RecoveryContext {
+                ids: &ids,
+                now: FakeClock::default().now(),
+                policy_hash: mimlys_core::hash::hash_bytes(b"policy"),
+                recovery: Recovery { auto_resume: false },
+            },
+            &FakeWorkspaces::new(self.tools.clone()),
+        )
+        .unwrap();
+    }
+
+    fn create(&self, edit: impl FnOnce(&mut CreateTask)) -> Result<TaskId, String> {
+        let mut request = CreateTask {
+            goal: "g".into(),
+            scope: ScopeSpec {
+                root: "/home/u/project".into(),
+                include: vec![],
+            },
+            profile: Some("workspace".into()),
+            grants: vec![],
+            budgets: None,
+            deadline_ms: None,
+            completion_check: None,
+            hold: false,
+            from_task: None,
+            from_snapshot: None,
+            plan_first: false,
+            effort: None,
+        };
+        edit(&mut request);
+        mimlys_core::api::testing::create_task(&self.runtime, &session(), request)
+            .map(|t| t.task_id)
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn act() -> Value {
+    json!({"decision": "act", "tool": "read_file", "arguments": {"path": "a"}})
+}
+
+fn ask() -> Value {
+    json!({"decision": "ask_user", "question": "which one?"})
+}
+
+fn complete() -> Value {
+    json!({"decision": "complete", "summary": "done"})
+}
+
+/// The rows of the handoff's table, and the question's asking (a row the table did not list).
+#[derive(Clone, Copy, Debug)]
+enum Row {
+    /// The step's end: `step.finished`, then `task.state_changed` (`finish_step_into`).
+    StepEnd,
+    /// The model asks the user: the question, the step's end and the task's wait.
+    Ask,
+    /// The approval request, and the task's wait (`request_approval`).
+    ApprovalRequest,
+    /// `approve`.
+    Approve,
+    /// `reject`: the decision, the action's end, the step's end with the task's state.
+    Reject,
+    /// `answer`.
+    Answer,
+    /// The revoke of a grant that a pending approval used.
+    Revoke,
+}
+
+const ROWS: [Row; 7] = [
+    Row::StepEnd,
+    Row::Ask,
+    Row::ApprovalRequest,
+    Row::Approve,
+    Row::Reject,
+    Row::Answer,
+    Row::Revoke,
+];
+
+impl Row {
+    fn decisions(self) -> Vec<Value> {
+        match self {
+            Row::StepEnd => vec![complete()],
+            Row::Ask | Row::Answer => vec![ask()],
+            Row::ApprovalRequest | Row::Approve | Row::Reject | Row::Revoke => vec![act()],
+        }
+    }
+
+    /// Whether the setup runs the first step (the transition under test is then what follows).
+    fn setup_runs_a_step(self) -> bool {
+        matches!(self, Row::Approve | Row::Reject | Row::Answer | Row::Revoke)
+    }
+
+    /// The writes of the transition under test, in order; the last one carries the task's new
+    /// state with its events.
+    fn points(self) -> &'static [&'static str] {
+        match self {
+            Row::StepEnd => &["step_outcome"],
+            Row::Ask => &["event", "question"],
+            Row::ApprovalRequest => &["approval_request"],
+            Row::Approve => &["approval_decision"],
+            Row::Reject => &["approval_decision", "action_terminal", "step_outcome"],
+            Row::Answer => &["question_update"],
+            Row::Revoke => &[
+                "task_transition",
+                "approval_decision",
+                "action_terminal",
+                "step_outcome",
+            ],
+        }
+    }
+
+    /// The state the task is in before the transition, and the one it is in after.
+    fn states(self) -> (&'static str, &'static str) {
+        match self {
+            Row::StepEnd => ("running", "completed"),
+            Row::Ask | Row::ApprovalRequest => ("running", "waiting_user"),
+            Row::Approve | Row::Reject | Row::Answer | Row::Revoke => ("waiting_user", "running"),
+        }
+    }
+
+    /// The transition under test.
+    fn act(self, p: &Proc, id: TaskId) {
+        match self {
+            Row::StepEnd | Row::Ask | Row::ApprovalRequest => p.step(id),
+            Row::Approve => {
+                send(
+                    &p.runtime,
+                    &session(),
+                    Request::ApproveAction {
+                        task_id: id,
+                        note: None,
+                    },
+                )
+                .unwrap();
+            }
+            Row::Reject => {
+                send(
+                    &p.runtime,
+                    &session(),
+                    Request::RejectAction {
+                        task_id: id,
+                        note: None,
+                        halt: Some(false),
+                    },
+                )
+                .unwrap();
+            }
+            Row::Answer => {
+                send(
+                    &p.runtime,
+                    &session(),
+                    Request::AnswerQuestion {
+                        task_id: id,
+                        answer: "this one".into(),
+                    },
+                )
+                .unwrap();
+            }
+            Row::Revoke => {
+                let grant = p
+                    .store
+                    .load_grants(id)
+                    .unwrap()
+                    .into_iter()
+                    .find(|g| matches!(g.kind(), GrantKind::Tool { name } if name == "read_file"))
+                    .expect("the profile grants read_file");
+                send(
+                    &p.runtime,
+                    &session(),
+                    Request::RevokeCapability {
+                        task_id: id,
+                        grant_id: grant.grant_id,
+                    },
+                )
+                .unwrap();
+            }
+        }
+    }
+
+    /// The names of the events that end the transition, in order, as they were written before
+    /// 0.16 (the order is unchanged: handoff 019a, item 1).
+    fn tail(self) -> &'static [&'static str] {
+        match self {
+            Row::StepEnd => &["step.finished", "task.state_changed"],
+            Row::Ask => &["question.asked", "step.finished", "task.state_changed"],
+            Row::ApprovalRequest => &["approval.requested", "task.state_changed"],
+            Row::Approve => &["approval.decided", "task.state_changed"],
+            Row::Reject => &[
+                "approval.decided",
+                "action.finished",
+                "step.finished",
+                "task.state_changed",
+            ],
+            Row::Answer => &["question.answered", "task.state_changed"],
+            Row::Revoke => &[
+                "grant.revoked",
+                "approval.invalidated",
+                "action.finished",
+                "step.finished",
+                "task.state_changed",
+            ],
+        }
+    }
+}
+
+/// The task as the store holds it, and as its events tell it.
+#[derive(Debug, PartialEq)]
+struct Story {
+    /// The state the task row holds.
+    row: String,
+    /// The state the last `task.state_changed` of the task names (`created` when none does).
+    told: String,
+    /// The names of the task's events, in order, with their positions.
+    events: Vec<(u64, String)>,
+}
+
+fn story(store: &Store, id: TaskId) -> Story {
+    let events = store.events_since(0, Some(id), 10_000).unwrap();
+    let told = events
+        .iter()
+        .filter_map(|e| match &e.record.event {
+            Event::TaskStateChanged { to, .. } => Some(to.clone()),
+            _ => None,
+        })
+        .next_back()
+        .unwrap_or_else(|| "created".to_owned());
+    Story {
+        row: store
+            .load_task(id)
+            .unwrap()
+            .unwrap()
+            .state
+            .name()
+            .to_owned(),
+        told,
+        events: events
+            .iter()
+            .map(|e| (e.position, e.record.event.name().to_owned()))
+            .collect(),
+    }
+}
+
+const CHILD_ROW: &str = "MIMLYS_ONE_WRITE_ROW";
+const CHILD_DIR: &str = "MIMLYS_ONE_WRITE_DIR";
+const CHILD_TASK: &str = "MIMLYS_ONE_WRITE_TASK";
+
+/// Runs the child (this binary, one test) with the crash point set, and returns when it aborted.
+fn kill_child(test: &str, env: &[(&str, String)], target: &str) {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+        .env("MIMLYS_CRASH_AT", target)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("running 1 test") && !stdout.contains("running 0 tests"),
+        "the child ran its test at {target}:\n{stdout}"
+    );
+    assert!(
+        !out.status.success() && !stdout.contains("test result"),
+        "the child was killed at {target}: {:?}\n{stdout}",
+        out.status
+    );
+}
+
+/// REQ-PERS-003 (RFC 019 decision 1; handoff 019a, item 1), the table's rows: the process is killed
+/// at each write of the transition, before and after its commit. After the kill the store is
+/// reopened: the task row and the events tell the same story (the state the row holds is the state
+/// the last `task.state_changed` names), as `task show` and `events` do; the transition is there
+/// whole (its new state, and its events, ending as they always ended) when its last write
+/// committed, and the task is as it was before otherwise. A start that recovers the task afterwards
+/// leaves the story whole.
+#[cfg(feature = "crash-injection")]
+#[test]
+fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
+    for row in ROWS {
+        for point in row.points() {
+            for phase in ["before", "after"] {
+                let target = format!("{point}.{phase}");
+                let dir = tempfile::tempdir().unwrap();
+                let data = dir.path().join("data");
+                let (from, to) = row.states();
+                // The setup: a task in the state the transition starts from.
+                let (id, before) = {
+                    let p = Proc::start(&data, row.decisions(), 1_000);
+                    let id = p.create(|_| {}).unwrap();
+                    if row.setup_runs_a_step() {
+                        p.step(id);
+                    }
+                    let before = story(&p.store, id);
+                    assert_eq!(before.row, from, "{row:?}: the state it starts from");
+                    assert_eq!(before.told, before.row, "{row:?}: the setup's own story");
+                    (id, before)
+                };
+                kill_child(
+                    "store::one_write_tests::one_write_child",
+                    &[
+                        (CHILD_ROW, format!("{row:?}")),
+                        (CHILD_DIR, data.to_string_lossy().into_owned()),
+                        (CHILD_TASK, id.to_string()),
+                    ],
+                    &target,
+                );
+                let p = Proc::start(&data, vec![], 9_000_000);
+                let after = story(&p.store, id);
+                // The same story, from the row and from the events (`task show` and `events`).
+                assert_eq!(after.row, after.told, "{row:?} {target}: {after:?}");
+                let shown = p.runtime.get_task(id).unwrap().task.state.name().to_owned();
+                assert_eq!(shown, after.row, "{row:?} {target}: task show");
+                let last = *row.points().last().unwrap();
+                if *point == last && phase == "after" {
+                    // Whole: the new state, and the events of the transition in their order.
+                    assert_eq!(after.row, to, "{row:?} {target}");
+                    let names: Vec<&str> = after.events.iter().map(|(_, n)| n.as_str()).collect();
+                    assert!(
+                        names.ends_with(row.tail()),
+                        "{row:?} {target}: {names:?} does not end with {:?}",
+                        row.tail()
+                    );
+                } else {
+                    // Not yet: the state it started from. An earlier write of a transition that
+                    // has several may have committed its own record and event.
+                    assert_eq!(after.row, from, "{row:?} {target}: {after:?}");
+                    // What was there is there, and no change of state is told that did not happen.
+                    assert_eq!(
+                        after.events[..before.events.len()],
+                        before.events[..],
+                        "{row:?} {target}"
+                    );
+                    let new: Vec<&str> = after.events[before.events.len()..]
+                        .iter()
+                        .map(|(_, n)| n.as_str())
+                        .collect();
+                    assert!(
+                        !new.contains(&"task.state_changed"),
+                        "{row:?} {target}: a change of state no state shows: {new:?}"
+                    );
+                    if *point == last {
+                        assert!(
+                            !new.contains(&"step.finished") || *point != "step_outcome",
+                            "{row:?} {target}: {new:?}"
+                        );
+                    }
+                }
+                // Positions follow one another: nothing was written out of order.
+                for (i, (position, _)) in after.events.iter().enumerate() {
+                    assert_eq!(*position, i as u64 + 1, "{row:?} {target}");
+                }
+                // The next start recovers what it must, and the story stays whole.
+                p.recover(9_500_000);
+                let recovered = story(&p.store, id);
+                assert_eq!(recovered.row, recovered.told, "{row:?} {target}: recovered");
+            }
+        }
+    }
+}
+
+/// The child of the test above: runs the transition under `MIMLYS_CRASH_AT`.
+#[cfg(feature = "crash-injection")]
+#[test]
+fn one_write_child() {
+    let Ok(row) = std::env::var(CHILD_ROW) else {
+        return;
+    };
+    let data = std::env::var(CHILD_DIR).unwrap();
+    let id = TaskId::from_uuid(std::env::var(CHILD_TASK).unwrap().parse().unwrap());
+    let row = *ROWS
+        .iter()
+        .find(|r| format!("{r:?}") == row)
+        .expect("a row of the table");
+    // The model is asked only by the rows that run a step in the child.
+    let decisions = if row.setup_runs_a_step() {
+        vec![]
+    } else {
+        row.decisions()
+    };
+    let p = Proc::start(Path::new(&data), decisions, 5_000_000);
+    row.act(&p, id);
+}
+
+/// REQ-PERS-003 (handoff 019a, item 1): the order of events is as it was. Each row runs to its
+/// end without a kill; the task's events are these names in this order, at positions 1, 2, 3 …:
+/// the sequence of 0.15.0 (the lists are the ones that release wrote for the same scenarios, and
+/// this test passes on its code as it does on this).
+#[test]
+fn req_pers_003_the_order_of_events_is_unchanged() {
+    /// A task made, held no longer, and its first step begun.
+    const BEGUN: [&str; 5] = [
+        "task.created",
+        "workspace.materialized",
+        "workspace.snapshot",
+        "task.state_changed",
+        "step.started",
+    ];
+    let with = |rest: &[&'static str]| -> Vec<&'static str> {
+        BEGUN.iter().chain(rest).copied().collect()
+    };
+    let waiting_for_approval = [
+        "action.proposed",
+        "decision.received",
+        "approval.requested",
+        "task.state_changed",
+    ];
+    let golden: [(Row, Vec<&str>); 7] = [
+        (
+            Row::StepEnd,
+            with(&["decision.received", "step.finished", "task.state_changed"]),
+        ),
+        (
+            Row::Ask,
+            with(&[
+                "decision.received",
+                "question.asked",
+                "step.finished",
+                "task.state_changed",
+            ]),
+        ),
+        (Row::ApprovalRequest, with(&waiting_for_approval)),
+        (
+            Row::Approve,
+            with(
+                &[
+                    &waiting_for_approval[..],
+                    &["approval.decided", "task.state_changed"],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            Row::Reject,
+            with(
+                &[
+                    &waiting_for_approval[..],
+                    &[
+                        "approval.decided",
+                        "action.finished",
+                        "step.finished",
+                        "task.state_changed",
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            Row::Answer,
+            with(&[
+                "decision.received",
+                "question.asked",
+                "step.finished",
+                "task.state_changed",
+                "question.answered",
+                "task.state_changed",
+            ]),
+        ),
+        (
+            Row::Revoke,
+            with(
+                &[
+                    &waiting_for_approval[..],
+                    &[
+                        "grant.revoked",
+                        "approval.invalidated",
+                        "action.finished",
+                        "step.finished",
+                        "task.state_changed",
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+    ];
+    for (row, expected) in golden {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let p = Proc::start(&data, row.decisions(), 1_000);
+        let id = p.create(|_| {}).unwrap();
+        // The first step is the transition itself (the first three rows) or the setup of it.
+        p.step(id);
+        if row.setup_runs_a_step() {
+            row.act(&p, id);
+        }
+        let told = story(&p.store, id);
+        let names: Vec<&str> = told.events.iter().map(|(_, n)| n.as_str()).collect();
+        assert_eq!(names, expected, "{row:?}");
+        for (i, (position, _)) in told.events.iter().enumerate() {
+            assert_eq!(*position, i as u64 + 1, "{row:?}");
+        }
+        assert_eq!(told.row, told.told, "{row:?}");
+    }
+}
+
+/// REQ-PERS-003 (RFC 019 decision 2): a task exists with the snapshot it starts from, or it does
+/// not exist. The process is killed at the write of the creation, before and after its commit, for
+/// a copy and for a fork. After the reopening, no task is without its starting snapshot (`base` for
+/// a copy, `fork` for a fork); before the commit there is no row of the task anywhere (none of its
+/// workspace's state, grants, events or snapshot); after it, all of them, and the events in their
+/// order.
+#[cfg(feature = "crash-injection")]
+#[test]
+fn req_pers_003_a_killed_creation_is_whole_or_absent() {
+    for fork in [false, true] {
+        for phase in ["before", "after"] {
+            let target = format!("create_task.{phase}");
+            let dir = tempfile::tempdir().unwrap();
+            let data = dir.path().join("data");
+            let source = {
+                let p = Proc::start(&data, vec![complete()], 1_000);
+                let id = p.create(|_| {}).unwrap();
+                if fork {
+                    p.step(id);
+                }
+                id
+            };
+            kill_child(
+                "store::one_write_tests::creation_child",
+                &[
+                    (CHILD_DIR, data.to_string_lossy().into_owned()),
+                    (
+                        CHILD_TASK,
+                        if fork {
+                            source.to_string()
+                        } else {
+                            String::new()
+                        },
+                    ),
+                ],
+                &target,
+            );
+            let store = crate::sqlite::open(&data).unwrap();
+            let tasks = store.list_tasks().unwrap();
+            let made: Vec<_> = tasks.iter().filter(|t| t.task_id != source).collect();
+            // No task is without the snapshot it starts from.
+            for task in &tasks {
+                let snapshots = store.load_snapshots(task.task_id).unwrap();
+                assert!(
+                    snapshots
+                        .iter()
+                        .any(|s| matches!(s.reason, SnapshotReason::Base | SnapshotReason::Fork)),
+                    "{target} fork={fork}: {} has no starting snapshot",
+                    task.task_id
+                );
+                assert_eq!(
+                    store.load_workspace_state(task.task_id).unwrap(),
+                    Some(WorkspaceState::Active)
+                );
+            }
+            if phase == "before" {
+                assert!(
+                    made.is_empty(),
+                    "{target} fork={fork}: a task without its commit"
+                );
+                // Nothing of the creation's is anywhere: no event of a task that is not there.
+                for event in store.events_since(0, None, 10_000).unwrap() {
+                    assert!(
+                        event.record.task_id.is_none_or(|t| t == source),
+                        "{target} fork={fork}: an event of a task that does not exist"
+                    );
+                }
+            } else {
+                assert_eq!(made.len(), 1, "{target} fork={fork}");
+                let id = made[0].task_id;
+                let reason = if fork {
+                    SnapshotReason::Fork
+                } else {
+                    SnapshotReason::Base
+                };
+                let snapshots = store.load_snapshots(id).unwrap();
+                assert_eq!(snapshots.len(), 1);
+                assert_eq!(snapshots[0].reason, reason);
+                let names: Vec<String> = store
+                    .events_since(0, Some(id), 100)
+                    .unwrap()
+                    .iter()
+                    .map(|e| e.record.event.name().to_owned())
+                    .collect();
+                assert_eq!(
+                    names,
+                    [
+                        "task.created",
+                        "workspace.materialized",
+                        "workspace.snapshot"
+                    ]
+                );
+                assert_eq!(store.load_grants(id).unwrap().is_empty(), false);
+            }
+        }
+    }
+}
+
+/// The child of the test above: a creation under `MIMLYS_CRASH_AT`, a copy of the project or, with
+/// `MIMLYS_ONE_WRITE_TASK`, a fork of that task.
+#[cfg(feature = "crash-injection")]
+#[test]
+fn creation_child() {
+    let Ok(data) = std::env::var(CHILD_DIR) else {
+        return;
+    };
+    let source = std::env::var(CHILD_TASK).unwrap_or_default();
+    let p = Proc::start(Path::new(&data), vec![], 5_000_000);
+    let made = p.create(|r| {
+        r.hold = true;
+        if source.is_empty() {
+            // Another project: the first task, still held, is not in the way of a copy.
+            r.scope.root = "/home/u/other".into();
+        } else {
+            r.from_task = Some(TaskId::from_uuid(source.parse().unwrap()));
+        }
+    });
+    // The creation is killed before this returns; a child that is not has made nothing it names.
+    drop(made);
+}

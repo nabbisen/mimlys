@@ -166,12 +166,7 @@ pub(crate) fn base_of(
 
 /// A task created whole: its row, its grants, the base snapshot of an empty tree and
 /// `task.created`, in one write.
-pub(crate) fn create(
-    store: &crate::sqlite::Store,
-    fx: &Fx,
-    task: &Task,
-    grants: &[Grant],
-) {
+pub(crate) fn create(store: &crate::sqlite::Store, fx: &Fx, task: &Task, grants: &[Grant]) {
     let base = base_of(store, fx, task);
     store
         .create_task(
@@ -1832,5 +1827,287 @@ fn req_pers_005_the_sweep_removes_only_a_blob_file_without_a_row() {
             .unwrap()
             .removed
             .is_empty()
+    );
+}
+
+/// REQ-PERS-003: every write that carries the task commits all the events it is given in one
+/// transaction, and a creation commits the task, its grants, its starting snapshot, its
+/// workspace's state and its events in one.
+#[test]
+fn req_pers_003_a_write_with_several_events_is_one_transaction() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::sqlite::open(&dir.path().join("data")).unwrap();
+    let fx = Fx::new();
+    let transactions = || store.transactions.load(SeqCst);
+    let events_of = |task: &mimlys_core::task::Task| {
+        store
+            .events_since(0, Some(task.task_id), 1_000)
+            .unwrap()
+            .len()
+    };
+
+    // The creation: one transaction for the task, its grants, the snapshot, the state, the events.
+    let task = fx.task();
+    let base = base_of(&store, &fx, &task);
+    let grant = mimlys_core::grant::Grant::issue(
+        mimlys_core::ids::GrantId::new(&fx.ids),
+        task.task_id,
+        GrantKind::Tool {
+            name: "read_file".into(),
+        },
+        Actor::Runtime,
+        fx.now(),
+        None,
+    );
+    let n = transactions();
+    store
+        .create_task(
+            &task,
+            &[grant],
+            &base,
+            &[],
+            &[
+                fx.event(
+                    &task,
+                    Event::TaskCreated {
+                        plan_first: false,
+                        effort: None,
+                    },
+                ),
+                fx.event(&task, Event::WorkspaceMaterialized),
+                fx.event(
+                    &task,
+                    Event::WorkspaceSnapshot {
+                        snapshot_id: base.snapshot_id,
+                        reason: "base".into(),
+                    },
+                ),
+            ],
+        )
+        .unwrap();
+    assert_eq!(transactions() - n, 1, "a creation");
+    assert_eq!(events_of(&task), 3);
+    assert_eq!(store.load_snapshots(task.task_id).unwrap(), [base.clone()]);
+    assert_eq!(store.load_grants(task.task_id).unwrap().len(), 1);
+    assert_eq!(
+        store.load_workspace_state(task.task_id).unwrap(),
+        Some(mimlys_core::snapshot::WorkspaceState::Active)
+    );
+    // A snapshot that is another task's is refused, and nothing of the creation is written.
+    let other = fx.task();
+    let strange = base_of(&store, &fx, &task);
+    let n = transactions();
+    assert!(matches!(
+        store.create_task(&other, &[], &strange, &[], &[]),
+        Err(PersistenceError::Ordering { .. })
+    ));
+    assert_eq!(
+        (transactions(), store.load_task(other.task_id).unwrap()),
+        (n, None)
+    );
+
+    // A task's transition with its two events.
+    let running = task
+        .transition(
+            TaskInput::Resume {
+                extend: None,
+                ceiling: mimlys_core::task::ExtensionCeiling {
+                    max_steps: 200,
+                    max_deadline: task.deadline,
+                },
+            },
+            fx.now(),
+        )
+        .unwrap();
+    let before = (transactions(), events_of(&task));
+    store
+        .record_task_transition(
+            &running,
+            &[
+                fx.event(&task, Event::TaskPauseRequested),
+                fx.event(&task, Event::TaskPauseRequested),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        (transactions() - before.0, events_of(&task) - before.1),
+        (1, 2)
+    );
+
+    // A step's end with the state's change.
+    let mut step = Step::start(StepId::new(&fx.ids), task.task_id, 0, fx.now());
+    store
+        .record_step_started(&step, &fx.event(&task, Event::StepStarted))
+        .unwrap();
+    step.finish(StepOutcome::Continued, fx.now());
+    let before = (transactions(), events_of(&task));
+    store
+        .record_step_outcome(
+            &step,
+            &running,
+            &[
+                fx.event(
+                    &task,
+                    Event::StepFinished {
+                        outcome: StepOutcome::Continued,
+                    },
+                ),
+                fx.event(&task, Event::StepStarted),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        (transactions() - before.0, events_of(&task) - before.1),
+        (1, 2)
+    );
+
+    // A question: the question, the step that asked, the task's wait, three events.
+    let asking = Step::start(StepId::new(&fx.ids), task.task_id, 1, fx.now());
+    let mut question = mimlys_core::question::Question::ask(
+        mimlys_core::ids::QuestionId::new(&fx.ids),
+        task.task_id,
+        asking.step_id,
+        "which?",
+        fx.now(),
+        None,
+    );
+    let waiting = running
+        .transition(
+            TaskInput::NeedsUser(PendingItem::Question {
+                question_id: question.question_id,
+            }),
+            fx.now(),
+        )
+        .unwrap();
+    assert_eq!(
+        waiting.state,
+        TaskState::WaitingUser {
+            wait_kind: WaitKind::Question
+        }
+    );
+    let before = (transactions(), events_of(&task));
+    store
+        .record_question(
+            &asking,
+            &waiting,
+            &question,
+            &[
+                fx.event(&task, Event::StepStarted),
+                fx.event(&task, Event::StepStarted),
+                fx.event(&task, Event::StepStarted),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        (transactions() - before.0, events_of(&task) - before.1),
+        (1, 3)
+    );
+    assert_eq!(store.load_steps(task.task_id).unwrap().len(), 2);
+    assert!(store.load_pending_question(task.task_id).unwrap().is_some());
+
+    // The answer, with the state's change.
+    question.answer("this", Actor::Runtime, fx.now()).unwrap();
+    let back = waiting
+        .transition(TaskInput::UserDecided, fx.now())
+        .unwrap();
+    let before = (transactions(), events_of(&task));
+    store
+        .record_question_update(
+            &back,
+            &question,
+            &[
+                fx.event(&task, Event::StepStarted),
+                fx.event(&task, Event::StepStarted),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        (transactions() - before.0, events_of(&task) - before.1),
+        (1, 2)
+    );
+    assert_eq!(
+        store.load_task(task.task_id).unwrap().unwrap().state,
+        TaskState::Running
+    );
+
+    // The approval's request and decision, each with the state's change.
+    let action = fx.action(&back, &step, EffectKind::WorkspaceWrite, true);
+    let waiting_action = action
+        .clone()
+        .transition(ActionInput::RequireApproval, fx.now())
+        .unwrap();
+    let mut approval = ApprovalRequest::new(
+        mimlys_core::ids::ApprovalId::new(&fx.ids),
+        task.task_id,
+        action.action_id,
+        action.content().action_hash().clone(),
+        hash_bytes(b"grants"),
+        Rendered { lines: vec![] },
+        None,
+        fx.now(),
+        None,
+    );
+    store
+        .record_proposed(&step, &action, &fx.event(&task, Event::ActionProposed))
+        .unwrap();
+    let waiting = back
+        .transition(
+            TaskInput::NeedsUser(PendingItem::Approval {
+                action_id: action.action_id,
+            }),
+            fx.now(),
+        )
+        .unwrap();
+    let before = (transactions(), events_of(&task));
+    store
+        .record_approval_request(
+            &waiting,
+            &waiting_action,
+            &approval,
+            &[
+                fx.event(&task, Event::StepStarted),
+                fx.event(&task, Event::StepStarted),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        (transactions() - before.0, events_of(&task) - before.1),
+        (1, 2)
+    );
+    approval
+        .decide(
+            UserDecision::Approve { note: None },
+            Actor::Runtime,
+            fx.now(),
+        )
+        .unwrap();
+    let running = waiting
+        .transition(TaskInput::UserDecided, fx.now())
+        .unwrap();
+    let before = (transactions(), events_of(&task));
+    store
+        .record_approval_decision(
+            &running,
+            &approval,
+            &[
+                fx.event(
+                    &task,
+                    Event::ApprovalDecided {
+                        approval_id: approval.approval_id,
+                        decision: ApprovalDecision::Approved,
+                    },
+                ),
+                fx.event(&task, Event::StepStarted),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        (transactions() - before.0, events_of(&task) - before.1),
+        (1, 2)
+    );
+    assert_eq!(
+        store.load_task(task.task_id).unwrap().unwrap().state,
+        TaskState::Running
     );
 }

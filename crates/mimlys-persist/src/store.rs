@@ -1472,3 +1472,6 @@ mod plan_first_tests;
 
 #[cfg(test)]
 mod request_tests;
+
+#[cfg(test)]
+mod one_write_tests;

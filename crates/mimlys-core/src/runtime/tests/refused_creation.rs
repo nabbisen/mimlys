@@ -126,7 +126,9 @@ fn req_task_001_after_the_task_is_recorded_the_workspace_is_its_own() {
     assert_eq!(snapshots.len(), 1);
     assert_eq!(snapshots[0].reason, crate::snapshot::SnapshotReason::Base);
     assert_eq!(
-        h.persistence.load_workspace_state(tasks[0].task_id).unwrap(),
+        h.persistence
+            .load_workspace_state(tasks[0].task_id)
+            .unwrap(),
         Some(crate::snapshot::WorkspaceState::Active)
     );
 }
@@ -158,7 +160,11 @@ fn req_pers_003_a_creation_is_one_write_with_its_events_in_order() {
         .collect();
     assert_eq!(
         names,
-        ["task.created", "workspace.materialized", "workspace.snapshot"]
+        [
+            "task.created",
+            "workspace.materialized",
+            "workspace.snapshot"
+        ]
     );
 }
 

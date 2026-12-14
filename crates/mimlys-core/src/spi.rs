@@ -2031,6 +2031,14 @@ pub mod fake {
             }
         }
 
+        /// Drops the task's snapshots, with their references, as a store that an older release
+        /// left after a kill between the task's record and its base snapshot has none (RFC 019
+        /// decision 2).
+        pub fn forget_snapshots(&self, task_id: TaskId) {
+            let mut inner = self.inner.lock().expect("fake lock");
+            inner.snapshots.retain(|s| s.task_id != task_id);
+        }
+
         /// Drops the effort level of the task's record, as a store written before 0.13 holds it:
         /// the record reads as `standard` (REQ-TASK-013).
         pub fn forget_effort(&self, task_id: TaskId) {

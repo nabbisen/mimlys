@@ -14,9 +14,7 @@ use crate::ids::{ActionId, GrantId, SnapshotId, TaskId};
 use crate::limits::{LIM_D4_TEXT_CHARS, LIM_T5_DEADLINE_MS_RANGE, LIM_X1_RUNNING_TASKS};
 use crate::question::Question;
 use crate::rejection::RejectionCode;
-use crate::snapshot::{
-    Footprint, Promotion, PromotionPlan, PromotionState, SnapshotRecord,
-};
+use crate::snapshot::{Footprint, Promotion, PromotionPlan, PromotionState, SnapshotRecord};
 use crate::spi::{EditedPaths, Metrics, PositionedEvent, TaskSummary};
 use crate::step::{Budgets, StepOutcome, StepResult};
 use crate::task::{
@@ -696,7 +694,9 @@ impl Runtime {
         )?;
         // The task is recorded: the workspace is its own.
         creation.recorded();
-        self.deps.workspaces.seal(prepared_base.record.snapshot_id)?;
+        self.deps
+            .workspaces
+            .seal(prepared_base.record.snapshot_id)?;
         if request.hold {
             return Ok(task);
         }
@@ -721,11 +721,13 @@ impl Runtime {
         }
         let snapshots = self.deps.persistence.load_snapshots(task_id)?;
         let record = match snapshot_id {
-            Some(id) => snapshots.iter().find(|s| s.snapshot_id == id).cloned().ok_or(
-                RuntimeError::NotFound {
+            Some(id) => snapshots
+                .iter()
+                .find(|s| s.snapshot_id == id)
+                .cloned()
+                .ok_or(RuntimeError::NotFound {
                     what: "snapshot".into(),
-                },
-            )?,
+                })?,
             // No snapshot named, and none to be found: a task that an older release left without
             // its starting snapshot (RFC 019 decision 2).
             None => snapshots
