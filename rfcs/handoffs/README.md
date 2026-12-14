@@ -84,6 +84,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | Order | Handoff | RFC | Depends on |
 |---|---|---|---|
 | 1 | [019a One transition, one write; a creation whole or absent](./019a-one-transition-one-write/implementation-handoff.md) | [RFC 019](../accepted/019-the-contract-kept.md) | — |
+| 2 | [019a-2 After review: one write per verb that ends pending work (`reject`, a revoke, `task cancel`)](./019a-one-transition-one-write/implementation-handoff.md#after-review-019a-2) | RFC 019 | 019a |
 
 ## Release 0.15
 

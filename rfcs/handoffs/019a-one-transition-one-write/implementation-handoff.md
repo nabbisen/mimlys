@@ -1,6 +1,6 @@
 # Handoff 019a — One transition, one write; a creation whole or absent (release 0.16, phase 1)
 
-**Status (2026-12-14):** open.
+**Status (2026-12-14): items 1 to 3 landed at `34d4680`** (#316; `.git-exclude/reviewed/handoff-019a/README.md`). **019a-2 is open** (below).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decisions 1 and 2. **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14.
 
@@ -111,3 +111,57 @@ Run each, and report what fails:
   - the mutations' results;
   - CI's run with every skip counted against its baseline.
 - **Open PRs and branches** named, with why each is open (the common rules).
+
+## After review: 019a-2
+
+**Status (2026-12-14):** open. **From.** The review of 019a (`.git-exclude/reviewed/handoff-019a/README.md`), which answers the request's four questions. Question 1 is this section's work.
+
+**Specification** (amended before this section): REQ-PERS-003, the sentence "A person's verb that ends pending work is one write"; external design §16.2, the same sentence.
+
+**Purpose.**
+- After 019a, every state has its event. But `reject`, a revoke that withdraws an approval in use, and `task cancel` are still several writes:
+  - the approval's decision;
+  - each action's end;
+  - the step's outcome with the task's state.
+- **A kill between them** leaves a task `waiting_user` with its approval decided and nothing pending.
+  - `approve`, `reject` and the expiry then have nothing to act on, and only `task cancel` gets the task out.
+  - A person who rejected an action, expecting the model to be told, loses the task instead.
+- This is the defect 019a was for, at the scale of a verb rather than a row.
+- **Why now:** it widens `Persistence`, which 1.0 freezes.
+
+### Items
+
+1. **One write per verb that ends pending work.**
+   - **`reject`:** the approval's decision, the action's terminal status (`action.finished`), the step's outcome and the task's new state, with `approval.decided`, `action.finished`, `step.finished` and `task.state_changed`, in that order, in one transaction.
+   - **A revoke that withdraws an approval in use** (`rebind_pending_approval`, the `used_by` branch): the same, with `approval.invalidated` in place of `approval.decided`.
+   - **`task cancel` with no step in flight** (`cancel_idle_task`): the pending approval invalidated, every action it ends and their steps, and the task `cancelled`, with their events, in one transaction. This is the shape the plan's wait already has (`finish_plan_step`).
+   - **A question** a cancel leaves pending: say what the code does with it today. If it is written in its own transaction, it joins the write.
+   - **The shape is yours.** One method that takes the task, the approvals, the actions, the steps and the events of one verb serves all three, and keeps `Persistence` small. Do not add one method per verb.
+   - **What the three verbs leave once committed, and the order of events, are unchanged.** Only the number of transactions changes.
+2. **A task an older release left stuck.** A store from 0.15 can hold a task `waiting_user` whose approval was decided and that has nothing pending.
+   - Say what `approve`, `reject`, `task show` and `status` answer on it today.
+   - Where one of them is not plain, it says, with the kind `state`: `task <id> waits for a decision that was already made: its last write was interrupted (by a release before 0.16). Cancel it: mimlys task cancel <id>`.
+   - `task cancel` must work on it. Test it.
+3. **The CHANGELOG** (Unreleased, Fixed): the three verbs are one write each. **For integrators:** `Persistence`'s change.
+
+### Tests
+
+- **REQ-PERS-003, a verb:** for `reject`, the revoke and `task cancel` (with an approval pending, and with an action running when the cancel's step has ended), kill at each commit point of the verb, before and after. After reopening, either the task is as before the verb, with its approval pending, or the verb is whole. Use the kill test of 019a (`one_write_tests.rs`), which now has rows for these.
+- **The older store:** a fixture with a task `waiting_user` whose approval is decided and nothing pending, made from the binary as in 019a. Check the messages of item 2, and that `task cancel` then `task delete` work.
+- **The order of events:** 019a's golden list is unchanged for the three verbs.
+
+### Mutations
+
+Run each, and report what fails:
+1. `reject`'s approval decision written in its own transaction again;
+2. `task cancel`'s approval invalidation written in its own transaction again;
+3. the revoke's `action.finished` written after the step's outcome, in its own transaction.
+
+### Return
+
+- **The review request** at `.git-exclude/review-requests/019a-2-one-write-per-verb/README.md`, with:
+  - the `Persistence` trait before and after;
+  - what item 2 found today, before and after;
+  - the mutations' results;
+  - CI's run with every skip counted against its baseline.
+- **Open PRs and branches** named, with why each is open.
