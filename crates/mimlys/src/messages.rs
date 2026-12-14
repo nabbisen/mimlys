@@ -2375,6 +2375,13 @@ fn without_kind_words<'a>(kind: &str, message: &'a str) -> &'a str {
 pub fn recovered(task_id: &str, disposition: &str, state: &str) -> String {
     format!("recovered task {task_id}: {disposition}, now {state}")
 }
+/// The line `task show` prints under the state of a task that waits for an approval whose
+/// decision was already made (a write of a release before 0.16 was interrupted; handoff 019a-3).
+pub fn decision_already_made_line(task_id: &str) -> String {
+    format!(
+        "          its approval was already decided: its last write was interrupted (by a release before 0.16). Cancel it: mimlys task cancel {task_id}"
+    )
+}
 /// The task view's header.
 pub fn show_lines(
     view: &mimlys_core::runtime::TaskView,
@@ -2396,6 +2403,11 @@ pub fn show_lines(
         format!("steps     {} of {}", t.counters.steps, t.budgets.steps),
         format!("deadline  {}", t.deadline.to_rfc3339()),
     ];
+    // A task a release before 0.16 left waiting for a decision that was already made, said
+    // under its state (handoff 019a-3); `--json` shows the store as it is.
+    if view.decision_already_made {
+        lines.insert(2, decision_already_made_line(&t.task_id.to_string()));
+    }
     // What the task cost, and the level it runs at (REQ-OBS-010).
     lines.extend(cost_lines(view, backend_context_chars));
     if let Some(waiting) = &view.waiting {

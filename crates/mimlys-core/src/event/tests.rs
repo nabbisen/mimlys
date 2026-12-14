@@ -93,6 +93,9 @@ fn every_event() -> Vec<Event> {
         Event::QuestionAnswered {
             question_id: QuestionId::new(&ids),
         },
+        Event::QuestionWithdrawn {
+            question_id: QuestionId::new(&ids),
+        },
         Event::GrantIssued {
             grant_id: GrantId::new(&ids),
         },
@@ -196,6 +199,7 @@ fn req_obs_001_event_vocabulary_matches_ed_17_1() {
             "approval.invalidated",
             "question.asked",
             "question.answered",
+            "question.withdrawn",
             "grant.issued",
             "grant.revoked",
             "workspace.materialized",

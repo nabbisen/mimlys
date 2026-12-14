@@ -370,6 +370,9 @@ pub enum InvalidationReason {
     GrantsChanged,
     /// A grant the action used was revoked.
     GrantRevoked,
+    /// The task was cancelled while the request waited (from 0.16; a cancel before recorded
+    /// `grants_changed`; handoff 019a-3).
+    TaskCancelled,
 }
 
 /// An approval operation was refused.

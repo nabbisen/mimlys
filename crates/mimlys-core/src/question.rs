@@ -19,6 +19,8 @@ pub enum QuestionStatus {
     Answered,
     /// Expired.
     Expired,
+    /// The task was cancelled while the question waited (from 0.16; handoff 019a-3).
+    Withdrawn,
 }
 
 /// A question operation was refused.
@@ -56,7 +58,7 @@ pub struct Question {
     pub answer: Option<String>,
     /// Who answered.
     pub answered_by: Option<Actor>,
-    /// When answered or expired.
+    /// When answered, expired or withdrawn.
     pub answered_at: Option<Instant>,
 }
 
@@ -102,6 +104,17 @@ impl Question {
         self.answered_by = Some(by);
         self.answered_at = Some(now);
         self.status = QuestionStatus::Answered;
+        Ok(())
+    }
+
+    /// Withdraws a pending question: the task that waited for it was cancelled (external design
+    /// §10.3; handoff 019a-3).
+    pub fn withdraw(&mut self, now: Instant) -> Result<(), QuestionError> {
+        if self.status != QuestionStatus::Pending {
+            return Err(QuestionError::NotPending);
+        }
+        self.status = QuestionStatus::Withdrawn;
+        self.answered_at = Some(now);
         Ok(())
     }
 

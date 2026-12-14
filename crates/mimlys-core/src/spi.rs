@@ -2003,6 +2003,11 @@ pub mod fake {
             self.failing.lock().expect("fake lock").insert(name);
         }
 
+        /// The write method `name` works again (a failure that passed).
+        pub fn heal_write(&self, name: &'static str) {
+            self.failing.lock().expect("fake lock").remove(name);
+        }
+
         /// The store holds `text` as a record of `kind` of the task, as it would a record that a
         /// newer release wrote: it is returned by `raw_records` and by nothing typed.
         pub fn hold_raw(&self, task_id: TaskId, kind: crate::newer::RecordKind, text: &str) {
@@ -2700,7 +2705,7 @@ pub mod fake {
             &self,
             task: &Task,
             action: &Action,
-            approval: &ApprovalRequest,
+            approvals: &[ApprovalRequest],
             events: &[EventRecord],
         ) -> Result<(), PersistenceError> {
             self.write("approval_request", |i| {
@@ -2711,9 +2716,11 @@ pub mod fake {
                     "approval_request",
                 )?;
                 upsert(&mut i.actions, action, |a| a.action_id == action.action_id);
-                upsert(&mut i.approvals, approval, |a| {
-                    a.approval_id == approval.approval_id
-                });
+                for approval in approvals {
+                    upsert(&mut i.approvals, approval, |a| {
+                        a.approval_id == approval.approval_id
+                    });
+                }
                 upsert(&mut i.tasks, task, |t| t.task_id == task.task_id);
                 i.events.extend(events.iter().cloned());
                 Ok(())
@@ -3387,11 +3394,14 @@ pub trait Persistence: PersistenceRead {
 
     /// Line 3: an approval request, with the task as it is now (waiting, or unchanged when a
     /// grant change asks again) and the events that record it, in one write (REQ-PERS-003).
+    /// `approvals` holds the requests this write puts down, in order: the one new request, or,
+    /// when a grant change asks again, the request withdrawn (`invalidated`) first and then the
+    /// new one, so that no kill leaves the action with neither (handoff 019a-3).
     fn record_approval_request(
         &self,
         task: &Task,
         action: &Action,
-        approval: &ApprovalRequest,
+        approvals: &[ApprovalRequest],
         events: &[EventRecord],
     ) -> Result<(), PersistenceError>;
 

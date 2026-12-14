@@ -195,6 +195,7 @@ fn view_of(
         unreadable,
         unreadable_kind,
         rollback_failed,
+        decision_already_made: false,
         waiting: None,
         stalled: None,
         effort,
@@ -280,6 +281,18 @@ pub(super) fn show_task(
         split::<ApprovalRequest>(persistence, RecordKind::Approval, task_id, &mut newer)?;
     let questions = split::<Question>(persistence, RecordKind::Question, task_id, &mut newer)?;
     let plans = split::<PlanVersion>(persistence, RecordKind::Plan, task_id, &mut newer)?;
+    // A task that waits for an approval when the store holds none that is pending or approved:
+    // its decision was made and the write that should have followed was interrupted. An approval
+    // record this release cannot read might be the pending one: then nothing is said.
+    let decision_already_made = matches!(
+        task.state,
+        TaskState::WaitingUser {
+            wait_kind: WaitKind::Approval
+        }
+    ) && !newer.iter().any(|n| n.kind == RecordKind::Approval)
+        && !approvals
+            .iter()
+            .any(|a| matches!(a.status, ApprovalStatus::Pending | ApprovalStatus::Approved));
     let parts = Parts {
         pending_approval: match task.pending {
             Some(PendingItem::Approval { .. }) => approvals
@@ -316,7 +329,8 @@ pub(super) fn show_task(
             }
         }
     }
-    let view = view_of(persistence, workspaces, now, task, parts)?;
+    let mut view = view_of(persistence, workspaces, now, task, parts)?;
+    view.decision_already_made = decision_already_made;
     Ok(TaskShown::Whole {
         view: Box::new(view),
         newer,

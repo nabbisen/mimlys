@@ -304,7 +304,7 @@ pub(crate) fn sequence_with(
             .record_approval_request(
                 &waiting,
                 &action,
-                &approval,
+                std::slice::from_ref(&approval),
                 &[fx.event(
                     &waiting,
                     Event::ApprovalRequested {
@@ -2248,7 +2248,7 @@ fn req_pers_003_a_write_with_several_events_is_one_transaction() {
         .record_approval_request(
             &waiting,
             &waiting_action,
-            &approval,
+            std::slice::from_ref(&approval),
             &[
                 fx.event(&task, Event::StepStarted),
                 fx.event(&task, Event::StepStarted),

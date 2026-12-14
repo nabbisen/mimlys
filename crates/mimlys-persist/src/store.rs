@@ -895,7 +895,7 @@ impl Persistence for Store {
         &self,
         task: &Task,
         action: &Action,
-        approval: &ApprovalRequest,
+        approvals: &[ApprovalRequest],
         events: &[EventRecord],
     ) -> Result<(), PersistenceError> {
         self.transaction("approval_request", |tx| {
@@ -906,7 +906,9 @@ impl Persistence for Store {
                 "approval_request",
             )?;
             upsert_action(tx, action)?;
-            upsert_approval(tx, approval)?;
+            for approval in approvals {
+                upsert_approval(tx, approval)?;
+            }
             upsert_task(tx, task)?;
             append_events(tx, events)
         })

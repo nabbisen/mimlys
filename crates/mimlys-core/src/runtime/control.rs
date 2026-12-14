@@ -90,6 +90,11 @@ pub struct TaskView {
     /// workspace was not rolled back: from the halt's event.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rollback_failed: bool,
+    /// Set by `task show` when the task waits for an approval and the store holds none that is
+    /// `pending` or `approved`: a release before 0.16 left it so by a write that was interrupted
+    /// (handoff 019a-3). Only the text form says it; the JSON shows the store as it is.
+    #[serde(skip)]
+    pub decision_already_made: bool,
     /// What the task's execution or model request waits for among the user's runtimes (RFC 013;
     /// external design §19.3), while it waits. The runtime does not know it: the host that reads
     /// the registry fills it in. The task is `running` meanwhile.
@@ -1351,14 +1356,59 @@ impl Runtime {
             self.forget_task(task_id);
             return Ok(after);
         }
+        let persistence = &self.deps.persistence;
+        // A task that waits for the user's answer: the question it withdraws and the task's new
+        // state are one write, with `question.withdrawn` then `task.state_changed` (REQ-PERS-003;
+        // handoff 019a-3). A kill leaves the task waiting with its question pending, or
+        // cancelled with it withdrawn. A question a release before 0.16 left pending is not
+        // rewritten (REQ-PERS-010): only the cancel of a task that still waits reaches this.
+        if matches!(
+            task.state,
+            TaskState::WaitingUser {
+                wait_kind: WaitKind::Question
+            }
+        ) && let Some(mut question) = persistence.load_pending_question(task_id)?
+        {
+            question
+                .withdraw(now)
+                .map_err(|e| RuntimeError::InvalidRequest {
+                    detail: e.to_string(),
+                })?;
+            persistence.record_question_update(
+                &next,
+                &question,
+                &[
+                    self.event(
+                        session.actor(),
+                        Some(task_id),
+                        Some(question.step_id),
+                        None,
+                        Event::QuestionWithdrawn {
+                            question_id: question.question_id,
+                        },
+                    ),
+                    self.event(
+                        session.actor(),
+                        Some(task_id),
+                        None,
+                        None,
+                        state_changed(&task, &next),
+                    ),
+                ],
+            )?;
+            self.forget_task(task_id);
+            return Ok(next);
+        }
         // The approval it withdraws, every action it ends with its step, and the task's new
         // state are one write, with their events in this order (REQ-PERS-003; handoff 019a-2):
         // a kill leaves the task as it was, with its approval pending, or cancelled whole.
-        let persistence = &self.deps.persistence;
         let mut approvals = Vec::new();
         let mut events = Vec::new();
         if let Some(mut approval) = persistence.load_pending_approval(task_id)? {
-            approval.invalidate(InvalidationReason::GrantsChanged);
+            // The reason is the cancel itself, not a change of grants (from 0.16; handoff
+            // 019a-3). A cancel before recorded `grants_changed`, and such records stay as they
+            // are.
+            approval.invalidate(InvalidationReason::TaskCancelled);
             events.push(self.event(
                 session.actor(),
                 Some(task_id),
@@ -1373,6 +1423,11 @@ impl Runtime {
         let mut steps = persistence.load_steps(task_id)?;
         let mut actions = Vec::new();
         let mut ended_steps: Vec<crate::step::Step> = Vec::new();
+        // The task as the cancel leaves it, with the counters of each step it ends: every action
+        // ends under the cancelled task, and the next one under what the last returned. A budget
+        // halts only a `running` task, so no step ends `halted` under a cancelled task (handoff
+        // 019a-3).
+        let mut cancelled = next.clone();
         for action in persistence.load_actions(task_id)? {
             if !action.status.is_terminal() {
                 // An action running that cannot be undone is not cancelled as
@@ -1388,7 +1443,7 @@ impl Runtime {
                 // The cancel's own state follows in the same write, with its event.
                 let ended = self.end_action(
                     session.actor(),
-                    &task,
+                    &cancelled,
                     &action,
                     input,
                     StepOutcome::Cancelled,
@@ -1396,6 +1451,7 @@ impl Runtime {
                     &steps,
                     now,
                 )?;
+                cancelled = ended.task;
                 if let Some(step) = ended.step {
                     for list in [&mut steps, &mut ended_steps] {
                         match list.iter_mut().find(|s| s.step_id == step.step_id) {
@@ -1413,16 +1469,22 @@ impl Runtime {
             Some(task_id),
             None,
             None,
-            state_changed(&task, &next),
+            state_changed(&task, &cancelled),
         ));
         if approvals.is_empty() && actions.is_empty() {
             // Nothing is pending: the task's own transition, as it always was.
-            persistence.record_task_transition(&next, &events)?;
+            persistence.record_task_transition(&cancelled, &events)?;
         } else {
-            persistence.record_work_ended(&next, &approvals, &actions, &ended_steps, &events)?;
+            persistence.record_work_ended(
+                &cancelled,
+                &approvals,
+                &actions,
+                &ended_steps,
+                &events,
+            )?;
         }
         self.forget_task(task_id);
-        Ok(next)
+        Ok(cancelled)
     }
 
     /// Approves the pending action (REQ-APR-007, REQ-APR-009), or the plan a plan-first task waits
@@ -1873,7 +1935,6 @@ impl Runtime {
             )?;
             return Ok(ended.task);
         }
-        persistence.record_approval_decision(task, &approval, &[invalidated])?;
         let mut again = ApprovalRequest::new(
             crate::ids::ApprovalId::new(self.deps.ids.as_ref()),
             task.task_id,
@@ -1886,19 +1947,23 @@ impl Runtime {
             crate::limits::LIM_A1_EXPIRY_MS.and_then(|ms| now.plus_millis(ms).ok()),
         );
         again.arguments = approval.arguments.clone();
+        let requested = self.event(
+            actor,
+            Some(task.task_id),
+            Some(action.step_id),
+            Some(action.action_id),
+            Event::ApprovalRequested {
+                approval_id: again.approval_id,
+            },
+        );
+        // The request withdrawn and the request made under the new grant set, with their events,
+        // are one write (REQ-PERS-003; handoff 019a-3): a kill leaves the old request pending, or
+        // the new one, never a task that waits for neither.
         persistence.record_approval_request(
             task,
             &action,
-            &again,
-            &[self.event(
-                actor,
-                Some(task.task_id),
-                Some(action.step_id),
-                Some(action.action_id),
-                Event::ApprovalRequested {
-                    approval_id: again.approval_id,
-                },
-            )],
+            &[approval, again],
+            &[invalidated, requested],
         )?;
         Ok(task.clone())
     }

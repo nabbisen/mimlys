@@ -1114,7 +1114,7 @@ impl Runtime {
         persistence.record_approval_request(
             &waiting,
             &waiting_action,
-            &approval,
+            std::slice::from_ref(&approval),
             &[
                 self.event(
                     Actor::Runtime,

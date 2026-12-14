@@ -289,6 +289,13 @@ pub enum Event {
         /// The question.
         question_id: QuestionId,
     },
+    /// A question was withdrawn: the task was cancelled while it waited (from 0.16; handoff
+    /// 019a-3).
+    #[serde(rename = "question.withdrawn")]
+    QuestionWithdrawn {
+        /// The question.
+        question_id: QuestionId,
+    },
     /// A grant was issued.
     #[serde(rename = "grant.issued")]
     GrantIssued {
@@ -464,6 +471,7 @@ impl Event {
             Event::ApprovalInvalidated { .. } => "approval.invalidated",
             Event::QuestionAsked { .. } => "question.asked",
             Event::QuestionAnswered { .. } => "question.answered",
+            Event::QuestionWithdrawn { .. } => "question.withdrawn",
             Event::GrantIssued { .. } => "grant.issued",
             Event::GrantRevoked { .. } => "grant.revoked",
             Event::WorkspaceMaterialized => "workspace.materialized",
