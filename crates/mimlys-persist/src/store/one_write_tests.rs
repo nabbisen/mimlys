@@ -707,7 +707,7 @@ fn req_pers_003_a_killed_creation_is_whole_or_absent() {
                         "workspace.snapshot"
                     ]
                 );
-                assert_eq!(store.load_grants(id).unwrap().is_empty(), false);
+                assert!(!store.load_grants(id).unwrap().is_empty());
             }
         }
     }

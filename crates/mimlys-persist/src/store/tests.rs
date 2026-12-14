@@ -1888,7 +1888,10 @@ fn req_pers_003_a_write_with_several_events_is_one_transaction() {
         .unwrap();
     assert_eq!(transactions() - n, 1, "a creation");
     assert_eq!(events_of(&task), 3);
-    assert_eq!(store.load_snapshots(task.task_id).unwrap(), [base.clone()]);
+    assert_eq!(
+        store.load_snapshots(task.task_id).unwrap(),
+        std::slice::from_ref(&base)
+    );
     assert_eq!(store.load_grants(task.task_id).unwrap().len(), 1);
     assert_eq!(
         store.load_workspace_state(task.task_id).unwrap(),
