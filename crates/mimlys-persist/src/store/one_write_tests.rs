@@ -235,6 +235,12 @@ impl Row {
         )
     }
 
+    /// Whether the task waits for an approval before the verb (all of the verbs but a cancel of an
+    /// action recorded `running`).
+    fn has_approval(self) -> bool {
+        !matches!(self, Row::CancelRunning)
+    }
+
     /// Whether the verb ends pending work (handoff 019a-2): its approval or action is pending
     /// before it, and ended after it, in the same write as the task's new state.
     fn ends_pending_work(self) -> bool {
@@ -402,9 +408,10 @@ fn story(store: &Store, id: TaskId) -> Story {
     }
 }
 
-/// Whether the task has work pending that a person's verb ends: an approval pending, an action
-/// not ended, or a step not finished. All of it is pending together, or none is.
-fn pending_work(store: &Store, id: TaskId) -> bool {
+/// Whether the task has work pending that a person's verb ends: an action not ended and a step
+/// not finished, and (for a task that waits for an approval) the approval pending. All of it is
+/// pending together, or none is: a verb that was half done is what this refuses.
+fn pending_work(store: &Store, id: TaskId, with_approval: bool) -> bool {
     let approval = store.load_pending_approval(id).unwrap().is_some();
     let actions = store
         .load_actions(id)
@@ -417,8 +424,8 @@ fn pending_work(store: &Store, id: TaskId) -> bool {
         .iter()
         .any(|s| s.outcome.is_none());
     assert!(
-        actions == steps && (!approval || actions),
-        "approval {approval}, action not ended {actions}, step not finished {steps}: the verb left half"
+        actions == steps && approval == (actions && with_approval),
+        "approval pending {approval}, action not ended {actions}, step not finished {steps}: the verb left half"
     );
     actions
 }
@@ -504,7 +511,7 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                     assert_eq!(before.told, before.row, "{row:?}: the setup's own story");
                     if row.ends_pending_work() {
                         assert!(
-                            pending_work(&p.store, id),
+                            pending_work(&p.store, id, row.has_approval()),
                             "{row:?}: what the verb ends is pending before it"
                         );
                     }
@@ -532,7 +539,7 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                     // with the task's new state, nothing is pending (handoff 019a-2).
                     let whole = *point == last && phase == "after";
                     assert_eq!(
-                        pending_work(&p.store, id),
+                        pending_work(&p.store, id, row.has_approval()),
                         !whole,
                         "{row:?} {target}: the task is {} and pending work is {}",
                         after.row,
