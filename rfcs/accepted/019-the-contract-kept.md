@@ -1,0 +1,132 @@
+# RFC 019 — The contract kept
+
+**Status.** Accepted 2026-12-14, by the owner (the scope of 0.16, `.git-exclude/reviewed/scope-0.16/README.md`, "authorized with the recommendations"; decision 8 is option A of its §6). Nothing is delivered yet.
+**Touches.** `mimlys-persist` and `mimlys-core` (one write per transition, a creation whole or absent, `task.model_changed`); `mimlys` (the stop signal's document and lines, the removals, `conflict`'s `with`); the book and its block check; CI (a real model on three platforms); requirements REQ-PERS-003 and §25; external design §16, §17, §18, §19, §22 and a new contract inventory; the six crates' public items.
+**Release.** 0.16.0, the release that prepares 1.0 (milestone M11). 1.0.0 follows it with no change to the contract.
+
+## Summary
+
+**The goal.** 1.0's conditions 1, 3 and 4 met, and the contract frozen, after everything that can still find a defect in it has run.
+
+**The order.**
+1. Fix what is untrue or half-made today.
+2. Run the evidence: an example for every command, and a real model on three platforms.
+3. Write the contract and its policy, make the removals, refresh the dependencies, and freeze.
+
+A freeze before the evidence would carry the evidence's findings into 1.0, where each costs a major version. The walk of 0.15 found six entries in one pass.
+
+## Motivation
+
+The scope's review of 0.15.0 (`076d3e2`) found:
+
+- **A transition written as two transactions.**
+  - The step's end commits the task's new state with `step.finished`, then writes `task.state_changed` in a second transaction (`loop_.rs:2562`). The approval request, the approval decision and the revoke do the same.
+  - A crash between the two leaves a state that no event records. REQ-PERS-003 itself asked for "its own transaction" per transition and per event.
+  - The plan-first paths already commit a transition with its events.
+- **A task that can exist without its base snapshot.** Creation commits the task's row before its base snapshot. A creation killed in between leaves a `created` task that fails later, at `promote`, with "not found: base snapshot". No recovery or integrity rule finds it.
+- **A stop signal that leaves `--json` empty, and a line that is untrue.**
+  - A second signal during a request ends the process with exit 1 and no document on standard output.
+  - The first signal says "the step in flight" when none is.
+  - No test stops `approve`, `reject`, `answer`, `task resume`, `grant` or `revoke` inside their own request.
+- **A model change told only to the command that starts a task.** A task the daemon resumes by itself changes model silently.
+- **Two mechanisms that run the book's blocks, and that contradict each other.**
+  - One runs blocks that the page labels `untested=illustration`.
+  - 7 of 34 commands have a tested example. The reference page has none.
+- **CI has no model job.** Condition 1's 7B run is done (M4 report §7), but CI runs no small pinned model.
+- **No list of the contract, and no policy for after 1.0.**
+  - §22 omits versioned parts.
+  - Nothing says what semantic versioning covers. At 1.0, Cargo binds every public item of the six crates.
+  - The internal pins are caret, so Cargo may pair a `mimlys` with a newer sibling it was not tested with.
+- **Texts that are untrue in 0.15.0:** "`config_version = 1` is read through 0.14" (0.15.0 still reads it), and LIM-E2 and E3 marked provisional in code after they were fixed.
+
+## Decision
+
+1. **One transition, one write (REQ-PERS-003, amended; external design §16.2).**
+   - A transition of a task, step, action, approval, question or grant is committed in one transaction with the events that record it. No state is durable without its event, and no event without its state.
+   - The persistence calls take the events with the transition, as `record_plan_step` already does.
+2. **A creation is whole or absent (REQ-PERS-003, amended; external design §16.2).**
+   - A task exists with the snapshot it starts from (its base, or for a fork the snapshot it was forked from), or it does not exist.
+   - **One transaction:** the task's row, its grants, `task.created`, `workspace.materialized`, `tool.pinned`, the workspace's state and the starting snapshot's row. The snapshot's files are written and synced before it (REQ-PERS-009), as a fork's already are.
+   - **A creation that never committed leaves only what a refused creation leaves today:**
+     - a workspace copy that no task claims, which `task prune` lists as `no task: left by a refused creation` and removes;
+     - snapshot files that the snapshot journal undoes at recovery.
+   - Nothing new is deleted without the user's command (REQ-PERS-010).
+   - **A task that an older release left without its starting snapshot** is told plainly by every command that needs that snapshot: its creation was interrupted, and the way out is `task cancel`, then `task delete`. It is never "not found: base snapshot".
+   - **Not repaired:** a base snapshot taken after a crash could capture a half-materialized workspace.
+   - **Not a new state:** `created → failed` would change the state machine just before the freeze.
+3. **The stop signal says what is true (REQ-CLI-005; external design §18, §19.2).**
+   - **A second signal that ends a command during its request** writes, under `--json`, an error document before it exits 1. The kind is `interrupted`, new, and `detail.request` holds the request's id, which the store already records (014b). The person, or a script, can then learn whether the request took effect. The document carries the id only, never the request's content.
+   - **The first signal's line** says the task pauses now when no step is in flight. Today's line ("when the step in flight has finished") is kept for when one is.
+   - **Every command that sends a request** is tested with the first and the second signal inside that request, embedded and served.
+4. **A model change is told to whoever follows (external design §17, §20).** An event `task.model_changed` (backend, the model before, the model now) is written with the first step decided by another model. Every follower prints the notice from it, and the start-of-command notice uses the same words.
+5. **The book: one way to mark a block, every command shown working (REQ-ENG-009, REQ-CLI-007; external design §22.3).**
+   - **The marks of §22.3 apply to every page.** The `<!-- tested -->` runner is retired. Each of its blocks becomes `tested`, with the ids made by earlier blocks, or carries an honest `untested=<reason>`.
+   - **A Markdown parser,** a dev-dependency only, replaces the line reader. The fixtures stay.
+   - **A test walks the command tree** of the binary's argument parser, and fails for any leaf command with no `tested` block.
+   - **Every leaf command gets an example on the page that teaches it,** with the fake backend where a model is needed. The reference page links each command to its example.
+   - **The blocks that need a real model** (`init`, `model probe`, the first task) are run by decision 6's job.
+6. **A real model on CI, three platforms (1.0 condition 1).**
+   - One job per platform runs the M4 task end to end with native tool calls, through llama.cpp and through Ollama. Each engine and a small model are pinned by SHA-256. A download runs only after its hash matches, and the job holds no secret.
+   - "End to end" means: a terminal state or the user's wait, with no runtime error. The repair itself is the 7B run's evidence (M4 report §7).
+   - The same job runs the book's blocks that need a model. The owner's decision of 2026-11-18 covers the downloads.
+7. **The contract written down, its gaps closed, the removals (1.0 condition 3; external design §22).**
+   - **A page,** `docs/src/maintainers/contract.md`, lists each part of the contract, where it is defined, and its version. This includes the daemon's frame and hello, the store's record version, and the registry's entry versions.
+   - **`conflict`'s `detail.with`:** the holder task's id when this runtime can tell it, absent when it cannot (§5.4, §19.5).
+   - **Free-text fields that carry a vocabulary word** are documented as that vocabulary, with the same strings.
+   - **Stale marks of "provisional" are corrected.**
+   - **Removed:**
+     - `config_version = 1`: its refusal names the two edits that convert a file;
+     - `status --json`'s `backend`, announced in 0.13.0.
+8. **The compatibility policy (REQ-MAIN-001, amended), with option A of the scope's §6.**
+   - **Covered by semantic versioning from 1.0:**
+     - the program's contract (decision 7's page);
+     - the two Rust tiers that external design §3 declares (REQ-ARCH-004): the adapter SPI (`ModelBackend`, `ToolProvider`, `Executor`, `Persistence`, `WorkspaceProvider`) and the Loop API (`run_step`, `run_until_wait`).
+   - **Every other public item** of the six crates becomes `#[doc(hidden)]`, under a crate-level statement that it is not covered. A semver check (cargo-semver-checks) in CI guards the two tiers from 1.0.0 on.
+   - **Minor:** a new command, flag, `--json` field, error kind, `detail` key, event, or a value that readers may ignore (REQ-MAIN-006). A raise of the MSRV is minor too.
+   - **Not covered:** a message's wording (its kind and keys are covered), and a limit's default within its range.
+   - **A configuration or store version** stays readable for at least one minor release after its successor.
+   - **The internal pins are exact (`=`).**
+   - The CHANGELOG's header points to the policy.
+9. **The refresh, the walk, the freeze.**
+   - The dependencies are refreshed just before the freeze, and `deny.toml`'s one ignore is re-checked.
+   - Before the candidate, the decisions here are re-read one by one against what was delivered, and so are the book's pages.
+   - The architect walks the candidate as for 0.15: Linux in full with a real model.
+   - 0.16.0 ships with the contract declared frozen. 1.0.0 follows with no change to it. A defect found in between is fixed in 0.16.x. A fix that must change the contract is announced there, and 1.0.0 waits for it.
+
+**Cut point.** If decision 6 runs long on one platform, 0.16.0 ships without that platform's model job, and condition 1 stays open. 1.0.0 waits for it; nothing else moves.
+
+## Compatibility
+
+- **Removed (announced):**
+  - `config_version = 1`, refused with the conversion named;
+  - `status --json`'s `backend`.
+- **Changed for scripts:** a second stop signal under `--json` now writes a document (kind `interrupted`) where it wrote nothing.
+- **Additive:**
+  - the kind `interrupted`;
+  - the event `task.model_changed`;
+  - `conflict`'s `with`;
+  - the line that tells a task an older release left without its starting snapshot.
+- **Unchanged, unless a handoff finds otherwise and says so:**
+  - the store's schema (4);
+  - `config_version` 2;
+  - the daemon's frame (1) and hello (1);
+  - the decision schema (1).
+- The event schema (2) gains one event, which is additive by §22.
+
+## Phases
+
+| Handoff | What |
+|---|---|
+| 019a | Decisions 1 and 2: one transition, one write; a creation whole or absent |
+| 019b | Decisions 3 and 4: the stop signal's document and lines, its tests in every request; `task.model_changed` |
+| 019c | Decision 5: the book's blocks, the parser, the guard, every command's example |
+| 019d | Decision 6: the model jobs |
+| 019e | Decision 7: the contract's page, its gaps, the removals |
+| 019f | Decision 8: the policy, the hidden items, the exact pins |
+| 019g | Decision 9: the refresh, the candidate, the walk, release 0.16.0 |
+
+## Not in this RFC
+
+- **Escalation to a remote backend.** RFC 015 has none in part one; its "local-only until 1.0" asks nothing of 1.0.
+- **The automatic effort level, and parallel `deep` attempts** (a later RFC).
+- **Windows on aarch64,** and everything else of "Not in v1".

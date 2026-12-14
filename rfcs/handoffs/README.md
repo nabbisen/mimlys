@@ -79,6 +79,12 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 26 | [002e A failed restore is never silent; recovery survives a crash; a built-in never blocks](./002e-loop-and-built-ins-audit/implementation-handoff.md) | RFC 002, RFC 004 | — |
 | 27 | [013b Release candidate 0.10.0](./013b-release-0.10.0/implementation-handoff.md) | RFC 013 (part one complete with 0.10.0) | every 0.10 handoff |
 
+## Release 0.16
+
+| Order | Handoff | RFC | Depends on |
+|---|---|---|---|
+| 1 | [019a One transition, one write; a creation whole or absent](./019a-one-transition-one-write/implementation-handoff.md) | [RFC 019](../accepted/019-the-contract-kept.md) | — |
+
 ## Release 0.15
 
 The first hour (ROADMAP, "Release 0.15"; RFC 018). Each later handoff is written when its turn comes.
