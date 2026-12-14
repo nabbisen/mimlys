@@ -1,6 +1,6 @@
 # Handoff 019a — One transition, one write; a creation whole or absent (release 0.16, phase 1)
 
-**Status (2026-12-14): items 1 to 3 landed at `34d4680`** (#316; `.git-exclude/reviewed/handoff-019a/README.md`). **019a-2 is open** (below).
+**Status (2026-12-14): items 1 to 3 landed at `34d4680`** (#316; `.git-exclude/reviewed/handoff-019a/README.md`). **019a-2 landed at `aa26b65`** (#317; `.git-exclude/reviewed/handoff-019a-2/README.md`). **019a-3 is open** (below).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decisions 1 and 2. **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14.
 
@@ -114,7 +114,7 @@ Run each, and report what fails:
 
 ## After review: 019a-2
 
-**Status (2026-12-14):** open. **From.** The review of 019a (`.git-exclude/reviewed/handoff-019a/README.md`), which answers the request's four questions. Question 1 is this section's work.
+**Status (2026-12-14):** landed at `aa26b65` (#317). **From.** The review of 019a (`.git-exclude/reviewed/handoff-019a/README.md`), which answers the request's four questions. Question 1 is this section's work.
 
 **Specification** (amended before this section): REQ-PERS-003, the sentence "A person's verb that ends pending work is one write"; external design §16.2, the same sentence.
 
@@ -162,6 +162,79 @@ Run each, and report what fails:
 - **The review request** at `.git-exclude/review-requests/019a-2-one-write-per-verb/README.md`, with:
   - the `Persistence` trait before and after;
   - what item 2 found today, before and after;
+  - the mutations' results;
+  - CI's run with every skip counted against its baseline.
+- **Open PRs and branches** named, with why each is open.
+
+## After review: 019a-3
+
+**Status (2026-12-14):** open. **From.** The review of 019a-2 (`.git-exclude/reviewed/handoff-019a-2/README.md`), which answers the request's three questions and the lead's four points.
+
+**Specification** (amended before this section):
+- **REQ-PERS-003:** a question that a cancel ends is `withdrawn` in the same write; a request asked again because the grant set changed is one write.
+- **External design §10.2:** the record's `invalidation?` field, and the cancel's reason `task_cancelled`.
+- **External design §10.3:** the question's status `withdrawn`.
+- **External design §16.2:** the sentences on the cancel's question and on the request asked again.
+- **External design §17.1:** the event `question.withdrawn`.
+
+**Purpose.**
+- **The request asked again is still two writes.** A `grant`, or a revoke of a grant the action did not use, changes the grant set while an approval waits. `rebind_pending_approval` then writes the old request `invalidated`, and in a second transaction the new request. A kill between the two leaves the task 019a-2 removed elsewhere: `waiting_user`, its approval withdrawn, nothing pending.
+- **A cancel leaves its question `pending`.** The task is `cancelled`, but the question's row still says it waits, and no event ends it. Nothing reads it today, so nobody sees it. But `load_questions` and the store tell a story that `task show` does not: a cancelled task still waiting for an answer. The integrity check already counts such a row as a fault under a `completed` task (CONS-01).
+- **A cancel records a reason that is not true.** `task cancel` invalidates the pending approval with `grants_changed`, though no grant changed.
+- **The stuck task's view.** On a task that a 0.15 store left stuck, `task show` says `waiting for your approval` and shows no card. A person then tries `approve` and only then learns what to do.
+- **Why now:** the first three widen or fix what 1.0 freezes: `Persistence`, the question's statuses, the events, and the approval's reasons. Adding them after 1.0 would break a reader that matches every value.
+
+### Items
+
+1. **The request asked again is one write.** In `rebind_pending_approval`'s re-request branch, commit the old request `invalidated` and the new request in one transaction, with `approval.invalidated` then `approval.requested`.
+   - **Do not add a method.** Give `record_approval_request` the requests as a slice (`approvals: &[ApprovalRequest]`): the request withdrawn first, when there is one, then the new one. Every other caller passes one.
+   - The action's status check stays as it is.
+2. **A cancel withdraws its question.** `task cancel` of a task that waits for a question writes the question `withdrawn`, the task `cancelled`, `question.withdrawn` and `task.state_changed`, in one transaction.
+   - Use `record_question_update`: it already writes a question, the task and the events together.
+   - Add `QuestionStatus::Withdrawn` (`withdrawn`) and the event `question.withdrawn{question_id}`, with the shapes of their neighbours.
+   - **An older store's row stays as it is.** A question that a 0.15 cancel left `pending` is not rewritten. Nothing is changed without the user's command, and nothing reads that row.
+   - A reader of 0.15 meets the new status as any unknown value, kept by name and marked (external design §22). Say what it shows.
+3. **A cancel's reason is `task_cancelled`.** Add `InvalidationReason::TaskCancelled` and use it in `cancel_idle_task`. Old records keep `grants_changed`.
+4. **`task show` on the stuck task** prints one line under the state, in its text form only: `its approval was already decided: its last write was interrupted (by a release before 0.16). Cancel it: mimlys task cancel <id>`.
+   - The condition: the task waits for an approval, and no approval in the store is `pending` or `approved`. `read.rs` already loads both.
+   - **`--json` and `status` do not change.** `--json` shows the store as it is, and `approve` and `reject` already answer with the kind `state`.
+5. **A cancel's steps end `cancelled`, counted in the cancelled task.**
+   - Today `cancel_idle_task` passes `end_action` the task as it was before the cancel, then writes `next`, which it computed before the counters. Two things follow:
+     - the steps it ends are not in the cancelled task's counters;
+     - a task that is `running` (a stop noted for a step's end, or `StopAnyway`) can see a step end `halted` by a budget, under a task that is `cancelled` with no halt recorded.
+   - Pass `end_action` the cancelled task, and carry the task each call returns into the next one. The budget halt applies only to a `running` task, so it no longer arises.
+   - Write the last task returned, or `next` when nothing was ended.
+6. **The CHANGELOG** (Unreleased):
+   - **Fixed:** items 1 and 5. Remove the "Not covered" sentence that 019a-2 wrote.
+   - **Changed:** items 2 to 4.
+   - **For integrators:** `record_approval_request`'s slice, `QuestionStatus::Withdrawn`, `InvalidationReason::TaskCancelled`, and `question.withdrawn`.
+
+**Not in this section, and why:**
+- **`invalidate_pending` in `loop_.rs` stays three writes.** It runs inside a step that the loop holds, and recovery finds that step at the next start.
+
+### Tests
+
+- **REQ-PERS-003, the request asked again:** kill at `approval_request.before` and `.after` during a `grant`, and during a revoke of a grant the action did not use. After reopening, exactly one request is `pending`: the old one or the new one. The task waits for it, and `approve` acts on it. Add these rows to 019a's kill test.
+- **REQ-PERS-003, the cancel's question:** kill at `question_update.before` and `.after` during a cancel of a task that waits for a question. Before: the task waits, the question is `pending`, and `answer` works. After: the task is `cancelled`, the question is `withdrawn`, and the events end with `question.withdrawn` and `task.state_changed`.
+- **The reason:** a cancel with an approval pending records `invalidation: task_cancelled`.
+- **The cancel's steps:** a `running` task with an action not ended and its budget one step from its end, cancelled: the step ends `cancelled`, the task is `cancelled` with the step counted, and no `halted` appears. The fake store suffices.
+- **The view:** `task show` on the stuck fixture of 019a-2 (`stuck_decision.rs`) prints the line of item 4. `--json` does not change. A task that waits with its approval pending does not print the line.
+- **The order of events:** 019a's golden list, with rows for the request asked again and for the cancel of a question.
+
+### Mutations
+
+Run each alone, and report what fails:
+1. the request asked again written as two transactions again;
+2. the cancel's question left `pending`;
+3. the cancel's reason `grants_changed` again;
+4. item 4's line printed on every task that waits for an approval.
+5. the cancel passing `end_action` the task as it was before the cancel again.
+
+### Return
+
+- **The review request** at `.git-exclude/review-requests/019a-3-the-request-asked-again/README.md`, with:
+  - the `Persistence` trait's change;
+  - what a 0.15 reader shows for `withdrawn` and `task_cancelled`;
   - the mutations' results;
   - CI's run with every skip counted against its baseline.
 - **Open PRs and branches** named, with why each is open.
