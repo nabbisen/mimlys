@@ -1266,6 +1266,52 @@ fn crash_child_sequence() {
             .record_question_update(&task, &question, &[fx.event(&task, Event::StepStarted)])
             .unwrap();
     }
+    // A person's verb that ends pending work (handoff 019a-2): a task that waits for an approval,
+    // rejected: the decision, the action's end, the step's outcome and the task's new state are
+    // one write.
+    {
+        let (waiting, action) = sequence_with(&store, &fx, 3, true, true);
+        let action = action.unwrap();
+        let mut approval = store
+            .load_pending_approval(waiting.task_id)
+            .unwrap()
+            .unwrap();
+        approval
+            .decide(
+                UserDecision::Reject {
+                    note: None,
+                    halt: false,
+                },
+                Actor::Runtime,
+                fx.now(),
+            )
+            .unwrap();
+        let running = waiting
+            .transition(TaskInput::UserDecided, fx.now())
+            .unwrap();
+        let rejected = action
+            .transition(
+                ActionInput::Reject(mimlys_core::rejection::RejectionCode::ApprovalRejected),
+                fx.now(),
+            )
+            .unwrap();
+        let mut step = store.load_steps(waiting.task_id).unwrap().remove(0);
+        step.finish(mimlys_core::step::StepOutcome::Rejected, fx.now());
+        store
+            .record_work_ended(
+                &running,
+                &[approval],
+                &[rejected],
+                &[step],
+                &[fx.event(
+                    &waiting,
+                    Event::StepFinished {
+                        outcome: mimlys_core::step::StepOutcome::Rejected,
+                    },
+                )],
+            )
+            .unwrap();
+    }
     // M3 points: a snapshot (files first, then the row) and a deletion (rows first, then files).
     {
         let files = crate::snapshots::SnapshotFiles::open(std::path::Path::new(&dir)).unwrap();
@@ -1827,6 +1873,141 @@ fn req_pers_005_the_sweep_removes_only_a_blob_file_without_a_row() {
             .unwrap()
             .removed
             .is_empty()
+    );
+}
+
+/// REQ-PERS-003 (handoff 019a-2): a person's verb that ends pending work is one transaction: the
+/// approval it decides, the action it ends, the step it finishes, the task's new state and the
+/// events, in order. A write that cannot hold, because an action is not terminal or is not in a
+/// status that can end, writes nothing, and the approval stays pending.
+#[test]
+fn req_pers_003_a_verb_that_ends_pending_work_is_one_transaction() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::sqlite::open(&dir.path().join("data")).unwrap();
+    let fx = Fx::new();
+    let (waiting, action) = sequence_with(&store, &fx, 3, true, true);
+    let action = action.unwrap();
+    let mut approval = store
+        .load_pending_approval(waiting.task_id)
+        .unwrap()
+        .unwrap();
+    approval
+        .decide(
+            UserDecision::Reject {
+                note: None,
+                halt: false,
+            },
+            Actor::Runtime,
+            fx.now(),
+        )
+        .unwrap();
+    let running = waiting
+        .transition(TaskInput::UserDecided, fx.now())
+        .unwrap();
+    let rejected = action
+        .transition(
+            ActionInput::Reject(mimlys_core::rejection::RejectionCode::ApprovalRejected),
+            fx.now(),
+        )
+        .unwrap();
+    let mut step = store.load_steps(waiting.task_id).unwrap().remove(0);
+    step.finish(StepOutcome::Rejected, fx.now());
+    let events = |names: &[&str]| {
+        names
+            .iter()
+            .map(|n| match *n {
+                "decided" => fx.event(
+                    &waiting,
+                    Event::ApprovalDecided {
+                        approval_id: approval.approval_id,
+                        decision: ApprovalDecision::Rejected,
+                    },
+                ),
+                _ => fx.event(&waiting, Event::StepStarted),
+            })
+            .collect::<Vec<_>>()
+    };
+    let all = |store: &crate::sqlite::Store| {
+        (
+            store
+                .events_since(0, Some(waiting.task_id), 1_000)
+                .unwrap()
+                .len(),
+            store
+                .load_pending_approval(waiting.task_id)
+                .unwrap()
+                .is_some(),
+            store.load_task(waiting.task_id).unwrap().unwrap().state,
+        )
+    };
+    let (events_before, _, state_before) = all(&store);
+
+    // An action that is not terminal is refused, and nothing is written.
+    let n = store.transactions.load(SeqCst);
+    assert!(matches!(
+        store.record_work_ended(
+            &running,
+            std::slice::from_ref(&approval),
+            std::slice::from_ref(&action),
+            std::slice::from_ref(&step),
+            &events(&["decided"]),
+        ),
+        Err(PersistenceError::Ordering { .. })
+    ));
+    // An action the store does not hold is refused, and the one the store does hold is not ended
+    // either: the write is whole or nothing.
+    let mut stranger = rejected.clone();
+    stranger.action_id = mimlys_core::ids::ActionId::new(&fx.ids);
+    assert!(
+        store
+            .record_work_ended(
+                &running,
+                std::slice::from_ref(&approval),
+                &[rejected.clone(), stranger],
+                std::slice::from_ref(&step),
+                &events(&["decided"]),
+            )
+            .is_err()
+    );
+    assert_eq!(store.transactions.load(SeqCst), n, "nothing was committed");
+    let (events_now, pending, state) = all(&store);
+    assert_eq!(
+        (events_now, pending, state),
+        (events_before, true, state_before)
+    );
+    assert_eq!(
+        store.load_actions(waiting.task_id).unwrap()[0]
+            .status
+            .name(),
+        "waiting_approval"
+    );
+
+    // The verb: one transaction, every record and event.
+    store
+        .record_work_ended(
+            &running,
+            std::slice::from_ref(&approval),
+            &[rejected],
+            &[step],
+            &events(&["decided", "finished"]),
+        )
+        .unwrap();
+    assert_eq!(store.transactions.load(SeqCst) - n, 1);
+    let (events_now, pending, state) = all(&store);
+    assert_eq!(events_now - events_before, 2);
+    assert!(!pending);
+    assert_eq!(state, running.state);
+    assert_eq!(
+        store.load_actions(waiting.task_id).unwrap()[0]
+            .status
+            .name(),
+        "rejected"
+    );
+    assert!(
+        store.load_steps(waiting.task_id).unwrap()[0]
+            .outcome
+            .is_some()
     );
 }
 

@@ -42,6 +42,7 @@ mod request_ids;
 mod result_bound;
 mod script_mode;
 mod start_check;
+mod verbs_one_write;
 mod whole_streams;
 
 fn tool(name: &str, kind: EffectKind) -> ToolDefinition {

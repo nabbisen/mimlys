@@ -119,6 +119,17 @@ pub enum RuntimeError {
         /// The task.
         task_id: TaskId,
     },
+    /// A task that a release before 0.16 left `waiting_user` for an approval whose decision was
+    /// already made, with nothing pending (a kill between the writes of `reject`, a revoke or
+    /// `task cancel`; REQ-PERS-003; handoff 019a-2). `approve` and `reject` say so, with the way
+    /// out, where they said `approval not found`. The kind is `state`.
+    #[error(
+        "task {task_id} waits for a decision that was already made: its last write was interrupted (by a release before 0.16). Cancel it: mimlys task cancel {task_id}"
+    )]
+    DecisionAlreadyMade {
+        /// The task.
+        task_id: TaskId,
+    },
     /// Beyond the ceiling or not allowed.
     #[error("denied: {detail}")]
     Denied {
@@ -272,7 +283,9 @@ impl RuntimeError {
         match self {
             RuntimeError::InvalidRequest { .. } => "invalid_request",
             RuntimeError::NotFound { .. } => "not_found",
-            RuntimeError::State(_) | RuntimeError::NoBaseSnapshot { .. } => "state",
+            RuntimeError::State(_)
+            | RuntimeError::NoBaseSnapshot { .. }
+            | RuntimeError::DecisionAlreadyMade { .. } => "state",
             RuntimeError::Denied { .. } | RuntimeError::DaemonRefused { .. } => "denied",
             RuntimeError::Conflict { .. } => "conflict",
             RuntimeError::Unavailable { .. }
@@ -334,6 +347,7 @@ impl RuntimeError {
             | RuntimeError::NotFound { .. }
             | RuntimeError::State(_)
             | RuntimeError::NoBaseSnapshot { .. }
+            | RuntimeError::DecisionAlreadyMade { .. }
             | RuntimeError::Denied { .. }
             | RuntimeError::DaemonRefused { .. }
             | RuntimeError::Conflict { .. }

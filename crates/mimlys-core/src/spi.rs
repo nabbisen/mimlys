@@ -2838,6 +2838,49 @@ pub mod fake {
             })
         }
 
+        fn record_work_ended(
+            &self,
+            task: &Task,
+            approvals: &[ApprovalRequest],
+            actions: &[Action],
+            steps: &[Step],
+            events: &[EventRecord],
+        ) -> Result<(), PersistenceError> {
+            self.write("work_ended", |i| {
+                for action in actions {
+                    if !action.status.is_terminal() {
+                        return Err(PersistenceError::Ordering {
+                            detail: "work_ended requires a terminal status".into(),
+                        });
+                    }
+                    let allowed: &[&str] = match action.status {
+                        crate::action::ActionStatus::Rejected { .. } => {
+                            &["proposed", "waiting_approval"]
+                        }
+                        crate::action::ActionStatus::Cancelled => {
+                            &["proposed", "waiting_approval", "authorized", "running"]
+                        }
+                        _ => &["running"],
+                    };
+                    expect_status(i, action, allowed, "work_ended")?;
+                }
+                for approval in approvals {
+                    upsert(&mut i.approvals, approval, |a| {
+                        a.approval_id == approval.approval_id
+                    });
+                }
+                for action in actions {
+                    upsert(&mut i.actions, action, |a| a.action_id == action.action_id);
+                }
+                for step in steps {
+                    upsert(&mut i.steps, step, |s| s.step_id == step.step_id);
+                }
+                upsert(&mut i.tasks, task, |t| t.task_id == task.task_id);
+                i.events.extend(events.iter().cloned());
+                Ok(())
+            })
+        }
+
         fn record_question(
             &self,
             step: &Step,
@@ -3290,7 +3333,8 @@ pub trait PersistenceRead: Send + Sync {
 /// appends the events it is given, and returns only after the commit
 /// (REQ-PERS-003). **A write that carries the task** (`create_task`,
 /// `record_task_transition`, `record_approval_request`, `record_approval_decision`,
-/// `record_step_outcome`, `record_question`, `record_question_update`, `record_plan_step`) takes
+/// `record_step_outcome`, `record_work_ended`, `record_question`, `record_question_update`,
+/// `record_plan_step`) takes
 /// `events: &[EventRecord]`, the events of the task's whole transition in order, so that no state
 /// is durable without its event and no event without its state; every other write takes the one
 /// event of its record. The methods `record_proposed` … `record_step_outcome` are
@@ -3407,6 +3451,22 @@ pub trait Persistence: PersistenceRead {
         &self,
         step: &Step,
         task: &Task,
+        events: &[EventRecord],
+    ) -> Result<(), PersistenceError>;
+
+    /// A person's verb that ends pending work, in one write (REQ-PERS-003; handoff 019a-2):
+    /// `reject`, a revoke that withdraws an approval in use, and `task cancel` with no step in
+    /// flight. The task as it is when the verb is done, the approvals the verb decided or
+    /// invalidated, the actions it ended (each with a terminal status) and the steps it
+    /// finished, with the events that record all of them, in order. Either every record and
+    /// event is there, or none: no kill leaves a task waiting for an approval that was decided and
+    /// has nothing pending.
+    fn record_work_ended(
+        &self,
+        task: &Task,
+        approvals: &[ApprovalRequest],
+        actions: &[Action],
+        steps: &[Step],
         events: &[EventRecord],
     ) -> Result<(), PersistenceError>;
 

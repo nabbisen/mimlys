@@ -1055,6 +1055,46 @@ impl Persistence for Store {
         })
     }
 
+    fn record_work_ended(
+        &self,
+        task: &Task,
+        approvals: &[ApprovalRequest],
+        actions: &[Action],
+        steps: &[Step],
+        events: &[EventRecord],
+    ) -> Result<(), PersistenceError> {
+        if actions.iter().any(|a| !a.status.is_terminal()) {
+            return Err(PersistenceError::Ordering {
+                detail: "work_ended requires a terminal status".into(),
+            });
+        }
+        // One transaction (REQ-PERS-003; handoff 019a-2): what a person's verb decides, the
+        // actions and steps it ends, the task's new state and every event, or none of them.
+        self.transaction("work_ended", |tx| {
+            for action in actions {
+                let allowed: &[&str] = match action.status {
+                    ActionStatus::Rejected { .. } => &["proposed", "waiting_approval"],
+                    ActionStatus::Cancelled => {
+                        &["proposed", "waiting_approval", "authorized", "running"]
+                    }
+                    _ => &["running"],
+                };
+                expect_status(tx, action.action_id, allowed, "work_ended")?;
+            }
+            for approval in approvals {
+                upsert_approval(tx, approval)?;
+            }
+            for action in actions {
+                upsert_action(tx, action)?;
+            }
+            for step in steps {
+                upsert_step(tx, step)?;
+            }
+            upsert_task(tx, task)?;
+            append_events(tx, events)
+        })
+    }
+
     fn record_question(
         &self,
         step: &Step,

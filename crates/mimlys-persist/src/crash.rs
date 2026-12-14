@@ -4,11 +4,11 @@
 //! aborts. Without the feature every call is a no-op.
 
 /// The persistence points at which a crash can be injected, in the order
-/// of external design §16.2 (plus task creation, the questions and blobs).
+/// of external design §16.2 (plus task creation, the questions, a person's verb that ends pending work and blobs).
 /// Each is one transaction: `<point>.before` aborts with its writes made and not committed,
 /// `<point>.after` with them committed (REQ-PERS-003: either every record and event of the
 /// transition is there, or none).
-pub const POINTS: [&str; 18] = [
+pub const POINTS: [&str; 19] = [
     "create_task",
     "step_started",
     "proposed",
@@ -20,6 +20,7 @@ pub const POINTS: [&str; 18] = [
     "execution",
     "action_terminal",
     "step_outcome",
+    "work_ended",
     "task_transition",
     "question",
     "question_update",

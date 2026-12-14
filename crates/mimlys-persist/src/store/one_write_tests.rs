@@ -189,9 +189,14 @@ enum Row {
     Answer,
     /// The revoke of a grant that a pending approval used.
     Revoke,
+    /// `task cancel` of a task that waits for an approval (handoff 019a-2).
+    Cancel,
+    /// `task cancel` of a task whose action was recorded `running` and whose step has ended
+    /// with the process (handoff 019a-2): the action, its step and the task, in one write.
+    CancelRunning,
 }
 
-const ROWS: [Row; 7] = [
+const ROWS: [Row; 9] = [
     Row::StepEnd,
     Row::Ask,
     Row::ApprovalRequest,
@@ -199,6 +204,8 @@ const ROWS: [Row; 7] = [
     Row::Reject,
     Row::Answer,
     Row::Revoke,
+    Row::Cancel,
+    Row::CancelRunning,
 ];
 
 impl Row {
@@ -206,13 +213,35 @@ impl Row {
         match self {
             Row::StepEnd => vec![complete()],
             Row::Ask | Row::Answer => vec![ask()],
-            Row::ApprovalRequest | Row::Approve | Row::Reject | Row::Revoke => vec![act()],
+            Row::ApprovalRequest
+            | Row::Approve
+            | Row::Reject
+            | Row::Revoke
+            | Row::Cancel
+            | Row::CancelRunning => vec![act()],
         }
     }
 
     /// Whether the setup runs the first step (the transition under test is then what follows).
     fn setup_runs_a_step(self) -> bool {
-        matches!(self, Row::Approve | Row::Reject | Row::Answer | Row::Revoke)
+        matches!(
+            self,
+            Row::Approve
+                | Row::Reject
+                | Row::Answer
+                | Row::Revoke
+                | Row::Cancel
+                | Row::CancelRunning
+        )
+    }
+
+    /// Whether the verb ends pending work (handoff 019a-2): its approval or action is pending
+    /// before it, and ended after it, in the same write as the task's new state.
+    fn ends_pending_work(self) -> bool {
+        matches!(
+            self,
+            Row::Reject | Row::Revoke | Row::Cancel | Row::CancelRunning
+        )
     }
 
     /// The writes of the transition under test, in order; the last one carries the task's new
@@ -223,14 +252,10 @@ impl Row {
             Row::Ask => &["event", "question"],
             Row::ApprovalRequest => &["approval_request"],
             Row::Approve => &["approval_decision"],
-            Row::Reject => &["approval_decision", "action_terminal", "step_outcome"],
+            Row::Reject | Row::Cancel | Row::CancelRunning => &["work_ended"],
             Row::Answer => &["question_update"],
-            Row::Revoke => &[
-                "task_transition",
-                "approval_decision",
-                "action_terminal",
-                "step_outcome",
-            ],
+            // The grant's own write, then the one write that ends what it withdrew.
+            Row::Revoke => &["task_transition", "work_ended"],
         }
     }
 
@@ -240,6 +265,8 @@ impl Row {
             Row::StepEnd => ("running", "completed"),
             Row::Ask | Row::ApprovalRequest => ("running", "waiting_user"),
             Row::Approve | Row::Reject | Row::Answer | Row::Revoke => ("waiting_user", "running"),
+            Row::Cancel => ("waiting_user", "cancelled"),
+            Row::CancelRunning => ("running", "cancelled"),
         }
     }
 
@@ -280,6 +307,9 @@ impl Row {
                     },
                 )
                 .unwrap();
+            }
+            Row::Cancel | Row::CancelRunning => {
+                send(&p.runtime, &session(), Request::CancelTask { task_id: id }).unwrap();
             }
             Row::Revoke => {
                 let grant = p
@@ -324,6 +354,13 @@ impl Row {
                 "step.finished",
                 "task.state_changed",
             ],
+            Row::Cancel => &[
+                "approval.invalidated",
+                "action.finished",
+                "step.finished",
+                "task.state_changed",
+            ],
+            Row::CancelRunning => &["action.finished", "step.finished", "task.state_changed"],
         }
     }
 }
@@ -365,6 +402,27 @@ fn story(store: &Store, id: TaskId) -> Story {
     }
 }
 
+/// Whether the task has work pending that a person's verb ends: an approval pending, an action
+/// not ended, or a step not finished. All of it is pending together, or none is.
+fn pending_work(store: &Store, id: TaskId) -> bool {
+    let approval = store.load_pending_approval(id).unwrap().is_some();
+    let actions = store
+        .load_actions(id)
+        .unwrap()
+        .iter()
+        .any(|a| !a.status.is_terminal());
+    let steps = store
+        .load_steps(id)
+        .unwrap()
+        .iter()
+        .any(|s| s.outcome.is_none());
+    assert!(
+        actions == steps && (!approval || actions),
+        "approval {approval}, action not ended {actions}, step not finished {steps}: the verb left half"
+    );
+    actions
+}
+
 const CHILD_ROW: &str = "MIMLYS_ONE_WRITE_ROW";
 const CHILD_DIR: &str = "MIMLYS_ONE_WRITE_DIR";
 const CHILD_TASK: &str = "MIMLYS_ONE_WRITE_TASK";
@@ -384,8 +442,9 @@ fn kill_child(test: &str, env: &[(&str, String)], target: &str) {
     );
     assert!(
         !out.status.success() && !stdout.contains("test result"),
-        "the child was killed at {target}: {:?}\n{stdout}",
-        out.status
+        "the child was killed at {target}: {:?}\n{stdout}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
     );
 }
 
@@ -407,16 +466,49 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                 let data = dir.path().join("data");
                 let (from, to) = row.states();
                 // The setup: a task in the state the transition starts from.
-                let (id, before) = {
+                let id = {
                     let p = Proc::start(&data, row.decisions(), 1_000);
                     let id = p.create(|_| {}).unwrap();
                     if row.setup_runs_a_step() {
                         p.step(id);
                     }
+                    if matches!(row, Row::CancelRunning) {
+                        // Approved, and the next step killed once the action is recorded
+                        // running: the action and its step stay open, as a kill leaves them.
+                        send(
+                            &p.runtime,
+                            &session(),
+                            Request::ApproveAction {
+                                task_id: id,
+                                note: None,
+                            },
+                        )
+                        .unwrap();
+                    }
+                    id
+                };
+                if matches!(row, Row::CancelRunning) {
+                    kill_child(
+                        "store::one_write_tests::run_step_child",
+                        &[
+                            (CHILD_DIR, data.to_string_lossy().into_owned()),
+                            (CHILD_TASK, id.to_string()),
+                        ],
+                        "running.after",
+                    );
+                }
+                let before = {
+                    let p = Proc::start(&data, vec![], 2_000);
                     let before = story(&p.store, id);
                     assert_eq!(before.row, from, "{row:?}: the state it starts from");
                     assert_eq!(before.told, before.row, "{row:?}: the setup's own story");
-                    (id, before)
+                    if row.ends_pending_work() {
+                        assert!(
+                            pending_work(&p.store, id),
+                            "{row:?}: what the verb ends is pending before it"
+                        );
+                    }
+                    before
                 };
                 kill_child(
                     "store::one_write_tests::one_write_child",
@@ -434,6 +526,19 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                 let shown = p.runtime.get_task(id).unwrap().task.state.name().to_owned();
                 assert_eq!(shown, after.row, "{row:?} {target}: task show");
                 let last = *row.points().last().unwrap();
+                if row.ends_pending_work() {
+                    // A verb that ends pending work is whole or not at all: with the task as it
+                    // was, its approval or action is still pending and nothing of it is ended;
+                    // with the task's new state, nothing is pending (handoff 019a-2).
+                    let whole = *point == last && phase == "after";
+                    assert_eq!(
+                        pending_work(&p.store, id),
+                        !whole,
+                        "{row:?} {target}: the task is {} and pending work is {}",
+                        after.row,
+                        if whole { "left" } else { "gone" }
+                    );
+                }
                 if *point == last && phase == "after" {
                     // Whole: the new state, and the events of the transition in their order.
                     assert_eq!(after.row, to, "{row:?} {target}");
@@ -479,6 +584,18 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
             }
         }
     }
+}
+
+/// The child that begins a step of a task, under `MIMLYS_CRASH_AT` (the setup of `CancelRunning`).
+#[cfg(feature = "crash-injection")]
+#[test]
+fn run_step_child() {
+    let Ok(data) = std::env::var(CHILD_DIR) else {
+        return;
+    };
+    let id = TaskId::from_uuid(std::env::var(CHILD_TASK).unwrap().parse().unwrap());
+    // Identifiers of its own: the verb that follows starts from 5 000 000.
+    Proc::start(Path::new(&data), vec![], 4_000_000).step(id);
 }
 
 /// The child of the test above: runs the transition under `MIMLYS_CRASH_AT`.
@@ -527,7 +644,7 @@ fn req_pers_003_the_order_of_events_is_unchanged() {
         "approval.requested",
         "task.state_changed",
     ];
-    let golden: [(Row, Vec<&str>); 7] = [
+    let golden: [(Row, Vec<&str>); 8] = [
         (
             Row::StepEnd,
             with(&["decision.received", "step.finished", "task.state_changed"]),
@@ -585,6 +702,21 @@ fn req_pers_003_the_order_of_events_is_unchanged() {
                     &waiting_for_approval[..],
                     &[
                         "grant.revoked",
+                        "approval.invalidated",
+                        "action.finished",
+                        "step.finished",
+                        "task.state_changed",
+                    ],
+                ]
+                .concat(),
+            ),
+        ),
+        (
+            Row::Cancel,
+            with(
+                &[
+                    &waiting_for_approval[..],
+                    &[
                         "approval.invalidated",
                         "action.finished",
                         "step.finished",

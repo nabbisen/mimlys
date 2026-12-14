@@ -1351,23 +1351,29 @@ impl Runtime {
             self.forget_task(task_id);
             return Ok(after);
         }
-        if let Some(mut approval) = self.deps.persistence.load_pending_approval(task_id)? {
+        // The approval it withdraws, every action it ends with its step, and the task's new
+        // state are one write, with their events in this order (REQ-PERS-003; handoff 019a-2):
+        // a kill leaves the task as it was, with its approval pending, or cancelled whole.
+        let persistence = &self.deps.persistence;
+        let mut approvals = Vec::new();
+        let mut events = Vec::new();
+        if let Some(mut approval) = persistence.load_pending_approval(task_id)? {
             approval.invalidate(InvalidationReason::GrantsChanged);
-            self.deps.persistence.record_approval_decision(
-                &task,
-                &approval,
-                &[self.event(
-                    session.actor(),
-                    Some(task_id),
-                    None,
-                    Some(approval.action_id),
-                    Event::ApprovalInvalidated {
-                        approval_id: approval.approval_id,
-                    },
-                )],
-            )?;
+            events.push(self.event(
+                session.actor(),
+                Some(task_id),
+                None,
+                Some(approval.action_id),
+                Event::ApprovalInvalidated {
+                    approval_id: approval.approval_id,
+                },
+            ));
+            approvals.push(approval);
         }
-        for action in self.deps.persistence.load_actions(task_id)? {
+        let mut steps = persistence.load_steps(task_id)?;
+        let mut actions = Vec::new();
+        let mut ended_steps: Vec<crate::step::Step> = Vec::new();
+        for action in persistence.load_actions(task_id)? {
             if !action.status.is_terminal() {
                 // An action running that cannot be undone is not cancelled as
                 // if nothing had happened: its outcome is unknown, as after a
@@ -1379,28 +1385,42 @@ impl Runtime {
                 } else {
                     ActionInput::Cancel
                 };
-                // The cancel's own state follows in the write that ends it, with its event.
-                self.close_action(
+                // The cancel's own state follows in the same write, with its event.
+                let ended = self.end_action(
                     session.actor(),
                     &task,
                     &action,
                     input,
                     StepOutcome::Cancelled,
                     None,
+                    &steps,
                     now,
                 )?;
+                if let Some(step) = ended.step {
+                    for list in [&mut steps, &mut ended_steps] {
+                        match list.iter_mut().find(|s| s.step_id == step.step_id) {
+                            Some(held) => *held = step.clone(),
+                            None => list.push(step.clone()),
+                        }
+                    }
+                }
+                actions.push(ended.action);
+                events.extend(ended.events);
             }
         }
-        self.deps.persistence.record_task_transition(
-            &next,
-            &[self.event(
-                session.actor(),
-                Some(task_id),
-                None,
-                None,
-                state_changed(&task, &next),
-            )],
-        )?;
+        events.push(self.event(
+            session.actor(),
+            Some(task_id),
+            None,
+            None,
+            state_changed(&task, &next),
+        ));
+        if approvals.is_empty() && actions.is_empty() {
+            // Nothing is pending: the task's own transition, as it always was.
+            persistence.record_task_transition(&next, &events)?;
+        } else {
+            persistence.record_work_ended(&next, &approvals, &actions, &ended_steps, &events)?;
+        }
         self.forget_task(task_id);
         Ok(next)
     }
@@ -1511,35 +1531,42 @@ impl Runtime {
             },
             now,
         )?;
-        // The decision is recorded with the task as it is: the task's new state is written with
-        // its event, in the write that ends the step (`close_action`), never before it
-        // (REQ-PERS-003; RFC 019 decision 1).
-        self.deps.persistence.record_approval_decision(
-            &task,
-            &approval,
-            &[self.event(
-                session.actor(),
-                Some(task_id),
-                None,
-                Some(approval.action_id),
-                Event::ApprovalDecided {
-                    approval_id: approval.approval_id,
-                    decision: ApprovalDecision::Rejected,
-                },
-            )],
-        )?;
+        // The decision, the action's end, the step's outcome with the task's new state, and
+        // their events, `approval.decided`, `action.finished`, `step.finished`,
+        // `task.state_changed`, are one write (REQ-PERS-003; RFC 019 decision 1; handoff
+        // 019a-2): a kill leaves the approval pending, or the rejection whole.
         let action = self.action_of(task_id, approval.action_id)?;
-        let after = self.close_action(
+        let steps = self.deps.persistence.load_steps(task_id)?;
+        let ended = self.end_action(
             session.actor(),
             &next,
             &action,
             ActionInput::Reject(RejectionCode::ApprovalRejected),
             StepOutcome::Rejected,
             Some(&task),
+            &steps,
             now,
         )?;
-        self.transitioned(&task, &after);
-        Ok(after)
+        let mut events = vec![self.event(
+            session.actor(),
+            Some(task_id),
+            None,
+            Some(approval.action_id),
+            Event::ApprovalDecided {
+                approval_id: approval.approval_id,
+                decision: ApprovalDecision::Rejected,
+            },
+        )];
+        events.extend(ended.events);
+        self.deps.persistence.record_work_ended(
+            &ended.task,
+            &[approval],
+            &[ended.action],
+            &ended.step.into_iter().collect::<Vec<_>>(),
+            &events,
+        )?;
+        self.transitioned(&task, &ended.task);
+        Ok(ended.task)
     }
 
     /// Answers the pending question (REQ-APR-010).
@@ -1805,19 +1832,15 @@ impl Runtime {
         };
         let action = self.action_of(task.task_id, approval.action_id)?;
         approval.invalidate(reason);
-        persistence.record_approval_decision(
-            task,
-            &approval,
-            &[self.event(
-                actor.clone(),
-                Some(task.task_id),
-                Some(action.step_id),
-                Some(action.action_id),
-                Event::ApprovalInvalidated {
-                    approval_id: approval.approval_id,
-                },
-            )],
-        )?;
+        let invalidated = self.event(
+            actor.clone(),
+            Some(task.task_id),
+            Some(action.step_id),
+            Some(action.action_id),
+            Event::ApprovalInvalidated {
+                approval_id: approval.approval_id,
+            },
+        );
         if used_by(&action) {
             let next = match task.state {
                 TaskState::WaitingUser {
@@ -1825,18 +1848,32 @@ impl Runtime {
                 } => task.transition(TaskInput::UserDecided, now)?,
                 _ => task.clone(),
             };
-            // The task's change of state, if there is one, is written with its event by the
-            // write that ends the step.
-            return self.close_action(
+            // The invalidation, the action's rejection, the step's outcome with the task's change
+            // of state, if there is one, and their events are one write (REQ-PERS-003; handoff
+            // 019a-2).
+            let steps = persistence.load_steps(task.task_id)?;
+            let ended = self.end_action(
                 actor,
                 &next,
                 &action,
                 ActionInput::Reject(RejectionCode::Denied),
                 StepOutcome::Rejected,
                 Some(task),
+                &steps,
                 now,
-            );
+            )?;
+            let mut events = vec![invalidated];
+            events.extend(ended.events);
+            persistence.record_work_ended(
+                &ended.task,
+                &[approval],
+                &[ended.action],
+                &ended.step.into_iter().collect::<Vec<_>>(),
+                &events,
+            )?;
+            return Ok(ended.task);
         }
+        persistence.record_approval_decision(task, &approval, &[invalidated])?;
         let mut again = ApprovalRequest::new(
             crate::ids::ApprovalId::new(self.deps.ids.as_ref()),
             task.task_id,
@@ -1868,14 +1905,17 @@ impl Runtime {
 
     /// Ends an action outside the loop (rejected or cancelled by a control
     /// verb) and finishes its step, applying the counters; a budget reached
-    /// halts a running task. Returns the task as persisted.
+    /// halts a running task. **Writes nothing:** it returns what the verb writes, in one write
+    /// with its other records (REQ-PERS-003; handoff 019a-2): the action as ended, its step
+    /// finished (when one holds it, found among `steps`), the task as the step leaves it, and the
+    /// events in order: `action.finished`, `step.finished`, and `task.state_changed` when the
+    /// task's state changed.
     ///
     /// `announce` is the task as it was before the verb that closes the action: when its state
-    /// differs from the task's as persisted here, `task.state_changed` is written in the same
-    /// write as the step's outcome and the task's state (REQ-PERS-003; RFC 019 decision 1).
+    /// differs from the task's as it is left here, `task.state_changed` is among the events.
     /// `None` when the verb writes the task's state itself, later.
     #[allow(clippy::too_many_arguments)]
-    fn close_action(
+    fn end_action(
         &self,
         actor: Actor,
         task: &Task,
@@ -1883,48 +1923,43 @@ impl Runtime {
         input: ActionInput,
         outcome: StepOutcome,
         announce: Option<&Task>,
+        steps: &[crate::step::Step],
         now: Instant,
-    ) -> Result<Task, RuntimeError> {
-        let persistence = &self.deps.persistence;
+    ) -> Result<EndedAction, RuntimeError> {
         let closed = action.transition(input, now).map_err(|e| {
             RuntimeError::Persistence(crate::spi::PersistenceError::Ordering {
                 detail: e.to_string(),
             })
         })?;
-        persistence.record_action_terminal(
-            &closed,
-            &self.event(
-                actor.clone(),
-                Some(task.task_id),
-                Some(action.step_id),
-                Some(action.action_id),
-                Event::ActionFinished {
-                    status: closed.status.name().to_owned(),
-                    cause: None,
-                },
-            ),
-        )?;
-        let Some(mut step) = persistence
-            .load_steps(task.task_id)?
-            .into_iter()
-            .find(|s| s.step_id == action.step_id)
-        else {
+        let mut events = vec![self.event(
+            actor.clone(),
+            Some(task.task_id),
+            Some(action.step_id),
+            Some(action.action_id),
+            Event::ActionFinished {
+                status: closed.status.name().to_owned(),
+                cause: None,
+            },
+        )];
+        let Some(mut step) = steps.iter().find(|s| s.step_id == action.step_id).cloned() else {
             // No step holds the action: the task's state is still recorded with its event.
             if let Some(from) = announce
                 && from.state != task.state
             {
-                persistence.record_task_transition(
-                    task,
-                    &[self.event(
-                        actor,
-                        Some(task.task_id),
-                        None,
-                        None,
-                        state_changed(from, task),
-                    )],
-                )?;
+                events.push(self.event(
+                    actor,
+                    Some(task.task_id),
+                    None,
+                    None,
+                    state_changed(from, task),
+                ));
             }
-            return Ok(task.clone());
+            return Ok(EndedAction {
+                action: closed,
+                step: None,
+                task: task.clone(),
+                events,
+            });
         };
         if let ActionStatus::Rejected { code } = closed.status {
             step.rejection = Some(code);
@@ -1948,13 +1983,13 @@ impl Runtime {
             outcome
         };
         step.finish(outcome, now);
-        let mut events = vec![self.event(
+        events.push(self.event(
             actor.clone(),
             Some(task.task_id),
             Some(step.step_id),
             Some(action.action_id),
             Event::StepFinished { outcome },
-        )];
+        ));
         if let Some(from) = announce
             && from.state != after.state
         {
@@ -1966,8 +2001,12 @@ impl Runtime {
                 state_changed(from, &after),
             ));
         }
-        persistence.record_step_outcome(&step, &after, &events)?;
-        Ok(after)
+        Ok(EndedAction {
+            action: closed,
+            step: Some(step),
+            task: after,
+            events,
+        })
     }
 
     fn action_of(
@@ -2055,9 +2094,9 @@ impl Runtime {
             .deps
             .persistence
             .load_pending_approval(task_id)?
-            .ok_or(RuntimeError::NotFound {
-                what: "approval".into(),
-            })?;
+            // A task that waits for an approval and has none pending: a release before 0.16 was
+            // killed between the writes of the verb that decided it (handoff 019a-2).
+            .ok_or(RuntimeError::DecisionAlreadyMade { task_id })?;
         if approval.status != ApprovalStatus::Pending {
             return Err(RuntimeError::State(crate::task::StateError::Illegal {
                 from: "approved".into(),
@@ -2203,6 +2242,19 @@ impl Runtime {
     pub fn now(&self) -> Instant {
         self.deps.clock.now()
     }
+}
+
+/// An action ended by a verb, and what ending it changes ([`Runtime::end_action`]): nothing of it
+/// is written yet.
+struct EndedAction {
+    /// The action, in its terminal status.
+    action: Action,
+    /// The step that held it, finished.
+    step: Option<crate::step::Step>,
+    /// The task as the ended step leaves it.
+    task: Task,
+    /// The events that record it, in order.
+    events: Vec<crate::event::EventRecord>,
 }
 
 /// What the user decides about a plan (REQ-TASK-015).
