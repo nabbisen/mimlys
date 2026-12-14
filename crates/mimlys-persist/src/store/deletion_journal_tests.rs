@@ -21,19 +21,6 @@ fn task_with_a_snapshot(
     content: &[u8],
 ) -> (Task, SnapshotRecord) {
     let task = fx.task();
-    store
-        .create_task(
-            &task,
-            &[],
-            &fx.event(
-                &task,
-                Event::TaskCreated {
-                    plan_first: false,
-                    effort: None,
-                },
-            ),
-        )
-        .unwrap();
     let hash = hash_bytes(content);
     files.put_object(&hash, content).unwrap();
     let manifest = Manifest::new(vec![Entry::File {
@@ -57,17 +44,29 @@ fn task_with_a_snapshot(
         action_id: None,
         project_root: None,
     };
+    // The task is created with this snapshot as the one it starts from (REQ-PERS-003).
     store
-        .record_snapshot(
+        .create_task(
+            &task,
+            &[],
             &record,
             &[(hash, content.len() as u64)],
-            &fx.event(
-                &task,
-                Event::WorkspaceSnapshot {
-                    snapshot_id: id,
-                    reason: "base".into(),
-                },
-            ),
+            &[
+                fx.event(
+                    &task,
+                    Event::TaskCreated {
+                        plan_first: false,
+                        effort: None,
+                    },
+                ),
+                fx.event(
+                    &task,
+                    Event::WorkspaceSnapshot {
+                        snapshot_id: id,
+                        reason: "base".into(),
+                    },
+                ),
+            ],
         )
         .unwrap();
     files.finish(id).unwrap();

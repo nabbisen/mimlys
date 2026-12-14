@@ -15,7 +15,7 @@ use crate::limits::{LIM_D4_TEXT_CHARS, LIM_T5_DEADLINE_MS_RANGE, LIM_X1_RUNNING_
 use crate::question::Question;
 use crate::rejection::RejectionCode;
 use crate::snapshot::{
-    Footprint, Promotion, PromotionPlan, PromotionState, SnapshotRecord, WorkspaceState,
+    Footprint, Promotion, PromotionPlan, PromotionState, SnapshotRecord,
 };
 use crate::spi::{EditedPaths, Metrics, PositionedEvent, TaskSummary};
 use crate::step::{Budgets, StepOutcome, StepResult};
@@ -499,13 +499,13 @@ impl Runtime {
                         self.refuse_backup(source_id, &found, BackupUse::Fork)?;
                         found
                     }
+                    // A task that an older release left without any snapshot: told, with the way
+                    // out, and never `not found` (RFC 019 decision 2).
                     None => snapshots
                         .iter()
                         .rfind(|s| s.reason != crate::snapshot::SnapshotReason::Backup)
                         .cloned()
-                        .ok_or(RuntimeError::NotFound {
-                            what: "snapshot".into(),
-                        })?,
+                        .ok_or(RuntimeError::NoBaseSnapshot { task_id: source_id })?,
                 };
                 Some((source, from))
             }
@@ -554,7 +554,8 @@ impl Runtime {
         };
         // Drained before anything is persisted (REQ-SEC-011): a provider that
         // panics here is an error to the caller while no task exists, not a
-        // half-created task. They are appended where they always were.
+        // half-created task. They are appended before the creation's write, outside it: they
+        // record the processes the import started, not the task (RFC 019 decision 2).
         let provider_events = self.guard(PROVIDER, || tools.drain_events())?;
         let mut task = Task::create(
             TaskSpec {
@@ -617,10 +618,9 @@ impl Runtime {
                 None,
             ));
         }
-        self.deps.persistence.create_task(
-            &task,
-            &grants,
-            &self.event(
+        // The creation's events, in the order they have always been written.
+        let mut events = vec![
+            self.event(
                 session.actor(),
                 Some(task_id),
                 None,
@@ -630,20 +630,18 @@ impl Runtime {
                     effort: task.effort.clone(),
                 },
             ),
-        )?;
-        // The task is recorded: the workspace is its own.
-        creation.recorded();
-        self.deps.persistence.append_event(&self.event(
-            crate::event::Actor::Runtime,
-            Some(task_id),
-            None,
-            None,
-            Event::WorkspaceMaterialized,
-        ))?;
+            self.event(
+                crate::event::Actor::Runtime,
+                Some(task_id),
+                None,
+                None,
+                Event::WorkspaceMaterialized,
+            ),
+        ];
         // RFC 009 §2: every imported external definition is pinned on the task.
         for (name, record) in &task.versions.tool_imports {
             if record.unavailable.is_none() {
-                self.deps.persistence.append_event(&self.event(
+                events.push(self.event(
                     Actor::Runtime,
                     Some(task_id),
                     None,
@@ -652,37 +650,53 @@ impl Runtime {
                         tool: name.clone(),
                         hash: record.hash.clone(),
                     },
-                ))?;
+                ));
             }
         }
+        // The servers started for the import are on the record before the task is: they are
+        // not the task's events, and a creation that is then killed or refused started them all
+        // the same.
         self.append_provider_events(provider_events)?;
-        self.deps
-            .persistence
-            .record_workspace_state(task_id, WorkspaceState::Active, None)?;
         let _ = info;
-        // The base snapshot (REQ-WS-004): of the copy, or the fork's prepared one.
-        match prepared_base {
-            Some(prepared) => {
-                self.deps.persistence.record_snapshot(
-                    &prepared.record,
-                    &prepared.objects,
-                    &self.event(
-                        Actor::Runtime,
-                        Some(task_id),
-                        None,
-                        None,
-                        Event::WorkspaceSnapshot {
-                            snapshot_id: prepared.record.snapshot_id,
-                            reason: prepared.record.reason.name().to_owned(),
-                        },
-                    ),
-                )?;
-                self.deps.workspaces.seal(prepared.record.snapshot_id)?;
-            }
-            None => {
-                self.take_snapshot(&task, crate::snapshot::SnapshotReason::Base, None, now)?;
-            }
-        }
+        // The snapshot the task starts from (REQ-WS-004): a fork's was prepared with its copy; a
+        // copy's is prepared here, its files written and synced under the snapshot journal,
+        // before the write that names it (REQ-PERS-009). Nothing but files is made by this, so a
+        // creation that fails or is killed from here to the write leaves what a refused one does:
+        // the workspace, and a journal the next start undoes (external design §16.3).
+        let prepared_base = match prepared_base {
+            Some(prepared) => prepared,
+            None => self.deps.workspaces.snapshot(
+                task_id,
+                SnapshotId::new(self.deps.ids.as_ref()),
+                crate::snapshot::SnapshotReason::Base,
+                None,
+                None,
+                now,
+            )?,
+        };
+        events.push(self.event(
+            Actor::Runtime,
+            Some(task_id),
+            None,
+            None,
+            Event::WorkspaceSnapshot {
+                snapshot_id: prepared_base.record.snapshot_id,
+                reason: prepared_base.record.reason.name().to_owned(),
+            },
+        ));
+        // One write: the task, its grants, `task.created`, `workspace.materialized`,
+        // `tool.pinned`, the workspace's state and the row of the snapshot it starts from. No task
+        // exists without that snapshot (REQ-PERS-003; RFC 019 decision 2).
+        self.deps.persistence.create_task(
+            &task,
+            &grants,
+            &prepared_base.record,
+            &prepared_base.objects,
+            &events,
+        )?;
+        // The task is recorded: the workspace is its own.
+        creation.recorded();
+        self.deps.workspaces.seal(prepared_base.record.snapshot_id)?;
         if request.hold {
             return Ok(task);
         }
@@ -707,15 +721,19 @@ impl Runtime {
         }
         let snapshots = self.deps.persistence.load_snapshots(task_id)?;
         let record = match snapshot_id {
-            Some(id) => snapshots.iter().find(|s| s.snapshot_id == id).cloned(),
+            Some(id) => snapshots.iter().find(|s| s.snapshot_id == id).cloned().ok_or(
+                RuntimeError::NotFound {
+                    what: "snapshot".into(),
+                },
+            )?,
+            // No snapshot named, and none to be found: a task that an older release left without
+            // its starting snapshot (RFC 019 decision 2).
             None => snapshots
                 .iter()
                 .rfind(|s| s.reason != crate::snapshot::SnapshotReason::Backup)
-                .cloned(),
-        }
-        .ok_or(RuntimeError::NotFound {
-            what: "snapshot".into(),
-        })?;
+                .cloned()
+                .ok_or(RuntimeError::NoBaseSnapshot { task_id })?,
+        };
         // A promotion's backup holds only the project's changed paths: restoring the working
         // tree to it would delete the rest (REQ-WS-006). The promotion's reversal is the way.
         self.refuse_backup(task_id, &record, BackupUse::Rollback)?;
@@ -1210,13 +1228,13 @@ impl Runtime {
         )?;
         self.deps.persistence.record_task_transition(
             &next,
-            &self.event(
+            &[self.event(
                 session.actor(),
                 Some(task_id),
                 None,
                 None,
                 state_changed(&task, &next),
-            ),
+            )],
         )?;
         self.transitioned(&task, &next);
         Ok(next)
@@ -1233,13 +1251,13 @@ impl Runtime {
         let next = task.transition(TaskInput::PauseRequest, now)?;
         self.deps.persistence.record_task_transition(
             &next,
-            &self.event(
+            &[self.event(
                 session.actor(),
                 Some(task_id),
                 None,
                 None,
                 Event::TaskPauseRequested,
-            ),
+            )],
         )?;
         Ok(next)
     }
@@ -1336,7 +1354,7 @@ impl Runtime {
             self.deps.persistence.record_approval_decision(
                 &task,
                 &approval,
-                &self.event(
+                &[self.event(
                     session.actor(),
                     Some(task_id),
                     None,
@@ -1344,7 +1362,7 @@ impl Runtime {
                     Event::ApprovalInvalidated {
                         approval_id: approval.approval_id,
                     },
-                ),
+                )],
             )?;
         }
         for action in self.deps.persistence.load_actions(task_id)? {
@@ -1359,25 +1377,27 @@ impl Runtime {
                 } else {
                     ActionInput::Cancel
                 };
+                // The cancel's own state follows in the write that ends it, with its event.
                 self.close_action(
                     session.actor(),
                     &task,
                     &action,
                     input,
                     StepOutcome::Cancelled,
+                    None,
                     now,
                 )?;
             }
         }
         self.deps.persistence.record_task_transition(
             &next,
-            &self.event(
+            &[self.event(
                 session.actor(),
                 Some(task_id),
                 None,
                 None,
                 state_changed(&task, &next),
-            ),
+            )],
         )?;
         self.forget_task(task_id);
         Ok(next)
@@ -1414,27 +1434,31 @@ impl Runtime {
                 detail: e.to_string(),
             })?;
         let next = task.transition(TaskInput::UserDecided, now)?;
+        // The decision, the task's new state and the events that record them are one write
+        // (REQ-PERS-003; RFC 019 decision 1).
         self.deps.persistence.record_approval_decision(
             &next,
             &approval,
-            &self.event(
-                session.actor(),
-                Some(task_id),
-                None,
-                Some(approval.action_id),
-                Event::ApprovalDecided {
-                    approval_id: approval.approval_id,
-                    decision: ApprovalDecision::Approved,
-                },
-            ),
+            &[
+                self.event(
+                    session.actor(),
+                    Some(task_id),
+                    None,
+                    Some(approval.action_id),
+                    Event::ApprovalDecided {
+                        approval_id: approval.approval_id,
+                        decision: ApprovalDecision::Approved,
+                    },
+                ),
+                self.event(
+                    session.actor(),
+                    Some(task_id),
+                    None,
+                    None,
+                    state_changed(&task, &next),
+                ),
+            ],
         )?;
-        self.deps.persistence.append_event(&self.event(
-            session.actor(),
-            Some(task_id),
-            None,
-            None,
-            state_changed(&task, &next),
-        ))?;
         self.transitioned(&task, &next);
         Ok(next)
     }
@@ -1485,10 +1509,13 @@ impl Runtime {
             },
             now,
         )?;
+        // The decision is recorded with the task as it is: the task's new state is written with
+        // its event, in the write that ends the step (`close_action`), never before it
+        // (REQ-PERS-003; RFC 019 decision 1).
         self.deps.persistence.record_approval_decision(
-            &next,
+            &task,
             &approval,
-            &self.event(
+            &[self.event(
                 session.actor(),
                 Some(task_id),
                 None,
@@ -1497,7 +1524,7 @@ impl Runtime {
                     approval_id: approval.approval_id,
                     decision: ApprovalDecision::Rejected,
                 },
-            ),
+            )],
         )?;
         let action = self.action_of(task_id, approval.action_id)?;
         let after = self.close_action(
@@ -1506,15 +1533,9 @@ impl Runtime {
             &action,
             ActionInput::Reject(RejectionCode::ApprovalRejected),
             StepOutcome::Rejected,
+            Some(&task),
             now,
         )?;
-        self.deps.persistence.append_event(&self.event(
-            session.actor(),
-            Some(task_id),
-            None,
-            None,
-            state_changed(&task, &after),
-        ))?;
         self.transitioned(&task, &after);
         Ok(after)
     }
@@ -1556,26 +1577,30 @@ impl Runtime {
             }
         })?;
         let next = task.transition(TaskInput::UserDecided, now)?;
+        // The answer, the task's new state and the events that record them are one write
+        // (REQ-PERS-003; RFC 019 decision 1).
         self.deps.persistence.record_question_update(
             &next,
             &question,
-            &self.event(
-                session.actor(),
-                Some(task_id),
-                Some(question.step_id),
-                None,
-                Event::QuestionAnswered {
-                    question_id: question.question_id,
-                },
-            ),
+            &[
+                self.event(
+                    session.actor(),
+                    Some(task_id),
+                    Some(question.step_id),
+                    None,
+                    Event::QuestionAnswered {
+                        question_id: question.question_id,
+                    },
+                ),
+                self.event(
+                    session.actor(),
+                    Some(task_id),
+                    None,
+                    None,
+                    state_changed(&task, &next),
+                ),
+            ],
         )?;
-        self.deps.persistence.append_event(&self.event(
-            session.actor(),
-            Some(task_id),
-            None,
-            None,
-            state_changed(&task, &next),
-        ))?;
         self.transitioned(&task, &next);
         Ok(next)
     }
@@ -1781,7 +1806,7 @@ impl Runtime {
         persistence.record_approval_decision(
             task,
             &approval,
-            &self.event(
+            &[self.event(
                 actor.clone(),
                 Some(task.task_id),
                 Some(action.step_id),
@@ -1789,7 +1814,7 @@ impl Runtime {
                 Event::ApprovalInvalidated {
                     approval_id: approval.approval_id,
                 },
-            ),
+            )],
         )?;
         if used_by(&action) {
             let next = match task.state {
@@ -1798,24 +1823,17 @@ impl Runtime {
                 } => task.transition(TaskInput::UserDecided, now)?,
                 _ => task.clone(),
             };
-            let after = self.close_action(
-                actor.clone(),
+            // The task's change of state, if there is one, is written with its event by the
+            // write that ends the step.
+            return self.close_action(
+                actor,
                 &next,
                 &action,
                 ActionInput::Reject(RejectionCode::Denied),
                 StepOutcome::Rejected,
+                Some(task),
                 now,
-            )?;
-            if task.state != after.state {
-                persistence.append_event(&self.event(
-                    actor,
-                    Some(task.task_id),
-                    None,
-                    None,
-                    state_changed(task, &after),
-                ))?;
-            }
-            return Ok(after);
+            );
         }
         let mut again = ApprovalRequest::new(
             crate::ids::ApprovalId::new(self.deps.ids.as_ref()),
@@ -1833,7 +1851,7 @@ impl Runtime {
             task,
             &action,
             &again,
-            &self.event(
+            &[self.event(
                 actor,
                 Some(task.task_id),
                 Some(action.step_id),
@@ -1841,7 +1859,7 @@ impl Runtime {
                 Event::ApprovalRequested {
                     approval_id: again.approval_id,
                 },
-            ),
+            )],
         )?;
         Ok(task.clone())
     }
@@ -1849,6 +1867,12 @@ impl Runtime {
     /// Ends an action outside the loop (rejected or cancelled by a control
     /// verb) and finishes its step, applying the counters; a budget reached
     /// halts a running task. Returns the task as persisted.
+    ///
+    /// `announce` is the task as it was before the verb that closes the action: when its state
+    /// differs from the task's as persisted here, `task.state_changed` is written in the same
+    /// write as the step's outcome and the task's state (REQ-PERS-003; RFC 019 decision 1).
+    /// `None` when the verb writes the task's state itself, later.
+    #[allow(clippy::too_many_arguments)]
     fn close_action(
         &self,
         actor: Actor,
@@ -1856,6 +1880,7 @@ impl Runtime {
         action: &Action,
         input: ActionInput,
         outcome: StepOutcome,
+        announce: Option<&Task>,
         now: Instant,
     ) -> Result<Task, RuntimeError> {
         let persistence = &self.deps.persistence;
@@ -1882,6 +1907,21 @@ impl Runtime {
             .into_iter()
             .find(|s| s.step_id == action.step_id)
         else {
+            // No step holds the action: the task's state is still recorded with its event.
+            if let Some(from) = announce
+                && from.state != task.state
+            {
+                persistence.record_task_transition(
+                    task,
+                    &[self.event(
+                        actor,
+                        Some(task.task_id),
+                        None,
+                        None,
+                        state_changed(from, task),
+                    )],
+                )?;
+            }
             return Ok(task.clone());
         };
         if let ActionStatus::Rejected { code } = closed.status {
@@ -1906,17 +1946,25 @@ impl Runtime {
             outcome
         };
         step.finish(outcome, now);
-        persistence.record_step_outcome(
-            &step,
-            &after,
-            &self.event(
+        let mut events = vec![self.event(
+            actor.clone(),
+            Some(task.task_id),
+            Some(step.step_id),
+            Some(action.action_id),
+            Event::StepFinished { outcome },
+        )];
+        if let Some(from) = announce
+            && from.state != after.state
+        {
+            events.push(self.event(
                 actor,
                 Some(task.task_id),
-                Some(step.step_id),
-                Some(action.action_id),
-                Event::StepFinished { outcome },
-            ),
-        )?;
+                None,
+                None,
+                state_changed(from, &after),
+            ));
+        }
+        persistence.record_step_outcome(&step, &after, &events)?;
         Ok(after)
     }
 

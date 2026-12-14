@@ -175,13 +175,13 @@ fn another_running(h: &Harness) -> TaskId {
     h.persistence
         .record_task_transition(
             &task,
-            &h.runtime.event(
+            &[h.runtime.event(
                 Actor::Runtime,
                 Some(other),
                 None,
                 None,
                 Event::TaskPauseRequested,
-            ),
+            )],
         )
         .unwrap();
     other

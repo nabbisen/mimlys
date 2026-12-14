@@ -11,6 +11,7 @@ use mimlys_core::snapshot::{
     Change, ChangeKind, Manifest, Promotion, PromotionState, SnapshotReason, SnapshotRecord,
 };
 use mimlys_core::spi::{Persistence, PersistenceError, PersistenceRead};
+use mimlys_core::step::Step;
 use mimlys_core::task::{PlanVersion, Task};
 use serde_json::{Value, json};
 
@@ -37,25 +38,27 @@ fn store_of_every_kind(dir: &std::path::Path) -> (Store, Task) {
             ),
         )
         .unwrap();
+    let asking = Step::start(StepId::new(&fx.ids), task.task_id, 9, fx.now());
     let question = mimlys_core::question::Question::ask(
         QuestionId::new(&fx.ids),
         task.task_id,
-        StepId::new(&fx.ids),
+        asking.step_id,
         "which one?",
         fx.now(),
         None,
     );
     store
         .record_question(
+            &asking,
             &task,
             &question,
-            &fx.event(
+            &[fx.event(
                 &task,
                 Event::TaskCreated {
                     plan_first: false,
                     effort: None,
                 },
-            ),
+            )],
         )
         .unwrap();
     let backup = SnapshotRecord {
@@ -1015,7 +1018,7 @@ fn req_main_006_a_workspace_state_of_a_newer_release_is_named() {
     store
         .with_conn(|c| {
             c.execute(
-                "INSERT INTO workspaces (task_id, state, changed_at) VALUES (?1, 'archived', 'x')",
+                "UPDATE workspaces SET state = 'archived', changed_at = 'x' WHERE task_id = ?1",
                 [task.task_id.to_string()],
             )
             .unwrap();

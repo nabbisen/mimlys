@@ -109,7 +109,7 @@ fn apply(store: &dyn Persistence, task: &Task, input: TaskInput) -> Task {
     store
         .record_task_transition(
             &next,
-            &EventRecord {
+            &[EventRecord {
                 event_id: EventId::new(&SystemIds),
                 at: now,
                 actor: Actor::Runtime,
@@ -125,7 +125,7 @@ fn apply(store: &dyn Persistence, task: &Task, input: TaskInput) -> Task {
                     rollback_failed: false,
                     halt_detail: None,
                 },
-            },
+            }],
         )
         .unwrap();
     next

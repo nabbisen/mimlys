@@ -493,10 +493,10 @@ fn m1_crash_injection_resumes() {
                 &[("MIMLYS_CRASH_AT", &target)],
                 &registry,
             );
-            if ["blob", "promotion", "delete"].contains(&point) {
+            if ["blob", "promotion", "delete", "question", "question_update"].contains(&point) {
                 assert!(
                     first.status.success(),
-                    "the demonstration writes no blob, promotes and deletes nothing; {target}: {}",
+                    "the demonstration writes no blob, asks no question, promotes and deletes nothing; {target}: {}",
                     first.stderr
                 );
                 continue;

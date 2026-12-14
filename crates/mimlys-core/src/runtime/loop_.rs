@@ -1109,27 +1109,31 @@ impl Runtime {
             now,
         )?;
         step.phase = StepPhase::Wait;
+        // The request, the task's wait and the events that record them are one write
+        // (REQ-PERS-003; RFC 019 decision 1).
         persistence.record_approval_request(
             &waiting,
             &waiting_action,
             &approval,
-            &self.event(
-                Actor::Runtime,
-                Some(task.task_id),
-                Some(step.step_id),
-                Some(action.action_id),
-                Event::ApprovalRequested {
-                    approval_id: approval.approval_id,
-                },
-            ),
+            &[
+                self.event(
+                    Actor::Runtime,
+                    Some(task.task_id),
+                    Some(step.step_id),
+                    Some(action.action_id),
+                    Event::ApprovalRequested {
+                        approval_id: approval.approval_id,
+                    },
+                ),
+                self.event(
+                    Actor::Runtime,
+                    Some(task.task_id),
+                    None,
+                    None,
+                    state_changed(&task, &waiting),
+                ),
+            ],
         )?; // 3
-        persistence.append_event(&self.event(
-            Actor::Runtime,
-            Some(task.task_id),
-            None,
-            None,
-            state_changed(&task, &waiting),
-        ))?;
         Ok(StepResultView {
             outcome: StepOutcome::Waited,
             state: waiting.state,
@@ -1298,7 +1302,7 @@ impl Runtime {
         persistence.record_approval_decision(
             &task,
             &approval,
-            &self.event(
+            &[self.event(
                 Actor::Runtime,
                 Some(task.task_id),
                 Some(step.step_id),
@@ -1306,7 +1310,7 @@ impl Runtime {
                 Event::ApprovalInvalidated {
                     approval_id: approval.approval_id,
                 },
-            ),
+            )],
         )?;
         let rejected = action
             .transition(ActionInput::Reject(RejectionCode::Denied), now)
@@ -1378,10 +1382,12 @@ impl Runtime {
                     now,
                 )?;
                 step.phase = StepPhase::Wait;
-                persistence.record_question(
-                    &waiting,
-                    &question,
-                    &self.event(
+                // The question, the step that asked it (ended `waited`), the task's wait and the
+                // events that record them are one write (REQ-PERS-003), in the order they were
+                // always written: `question.asked`, `step.finished`, `task.state_changed`.
+                step.finish(StepOutcome::Waited, now);
+                let events = [
+                    self.event(
                         Actor::Model,
                         Some(task.task_id),
                         Some(step.step_id),
@@ -1390,8 +1396,15 @@ impl Runtime {
                             question_id: question.question_id,
                         },
                     ),
-                )?;
-                self.finish_step_into(task, waiting, step, StepOutcome::Waited, now)
+                    self.step_finished_event(&step),
+                    self.state_changed_event(&task, &waiting, step.rollback_failed),
+                ];
+                persistence.record_question(&step, &waiting, &question, &events)?;
+                self.after_step_outcome(&task, &waiting);
+                Ok(StepResultView {
+                    outcome: StepOutcome::Waited,
+                    state: waiting.state,
+                })
             }
             ControlDecision::Complete { .. } => {
                 persistence.append_event(&received)?;
@@ -2548,48 +2561,70 @@ impl Runtime {
     ) -> Result<StepResultView, RuntimeError> {
         let persistence = &self.deps.persistence;
         step.finish(outcome, now);
-        persistence.record_step_outcome(
-            &step,
-            &after,
-            &self.event(
-                Actor::Runtime,
-                Some(after.task_id),
-                Some(step.step_id),
-                step.action_id,
-                Event::StepFinished { outcome },
-            ),
-        )?; // 8
+        // The step's outcome, the task's state and the events that record them (`step.finished`,
+        // then `task.state_changed` when the state changed) are one write (REQ-PERS-003;
+        // RFC 019 decision 1): no state is durable without its event.
+        let mut events = vec![self.step_finished_event(&step)];
         if before.state != after.state {
-            persistence.append_event(&self.event(
-                Actor::Runtime,
-                Some(after.task_id),
-                None,
-                None,
-                state_changed_after(&before, &after, step.rollback_failed),
-            ))?;
+            events.push(self.state_changed_event(&before, &after, step.rollback_failed));
         }
-        // A request does not outlive a transition (handoff 010e).
-        self.transitioned(&before, &after);
-        if after.state.is_terminal() {
-            // completed, failed or (a step ended after a cancel) cancelled: REQ-SCHED-005.
-            self.forget_task(after.task_id);
-        }
+        persistence.record_step_outcome(&step, &after, &events)?; // 8
+        self.after_step_outcome(&before, &after);
         Ok(StepResultView {
             outcome,
             state: after.state,
         })
     }
 
+    /// The `step.finished` event of a step that has finished (its outcome is set).
+    fn step_finished_event(&self, step: &Step) -> crate::event::EventRecord {
+        self.event(
+            Actor::Runtime,
+            Some(step.task_id),
+            Some(step.step_id),
+            step.action_id,
+            Event::StepFinished {
+                outcome: step.outcome.expect("a finished step has an outcome"),
+            },
+        )
+    }
+
+    /// The `task.state_changed` event between two task values.
+    fn state_changed_event(
+        &self,
+        before: &Task,
+        after: &Task,
+        rollback_failed: bool,
+    ) -> crate::event::EventRecord {
+        self.event(
+            Actor::Runtime,
+            Some(after.task_id),
+            None,
+            None,
+            state_changed_after(before, after, rollback_failed),
+        )
+    }
+
+    /// What follows a step's outcome once it is durable: a request does not outlive a transition
+    /// (handoff 010e), and a task that ended is forgotten (REQ-SCHED-005).
+    fn after_step_outcome(&self, before: &Task, after: &Task) {
+        self.transitioned(before, after);
+        if after.state.is_terminal() {
+            // completed, failed or (a step ended after a cancel) cancelled: REQ-SCHED-005.
+            self.forget_task(after.task_id);
+        }
+    }
+
     pub(crate) fn persist_task(&self, before: &Task, after: &Task) -> Result<(), RuntimeError> {
         self.deps.persistence.record_task_transition(
             after,
-            &self.event(
+            &[self.event(
                 Actor::Runtime,
                 Some(after.task_id),
                 None,
                 None,
                 state_changed(before, after),
-            ),
+            )],
         )?;
         // A request does not outlive a transition: the pause (or the halt) at
         // the boundary clears it (handoff 010e).

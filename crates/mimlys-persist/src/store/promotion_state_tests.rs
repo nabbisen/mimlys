@@ -24,24 +24,12 @@ fn workspaces() -> mimlys_core::spi::fake::FakeWorkspaces {
 
 /// A task with a backup snapshot and a promotion in `state`, recorded in `store`.
 fn promoted(
-    store: &dyn Persistence,
+    store: &crate::sqlite::Store,
     fx: &Fx,
     state: PromotionState,
 ) -> (Task, SnapshotRecord, Promotion) {
     let task = fx.task();
-    store
-        .create_task(
-            &task,
-            &[],
-            &fx.event(
-                &task,
-                Event::TaskCreated {
-                    plan_first: false,
-                    effort: None,
-                },
-            ),
-        )
-        .unwrap();
+    super::tests::create(store, fx, &task, &[]);
     let backup = SnapshotRecord {
         snapshot_id: SnapshotId::new(&fx.ids),
         task_id: task.task_id,

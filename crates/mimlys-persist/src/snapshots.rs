@@ -129,6 +129,8 @@ impl SnapshotFiles {
         std::fs::rename(&tmp, &path).map_err(io("manifest_rename"))?;
         restrict_file(&path)?;
         sync_dir(&self.root.join("manifests"))?;
+        // The snapshot's files are durable and no row names it: the point of RFC 019 decision 2.
+        crate::crash::maybe(crate::crash::SNAPSHOT_FILES_POINT, "after");
         Ok(hash)
     }
 
@@ -181,6 +183,8 @@ impl SnapshotFiles {
             .map_err(io("journal_write"))?;
         file.sync_all().map_err(io("journal_sync"))?;
         sync_dir(&self.root.join("pending"))?;
+        // The journal is open, with no object written yet.
+        crate::crash::maybe(crate::crash::SNAPSHOT_FILES_POINT, "journal");
         Ok(())
     }
 

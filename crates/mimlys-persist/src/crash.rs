@@ -4,8 +4,11 @@
 //! aborts. Without the feature every call is a no-op.
 
 /// The persistence points at which a crash can be injected, in the order
-/// of external design §16.2 (plus task creation and blobs).
-pub const POINTS: [&str; 16] = [
+/// of external design §16.2 (plus task creation, the questions and blobs).
+/// Each is one transaction: `<point>.before` aborts with its writes made and not committed,
+/// `<point>.after` with them committed (REQ-PERS-003: either every record and event of the
+/// transition is there, or none).
+pub const POINTS: [&str; 18] = [
     "create_task",
     "step_started",
     "proposed",
@@ -18,11 +21,19 @@ pub const POINTS: [&str; 16] = [
     "action_terminal",
     "step_outcome",
     "task_transition",
+    "question",
+    "question_update",
     "blob",
     "snapshot",
     "promotion",
     "delete",
 ];
+
+/// The point after a snapshot's files are durable and its journal is open, before any row
+/// names it (REQ-PERS-009; RFC 019 decision 2): `snapshot_files.after`. A creation killed here
+/// leaves what a refused creation leaves, which the next start undoes (external design §16.3). It
+/// is not one of [`POINTS`], which are the commits.
+pub const SNAPSHOT_FILES_POINT: &str = "snapshot_files";
 
 /// Aborts the process when `MIMLYS_CRASH_AT` equals `"{point}.{phase}"`.
 #[cfg(feature = "crash-injection")]

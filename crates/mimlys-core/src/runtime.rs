@@ -109,6 +109,16 @@ pub enum RuntimeError {
     /// The verb is not valid in the current state.
     #[error("{0}")]
     State(#[from] StateError),
+    /// A task that a release before 0.16 left without the snapshot it starts from: its creation
+    /// was interrupted (REQ-PERS-003; RFC 019 decision 2). Every command that needs that
+    /// snapshot says so, with the way out, and never says `not found`. The kind is `state`.
+    #[error(
+        "task {task_id} has no base snapshot: its creation was interrupted (by a release before 0.16). Cancel it and delete it: mimlys task cancel {task_id}, then mimlys task delete {task_id}"
+    )]
+    NoBaseSnapshot {
+        /// The task.
+        task_id: TaskId,
+    },
     /// Beyond the ceiling or not allowed.
     #[error("denied: {detail}")]
     Denied {
@@ -262,7 +272,7 @@ impl RuntimeError {
         match self {
             RuntimeError::InvalidRequest { .. } => "invalid_request",
             RuntimeError::NotFound { .. } => "not_found",
-            RuntimeError::State(_) => "state",
+            RuntimeError::State(_) | RuntimeError::NoBaseSnapshot { .. } => "state",
             RuntimeError::Denied { .. } | RuntimeError::DaemonRefused { .. } => "denied",
             RuntimeError::Conflict { .. } => "conflict",
             RuntimeError::Unavailable { .. }
@@ -323,6 +333,7 @@ impl RuntimeError {
             RuntimeError::InvalidRequest { .. }
             | RuntimeError::NotFound { .. }
             | RuntimeError::State(_)
+            | RuntimeError::NoBaseSnapshot { .. }
             | RuntimeError::Denied { .. }
             | RuntimeError::DaemonRefused { .. }
             | RuntimeError::Conflict { .. }

@@ -34,7 +34,10 @@ fn made(fx: &Fx, created: Option<RequestId>, granted: Option<RequestId>) -> Made
         },
     );
     event.request_id = created;
-    store.create_task(&task, &[], &event).unwrap();
+    let base = super::tests::base_of(&store, fx, &task);
+    store
+        .create_task(&task, &[], &base, &[], &[event])
+        .unwrap();
     let mut event = fx.event(&task, Event::TaskPauseRequested);
     event.request_id = granted;
     store.append_event(&event).unwrap();

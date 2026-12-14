@@ -18,21 +18,9 @@ use mimlys_core::task::Task;
 use serde_json::{Value, json};
 
 /// A task, created in `store`.
-fn create(store: &dyn Persistence, fx: &Fx) -> Task {
+fn create(store: &crate::sqlite::Store, fx: &Fx) -> Task {
     let task = fx.task();
-    store
-        .create_task(
-            &task,
-            &[],
-            &fx.event(
-                &task,
-                Event::TaskCreated {
-                    plan_first: false,
-                    effort: None,
-                },
-            ),
-        )
-        .unwrap();
+    super::tests::create(store, fx, &task, &[]);
     task
 }
 
@@ -71,12 +59,12 @@ fn reject(
         .record_step_outcome(
             &step,
             task,
-            &fx.event(
+            &[fx.event(
                 task,
                 Event::StepFinished {
                     outcome: StepOutcome::Rejected,
                 },
-            ),
+            )],
         )
         .unwrap();
     step
@@ -120,12 +108,12 @@ fn req_dec_009_the_rejection_detail_is_stored_with_the_step_and_survives_a_reope
             .record_step_outcome(
                 &plain,
                 &task,
-                &fx.event(
+                &[fx.event(
                     &task,
                     Event::StepFinished {
                         outcome: StepOutcome::Continued,
                     },
-                ),
+                )],
             )
             .unwrap();
         // The same step written again without its detail (a copy that never had it) keeps what is stored.
@@ -135,12 +123,12 @@ fn req_dec_009_the_rejection_detail_is_stored_with_the_step_and_survives_a_reope
             .record_step_outcome(
                 &again,
                 &task,
-                &fx.event(
+                &[fx.event(
                     &task,
                     Event::StepFinished {
                         outcome: StepOutcome::Rejected,
                     },
-                ),
+                )],
             )
             .unwrap();
         vec![a, b, plain]

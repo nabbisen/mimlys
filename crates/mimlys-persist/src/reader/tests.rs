@@ -254,7 +254,7 @@ fn req_pers_013_a_task_found_recovering_is_recovery_pending() {
         writer
             .record_task_transition(
                 &recovering,
-                &fx.event(
+                &[fx.event(
                     &recovering,
                     Event::TaskStateChanged {
                         from: "running".into(),
@@ -263,7 +263,7 @@ fn req_pers_013_a_task_found_recovering_is_recovery_pending() {
                         rollback_failed: false,
                         halt_detail: None,
                     },
-                ),
+                )],
             )
             .unwrap();
     }
@@ -406,8 +406,7 @@ fn req_ws_013_holdings_come_from_the_records() {
     let data = dir.path().join("data");
     let fx = Fx::new();
     let writer = open(&data).unwrap();
-    let (a, _) = sequence(&writer, &fx, 0, false);
-    let (b, _) = sequence(&writer, &fx, 0, false);
+    let (a, b) = (fx.task(), fx.task());
 
     let file = |path: &str, content: &[u8]| Entry::File {
         path: path.into(),
@@ -417,6 +416,8 @@ fn req_ws_013_holdings_come_from_the_records() {
         hash: hash_bytes(content),
     };
     let mut manifests = std::collections::BTreeMap::new();
+    // A task is created with its base snapshot (REQ-PERS-003); every other snapshot is recorded
+    // after it.
     let mut snapshot = |task: &mimlys_core::task::Task,
                         reason: SnapshotReason,
                         entries: Vec<Entry>,
@@ -424,23 +425,38 @@ fn req_ws_013_holdings_come_from_the_records() {
         let manifest = Manifest::new(entries);
         let id = mimlys_core::ids::SnapshotId::new(&fx.ids);
         let objects: Vec<_> = manifest.objects().into_iter().collect();
-        writer
-            .record_snapshot(
-                &SnapshotRecord {
-                    snapshot_id: id,
-                    task_id: task.task_id,
-                    reason,
-                    manifest_hash: manifest.hash(),
-                    bytes,
-                    files: 0,
-                    created_at: fx.now(),
-                    action_id: None,
-                    project_root: None,
-                },
-                &objects,
-                &fx.event(task, Event::RuntimeStopped),
-            )
-            .unwrap();
+        let record = SnapshotRecord {
+            snapshot_id: id,
+            task_id: task.task_id,
+            reason,
+            manifest_hash: manifest.hash(),
+            bytes,
+            files: 0,
+            created_at: fx.now(),
+            action_id: None,
+            project_root: None,
+        };
+        if reason == SnapshotReason::Base {
+            writer
+                .create_task(
+                    task,
+                    &[],
+                    &record,
+                    &objects,
+                    &[fx.event(
+                        task,
+                        Event::TaskCreated {
+                            plan_first: false,
+                            effort: None,
+                        },
+                    )],
+                )
+                .unwrap();
+        } else {
+            writer
+                .record_snapshot(&record, &objects, &fx.event(task, Event::RuntimeStopped))
+                .unwrap();
+        }
         manifests.insert(id, manifest);
     };
     // A: base {f1 10, f2 20}; after {f1, f3 5} (tree 15); backup {f5 3}.

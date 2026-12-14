@@ -124,6 +124,9 @@ mimlys task delete <task>
   copy of the project when a task was refused after its workspace was made (the
   tools' provider, the store or the clock failed, or the project could not be read); 0.11 removes the workspace
   of a refused creation itself, so these are the remains of an earlier release.
+  A creation that was killed before it was recorded (from 0.16, a task is
+  recorded whole, with the snapshot it starts from, in one write) leaves the
+  same copy, which this lists too; it stays until you run `task prune`.
   The filters (`--state`, `--older-than`) do not apply to them; a directory
   whose name is not a task's, and a link, are left alone.
 - If one deletion fails, prune stops there, says which task failed and why, and

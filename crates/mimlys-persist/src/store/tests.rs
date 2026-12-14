@@ -137,10 +137,63 @@ impl Fx {
     }
 }
 
+/// The snapshot a created task starts from (REQ-PERS-003; RFC 019 decision 2): an empty tree, its
+/// manifest written under the store's data directory, so that the integrity check finds it
+/// (CONS-04). A task is created with it, or not at all.
+pub(crate) fn base_of(
+    store: &crate::sqlite::Store,
+    fx: &Fx,
+    task: &Task,
+) -> mimlys_core::snapshot::SnapshotRecord {
+    let files = crate::snapshots::SnapshotFiles::open(&store.data_dir).unwrap();
+    let id = mimlys_core::ids::SnapshotId::new(&fx.ids);
+    files.begin(id, &[]).unwrap();
+    let manifest = mimlys_core::snapshot::Manifest::new(vec![]);
+    let manifest_hash = files.put_manifest(id, &manifest).unwrap();
+    files.finish(id).unwrap();
+    mimlys_core::snapshot::SnapshotRecord {
+        snapshot_id: id,
+        task_id: task.task_id,
+        reason: mimlys_core::snapshot::SnapshotReason::Base,
+        manifest_hash,
+        bytes: 0,
+        files: 0,
+        created_at: fx.now(),
+        action_id: None,
+        project_root: None,
+    }
+}
+
+/// A task created whole: its row, its grants, the base snapshot of an empty tree and
+/// `task.created`, in one write.
+pub(crate) fn create(
+    store: &crate::sqlite::Store,
+    fx: &Fx,
+    task: &Task,
+    grants: &[Grant],
+) {
+    let base = base_of(store, fx, task);
+    store
+        .create_task(
+            task,
+            grants,
+            &base,
+            &[],
+            &[fx.event(
+                task,
+                Event::TaskCreated {
+                    plan_first: false,
+                    effort: None,
+                },
+            )],
+        )
+        .unwrap();
+}
+
 /// The eight lines of ED §16.2 for one action, stopping after `upto` lines (0 = create only).
 /// Returns the task and action as they stand.
 pub(crate) fn sequence(
-    store: &dyn Persistence,
+    store: &crate::sqlite::Store,
     fx: &Fx,
     upto: usize,
     with_approval: bool,
@@ -152,7 +205,7 @@ pub(crate) fn sequence(
 /// set (`true`) instead of a made-up one, so that every state the sequence
 /// passes through, an open approval included, is consistent (CONS-06).
 pub(crate) fn sequence_with(
-    store: &dyn Persistence,
+    store: &crate::sqlite::Store,
     fx: &Fx,
     upto: usize,
     with_approval: bool,
@@ -169,19 +222,7 @@ pub(crate) fn sequence_with(
     } else {
         hash_bytes(b"grants")
     };
-    store
-        .create_task(
-            &task,
-            &grants,
-            &fx.event(
-                &task,
-                Event::TaskCreated {
-                    plan_first: false,
-                    effort: None,
-                },
-            ),
-        )
-        .unwrap();
+    create(store, fx, &task, &grants);
     let task = task
         .transition(
             TaskInput::Resume {
@@ -197,7 +238,7 @@ pub(crate) fn sequence_with(
     store
         .record_task_transition(
             &task,
-            &fx.event(
+            &[fx.event(
                 &task,
                 Event::TaskStateChanged {
                     from: "created".into(),
@@ -206,7 +247,7 @@ pub(crate) fn sequence_with(
                     rollback_failed: false,
                     halt_detail: None,
                 },
-            ),
+            )],
         )
         .unwrap();
     if upto == 0 {
@@ -269,12 +310,12 @@ pub(crate) fn sequence_with(
                 &waiting,
                 &action,
                 &approval,
-                &fx.event(
+                &[fx.event(
                     &waiting,
                     Event::ApprovalRequested {
                         approval_id: approval.approval_id,
                     },
-                ),
+                )],
             )
             .unwrap(); // 3a
         if upto == 3 {
@@ -294,13 +335,13 @@ pub(crate) fn sequence_with(
             .record_approval_decision(
                 &running_task,
                 &approval,
-                &fx.event(
+                &[fx.event(
                     &running_task,
                     Event::ApprovalDecided {
                         approval_id: approval.approval_id,
                         decision: ApprovalDecision::Approved,
                     },
-                ),
+                )],
             )
             .unwrap(); // 3b
         approval
@@ -310,13 +351,13 @@ pub(crate) fn sequence_with(
             .record_approval_decision(
                 &running_task,
                 &approval,
-                &fx.event(
+                &[fx.event(
                     &running_task,
                     Event::ApprovalDecided {
                         approval_id: approval.approval_id,
                         decision: ApprovalDecision::Approved,
                     },
-                ),
+                )],
             )
             .unwrap();
         (running_task, action)
@@ -421,12 +462,12 @@ pub(crate) fn sequence_with(
         .record_step_outcome(
             &step,
             &task,
-            &fx.event(
+            &[fx.event(
                 &task,
                 Event::StepFinished {
                     outcome: StepOutcome::Continued,
                 },
-            ),
+            )],
         )
         .unwrap(); // 8
     (task, Some(action))
@@ -986,12 +1027,12 @@ fn req_pers_007_008_recovery() {
         .record_approval_decision(
             &waiting,
             &approval,
-            &fx.event(
+            &[fx.event(
                 &waiting,
                 Event::ApprovalRequested {
                     approval_id: approval.approval_id,
                 },
-            ),
+            )],
         )
         .unwrap();
     recover_all(&store, &ctx(false), &fake_workspaces()).unwrap();
@@ -1205,6 +1246,31 @@ fn crash_child_sequence() {
     let fx = Fx::new();
     let (task, _) = sequence_with(&store, &fx, 8, true, true);
     store.put_blob(task.task_id, b"out", 1 << 20).unwrap();
+    // The questions (RFC 019 decision 1): asked, with the step that asked and the task's wait in
+    // one write, then answered with the task's state in one write.
+    {
+        let asking = Step::start(StepId::new(&fx.ids), task.task_id, 9, fx.now());
+        let mut question = mimlys_core::question::Question::ask(
+            mimlys_core::ids::QuestionId::new(&fx.ids),
+            task.task_id,
+            asking.step_id,
+            "which one?",
+            fx.now(),
+            None,
+        );
+        store
+            .record_question(
+                &asking,
+                &task,
+                &question,
+                &[fx.event(&task, Event::StepStarted)],
+            )
+            .unwrap();
+        question.answer("this", Actor::Runtime, fx.now()).unwrap();
+        store
+            .record_question_update(&task, &question, &[fx.event(&task, Event::StepStarted)])
+            .unwrap();
+    }
     // M3 points: a snapshot (files first, then the row) and a deletion (rows first, then files).
     {
         let files = crate::snapshots::SnapshotFiles::open(std::path::Path::new(&dir)).unwrap();
@@ -1267,19 +1333,7 @@ fn crash_child_sequence() {
             )
             .unwrap();
         let other = fx.task();
-        store
-            .create_task(
-                &other,
-                &[],
-                &fx.event(
-                    &other,
-                    Event::TaskCreated {
-                        plan_first: false,
-                        effort: None,
-                    },
-                ),
-            )
-            .unwrap();
+        create(&store, &fx, &other, &[]);
         let rows = store
             .delete_task_data(
                 other.task_id,
@@ -1293,7 +1347,7 @@ fn crash_child_sequence() {
     store
         .record_task_transition(
             &paused,
-            &fx.event(
+            &[fx.event(
                 &paused,
                 Event::TaskStateChanged {
                     from: "running".into(),
@@ -1302,7 +1356,7 @@ fn crash_child_sequence() {
                     rollback_failed: false,
                     halt_detail: None,
                 },
-            ),
+            )],
         )
         .unwrap();
 }
@@ -1375,7 +1429,8 @@ mod snapshots_m3 {
         let a = snapshot_with(&store, &files, &fx, &task, b"same", SnapshotReason::Base);
         let b = snapshot_with(&store, &files, &fx, &task, b"same", SnapshotReason::After);
         let c = snapshot_with(&store, &files, &fx, &task, b"other", SnapshotReason::After);
-        assert_eq!(store.load_snapshots(task.task_id).unwrap().len(), 3);
+        // The creation's own base (REQ-PERS-003) and the three recorded here.
+        assert_eq!(store.load_snapshots(task.task_id).unwrap().len(), 4);
         assert_eq!(
             store.load_snapshot(b.snapshot_id).unwrap().unwrap().reason,
             SnapshotReason::After
@@ -1477,19 +1532,7 @@ mod snapshots_m3 {
         snapshot_with(&store, &files, &fx, &task, b"shared", SnapshotReason::Base);
         snapshot_with(&store, &files, &fx, &task, b"mine", SnapshotReason::After);
         let other = fx.task();
-        store
-            .create_task(
-                &other,
-                &[],
-                &fx.event(
-                    &other,
-                    Event::TaskCreated {
-                        plan_first: false,
-                        effort: None,
-                    },
-                ),
-            )
-            .unwrap();
+        create(&store, &fx, &other, &[]);
         snapshot_with(&store, &files, &fx, &other, b"shared", SnapshotReason::Base);
         store.put_blob(task.task_id, b"blob", 1 << 20).unwrap();
         assert_eq!(store.blob_bytes(task.task_id).unwrap(), 4);
@@ -1505,7 +1548,8 @@ mod snapshots_m3 {
             vec![hash_bytes(b"mine")],
             "the shared object stays referenced by the other task"
         );
-        assert_eq!(rows.snapshots.len(), 2);
+        // The creation's own base and the two recorded here.
+        assert_eq!(rows.snapshots.len(), 3);
         assert_eq!(rows.blobs.len(), 1);
         assert!(store.load_snapshots(task.task_id).unwrap().is_empty());
         assert_eq!(

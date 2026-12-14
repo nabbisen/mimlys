@@ -176,7 +176,7 @@ pub fn recover_all_reporting(
                 .map_err(state_error)?;
             store.record_task_transition(
                 &recovering,
-                &ctx.event(&recovering, state_changed(&task, &recovering)),
+                &[ctx.event(&recovering, state_changed(&task, &recovering))],
             )?;
             recovering
         };
@@ -243,7 +243,7 @@ pub fn recover_all_reporting(
             .map_err(state_error)?;
         store.record_task_transition(
             &after,
-            &ctx.event(&after, state_changed(&recovering, &after)),
+            &[ctx.event(&after, state_changed(&recovering, &after))],
         )?;
         out.push(Recovered {
             task_id,
@@ -506,8 +506,9 @@ fn expire_waiting(
                         },
                     );
                     event.action_id = Some(approval.action_id);
-                    store.record_approval_decision(&halted, &approval, &event)?;
-                    store.append_event(&ctx.event(&halted, state_changed(&task, &halted)))?;
+                    // The decision and the halt are one write (REQ-PERS-003).
+                    let changed = ctx.event(&halted, state_changed(&task, &halted));
+                    store.record_approval_decision(&halted, &approval, &[event, changed])?;
                 }
             }
             WaitKind::Plan => {
@@ -561,7 +562,7 @@ fn expire_waiting(
                     store.record_question_update(
                         &halted,
                         &question,
-                        &ctx.event(&halted, state_changed(&task, &halted)),
+                        &[ctx.event(&halted, state_changed(&task, &halted))],
                     )?;
                 }
             }

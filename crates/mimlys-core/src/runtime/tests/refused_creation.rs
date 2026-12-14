@@ -106,17 +106,60 @@ fn req_task_001_a_refused_fork_leaves_no_workspace_and_the_sources_stays() {
     assert!(!h.workspaces.removed_with_holders().is_empty());
 }
 
-/// REQ-TASK-001: until the task is recorded, and no longer: a failure after the
-/// task's row is written leaves the task, and the workspace is its own.
+/// REQ-TASK-001, REQ-PERS-003: until the task is recorded, and no longer: a failure after the
+/// task is recorded (the seal of its starting snapshot's journal, the last step of a creation)
+/// leaves the task whole, and the workspace is its own.
 #[test]
 fn req_task_001_after_the_task_is_recorded_the_workspace_is_its_own() {
     let h = Harness::new(vec![]);
-    h.persistence.fail_write("workspace_state");
+    h.workspaces
+        .fail_next_seal(crate::spi::WorkspaceError::Storage {
+            detail: "injected".into(),
+        });
     assert!(h.runtime.create_task(&h.session, create_request()).is_err());
     let tasks = h.persistence.list_tasks().unwrap();
     assert_eq!(tasks.len(), 1, "the task is recorded");
     assert_eq!(h.workspaces.materialized(), vec![tasks[0].task_id]);
     assert!(h.workspaces.removed_with_holders().is_empty());
+    // Whole: with the snapshot it starts from, and its workspace active (REQ-PERS-003).
+    let snapshots = h.persistence.load_snapshots(tasks[0].task_id).unwrap();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].reason, crate::snapshot::SnapshotReason::Base);
+    assert_eq!(
+        h.persistence.load_workspace_state(tasks[0].task_id).unwrap(),
+        Some(crate::snapshot::WorkspaceState::Active)
+    );
+}
+
+/// REQ-TASK-001, REQ-PERS-003: the creation is one write, so a failure of that write is a refused
+/// creation: no task, no row of the task's anywhere, and the workspace removed.
+#[test]
+fn req_pers_003_a_failed_creation_write_leaves_no_task_and_no_workspace() {
+    let h = Harness::new(vec![]);
+    h.persistence.fail_write("create_task");
+    assert!(h.runtime.create_task(&h.session, create_request()).is_err());
+    nothing_left(&h, "create_task");
+    assert!(h.persistence.events_since(0, None, 100).unwrap().is_empty());
+    assert_eq!(h.persistence.writes(), Vec::<&str>::new());
+}
+
+/// REQ-PERS-003: a creation is one write, in the order the events have always had.
+#[test]
+fn req_pers_003_a_creation_is_one_write_with_its_events_in_order() {
+    let h = Harness::new(vec![]);
+    let id = h.create_with(|r| r.hold = true);
+    assert_eq!(h.persistence.writes(), vec!["create_task"]);
+    let names: Vec<String> = h
+        .persistence
+        .events_since(0, Some(id), 100)
+        .unwrap()
+        .iter()
+        .map(|e| e.record.event.name().to_owned())
+        .collect();
+    assert_eq!(
+        names,
+        ["task.created", "workspace.materialized", "workspace.snapshot"]
+    );
 }
 
 /// REQ-TASK-001: a refusal for the limit on the definitions (009i) is one of the

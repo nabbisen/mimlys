@@ -2969,6 +2969,9 @@ mod tests {
                 from: "paused".into(),
                 input: "approve".into(),
             }),
+            E::NoBaseSnapshot {
+                task_id: mimlys_core::ids::TaskId::from_uuid(uuid::Uuid::from_u128(7)),
+            },
             E::Denied {
                 detail: "steps 9 exceed the ceiling 5".into(),
             },
@@ -3013,6 +3016,7 @@ mod tests {
                 E::InvalidRequest { .. }
                 | E::NotFound { .. }
                 | E::State(_)
+                | E::NoBaseSnapshot { .. }
                 | E::Denied { .. }
                 | E::Conflict { .. }
                 | E::Unavailable { .. }

@@ -519,7 +519,9 @@ pub(super) fn promotion_plan(
     Ok(workspaces.promotion_plan(task_id, &base, &task.scope.root)?)
 }
 
-/// The task's first snapshot: `base` for a copy, `fork` for a fork.
+/// The task's first snapshot: `base` for a copy, `fork` for a fork. A task has it from its creation
+/// (REQ-PERS-003); one that a release before 0.16 left without it is told as such, with the way
+/// out, and never as `not found` (RFC 019 decision 2).
 pub(super) fn base_snapshot(
     persistence: &dyn PersistenceRead,
     task_id: TaskId,
@@ -533,9 +535,7 @@ pub(super) fn base_snapshot(
                 crate::snapshot::SnapshotReason::Base | crate::snapshot::SnapshotReason::Fork
             )
         })
-        .ok_or(RuntimeError::NotFound {
-            what: "base snapshot".into(),
-        })
+        .ok_or(RuntimeError::NoBaseSnapshot { task_id })
 }
 
 /// The views of a command that only reads. Built over the reading traits

@@ -119,7 +119,7 @@ fn req_apr_002_a_request_without_recorded_arguments_shows_them_from_the_action()
         .unwrap()
         .record;
     h.persistence
-        .record_approval_decision(&task.task, &approval, &event)
+        .record_approval_decision(&task.task, &approval, &[event])
         .unwrap();
     let shown = h.runtime.get_task(id).unwrap().pending_approval.unwrap();
     let arguments = shown.arguments.expect("filled in from the action");

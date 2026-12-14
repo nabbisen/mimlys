@@ -2609,12 +2609,26 @@ pub mod fake {
             &self,
             task: &Task,
             grants: &[Grant],
-            event: &EventRecord,
+            snapshot: &SnapshotRecord,
+            objects: &[(crate::hash::Hash, u64)],
+            events: &[EventRecord],
         ) -> Result<(), PersistenceError> {
+            if snapshot.task_id != task.task_id {
+                return Err(PersistenceError::Ordering {
+                    detail: "a creation's snapshot is the task's own".into(),
+                });
+            }
             self.write("create_task", |i| {
                 i.tasks.push(task.clone());
                 i.grants.extend(grants.iter().cloned());
-                i.events.push(event.clone());
+                i.snapshots.push(snapshot.clone());
+                for (hash, size) in objects {
+                    let e = i.objects.entry(hash.clone()).or_insert((*size, 0));
+                    e.1 += 1;
+                }
+                i.workspace_states
+                    .insert(task.task_id, WorkspaceState::Active);
+                i.events.extend(events.iter().cloned());
                 Ok(())
             })
         }
@@ -2622,11 +2636,11 @@ pub mod fake {
         fn record_task_transition(
             &self,
             task: &Task,
-            event: &EventRecord,
+            events: &[EventRecord],
         ) -> Result<(), PersistenceError> {
             self.write("task_transition", |i| {
                 upsert(&mut i.tasks, task, |t| t.task_id == task.task_id);
-                i.events.push(event.clone());
+                i.events.extend(events.iter().cloned());
                 Ok(())
             })
         }
@@ -2679,7 +2693,7 @@ pub mod fake {
             task: &Task,
             action: &Action,
             approval: &ApprovalRequest,
-            event: &EventRecord,
+            events: &[EventRecord],
         ) -> Result<(), PersistenceError> {
             self.write("approval_request", |i| {
                 expect_status(
@@ -2693,7 +2707,7 @@ pub mod fake {
                     a.approval_id == approval.approval_id
                 });
                 upsert(&mut i.tasks, task, |t| t.task_id == task.task_id);
-                i.events.push(event.clone());
+                i.events.extend(events.iter().cloned());
                 Ok(())
             })
         }
@@ -2702,14 +2716,14 @@ pub mod fake {
             &self,
             task: &Task,
             approval: &ApprovalRequest,
-            event: &EventRecord,
+            events: &[EventRecord],
         ) -> Result<(), PersistenceError> {
             self.write("approval_decision", |i| {
                 upsert(&mut i.approvals, approval, |a| {
                     a.approval_id == approval.approval_id
                 });
                 upsert(&mut i.tasks, task, |t| t.task_id == task.task_id);
-                i.events.push(event.clone());
+                i.events.extend(events.iter().cloned());
                 Ok(())
             })
         }
@@ -2806,28 +2820,30 @@ pub mod fake {
             &self,
             step: &Step,
             task: &Task,
-            event: &EventRecord,
+            events: &[EventRecord],
         ) -> Result<(), PersistenceError> {
             self.write("step_outcome", |i| {
                 upsert(&mut i.steps, step, |s| s.step_id == step.step_id);
                 upsert(&mut i.tasks, task, |t| t.task_id == task.task_id);
-                i.events.push(event.clone());
+                i.events.extend(events.iter().cloned());
                 Ok(())
             })
         }
 
         fn record_question(
             &self,
+            step: &Step,
             task: &Task,
             question: &Question,
-            event: &EventRecord,
+            events: &[EventRecord],
         ) -> Result<(), PersistenceError> {
             self.write("question", |i| {
+                upsert(&mut i.steps, step, |s| s.step_id == step.step_id);
                 upsert(&mut i.questions, question, |q| {
                     q.question_id == question.question_id
                 });
                 upsert(&mut i.tasks, task, |t| t.task_id == task.task_id);
-                i.events.push(event.clone());
+                i.events.extend(events.iter().cloned());
                 Ok(())
             })
         }
@@ -2836,9 +2852,16 @@ pub mod fake {
             &self,
             task: &Task,
             question: &Question,
-            event: &EventRecord,
+            events: &[EventRecord],
         ) -> Result<(), PersistenceError> {
-            self.record_question(task, question, event)
+            self.write("question_update", |i| {
+                upsert(&mut i.questions, question, |q| {
+                    q.question_id == question.question_id
+                });
+                upsert(&mut i.tasks, task, |t| t.task_id == task.task_id);
+                i.events.extend(events.iter().cloned());
+                Ok(())
+            })
         }
 
         fn record_grant(&self, grant: &Grant, event: &EventRecord) -> Result<(), PersistenceError> {
@@ -3256,24 +3279,38 @@ pub trait PersistenceRead: Send + Sync {
 
 /// Durable storage of tasks and everything they own (external design §16;
 /// REQ-PERS-001 … 012). Every writing method is one transaction that also
-/// appends the event it is given, and returns only after the commit
-/// (REQ-PERS-003). The methods `record_proposed` … `record_step_outcome` are
+/// appends the events it is given, and returns only after the commit
+/// (REQ-PERS-003). **A write that carries the task** (`create_task`,
+/// `record_task_transition`, `record_approval_request`, `record_approval_decision`,
+/// `record_step_outcome`, `record_question`, `record_question_update`, `record_plan_step`) takes
+/// `events: &[EventRecord]`, the events of the task's whole transition in order, so that no state
+/// is durable without its event and no event without its state; every other write takes the one
+/// event of its record. The methods `record_proposed` … `record_step_outcome` are
 /// the eight ordered lines of external design §16.2 (REQ-PERS-004). The
 /// reading methods are [`PersistenceRead`]'s.
 pub trait Persistence: PersistenceRead {
-    /// Creates a task with its initial grants (line 0).
+    /// Creates a task, whole, in one write (line 0; REQ-PERS-003, RFC 019 decision 2): the task's
+    /// row, its initial grants, the row of the snapshot it starts from (its base, or a fork's)
+    /// with the objects that snapshot references, the workspace's state `active`, and the events
+    /// of the creation, in order. The snapshot's files are durable before this is called
+    /// (REQ-PERS-009). A creation that fails, or is killed before this returns, leaves no row of
+    /// the task: no task exists without the snapshot it starts from. The snapshot must be the
+    /// task's own.
     fn create_task(
         &self,
         task: &Task,
         grants: &[Grant],
-        event: &EventRecord,
+        snapshot: &SnapshotRecord,
+        objects: &[(crate::hash::Hash, u64)],
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError>;
 
-    /// Persists a task transition outside a step (pause, resume, cancel, halt, recovery).
+    /// Persists a task transition outside a step (pause, resume, cancel, halt, recovery) with the
+    /// events that record it, in one write (REQ-PERS-003).
     fn record_task_transition(
         &self,
         task: &Task,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError>;
 
     /// A step started.
@@ -3296,21 +3333,23 @@ pub trait Persistence: PersistenceRead {
         event: &EventRecord,
     ) -> Result<(), PersistenceError>;
 
-    /// Line 3: an approval request, with the task now waiting.
+    /// Line 3: an approval request, with the task as it is now (waiting, or unchanged when a
+    /// grant change asks again) and the events that record it, in one write (REQ-PERS-003).
     fn record_approval_request(
         &self,
         task: &Task,
         action: &Action,
         approval: &ApprovalRequest,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError>;
 
-    /// Line 3: the user's decision, with the task's new state.
+    /// Line 3: the user's decision (or an invalidation or an expiry), with the task as it is
+    /// now and the events that record both, in one write (REQ-PERS-003).
     fn record_approval_decision(
         &self,
         task: &Task,
         approval: &ApprovalRequest,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError>;
 
     /// Line 4: authorized, together with the consumed approval when one was required (one transition).
@@ -3353,28 +3392,33 @@ pub trait Persistence: PersistenceRead {
         event: &EventRecord,
     ) -> Result<(), PersistenceError>;
 
-    /// Line 8: the step's outcome with the task's counters and state.
+    /// Line 8: the step's outcome with the task's counters and state, and the events that record
+    /// them (`step.finished`, then `task.state_changed` when the state changed), in one write
+    /// (REQ-PERS-003).
     fn record_step_outcome(
         &self,
         step: &Step,
         task: &Task,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError>;
 
-    /// A question was asked, with the task now waiting.
+    /// A question was asked: the question, the step that asked it (ended `waited`), the task now
+    /// waiting, and the events that record them, in order, in one write (REQ-PERS-003).
     fn record_question(
         &self,
+        step: &Step,
         task: &Task,
         question: &Question,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError>;
 
-    /// A question was answered or expired, with the task's new state.
+    /// A question was answered or expired, with the task's new state and the events that record
+    /// both, in one write (REQ-PERS-003).
     fn record_question_update(
         &self,
         task: &Task,
         question: &Question,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError>;
 
     /// A grant was issued.

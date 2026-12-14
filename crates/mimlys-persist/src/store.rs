@@ -172,6 +172,67 @@ fn append_event(tx: &Transaction<'_>, event: &EventRecord) -> Result<(), Persist
     Ok(())
 }
 
+/// The events of one write, in order.
+fn append_events(tx: &Transaction<'_>, events: &[EventRecord]) -> Result<(), PersistenceError> {
+    for event in events {
+        append_event(tx, event)?;
+    }
+    Ok(())
+}
+
+/// A snapshot's row, with one reference counted for each object its manifest holds
+/// (REQ-WS-004, REQ-PERS-009): the files are durable before this runs.
+fn insert_snapshot(
+    tx: &Transaction<'_>,
+    snapshot: &SnapshotRecord,
+    objects: &[(mimlys_core::hash::Hash, u64)],
+) -> Result<(), PersistenceError> {
+    tx.execute(
+        "INSERT INTO snapshots (snapshot_id, task_id, reason, manifest_hash, bytes, files, created_at, action_id, record, record_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            snapshot.snapshot_id.to_string(),
+            snapshot.task_id.to_string(),
+            snapshot.reason.name(),
+            snapshot.manifest_hash.as_str(),
+            snapshot.bytes as i64,
+            snapshot.files as i64,
+            snapshot.created_at.to_rfc3339(),
+            snapshot.action_id.map(|a| a.to_string()),
+            json(snapshot)?,
+            RECORD_VERSION,
+        ],
+    )
+    .map_err(storage("insert_snapshot"))?;
+    for (hash, size) in objects {
+        tx.execute(
+            "INSERT INTO objects (hash, size, refs) VALUES (?1, ?2, 1) ON CONFLICT(hash) DO UPDATE SET refs = refs + 1",
+            params![hash.as_str(), *size as i64],
+        )
+        .map_err(storage("upsert_object"))?;
+    }
+    Ok(())
+}
+
+/// The workspace's lifecycle state (REQ-WS-009), stamped with the event's time when there is one.
+fn upsert_workspace_state(
+    tx: &Transaction<'_>,
+    task_id: TaskId,
+    state: WorkspaceState,
+    event: Option<&EventRecord>,
+) -> Result<(), PersistenceError> {
+    let at = event.map(|e| e.at.to_rfc3339()).unwrap_or_else(|| {
+        mimlys_core::clock::Instant::from_unix_millis(0)
+            .map(|i| i.to_rfc3339())
+            .unwrap_or_default()
+    });
+    tx.execute(
+        "INSERT INTO workspaces (task_id, state, changed_at) VALUES (?1, ?2, ?3) ON CONFLICT(task_id) DO UPDATE SET state = excluded.state, changed_at = excluded.changed_at",
+        params![task_id.to_string(), state.name(), at],
+    )
+    .map_err(storage("upsert_workspace"))?;
+    Ok(())
+}
+
 fn upsert_task(tx: &Transaction<'_>, task: &Task) -> Result<(), PersistenceError> {
     tx.execute(
         "INSERT INTO tasks (task_id, state, goal, created_at, updated_at, policy_hash, decision_schema_version, runtime_version, record, record_version)
@@ -752,25 +813,36 @@ impl Persistence for Store {
         &self,
         task: &Task,
         grants: &[Grant],
-        event: &EventRecord,
+        snapshot: &SnapshotRecord,
+        objects: &[(mimlys_core::hash::Hash, u64)],
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError> {
+        if snapshot.task_id != task.task_id {
+            return Err(PersistenceError::Ordering {
+                detail: "a creation's snapshot is the task's own".into(),
+            });
+        }
+        // One transaction, whole or absent (REQ-PERS-003): the task's row, its grants, the row of
+        // the snapshot it starts from, the workspace's state and the events, in order.
         self.transaction("create_task", |tx| {
             upsert_task(tx, task)?;
             for grant in grants {
                 insert_grant(tx, grant)?;
             }
-            append_event(tx, event)
+            insert_snapshot(tx, snapshot, objects)?;
+            upsert_workspace_state(tx, task.task_id, WorkspaceState::Active, None)?;
+            append_events(tx, events)
         })
     }
 
     fn record_task_transition(
         &self,
         task: &Task,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError> {
         self.transaction("task_transition", |tx| {
             upsert_task(tx, task)?;
-            append_event(tx, event)
+            append_events(tx, events)
         })
     }
 
@@ -824,7 +896,7 @@ impl Persistence for Store {
         task: &Task,
         action: &Action,
         approval: &ApprovalRequest,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError> {
         self.transaction("approval_request", |tx| {
             expect_status(
@@ -836,7 +908,7 @@ impl Persistence for Store {
             upsert_action(tx, action)?;
             upsert_approval(tx, approval)?;
             upsert_task(tx, task)?;
-            append_event(tx, event)
+            append_events(tx, events)
         })
     }
 
@@ -844,12 +916,12 @@ impl Persistence for Store {
         &self,
         task: &Task,
         approval: &ApprovalRequest,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError> {
         self.transaction("approval_decision", |tx| {
             upsert_approval(tx, approval)?;
             upsert_task(tx, task)?;
-            append_event(tx, event)
+            append_events(tx, events)
         })
     }
 
@@ -974,25 +1046,27 @@ impl Persistence for Store {
         &self,
         step: &Step,
         task: &Task,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError> {
         self.transaction("step_outcome", |tx| {
             upsert_step(tx, step)?;
             upsert_task(tx, task)?;
-            append_event(tx, event)
+            append_events(tx, events)
         })
     }
 
     fn record_question(
         &self,
+        step: &Step,
         task: &Task,
         question: &Question,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError> {
-        self.transaction("task_transition", |tx| {
+        self.transaction("question", |tx| {
+            upsert_step(tx, step)?;
             upsert_question(tx, question)?;
             upsert_task(tx, task)?;
-            append_event(tx, event)
+            append_events(tx, events)
         })
     }
 
@@ -1000,12 +1074,12 @@ impl Persistence for Store {
         &self,
         task: &Task,
         question: &Question,
-        event: &EventRecord,
+        events: &[EventRecord],
     ) -> Result<(), PersistenceError> {
-        self.transaction("task_transition", |tx| {
+        self.transaction("question_update", |tx| {
             upsert_question(tx, question)?;
             upsert_task(tx, task)?;
-            append_event(tx, event)
+            append_events(tx, events)
         })
     }
 
@@ -1119,29 +1193,7 @@ impl Persistence for Store {
         event: &EventRecord,
     ) -> Result<(), PersistenceError> {
         self.transaction("snapshot", |tx| {
-            tx.execute(
-                "INSERT INTO snapshots (snapshot_id, task_id, reason, manifest_hash, bytes, files, created_at, action_id, record, record_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    snapshot.snapshot_id.to_string(),
-                    snapshot.task_id.to_string(),
-                    snapshot.reason.name(),
-                    snapshot.manifest_hash.as_str(),
-                    snapshot.bytes as i64,
-                    snapshot.files as i64,
-                    snapshot.created_at.to_rfc3339(),
-                    snapshot.action_id.map(|a| a.to_string()),
-                    json(snapshot)?,
-                    RECORD_VERSION,
-                ],
-            )
-            .map_err(storage("insert_snapshot"))?;
-            for (hash, size) in objects {
-                tx.execute(
-                    "INSERT INTO objects (hash, size, refs) VALUES (?1, ?2, 1) ON CONFLICT(hash) DO UPDATE SET refs = refs + 1",
-                    params![hash.as_str(), *size as i64],
-                )
-                .map_err(storage("upsert_object"))?;
-            }
+            insert_snapshot(tx, snapshot, objects)?;
             append_event(tx, event)
         })
     }
@@ -1153,14 +1205,7 @@ impl Persistence for Store {
         event: Option<&EventRecord>,
     ) -> Result<(), PersistenceError> {
         self.transaction("workspace_state", |tx| {
-            let at = event
-                .map(|e| e.at.to_rfc3339())
-                .unwrap_or_else(|| mimlys_core::clock::Instant::from_unix_millis(0).map(|i| i.to_rfc3339()).unwrap_or_default());
-            tx.execute(
-                "INSERT INTO workspaces (task_id, state, changed_at) VALUES (?1, ?2, ?3) ON CONFLICT(task_id) DO UPDATE SET state = excluded.state, changed_at = excluded.changed_at",
-                params![task_id.to_string(), state.name(), at],
-            )
-            .map_err(storage("upsert_workspace"))?;
+            upsert_workspace_state(tx, task_id, state, event)?;
             match event {
                 Some(e) => append_event(tx, e),
                 None => Ok(()),

@@ -237,13 +237,25 @@ stop signal: the task is being created; it pauses as soon as it exists (press Ct
 
 (The commands that continue a task say `the request is being handled; the task
 pauses as soon as it is started`.) A second signal while the request is still in
-flight ends the command at once, within LIM-O1, with exit code 1, and says so. It
-is what a killed command always left: with no daemon, the copy of the scope that
-no task claims stays in the data directory (`mimlys task prune` lists it as `no
-task: left by a refused creation` and removes it), or, when the task had been
-recorded, the task is there (`created`, or `running` and recovered by the next
-command that writes, as is any task a process left running). With a daemon, the daemon goes on with the request,
-and `mimlys task list` shows the task once it exists.
+flight ends the command at once, within LIM-O1, with exit code 1, and says so.
+What it leaves depends on how far the creation had come, and a task is there only
+whole: its record, its grants, its events and the snapshot it starts from are
+written together, or not at all (from 0.16).
+
+- **With no daemon,** the command's own process is the one that ends. If the
+  creation had not yet been recorded, there is no task, and what is left is
+  what a refused creation leaves: the copy of the scope that no task claims in
+  the data directory (`mimlys task prune` lists it as `no task: left by a
+  refused creation` and removes it, and nothing removes it unasked), and, if
+  the copy had been snapshotted, snapshot files that the next command that
+  writes undoes. If the creation had been recorded, the task is there, with
+  its starting snapshot: `created`, or `running` and recovered by the next
+  command that writes, as is any task a process left running. A task made by
+  a release before 0.16 and killed between its record and its snapshot is
+  `created` without that snapshot; the commands that need it say so and name
+  `mimlys task cancel`, then `mimlys task delete`.
+- **With a daemon,** the daemon goes on with the request, and `mimlys task list`
+  shows the task once it exists.
 
 ### When an outcome is unknown
 

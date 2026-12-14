@@ -122,7 +122,7 @@ fn left_by_a_recovery(store: &Store, flight: &InFlight, reached: Reached) {
     store
         .record_task_transition(
             &recovering,
-            &fx.event(&recovering, state_changed(&flight.task, &recovering)),
+            &[fx.event(&recovering, state_changed(&flight.task, &recovering))],
         )
         .unwrap();
     if matches!(reached, Reached::Start) {
@@ -391,7 +391,7 @@ fn req_pers_007_an_unknown_action_from_before_is_not_the_one_in_flight() {
     store
         .record_task_transition(
             &recovering,
-            &fx.event(&recovering, state_changed(&flight.task, &recovering)),
+            &[fx.event(&recovering, state_changed(&flight.task, &recovering))],
         )
         .unwrap();
 
