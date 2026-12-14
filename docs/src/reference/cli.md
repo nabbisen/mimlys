@@ -279,8 +279,15 @@ reaches its deadline is not in this case: it is `failed` and rolled back, as
 before.
 
 `mimlys task cancel` ends a task `cancelled` as asked; an action it finds
-interrupted that cannot be undone is recorded and named in the same way. The
-process exits after the state is persisted.
+interrupted that cannot be undone is recorded and named in the same way. A
+question the task was waiting for is `withdrawn`, and an approval it was waiting
+for is `invalidated` with the reason `task_cancelled`, in the same write as the
+state (from 0.16). The process exits after the state is persisted.
+
+`mimlys task show` of a task that a release before 0.16 left waiting for an
+approval that was already decided prints one line under the state: `its approval
+was already decided: its last write was interrupted (by a release before 0.16).
+Cancel it: mimlys task cancel <task>`. `--json` shows the store as it is.
 
 ## JSON output
 
