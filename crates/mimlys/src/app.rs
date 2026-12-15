@@ -191,6 +191,9 @@ pub enum Fault {
     /// A real fault of mimlys or of this machine's own files (a failed write, a store that cannot
     /// be read): `internal`.
     Internal,
+    /// A stop signal ended the command before its work was done, and no request was left in
+    /// flight: `interrupted`, with no `detail.request` (`task prune`; external design §18).
+    Interrupted,
 }
 
 impl Fault {
@@ -200,6 +203,7 @@ impl Fault {
             Fault::InvalidRequest => "invalid_request",
             Fault::Unavailable(_) => "unavailable",
             Fault::Internal => "internal",
+            Fault::Interrupted => mimlys_core::runtime::KIND_INTERRUPTED,
         }
     }
 
@@ -207,7 +211,7 @@ impl Fault {
     pub fn component(self) -> Option<String> {
         match self {
             Fault::Unavailable(component) => Some(component.word().to_owned()),
-            Fault::InvalidRequest | Fault::Internal => None,
+            Fault::InvalidRequest | Fault::Internal | Fault::Interrupted => None,
         }
     }
 }

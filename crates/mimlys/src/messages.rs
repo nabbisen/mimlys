@@ -396,14 +396,22 @@ pub const SIGNAL_CANCELLING: &str =
 /// it, and the line says what it waits for and how to leave without waiting.
 pub const SIGNAL_TASK_BEING_CREATED: &str = "stop signal: the task is being created; it pauses as soon as it exists (press Ctrl-C again to leave now)";
 /// The first stop signal came while the request of another verb that starts the task was in
-/// flight (`task resume`, `approve`, `reject`, `answer`, `grant`, `revoke`): as above.
+/// flight (`task resume`, `approve`, `reject`, `answer`, and `grant` and `revoke` of a task that is
+/// not running, without `--json`): as above.
 pub const SIGNAL_REQUEST_BEING_HANDLED: &str = "stop signal: the request is being handled; the task pauses as soon as it is started (press Ctrl-C again to leave now)";
 /// The first stop signal came while the request of a command that follows no task was in flight
-/// (`task cancel`, `task pause`, `promote`, `rollback`, `task delete`, `task prune`, `grant` and
-/// `revoke` with `--json`, and every `--detach` command; from 0.16): there is no task to pause,
-/// so the line says only what is true.
+/// (`task cancel`, `task pause`, `promote`, `rollback`, `task delete`, `grant` and `revoke` with
+/// `--json`, and every `--detach` command; from 0.16): there is no task to pause, so the line says
+/// only what is true. (`task prune` has a line of its own: [`SIGNAL_PRUNE_STOPS`].)
 pub const SIGNAL_REQUEST_BEING_HANDLED_ALONE: &str =
     "stop signal: the request is being handled (press Ctrl-C again to leave now)";
+/// The first stop signal came while the request of `grant` or `revoke` of a task that is running
+/// was in flight (handoff 019b-2, item 2): the request waits for the step in flight, the command
+/// then follows the task, and the signal is the task's own: it pauses.
+pub const SIGNAL_REQUEST_WAITS_THEN_PAUSES: &str = "stop signal: the request waits for the step in flight; the task then pauses (press Ctrl-C again to leave now)";
+/// The first stop signal came while a deletion of `task prune` was in flight (handoff 019b-2,
+/// item 1): the deletion finishes, and no other task is deleted. Said once for the whole prune.
+pub const SIGNAL_PRUNE_STOPS: &str = "stop signal: the deletion in flight finishes and no other task is deleted (press Ctrl-C again to leave now)";
 /// The second stop signal came while the request that creates the task was still in flight: the
 /// command leaves at once (LIM-O1), and says what it leaves, in the words of where the creation
 /// goes on or ends. Embedded, the process is the creation, and ends with it: what is left is what
@@ -2150,6 +2158,14 @@ pub fn prune_stopped(failed: &str, why: &str, untouched: &[String], deleted: usi
         format!("not touched: {}", untouched.join(", "))
     };
     format!("prune stopped at {failed} ({why}) after {deleted} deleted; {rest}")
+}
+/// `task prune`: a stop signal stopped it; no deletion was sent after it, and the rest is
+/// untouched and named (handoff 019b-2; external design §19.2).
+pub fn prune_interrupted(untouched: &[String], deleted: usize) -> String {
+    format!(
+        "prune stopped by a stop signal after {deleted} deleted; not touched: {}",
+        untouched.join(", ")
+    )
 }
 /// `task delete`: the confirmation question.
 pub const DELETE_CONFIRM: &str = "Delete?";

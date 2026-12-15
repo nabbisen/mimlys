@@ -159,23 +159,36 @@ pub struct Outcome {
     pub left: Vec<(String, Vec<String>)>,
     /// The task whose deletion failed, and why.
     pub failed: Option<(String, String)>,
-    /// The tasks after the failed one, which were not touched.
+    /// The tasks after the failed one, or after the stop signal, which were not touched.
     pub untouched: Vec<String>,
+    /// A stop signal came, and no deletion was sent after it: the tasks from there on are in
+    /// `untouched` (handoff 019b-2, item 1).
+    pub stopped: bool,
 }
 
 /// Deletes the candidates not kept, one at a time, through `delete`, calling
 /// `report` after each result. A deletion that left files behind has deleted the task: the run
 /// goes on, and the paths are kept in `left`. Any other failure stops the run: the tasks after
 /// it are not touched and are named.
+///
+/// `delete` answers `None` when a stop signal came before it sent the deletion (whether during
+/// the deletion before, or between the two): **no other deletion is sent after the first signal**
+/// (a deletion cannot be undone; REQ-CLI-005, external design §19.2). The deletion in flight when
+/// the signal came finished, and is among the results; this one and the rest are `untouched`, and
+/// the run is `stopped`.
 pub fn execute(
     candidates: &[Candidate],
-    mut delete: impl FnMut(&Candidate) -> Result<Footprint, AppError>,
+    mut delete: impl FnMut(&Candidate) -> Option<Result<Footprint, AppError>>,
     mut report: impl FnMut(&Candidate, &Result<Footprint, AppError>),
 ) -> Outcome {
     let mut out = Outcome::default();
     let todo = to_delete(candidates);
     for (i, c) in todo.iter().enumerate() {
-        let result = delete(c);
+        let Some(result) = delete(c) else {
+            out.stopped = true;
+            out.untouched = todo[i..].iter().map(|c| c.task_id.clone()).collect();
+            break;
+        };
         report(c, &result);
         match result {
             Ok(footprint) => out.deleted.push((c.task_id.clone(), footprint)),
@@ -404,24 +417,35 @@ pub fn run(
         |o, left| out.line(messages::prune_no_task_removed(o, left)),
     );
     // Each deletion is a request, and each is heard for a stop signal while it is in flight
-    // (handoff 019b, item 3): a second signal names the deletion in flight.
+    // (handoff 019b, item 3): a second signal names the deletion in flight. The first signal
+    // stops the prune: the deletion in flight finishes, and none is sent after it, whether the
+    // signal came during a deletion or between two (handoff 019b-2, item 1).
     let signals = crate::follow::listen_alone(app);
     let outcome = execute(
         &found,
         |c| {
-            let id = TaskId::from_uuid(c.task_id.parse().map_err(|_| AppError::Io {
-                detail: format!("`{}` is not a task id", c.task_id),
-                fault: Fault::Internal,
-            })?);
-            let deleted = signals
-                .requesting(crate::follow::InRequest::alone(app, out), |request| {
-                    app.client.under(request).delete_task(id, audit)
-                })?;
-            Ok(match deleted {
-                Deleted::Footprint(footprint) => footprint,
-                // Gone: it was deleted before, and what it held is what the plan showed.
-                Deleted::Gone => c.footprint.clone(),
-            })
+            let id = match c.task_id.parse() {
+                Ok(uuid) => TaskId::from_uuid(uuid),
+                Err(_) => {
+                    return Some(Err(AppError::Io {
+                        detail: format!("`{}` is not a task id", c.task_id),
+                        fault: Fault::Internal,
+                    }));
+                }
+            };
+            let deleted = signals.requesting_unless_stopped(
+                crate::follow::InRequest::prune(app, out),
+                |request| app.client.under(request).delete_task(id, audit),
+            )?;
+            Some(
+                deleted
+                    .map_err(AppError::from)
+                    .map(|deleted| match deleted {
+                        Deleted::Footprint(footprint) => footprint,
+                        // Gone: it was deleted before, and what it held is what the plan showed.
+                        Deleted::Gone => c.footprint.clone(),
+                    }),
+            )
         },
         |c, result| match result {
             Ok(f) => out.line(messages::prune_deleted(&c.task_id, f)),
@@ -466,6 +490,22 @@ pub fn run(
     }
     let left_text = (!left_parts.is_empty()).then(|| left_parts.join("; "));
     match (outcome.failed, left_text) {
+        // A stop signal ended the prune: no deletion was sent after it, and the tasks not reached
+        // are `untouched` in the report beside the error, which has no `detail.request` (nothing
+        // was left in flight).
+        (None, left) if outcome.stopped => {
+            let mut message =
+                messages::prune_interrupted(&outcome.untouched, outcome.deleted.len());
+            if let Some(left) = left {
+                message.push_str("; ");
+                message.push_str(&left);
+            }
+            Err(AppError::Partial {
+                message,
+                report,
+                fault: Fault::Interrupted,
+            })
+        }
         (None, None) => {
             out.line(done);
             out.value(&report);

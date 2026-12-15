@@ -260,6 +260,35 @@ impl InRequest {
     pub fn alone(app: &App, out: &Output) -> Self {
         Self::other(app, out, false)
     }
+
+    /// The request of `grant` and `revoke`, which follow the task **whatever its state** unless
+    /// they write JSON (handoff 019b-2, item 2). The signal that comes meanwhile is held, and the
+    /// follower takes it as the task's own: the task pauses. For a task that is `running`, the
+    /// request waits for the step in flight, and the line says so; for another it is the line of
+    /// a request that starts the task. Under `--json` nothing is followed: the alone line.
+    pub fn grant(app: &App, out: &Output, task_running: bool) -> Self {
+        let mut said = Self::other(app, out, !out.json());
+        said.first = grant_first_line(out.json(), task_running).to_owned();
+        said
+    }
+
+    /// The deletions of `task prune`: the first signal says that the deletion in flight finishes
+    /// and that no other task is deleted (handoff 019b-2, item 1).
+    pub fn prune(app: &App, out: &Output) -> Self {
+        let mut said = Self::alone(app, out);
+        said.first = messages::SIGNAL_PRUNE_STOPS.to_owned();
+        said
+    }
+}
+
+/// The first signal's line of `grant` and `revoke` ([`InRequest::grant`]): without `--json` the
+/// command follows the task, so the signal is the task's own and it pauses.
+fn grant_first_line(json: bool, task_running: bool) -> &'static str {
+    match (json, task_running) {
+        (true, _) => messages::SIGNAL_REQUEST_BEING_HANDLED_ALONE,
+        (false, true) => messages::SIGNAL_REQUEST_WAITS_THEN_PAUSES,
+        (false, false) => messages::SIGNAL_REQUEST_BEING_HANDLED,
+    }
 }
 
 /// What ends the command at a second signal: the request in flight, and the words that leave it.
@@ -453,6 +482,33 @@ impl Signals {
     /// waits for and cannot cancel. **A signal that came before the window opens** is said as it
     /// opens, and is the first; the next one leaves (item 4).
     pub fn requesting<T>(&self, said: InRequest, request: impl FnOnce(RequestId) -> T) -> T {
+        self.window(said, false, request)
+            .expect("a window that does not stop is always opened")
+    }
+
+    /// As [`Signals::requesting`], for a command that sends one request after another and sends
+    /// **none after the first stop signal** (`task prune`, handoff 019b-2, item 1): when a signal
+    /// has come that no window has said (it came before this one), no request is sent and the
+    /// answer is `None`, decided under the same lock that opens the window, so that a signal
+    /// that comes between the command's check and its request is not missed. A signal that came
+    /// while an earlier window was open was said then, as the first; it is **not said again**
+    /// here. The second signal leaves, as in [`Signals::requesting`].
+    pub fn requesting_unless_stopped<T>(
+        &self,
+        said: InRequest,
+        request: impl FnOnce(RequestId) -> T,
+    ) -> Option<T> {
+        self.window(said, true, request)
+    }
+
+    /// The window of [`Signals::requesting`] and [`Signals::requesting_unless_stopped`]: `stops`
+    /// is whether a signal that has come stops the request from being sent.
+    fn window<T>(
+        &self,
+        said: InRequest,
+        stops: bool,
+        request: impl FnOnce(RequestId) -> T,
+    ) -> Option<T> {
         /// Ends the window when the request returns, or unwinds.
         struct Done<'a>(&'a Signals);
         impl Drop for Done<'_> {
@@ -469,6 +525,9 @@ impl Signals {
         let (first, left) = {
             let mut early = self.early.lock().unwrap_or_else(PoisonError::into_inner);
             let held = if early.step.is_none() { early.held } else { 0 };
+            if stops && held >= 1 {
+                return None;
+            }
             let first = (held >= 1).then(|| said.first.clone());
             let window = Window { said, id };
             let left = (held >= 2).then(|| Left::of(&window));
@@ -482,7 +541,7 @@ impl Signals {
         if let Some(left) = left {
             self.leaves(&left);
         }
-        request(id)
+        Some(request(id))
     }
 
     /// How many signals came before the task was bound.
@@ -1714,6 +1773,102 @@ mod tests {
         assert!(signals.lines().is_empty());
     }
 
+    /// REQ-CLI-005 (handoff 019b-2, item 1; external design §19.2): a command that sends one
+    /// request after another and sends none after the first signal (`task prune`): a signal that
+    /// came **while a window was open** was said then, and is **not said again** at the next
+    /// window, which sends nothing; a signal that came **between two windows** sends nothing
+    /// either, and the second signal leaves as in any window.
+    /// (`mutation: the prune's first line said at every window`: the next window says the first
+    /// line again, as the window that is not opened.)
+    #[test]
+    fn req_cli_005_a_request_is_not_sent_after_the_first_signal_and_the_line_is_said_once() {
+        static LEFT: AtomicU32 = AtomicU32::new(0);
+        fn leave(_: &Leaving<'_>) {
+            LEFT.fetch_add(1, Ordering::SeqCst);
+        }
+        // A signal during the first request: said once, the request goes on, and the next window
+        // sends nothing and says nothing more.
+        let signals = signals_that_leave_into(leave);
+        let sent = signals.requesting_unless_stopped(in_request(), |_| {
+            signals.arrived();
+            "first deletion"
+        });
+        assert_eq!(
+            sent,
+            Some("first deletion"),
+            "the request in flight finishes"
+        );
+        assert_eq!(signals.lines(), ["first"]);
+        let mut sent_again = false;
+        for _ in 0..3 {
+            let sent = signals.requesting_unless_stopped(in_request(), |_| {
+                sent_again = true;
+            });
+            assert_eq!(sent, None, "nothing is sent after the first signal");
+        }
+        assert!(!sent_again);
+        assert_eq!(
+            signals.lines(),
+            ["first"],
+            "said once, at every window it was not"
+        );
+        assert_eq!(
+            LEFT.load(Ordering::SeqCst),
+            0,
+            "the first signal never leaves"
+        );
+        // A signal between two requests: nothing is sent after it, and no line is said (no
+        // request is in flight for it to be about).
+        let signals = signals_that_leave_into(leave);
+        assert_eq!(
+            signals.requesting_unless_stopped(in_request(), |_| 1),
+            Some(1)
+        );
+        signals.arrived();
+        assert_eq!(signals.requesting_unless_stopped(in_request(), |_| 2), None);
+        assert!(signals.lines().is_empty());
+        // The second signal, in a window, leaves as ever.
+        let signals = signals_that_leave_into(leave);
+        signals.requesting_unless_stopped(in_request(), |_| {
+            signals.arrived();
+            signals.arrived();
+        });
+        assert_eq!(signals.lines(), ["first", "leaving"]);
+        assert_eq!(LEFT.load(Ordering::SeqCst), 1);
+        // No signal: every window is opened.
+        let signals = signals_that_leave_into(leave);
+        for n in 0..3 {
+            assert_eq!(
+                signals.requesting_unless_stopped(in_request(), |_| n),
+                Some(n)
+            );
+        }
+    }
+
+    /// REQ-CLI-005 (handoff 019b-2, item 2): the first line of `grant` and `revoke` says the
+    /// pause that follows when the command follows the task (no `--json`), and the wait for the
+    /// step in flight when the task is running; a task that is not running has the line of a
+    /// request that starts the task; `--json` follows nothing, and has the alone line.
+    /// (`mutation: grant of a running task with today's alone line`.)
+    #[test]
+    fn req_cli_005_the_first_line_of_a_grant_says_the_pause_that_follows() {
+        assert_eq!(
+            grant_first_line(false, true),
+            messages::SIGNAL_REQUEST_WAITS_THEN_PAUSES
+        );
+        assert_eq!(
+            grant_first_line(false, false),
+            messages::SIGNAL_REQUEST_BEING_HANDLED
+        );
+        for running in [true, false] {
+            assert_eq!(
+                grant_first_line(true, running),
+                messages::SIGNAL_REQUEST_BEING_HANDLED_ALONE,
+                "--json follows no task"
+            );
+        }
+    }
+
     /// REQ-MDL-010 (handoff 019b, item 7): a follower that meets the event `task.model_changed`
     /// says the notice when **only the event says it**, and does not say it again when the start
     /// said it first; an event of another name says nothing.
@@ -1758,6 +1913,70 @@ mod tests {
         assert!(!say_model_change(&changed("m-2", "m-3")));
         // An event that is no change of model says nothing.
         assert!(!say_model_change(&record(Event::StepStarted)));
+    }
+
+    /// REQ-MDL-010 (handoff 019b-2, item 3): **`print_new` says the notice** of the event
+    /// `task.model_changed` it prints, in the start's words, once: a follower that meets the event
+    /// among the events it prints says it, and the start (or another follower) finds it said.
+    /// (`mutation: print_new does not call say_model_change`: the notice is not said, and the
+    /// call below says it.)
+    #[test]
+    fn req_mdl_010_print_new_says_the_notice_of_the_event_it_prints() {
+        use mimlys_core::clock::{Clock, FakeClock};
+        use mimlys_core::event::{Actor, Event, EventRecord};
+        use mimlys_core::hash::hash_bytes;
+        use mimlys_core::ids::{EventId, ScriptedIds};
+        use mimlys_core::spi::Persistence;
+        use mimlys_core::spi::fake::{FakePersistence, FakeToolProvider, FakeWorkspaces};
+        let ids = ScriptedIds::default();
+        let task_id = TaskId::from_uuid(uuid::Uuid::from_u128(0x019b_2));
+        let persistence = Arc::new(FakePersistence::default());
+        for event in [
+            Event::StepStarted,
+            Event::TaskModelChanged {
+                backend: "print-new-test".into(),
+                was: "m-1".into(),
+                now: "m-2".into(),
+            },
+        ] {
+            persistence
+                .append_event(&EventRecord {
+                    event_id: EventId::new(&ids),
+                    at: FakeClock::default().now(),
+                    actor: Actor::Runtime,
+                    task_id: Some(task_id),
+                    step_id: None,
+                    action_id: None,
+                    policy_hash: hash_bytes(b"policy"),
+                    request_id: None,
+                    event,
+                })
+                .unwrap();
+        }
+        let reader = Reader::new(
+            persistence,
+            Arc::new(FakeWorkspaces::new(Arc::new(FakeToolProvider::new(vec![])))),
+            Arc::new(FakeClock::default()),
+        );
+        let mut interaction = crate::prompt::Scripted {
+            decision: crate::prompt::Decision::Approve,
+            answer: String::new(),
+        };
+        let mut position = 0;
+        let printed = print_new(
+            &reader,
+            task_id,
+            &mut position,
+            &mut interaction,
+            &Output::muted(),
+        )
+        .unwrap();
+        assert!(printed.step_started, "both events were printed");
+        assert_eq!(position, 2);
+        assert!(
+            !crate::output::model_changed_notice("print-new-test", "m-1", "m-2"),
+            "print_new said the notice of the event it printed: it is said once"
+        );
     }
 
     /// REQ-CLI-005, handoff 014e-6: outside the request (before it is sent, after it is answered:

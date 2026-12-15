@@ -21,13 +21,12 @@ pub async fn run(
     let grant_id = resolve_grant(app, id, grant)?;
     // See `grant`.
     let running = app.reader.get_task(id)?.task.state == mimlys_core::task::TaskState::Running;
-    let follows = !out.json() && !running;
     let signals = if out.json() {
         follow::listen_alone(app)
     } else {
         follow::listen(app, interaction)
     };
-    let revoked = signals.requesting(follow::InRequest::other(app, out, follows), |request| {
+    let revoked = signals.requesting(follow::InRequest::grant(app, out, running), |request| {
         app.client.under(request).revoke_capability(id, grant_id)
     });
     follow::hold_before_follow().await;

@@ -154,14 +154,14 @@ fn req_ws_014_a_failure_midway_leaves_the_rest_untouched_and_named() {
         &found,
         |c| {
             tried.push(c.task_id.clone());
-            if c.task_id == fail_at {
+            Some(if c.task_id == fail_at {
                 Err(AppError::Io {
                     detail: "disk on fire".into(),
                     fault: crate::app::Fault::Internal,
                 })
             } else {
                 Ok(c.footprint.clone())
-            }
+            })
         },
         |c, r| reported.push((c.task_id.clone(), r.is_ok())),
     );
@@ -198,7 +198,7 @@ fn req_ws_014_a_failure_midway_leaves_the_rest_untouched_and_named() {
         &found,
         |c| {
             seen.push(c.task_id.clone());
-            Ok(c.footprint.clone())
+            Some(Ok(c.footprint.clone()))
         },
         |_, _| {},
     );
@@ -254,11 +254,11 @@ fn req_ws_014_a_task_deleted_with_files_left_does_not_stop_the_run() {
         &found,
         |c| {
             tried.push(c.task_id.clone());
-            if c.task_id == found[0].task_id {
+            Some(if c.task_id == found[0].task_id {
                 Err(left(c))
             } else {
                 Ok(c.footprint.clone())
-            }
+            })
         },
         |_, _| {},
     );
@@ -285,7 +285,7 @@ fn req_ws_014_a_task_deleted_with_files_left_does_not_stop_the_run() {
     let outcome = execute(
         &found,
         |c| {
-            if c.task_id == found[0].task_id {
+            Some(if c.task_id == found[0].task_id {
                 Err(left(c))
             } else if c.task_id == found[1].task_id {
                 Err(AppError::Io {
@@ -294,7 +294,7 @@ fn req_ws_014_a_task_deleted_with_files_left_does_not_stop_the_run() {
                 })
             } else {
                 Ok(c.footprint.clone())
-            }
+            })
         },
         |_, _| {},
     );
@@ -409,4 +409,55 @@ fn req_ws_014_a_workspace_with_paths_left_does_not_stop_the_run() {
         line.contains(&found[1].name) && line.contains("mimlys task prune"),
         "{line}"
     );
+}
+
+/// REQ-CLI-005, REQ-WS-014 (handoff 019b-2, item 1): a stop signal that comes **between two
+/// deletions** stops the prune before the next: the deletion in flight finished, none is sent
+/// after it, and the tasks not reached are `untouched`, the one the signal came before among them.
+/// (`mutation: the prune sends the next deletion after the first signal`.)
+#[test]
+fn req_cli_005_a_stop_signal_between_two_deletions_sends_no_other_deletion() {
+    let found: Vec<Candidate> = (1..=4).map(|n| candidate(n, u64::from(n == 2))).collect();
+    let mut sent = Vec::new();
+    let mut reported = Vec::new();
+    let outcome = execute(
+        &found,
+        |c| {
+            // The signal comes after the first deletion, before the second would be sent.
+            if !sent.is_empty() {
+                return None;
+            }
+            sent.push(c.task_id.clone());
+            Some(Ok(c.footprint.clone()))
+        },
+        |c, r| reported.push((c.task_id.clone(), r.is_ok())),
+    );
+    assert_eq!(
+        sent,
+        [found[0].task_id.clone()],
+        "no deletion after the signal"
+    );
+    assert_eq!(outcome.deleted.len(), 1, "the deletion in flight finished");
+    assert_eq!(reported, [(found[0].task_id.clone(), true)]);
+    assert!(outcome.stopped && outcome.failed.is_none());
+    // Task 2 is kept (not a candidate to delete): the others are not reached.
+    assert_eq!(
+        outcome.untouched,
+        [found[2].task_id.clone(), found[3].task_id.clone()]
+    );
+    let message = crate::messages::prune_interrupted(&outcome.untouched, outcome.deleted.len());
+    assert!(
+        message.contains("stop signal")
+            && message.contains("1 deleted")
+            && message.contains(&found[2].task_id)
+            && message.contains(&found[3].task_id),
+        "{message}"
+    );
+    // A signal before the first deletion: nothing is deleted, every task is untouched.
+    let outcome = execute(&found, |_| None, |_, _| {});
+    assert!(outcome.stopped && outcome.deleted.is_empty());
+    assert_eq!(outcome.untouched.len(), 3);
+    // A prune the signal came to **after its last deletion** was sent has nothing left to stop.
+    let outcome = execute(&found, |c| Some(Ok(c.footprint.clone())), |_, _| {});
+    assert!(!outcome.stopped && outcome.untouched.is_empty());
 }

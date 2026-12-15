@@ -424,7 +424,8 @@ fn cases() -> Vec<Case> {
             name: "task prune",
             script: vec![complete()],
             request: "delete_task",
-            first: s(ALONE),
+            // Its own line (handoff 019b-2): the deletion finishes and no other is sent.
+            first: s(mimlys::messages::SIGNAL_PRUNE_STOPS),
             creation: false,
             served: true,
             effect: true,
@@ -725,4 +726,207 @@ fn req_cli_005_a_signal_just_before_the_request_is_said_when_it_is_sent_embedded
 #[test]
 fn req_cli_005_a_signal_just_before_the_request_is_said_when_it_is_sent_served() {
     signal_before_the_request(true);
+}
+
+/// Three tasks to delete, in the order `task prune` deletes them: they are cancelled, so terminal.
+fn three_tasks_to_prune(env: &Env) -> Vec<String> {
+    (0..3)
+        .map(|_| {
+            let task = env.held_task();
+            let (code, value) = env.json(&["task", "cancel", &task]);
+            assert_eq!(code, 0, "{value}");
+            task
+        })
+        .collect()
+}
+
+/// The tasks a `task prune` (not confirmed, so it deletes nothing) still lists.
+fn still_to_prune(env: &Env) -> Vec<String> {
+    let (code, value) = env.json(&["task", "prune"]);
+    assert_eq!(code, 0, "{value}");
+    let mut ids: Vec<String> = value["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["task_id"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// REQ-CLI-005, REQ-WS-014 (handoff 019b-2, item 1; external design §19.2, §18): **the first stop
+/// signal ends `task prune` after the deletion in flight.** Three tasks, the first deletion held
+/// after it took effect: the first signal says the prune's line, **once**, and the command goes on;
+/// the deletion finishes, and no other is sent. The report has the one task deleted and the other
+/// two `untouched`; the exit code is 1 and the error is `interrupted` with **no** `detail.request`.
+/// Both tasks that were not reached are still there to prune.
+fn prune_stops_at_the_first_signal(served: bool, json: bool) {
+    let env = Env::new(&[complete()], served);
+    let tasks = three_tasks_to_prune(&env);
+    env.arm("delete_task");
+    let mut args = vec!["task", "prune", "--yes"];
+    if json {
+        args.insert(0, "--json");
+    }
+    let mut run = Running::start(&env, &args);
+    if !wait_for(Duration::from_secs(120), || env.held("delete_task")) {
+        run.give_up("the first deletion was never held");
+    }
+    let first = mimlys::messages::SIGNAL_PRUNE_STOPS;
+    run.interrupt();
+    if !wait_for(Duration::from_secs(60), || run.stderr().contains(first)) {
+        run.give_up("the first signal did not say that the prune stops");
+    }
+    assert!(
+        run.exited().is_none(),
+        "the first signal went on: the deletion in flight finishes\n{}",
+        run.stderr()
+    );
+    env.release();
+    let Some(status) = run.exit(Duration::from_secs(120)) else {
+        run.give_up("the prune did not end");
+    };
+    assert_eq!(status.code(), Some(1), "{}", run.stderr());
+    let stderr = run.stderr();
+    assert_eq!(
+        stderr.matches(first).count(),
+        1,
+        "the first line is said once for the whole prune: {stderr}"
+    );
+    assert!(
+        !stderr.contains(mimlys::messages::signal_leaving_request(served).as_str()),
+        "the first signal does not leave: {stderr}"
+    );
+    // What was deleted, and what was not touched, whichever form the command writes.
+    let still = still_to_prune(&env);
+    assert_eq!(still.len(), 2, "two tasks were not reached: {still:?}");
+    let mut deleted: Vec<String> = tasks
+        .iter()
+        .filter(|t| !still.contains(t))
+        .cloned()
+        .collect();
+    assert_eq!(
+        deleted.len(),
+        1,
+        "one deletion was in flight: {tasks:?} {still:?}"
+    );
+    let deleted = deleted.remove(0);
+    if json {
+        let document: Value = serde_json::from_str(run.stdout().trim())
+            .unwrap_or_else(|e| panic!("not JSON ({e}): {}", run.stdout()));
+        assert_eq!(document["error"]["kind"], "interrupted", "{document}");
+        assert!(
+            document["error"]["detail"].get("request").is_none(),
+            "nothing was left in flight: {document}"
+        );
+        assert_eq!(
+            document["deleted"].as_array().unwrap().len(),
+            1,
+            "{document}"
+        );
+        assert_eq!(
+            document["deleted"][0]["task_id"],
+            deleted.as_str(),
+            "{document}"
+        );
+        let mut untouched: Vec<String> = document["untouched"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_str().unwrap().to_owned())
+            .collect();
+        untouched.sort();
+        assert_eq!(untouched, still, "{document}");
+        assert!(document["failed"].is_null(), "{document}");
+    } else {
+        // The words of `prune_stopped`'s shape: that a stop signal stopped it, how many were
+        // deleted, and which were not touched (in the order the prune had them).
+        assert!(
+            stderr.contains("prune stopped by a stop signal after 1 deleted; not touched: "),
+            "{stderr}"
+        );
+        for id in &still {
+            assert!(stderr.contains(id.as_str()), "{id} not named: {stderr}");
+        }
+        assert!(
+            run.stdout().contains(&deleted),
+            "the deletion that finished is reported: {}",
+            run.stdout()
+        );
+    }
+}
+
+/// REQ-CLI-005 (handoff 019b-2, item 1), embedded, `--json`.
+#[test]
+fn req_cli_005_the_prune_sends_no_deletion_after_the_first_signal_embedded() {
+    prune_stops_at_the_first_signal(false, true);
+}
+
+/// REQ-CLI-005 (handoff 019b-2, item 1), served, `--json`.
+#[test]
+fn req_cli_005_the_prune_sends_no_deletion_after_the_first_signal_served() {
+    prune_stops_at_the_first_signal(true, true);
+}
+
+/// REQ-CLI-005 (handoff 019b-2, item 1), embedded, text: the report's lines and the message in
+/// the shape of `prune_stopped` say how many were deleted and which were not touched.
+#[test]
+fn req_cli_005_the_prune_says_in_words_that_a_stop_signal_stopped_it_embedded() {
+    prune_stops_at_the_first_signal(false, false);
+}
+
+/// REQ-CLI-005 (handoff 019b-2, item 2; external design §19.2): **`grant` of a running task says
+/// the pause that follows.** A task a daemon runs, its step in flight (a slow model reply); the
+/// request of `grant` is held after it took effect; the first signal says that the request waits
+/// for the step in flight and that the task then pauses, and the command goes on. After the
+/// request it follows the task, takes the signal as the task's own, and the task pauses.
+/// Served only: a task is `running` with no command beside it only where a daemon drives it
+/// (embedded, the process that runs the task holds the store, and a second command is refused).
+/// (`mutation: grant of a running task with today's alone line`.)
+#[test]
+fn req_cli_005_grant_of_a_running_task_says_the_pause_that_follows_served() {
+    let slow =
+        json!({"raw": serde_json::to_string(&read("src/lib.rs")).unwrap(), "delay_ms": 8000});
+    let env = Env::new(&[slow, read("src/lib.rs"), complete()], true);
+    let scope = env.scope();
+    let (code, value) = env.json(&["run", "goal", "--scope", &scope, "--detach"]);
+    assert_eq!(code, 0, "{value}");
+    let task = value["task"]["task_id"].as_str().unwrap().to_owned();
+    if !wait_for(Duration::from_secs(120), || {
+        count_events(&env, "step.started") >= 1
+    }) {
+        panic!("the step never started");
+    }
+    assert_eq!(state_of(&env, &task), "running");
+    env.arm("grant_capability");
+    let mut run = Running::start(&env, &["grant", &task, "tool", "list_dir"]);
+    if !wait_for(Duration::from_secs(120), || env.held("grant_capability")) {
+        run.give_up("the grant's request was never held");
+    }
+    run.interrupt();
+    let line = mimlys::messages::SIGNAL_REQUEST_WAITS_THEN_PAUSES;
+    if !wait_for(Duration::from_secs(60), || run.stderr().contains(line)) {
+        run.give_up("the first signal did not say that the task then pauses");
+    }
+    assert!(
+        run.exited().is_none(),
+        "the first signal went on\n{}",
+        run.stderr()
+    );
+    env.release();
+    if run.exit(Duration::from_secs(120)).is_none() {
+        run.give_up("the command did not end");
+    }
+    assert!(
+        wait_for(Duration::from_secs(60), || state_of(&env, &task)
+            == "paused"),
+        "the task pauses after the request: {}",
+        state_of(&env, &task)
+    );
+    assert!(
+        !run.stderr()
+            .contains(mimlys::messages::SIGNAL_REQUEST_BEING_HANDLED_ALONE),
+        "{}",
+        run.stderr()
+    );
 }

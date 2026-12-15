@@ -25,10 +25,11 @@ pub async fn run(
     app.check_host_tool_grant(&kind)?;
     // The stop signals are heard while the request is in flight, whatever the task's state
     // (handoff 019b, item 3): the request of a task that is running waits for the step in flight,
-    // and a second signal leaves it. The first signal's line promises a pause only when the
-    // command will follow the task the request starts.
+    // and a second signal leaves it. Without `--json` the command follows the task whatever its
+    // state (`finish`), so that the first signal is the task's own and it pauses: the line says
+    // so, and says the wait for the step in flight when the task is running (handoff 019b-2,
+    // item 2).
     let running = app.reader.get_task(id)?.task.state == mimlys_core::task::TaskState::Running;
-    let follows = !out.json() && !running;
     let signals = if out.json() {
         follow::listen_alone(app)
     } else {
@@ -36,7 +37,7 @@ pub async fn run(
     };
     // Sent once, but a repeat after a broken connection may find it recorded and its task deleted
     // since: it took effect, and the task is gone.
-    let granted = signals.requesting(follow::InRequest::other(app, out, follows), |request| {
+    let granted = signals.requesting(follow::InRequest::grant(app, out, running), |request| {
         app.client.under(request).grant_capability(id, kind)
     });
     follow::hold_before_follow().await;
