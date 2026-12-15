@@ -1238,15 +1238,23 @@ fn print_new(
             // The notice of a model change, said from the event (REQ-MDL-010; RFC 019 decision 4):
             // by every command that follows the task, in the start's words, once per command,
             // whichever of the start and the event meets it first. `events` shows the line only.
-            if let mimlys_core::newer::Read::Known(record) = &e.record
-                && let mimlys_core::event::Event::TaskModelChanged { backend, was, now } =
-                    &record.event
-            {
-                crate::output::model_changed_notice(backend, was, now);
-            }
+            say_model_change(&e.record);
             *position = e.position;
         }
     }
+}
+
+/// The notice of a model change, when `record` is the event `task.model_changed`: said once per
+/// command, in the start's words. Whether this call said it.
+fn say_model_change(
+    record: &mimlys_core::newer::Read<mimlys_core::event::EventRecord>,
+) -> bool {
+    if let mimlys_core::newer::Read::Known(record) = record
+        && let mimlys_core::event::Event::TaskModelChanged { backend, was, now } = &record.event
+    {
+        return crate::output::model_changed_notice(backend, was, now);
+    }
+    false
 }
 
 /// One event as a human line: time, name, and the payload as `key=value`.
@@ -1706,6 +1714,48 @@ mod tests {
         let signals = signals_that_leave_into(leave);
         signals.requesting(in_request(), |_| ());
         assert!(signals.lines().is_empty());
+    }
+
+    /// REQ-MDL-010 (handoff 019b, item 7): a follower that meets the event `task.model_changed`
+    /// says the notice when **only the event says it**, and does not say it again when the start
+    /// said it first; an event of another name says nothing.
+    /// (`mutation: the follower's notice said again after the start said it`.)
+    #[test]
+    fn req_mdl_010_the_follower_says_the_notice_from_the_event_once() {
+        use mimlys_core::clock::{Clock, FakeClock};
+        use mimlys_core::event::{Actor, Event, EventRecord};
+        use mimlys_core::hash::hash_bytes;
+        use mimlys_core::ids::{EventId, ScriptedIds};
+        use mimlys_core::newer::Read;
+        let ids = ScriptedIds::default();
+        let record = |event: Event| {
+            Read::Known(EventRecord {
+                event_id: EventId::new(&ids),
+                at: FakeClock::default().now(),
+                actor: Actor::Runtime,
+                task_id: None,
+                step_id: None,
+                action_id: None,
+                policy_hash: hash_bytes(b"policy"),
+                request_id: None,
+                event,
+            })
+        };
+        let changed = |was: &str, now: &str| {
+            record(Event::TaskModelChanged {
+                backend: "follower-test".into(),
+                was: was.into(),
+                now: now.into(),
+            })
+        };
+        // Only the event says it: the follower says it, once, however many times it is met.
+        assert!(say_model_change(&changed("m-1", "m-2")));
+        assert!(!say_model_change(&changed("m-1", "m-2")));
+        // The start said it first: the follower does not say it again.
+        assert!(crate::output::model_changed_notice("follower-test", "m-2", "m-3"));
+        assert!(!say_model_change(&changed("m-2", "m-3")));
+        // An event that is no change of model says nothing.
+        assert!(!say_model_change(&record(Event::StepStarted)));
     }
 
     /// REQ-CLI-005, handoff 014e-6: outside the request (before it is sent, after it is answered:

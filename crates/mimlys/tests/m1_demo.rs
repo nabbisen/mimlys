@@ -500,12 +500,13 @@ fn m1_crash_injection_resumes() {
                 "question",
                 "question_update",
                 "work_ended",
+                "step_model",
             ]
             .contains(&point)
             {
                 assert!(
                     first.status.success(),
-                    "the demonstration writes no blob, asks no question, promotes and deletes nothing, and no person's verb ends pending work; {target}: {}",
+                    "the demonstration writes no blob, asks no question, promotes and deletes nothing, no person's verb ends pending work, and its model never changes; {target}: {}",
                     first.stderr
                 );
                 continue;
