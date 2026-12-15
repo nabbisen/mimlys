@@ -87,7 +87,12 @@ pub fn run(
         return Ok(());
     }
     // See `grant`: a promotion that took effect before, and whose task is gone since.
-    let Applied::Done(promotion) = app.client.promote_workspace(id, &plan)? else {
+    let signals = crate::follow::listen_alone(app);
+    let Applied::Done(promotion) = signals
+        .requesting(crate::follow::InRequest::alone(app, out), |request| {
+            app.client.under(request).promote_workspace(id, &plan)
+        })?
+    else {
         crate::commands::applied_earlier_gone(out, "promote_workspace", id);
         return Ok(());
     };

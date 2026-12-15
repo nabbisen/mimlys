@@ -88,6 +88,25 @@ fn req_arch_004_the_client_makes_one_id_per_request_and_carries_the_session() {
     assert_eq!(client.session(), &session());
 }
 
+/// REQ-CLI-005 (handoff 019b, item 1): a command that made the request's id before it sent the
+/// request (the stop signal's window names it) sends the request under that id; the request after
+/// it, and any other, has an id of its own: the id is for one request.
+#[test]
+fn req_cli_005_a_request_sent_under_the_commands_id_carries_it_once() {
+    let transport = Recording::answering(|e| done(e, Reply::CreationForbidden(false)));
+    let client = Client::over(transport.clone(), session());
+    let made = RequestId::new(&SystemIds);
+    let under = client.under(made);
+    under.creation_forbidden(None, "default").unwrap();
+    under.creation_forbidden(None, "default").unwrap();
+    client.creation_forbidden(None, "default").unwrap();
+    let seen = transport.seen();
+    assert_eq!(seen[0].request_id, made);
+    assert_ne!(seen[1].request_id, made);
+    assert_ne!(seen[2].request_id, made);
+    assert_ne!(seen[1].request_id, seen[2].request_id);
+}
+
 /// Each typed call sends the request of its verb, with the arguments it was given.
 #[test]
 fn req_arch_004_a_typed_call_sends_the_request_of_its_verb() {

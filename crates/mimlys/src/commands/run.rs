@@ -42,16 +42,25 @@ pub struct NewTask {
 
 /// Builds the request (REQ-TASK-001) and creates the task.
 pub fn create(app: &App, args: &NewTask) -> Result<mimlys_core::task::Task, AppError> {
-    create_under(app, args, &crate::follow::Signals::deaf())
+    create_under(
+        app,
+        args,
+        &crate::follow::Signals::deaf(),
+        &Output::new(false),
+    )
 }
 
 /// As [`create`], with the stop signals the command listens for: while the request that creates
 /// the task is in flight (it copies the scope, which can take long) a first signal is said at
-/// once and taken when the task exists, and a second ends the command (handoff 014e-6).
+/// once and taken when the task exists, and a second ends the command (handoff 014e-6), writing
+/// the `interrupted` document under `--json` (handoff 019b). A command that follows the task it
+/// makes says the first signal is the task's; one that does not (`--detach`, `--hold`) does not
+/// say it pauses a task.
 pub fn create_under(
     app: &App,
     args: &NewTask,
     signals: &crate::follow::Signals,
+    out: &Output,
 ) -> Result<mimlys_core::task::Task, AppError> {
     let from_task = match &args.from_task {
         Some(t) => Some(app.resolve_task(t)?),
@@ -142,9 +151,11 @@ pub fn create_under(
         plan_first: args.plan_first,
         effort: args.effort,
     };
-    let task = signals.requesting(crate::follow::InRequest::creation(app), || {
-        app.client.create_task(request)
-    })?;
+    let follows = !app.detach && !args.hold;
+    let task = signals.requesting(
+        crate::follow::InRequest::creation(app, out, follows),
+        |id| app.client.under(id).create_task(request),
+    )?;
     Ok(task)
 }
 
@@ -181,12 +192,14 @@ pub async fn run_task_from(
 ) -> Result<mimlys_core::ids::TaskId, AppError> {
     // The stop signals first: the request that creates the task starts it, and the driver runs
     // it at once (handoff 014e-5). A task that is held is not followed, and no signal is taken.
+    // A task that is held, or that a `--detach` leaves to the daemon, is not followed, and its
+    // signals are the request's alone (handoff 019b, item 3).
     let signals = if args.hold {
-        crate::follow::Signals::deaf()
+        crate::follow::listen_alone(app)
     } else {
         crate::follow::listen(app, interaction)
     };
-    let task = create_under(app, args, &signals)?;
+    let task = create_under(app, args, &signals, out)?;
     // The level, who chose it and what the task runs with, first (REQ-TASK-013).
     if let Some(effort) = &task.effort {
         out.line(messages::effort_line(

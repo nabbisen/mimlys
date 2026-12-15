@@ -11,7 +11,7 @@ use crate::messages;
 use crate::output::Output;
 use crate::prompt::{Decision, Interaction, PlanDecision, StopHandle};
 use mimlys_core::api::{Reply, Request};
-use mimlys_core::ids::TaskId;
+use mimlys_core::ids::{RequestId, SystemIds, TaskId};
 use mimlys_core::limits::LIM_O1_STOP_MS;
 use mimlys_core::runtime::{Reader, TaskView};
 use mimlys_core::spi::PositionedEvent;
@@ -71,7 +71,10 @@ trait Interrupt: Send + Sync {
     /// 010f-4, external design §19.2), so that an action the look did not find
     /// is closed without a call: the look finds every action that was begun,
     /// and none makes its call after it.
-    fn start_no_new_action(&self);
+    ///
+    /// Returns which pause it is (external design §19.2; from 0.16): taken when the step in flight
+    /// has finished, or applied now because none was in flight.
+    fn start_no_new_action(&self) -> Pausing;
     /// Interrupts what can be undone: the model request, or an action whose
     /// rule after `unknown` (external design §7.2) is re-execution or rollback.
     fn interrupt(&self);
@@ -86,6 +89,33 @@ trait Interrupt: Send + Sync {
     fn interrupt_anyway(&self) -> Option<InFlight>;
     /// The action in flight that cannot be undone, if any.
     fn irreversible(&self) -> Option<InFlight>;
+}
+
+/// Which pause the runtime's answer to the first stop signal says it is (external design §19.2,
+/// "The first signal's line says which pause it is"; from 0.16): the answer crosses the daemon's
+/// wire as it is, so a served command and an embedded one say the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pausing {
+    /// A step holds the task: the pause is noted (`Reply::Noted`) and taken when the step has
+    /// finished. Also what is said when the answer is not one of the two, or is an error.
+    AtBoundary,
+    /// No step was in flight: the pause was applied (`Reply::Task`).
+    Now,
+}
+
+/// The pause that the runtime's answer to the first stop signal says it is: `Reply::Task`, the
+/// pause was applied (no step was in flight); `Reply::Noted`, a step holds the task and takes it.
+/// An answer that is neither, or an error (the task ended as the signal came), is the line that was
+/// always said.
+fn pausing_of(answer: Result<Reply, mimlys_core::runtime::RuntimeError>) -> Pausing {
+    match answer {
+        Ok(Reply::Task(_)) => Pausing::Now,
+        Ok(Reply::Noted(_)) => Pausing::AtBoundary,
+        other => {
+            interrupted(other.map(|_| ()));
+            Pausing::AtBoundary
+        }
+    }
 }
 
 /// What a signal does with the runtime's answer to a request to interrupt. The runtime refuses a
@@ -118,13 +148,10 @@ impl StepOf {
 }
 
 impl Interrupt for StepOf {
-    fn start_no_new_action(&self) {
-        interrupted(
-            self.send(Request::StopAtBoundary {
-                task_id: self.task_id,
-            })
-            .map(|_| ()),
-        );
+    fn start_no_new_action(&self) -> Pausing {
+        pausing_of(self.send(Request::StopAtBoundary {
+            task_id: self.task_id,
+        }))
     }
 
     fn interrupt(&self) {
@@ -183,32 +210,87 @@ pub struct Signals {
     early: Mutex<Early>,
     /// What ends the command at a second signal while the request is in flight: the process
     /// (the unit tests put their own).
-    leave: fn(),
+    leave: fn(&Leaving<'_>),
 }
 
-/// What a signal says, and what a second one does, while the request that starts the task is in
-/// flight (handoff 014e-6; external design §19.2).
+/// What a signal says, and what a second one does, while a command's request is in flight
+/// (handoff 014e-6, 019b; external design §19.2).
 pub struct InRequest {
     /// The first signal: what it waits for, and that a second leaves.
     pub first: String,
     /// The second signal: that the command leaves now, and what that leaves.
     pub leaving: String,
+    /// Whether the command writes its error document to standard output (`--json`): the second
+    /// signal then writes the `interrupted` document before the command leaves.
+    pub json: bool,
 }
 
 impl InRequest {
-    /// The request that creates the task (`run`, `task new`).
-    pub fn creation(app: &App) -> Self {
+    /// The request that creates the task (`run`, `task new`). `follows`: the command follows the
+    /// task it creates, so that the first signal is the task's own (not `--detach`, not `--hold`).
+    pub fn creation(app: &App, out: &Output, follows: bool) -> Self {
         Self {
-            first: messages::SIGNAL_TASK_BEING_CREATED.to_owned(),
+            first: if follows {
+                messages::SIGNAL_TASK_BEING_CREATED
+            } else {
+                messages::SIGNAL_REQUEST_BEING_HANDLED_ALONE
+            }
+            .to_owned(),
             leaving: messages::signal_leaving_creation(app.client.is_served()),
+            json: out.json(),
         }
     }
 
-    /// The request of another verb that starts the task.
-    pub fn other(app: &App) -> Self {
+    /// The request of another verb. `follows`: the command follows the task the request starts,
+    /// so that the first signal is the task's own when it is started.
+    pub fn other(app: &App, out: &Output, follows: bool) -> Self {
         Self {
-            first: messages::SIGNAL_REQUEST_BEING_HANDLED.to_owned(),
+            first: if follows {
+                messages::SIGNAL_REQUEST_BEING_HANDLED
+            } else {
+                messages::SIGNAL_REQUEST_BEING_HANDLED_ALONE
+            }
+            .to_owned(),
             leaving: messages::signal_leaving_request(app.client.is_served()),
+            json: out.json(),
+        }
+    }
+
+    /// The request of a command that follows no task (`task cancel`, `promote`, `--detach`, ...).
+    pub fn alone(app: &App, out: &Output) -> Self {
+        Self::other(app, out, false)
+    }
+}
+
+/// What ends the command at a second signal: the request in flight, and the words that leave it.
+pub struct Leaving<'a> {
+    /// The id the request was sent under.
+    pub request: RequestId,
+    /// The leaving line, which is also the document's message.
+    pub message: &'a str,
+    /// Whether the command writes JSON ([`InRequest::json`]).
+    pub json: bool,
+}
+
+/// The window a request is in flight in: what the signals say, and the id of the request.
+struct Window {
+    said: InRequest,
+    id: RequestId,
+}
+
+/// What leaving needs, copied out of the window so that no lock is held while the command ends.
+struct Left {
+    request: RequestId,
+    message: String,
+    json: bool,
+}
+
+impl Left {
+    fn of(window: &Window) -> Self {
+        Self {
+            request: window.id,
+            message: window.said.leaving.clone(),
+            json: window.said.json,
         }
     }
 }
@@ -221,8 +303,8 @@ struct Early {
     step: Option<Arc<dyn Interrupt>>,
     /// The signals that came before `bind`, each to be taken as it was the task's own.
     held: u32,
-    /// The request that starts the task, while it is in flight ([`Signals::requesting`]).
-    request: Option<InRequest>,
+    /// The request, while it is in flight ([`Signals::requesting`]).
+    request: Option<Window>,
 }
 
 /// Whether a prompt waits for the user, and whether a stop signal came to it.
@@ -313,16 +395,18 @@ impl Signals {
 
     /// One signal came: it acts on the step, or is held until there is one.
     ///
-    /// **While the request that starts the task is in flight** ([`Signals::requesting`]), the
-    /// first signal is said at once, with what it waits for, and held; a second **ends the command
-    /// at once**, as a second signal always does, so that LIM-O1 holds however long the request
-    /// takes (handoff 014e-6; external design §19.2). Before the request is sent and after it is
-    /// answered, which take no time worth a line, a signal is held without one.
+    /// **While a request is in flight** ([`Signals::requesting`]), the first signal is said at
+    /// once, with what it waits for, and held; a second **ends the command at once**, as a second
+    /// signal always does, so that LIM-O1 holds however long the request takes (handoff 014e-6;
+    /// external design §19.2), after the error document of kind `interrupted` under `--json`
+    /// (handoff 019b, item 2). Before the request is sent a signal is held, and said when the
+    /// request is ([`Signals::requesting`], item 4); after it is answered it is held without a
+    /// line, which takes no time worth one.
     fn arrived(self: &Arc<Self>) {
         enum Then {
             Act(Arc<dyn Interrupt>),
             Say(String),
-            Leave(String),
+            Leave(Left),
             Held,
         }
         let then = {
@@ -332,8 +416,8 @@ impl Signals {
                 None => {
                     early.held += 1;
                     match (&early.request, early.held) {
-                        (Some(request), 1) => Then::Say(request.first.clone()),
-                        (Some(request), _) => Then::Leave(request.leaving.clone()),
+                        (Some(window), 1) => Then::Say(window.said.first.clone()),
+                        (Some(window), _) => Then::Leave(Left::of(window)),
                         (None, _) => Then::Held,
                     }
                 }
@@ -343,20 +427,32 @@ impl Signals {
             Then::Act(step) => self.stopped(&step, grace()),
             Then::Say(line) => self.say(line),
             Then::Held => {}
-            Then::Leave(line) => {
-                self.say(line);
-                (self.leave)();
-            }
+            Then::Leave(left) => self.leaves(&left),
         }
         // Last: the test seams wait for a signal to be dealt with, its line said included.
         SIGNALS_SEEN.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Runs `request`, the one that starts the task, with the signals knowing that it is in
-    /// flight: `said` is what the first and the second signal say meanwhile ([`Signals::arrived`]).
+    /// The command leaves: the leaving line on standard error, then what ends the process.
+    fn leaves(&self, left: &Left) {
+        self.say(left.message.clone());
+        (self.leave)(&Leaving {
+            request: left.request,
+            message: &left.message,
+            json: left.json,
+        });
+    }
+
+    /// Runs `request` with the signals knowing that it is in flight, **under the id the command
+    /// made before it sent** (handoff 019b, items 1 and 3): `said` is what the first and the second
+    /// signal say meanwhile ([`Signals::arrived`]), and `request` is given the id, which it sends
+    /// the request under ([`crate::client::Client::under`]), so that the document a second signal
+    /// writes names the request that the events carry. The id is never logged.
+    ///
     /// The request is the only window a signal may end the command in: it is a call this process
-    /// waits for and cannot cancel.
-    pub fn requesting<T>(&self, said: InRequest, request: impl FnOnce() -> T) -> T {
+    /// waits for and cannot cancel. **A signal that came before the window opens** is said as it
+    /// opens, and is the first; the next one leaves (item 4).
+    pub fn requesting<T>(&self, said: InRequest, request: impl FnOnce(RequestId) -> T) -> T {
         /// Ends the window when the request returns, or unwinds.
         struct Done<'a>(&'a Signals);
         impl Drop for Done<'_> {
@@ -368,12 +464,25 @@ impl Signals {
                     .request = None;
             }
         }
-        self.early
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .request = Some(said);
+        hold_before_request();
+        let id = RequestId::new(&SystemIds);
+        let (first, left) = {
+            let mut early = self.early.lock().unwrap_or_else(PoisonError::into_inner);
+            let held = if early.step.is_none() { early.held } else { 0 };
+            let first = (held >= 1).then(|| said.first.clone());
+            let window = Window { said, id };
+            let left = (held >= 2).then(|| Left::of(&window));
+            early.request = Some(window);
+            (first, left)
+        };
         let _done = Done(self);
-        request()
+        if let Some(line) = first {
+            self.say(line);
+        }
+        if let Some(left) = left {
+            self.leaves(&left);
+        }
+        request(id)
     }
 
     /// How many signals came before the task was bound.
@@ -476,12 +585,20 @@ impl Signals {
                 // and before its call: the action is closed without a call. If
                 // the look finds it, it is waited for or interrupted by its
                 // kind. No action falls between the two (A-33).
-                step.start_no_new_action();
+                let pausing = step.start_no_new_action();
                 match step.irreversible() {
                     Some(in_flight) => {
                         self.say_waiting(&in_flight);
                     }
-                    None => self.say(messages::SIGNAL_PAUSING.to_owned()),
+                    // The runtime's answer says which pause it is: taken when the step in flight
+                    // has finished, or applied now because none was in flight (item 5).
+                    None => self.say(
+                        match pausing {
+                            Pausing::AtBoundary => messages::SIGNAL_PAUSING,
+                            Pausing::Now => messages::SIGNAL_PAUSED_NOW,
+                        }
+                        .to_owned(),
+                    ),
                 }
                 let step = Arc::clone(step);
                 let shared = Arc::clone(self);
@@ -574,10 +691,20 @@ impl Signals {
     }
 }
 
-/// A second stop signal while the request that starts the task is in flight: the command leaves
-/// at once. The request is a call this process waits for and cannot cancel, so the process ends;
-/// what it leaves is what a killed command always left (external design §19.2; handoff 014e-6).
-fn leave_process() {
+/// A second stop signal while a request is in flight: the command leaves at once. The request is a
+/// call this process waits for and cannot cancel, so the process ends; what it leaves is what a
+/// killed command always left (external design §19.2; handoff 014e-6). **Under `--json` it first
+/// writes the error document of kind `interrupted`** to standard output, flushed (handoff 019b,
+/// item 2): its `detail.request` is the id of the request in flight, so that a script learns from
+/// `events` whether the request took effect. The document carries the id only, never the request's
+/// content. A standard output that is closed does not stop the exit (REQ-CLI-009).
+fn leave_process(left: &Leaving<'_>) {
+    if left.json {
+        crate::output::error_document(&AppError::Interrupted {
+            message: left.message.to_owned(),
+            request: left.request.to_string(),
+        });
+    }
     std::process::exit(1);
 }
 
@@ -678,13 +805,19 @@ impl StopSignals {
 }
 
 /// The stop signals of a command that will follow a task, listened for **before the request that
-/// starts the task is sent** (handoff 014e-5). A command that does not follow (`--detach`) listens
-/// for none: the daemon goes on with its task, and the signal ends the command as it always did.
+/// starts the task is sent** (handoff 014e-5). A command that does not follow a task (`--detach`)
+/// listens too, from 0.16, while its request is in flight (handoff 019b, item 3): the daemon goes
+/// on with its task, and the signals are what [`Signals::requesting`] says.
 pub fn listen(app: &App, interaction: &dyn Interaction) -> Arc<Signals> {
-    if app.detach {
-        return Signals::deaf();
-    }
     Signals::listen(!app.client.is_served(), interaction.stop_handle())
+}
+
+/// The stop signals of a command that follows no task (`task cancel`, `promote`, a `--detach`
+/// command's request, ...): listened for from here to the end of its request, which
+/// [`Signals::requesting`] then bounds (handoff 019b, item 3). Made just before the request, so
+/// that a signal at a prompt before it ends the command as it always did.
+pub fn listen_alone(app: &App) -> Arc<Signals> {
+    Signals::listen(!app.client.is_served(), None)
 }
 
 /// How many stop signals this process has dealt with (said, held, acted on): what the test seams
@@ -747,6 +880,79 @@ pub fn hold_in_request() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
+
+/// The seams of handoff 019b hold a command's request in the places its tests name, **in a build
+/// with `debug_assertions` on only**: the code is not compiled in a release build, so that no
+/// release build has the seam or reads its variables (`#[cfg(debug_assertions)]`, not a check at
+/// run time).
+///
+/// `MIMLYS_HOLD_BEFORE_REQUEST=<file>` holds the command **before it opens its request's window**,
+/// after it listens, until one signal has been dealt with (held, with no line: the window is not
+/// open): the test of a signal just before the request (item 4). It writes the file when it holds.
+pub const HOLD_BEFORE_REQUEST_ENV: &str = "MIMLYS_HOLD_BEFORE_REQUEST";
+
+/// `MIMLYS_HOLD_REQUEST=<dir>` makes the process that **handles** requests (the command, embedded;
+/// the daemon, served) hold one: when a request named `<name>` (`approve_action`, `cancel_task`,
+/// ...) arrives and the file `<dir>/arm-<name>` exists, the process removes it (the first request
+/// of that name is the one held), writes `<dir>/held-<name>`, and waits until `<dir>/release`
+/// exists (60 s at most). The content of the arm file is `before` (the default: the request is
+/// held before it is handled) or `after` (it is held after it took effect, before the answer is
+/// given): the test says which. A request that is not armed is never held.
+pub const HOLD_REQUEST_ENV: &str = "MIMLYS_HOLD_REQUEST";
+
+/// The seam: see [`HOLD_BEFORE_REQUEST_ENV`].
+#[cfg(debug_assertions)]
+fn hold_before_request() {
+    let Some(marker) = std::env::var_os(HOLD_BEFORE_REQUEST_ENV).filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let _ = std::fs::write(marker, b"held");
+    let until = std::time::Instant::now() + SEAM_WAIT;
+    while SIGNALS_SEEN.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn hold_before_request() {}
+
+/// Where in the handling of a request the seam [`HOLD_REQUEST_ENV`] holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldAt {
+    /// Before the request is handled: nothing of it has taken effect.
+    Before,
+    /// After the request took effect, before its answer is given.
+    After,
+}
+
+/// The seam: see [`HOLD_REQUEST_ENV`]. It blocks the thread that handles the request, as a long
+/// request does.
+#[cfg(debug_assertions)]
+pub fn hold_request(name: &str, at: HeldAt) {
+    let Some(dir) = std::env::var_os(HOLD_REQUEST_ENV)
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    let arm = dir.join(format!("arm-{name}"));
+    let armed_at = match std::fs::read_to_string(&arm) {
+        Ok(text) if text.trim() == "after" => HeldAt::After,
+        Ok(_) => HeldAt::Before,
+        Err(_) => return,
+    };
+    if armed_at != at || std::fs::remove_file(&arm).is_err() {
+        return;
+    }
+    let _ = std::fs::write(dir.join(format!("held-{name}")), b"held");
+    let until = std::time::Instant::now() + SEAM_WAIT;
+    while !dir.join("release").exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(not(debug_assertions))]
+pub fn hold_request(_name: &str, _at: HeldAt) {}
 
 /// Follows the task until it waits for the user without an interactive channel, pauses, halts
 /// or ends: prints its events, prompts when it waits, and sends what the user decides, and the
@@ -1029,6 +1235,15 @@ fn print_new(
             printed.step_started |= name == "step.started";
             interaction.before_event(&name, out);
             out.line(event_text_read(e));
+            // The notice of a model change, said from the event (REQ-MDL-010; RFC 019 decision 4):
+            // by every command that follows the task, in the start's words, once per command,
+            // whichever of the start and the event meets it first. `events` shows the line only.
+            if let mimlys_core::newer::Read::Known(record) = &e.record
+                && let mimlys_core::event::Event::TaskModelChanged { backend, was, now } =
+                    &record.event
+            {
+                crate::output::model_changed_notice(backend, was, now);
+            }
             *position = e.position;
         }
     }
@@ -1111,6 +1326,8 @@ mod tests {
         undoable: AtomicUsize,
         anyway: AtomicUsize,
         no_new_action: AtomicUsize,
+        /// The pause the runtime's answer to the first signal says it is.
+        pausing: Mutex<Option<Pausing>>,
         in_flight: Mutex<Option<InFlight>>,
         /// `start_no_new_action` and `irreversible`, in the order they were called.
         order: Mutex<Vec<&'static str>>,
@@ -1138,9 +1355,10 @@ mod tests {
     }
 
     impl Interrupt for Fake {
-        fn start_no_new_action(&self) {
+        fn start_no_new_action(&self) -> Pausing {
             self.no_new_action.fetch_add(1, Ordering::SeqCst);
             self.order.lock().unwrap().push("start_no_new_action");
+            self.pausing.lock().unwrap().unwrap_or(Pausing::AtBoundary)
         }
 
         fn interrupt(&self) {
@@ -1317,7 +1535,7 @@ mod tests {
     }
 
     /// The signals of a unit test: the command's leaving is counted in `left`, not made.
-    fn signals_that_leave_into(leave: fn()) -> Arc<Signals> {
+    fn signals_that_leave_into(leave: fn(&Leaving<'_>)) -> Arc<Signals> {
         let mut signals = Signals::new();
         signals.leave = leave;
         Arc::new(signals)
@@ -1327,6 +1545,7 @@ mod tests {
         InRequest {
             first: "first".to_owned(),
             leaving: "leaving".to_owned(),
+            json: false,
         }
     }
 
@@ -1338,12 +1557,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn req_cli_005_a_second_signal_in_the_request_ends_the_command() {
         static LEFT: AtomicU32 = AtomicU32::new(0);
-        fn leave() {
+        fn leave(_: &Leaving<'_>) {
             LEFT.fetch_add(1, Ordering::SeqCst);
         }
         let signals = signals_that_leave_into(leave);
         let (fake, step) = step();
-        signals.requesting(in_request(), || {
+        signals.requesting(in_request(), |_| {
             signals.arrived();
             assert_eq!(signals.lines(), ["first"], "the first is said at once");
             assert_eq!(LEFT.load(Ordering::SeqCst), 0, "the first does not leave");
@@ -1355,24 +1574,152 @@ mod tests {
         });
         // A request that was answered before the second signal: the first is the task's.
         let signals = signals_that_leave_into(leave);
-        signals.requesting(in_request(), || signals.arrived());
+        signals.requesting(in_request(), |_| signals.arrived());
         signals.bind_step(&step);
         assert_eq!(fake.asked_no_new_action(), 1, "the held first, taken");
         assert_eq!(signals.stage(), PAUSE);
         assert_eq!(LEFT.load(Ordering::SeqCst), 1, "nothing left again");
     }
 
-    /// REQ-CLI-005, handoff 014e-6: outside the request (before it is sent, after it is answered:
-    /// no time worth a line) the signals are held without a line, and none ends the command.
+    /// REQ-CLI-005 (handoff 019b, item 5; external design §19.2): **the first signal's line says
+    /// which pause it is**, by the runtime's answer to the stop request: a step holds the task, the
+    /// pause is taken when it has finished (today's line); no step was in flight, the pause was
+    /// applied (`pauses now`).
+    /// (`mutation: the first line always today's line`: the second case says the first's words.)
     #[tokio::test(start_paused = true)]
-    async fn req_cli_005_signals_outside_the_request_are_held_and_end_nothing() {
+    async fn req_cli_005_the_first_signals_line_says_which_pause_it_is() {
+        for (pausing, line) in [
+            (Pausing::AtBoundary, messages::SIGNAL_PAUSING),
+            (
+                Pausing::Now,
+                "stop signal: the task pauses now: no step was in flight",
+            ),
+        ] {
+            let signals = Arc::new(Signals::new());
+            let (fake, step) = step();
+            *fake.pausing.lock().unwrap() = Some(pausing);
+            signals.stopped(&step, grace());
+            assert_eq!(signals.lines(), [line], "{pausing:?}");
+        }
+        // An action that cannot be undone in flight is waited for, whichever pause it is.
+        let signals = Arc::new(Signals::new());
+        let (fake, step) = step();
+        *fake.pausing.lock().unwrap() = Some(Pausing::Now);
+        fake.running(Some("rypsok.send"));
+        signals.stopped(&step, grace());
+        assert_eq!(signals.lines(), [waiting()]);
+    }
+
+    /// REQ-CLI-005 (item 5): what the runtime answered is what is told. `Reply::Task` is the pause
+    /// applied; `Reply::Noted` the pause noted for the step's end; anything else, an error
+    /// included (the task ended as the signal came), the line that was always said.
+    #[test]
+    fn req_cli_005_the_runtimes_answer_tells_the_pause() {
+        use mimlys_core::runtime::RuntimeError;
+        assert_eq!(
+            pausing_of(Err(RuntimeError::NotFound {
+                what: "task".into()
+            })),
+            Pausing::AtBoundary
+        );
+        assert_eq!(
+            pausing_of(Ok(Reply::Interrupted {
+                step_in_flight: true
+            })),
+            Pausing::AtBoundary
+        );
+    }
+
+    /// REQ-CLI-005 (handoff 019b, items 1 and 2): the window gives the request's id to the
+    /// request, and the second signal's leaving is given that id, the leaving line as the document's
+    /// message, and whether the command writes JSON.
+    #[tokio::test(start_paused = true)]
+    async fn req_cli_005_the_second_signal_leaves_with_the_id_the_request_was_given() {
+        static SEEN: Mutex<Vec<(String, String, bool)>> = Mutex::new(Vec::new());
+        fn leave(left: &Leaving<'_>) {
+            SEEN.lock().unwrap().push((
+                left.request.to_string(),
+                left.message.to_owned(),
+                left.json,
+            ));
+        }
+        let signals = signals_that_leave_into(leave);
+        let mut said = in_request();
+        said.json = true;
+        let given = signals.requesting(said, |id| {
+            signals.arrived();
+            signals.arrived();
+            id.to_string()
+        });
+        let seen = SEEN.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            [(given, "leaving".to_owned(), true)],
+            "the id of the request, the leaving line and JSON"
+        );
+        // Each request is given an id of its own.
+        let one = signals.requesting(in_request(), |id| id);
+        let another = signals.requesting(in_request(), |id| id);
+        assert_ne!(one, another);
+    }
+
+    /// REQ-CLI-005 (handoff 019b, item 4): **a signal that came before the request is said when
+    /// the window opens, and is the first**; the next one leaves. Two before it: the first is said
+    /// and the command leaves as the window opens.
+    /// (`mutation: the held signal not said at the window`: no line, and no leaving.)
+    #[tokio::test(start_paused = true)]
+    async fn req_cli_005_a_signal_just_before_the_request_is_said_when_it_is_sent() {
         static LEFT: AtomicU32 = AtomicU32::new(0);
-        fn leave() {
+        fn leave(_: &Leaving<'_>) {
             LEFT.fetch_add(1, Ordering::SeqCst);
         }
         let signals = signals_that_leave_into(leave);
         signals.arrived();
-        signals.requesting(in_request(), || ());
+        assert!(
+            signals.lines().is_empty(),
+            "no window yet: held without a line"
+        );
+        signals.requesting(in_request(), |_| {
+            assert_eq!(signals.lines(), ["first"], "said as the window opens");
+            assert_eq!(
+                LEFT.load(Ordering::SeqCst),
+                0,
+                "the first signal does not leave"
+            );
+            signals.arrived();
+            assert_eq!(signals.lines(), ["first", "leaving"], "the next leaves");
+            assert_eq!(LEFT.load(Ordering::SeqCst), 1);
+        });
+        assert_eq!(
+            signals.held(),
+            2,
+            "both are held for the task, if it is followed"
+        );
+        // Two before the window: the first is said, and the second leaves as it opens.
+        let signals = signals_that_leave_into(leave);
+        signals.arrived();
+        signals.arrived();
+        signals.requesting(in_request(), |_| ());
+        assert_eq!(signals.lines(), ["first", "leaving"]);
+        assert_eq!(LEFT.load(Ordering::SeqCst), 2);
+        // No signal before it: nothing is said when it opens.
+        let signals = signals_that_leave_into(leave);
+        signals.requesting(in_request(), |_| ());
+        assert!(signals.lines().is_empty());
+    }
+
+    /// REQ-CLI-005, handoff 014e-6: outside the request (before it is sent, after it is answered:
+    /// no time worth a line) the signals are held without a line, and none ends the command. (A
+    /// signal that came before the window is said when it opens: handoff 019b, item 4, below.)
+    #[tokio::test(start_paused = true)]
+    async fn req_cli_005_signals_outside_the_request_are_held_and_end_nothing() {
+        static LEFT: AtomicU32 = AtomicU32::new(0);
+        fn leave(_: &Leaving<'_>) {
+            LEFT.fetch_add(1, Ordering::SeqCst);
+        }
+        let signals = signals_that_leave_into(leave);
+        signals.requesting(in_request(), |_| ());
+        signals.arrived();
         signals.arrived();
         assert_eq!(signals.held(), 2);
         assert!(
@@ -1387,12 +1734,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn req_cli_005_the_window_of_the_request_ends_with_it() {
         static LEFT: AtomicU32 = AtomicU32::new(0);
-        fn leave() {
+        fn leave(_: &Leaving<'_>) {
             LEFT.fetch_add(1, Ordering::SeqCst);
         }
         let signals = signals_that_leave_into(leave);
         let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            signals.requesting(in_request(), || panic!("the request failed"))
+            signals.requesting(in_request(), |_| panic!("the request failed"))
         }));
         assert!(unwound.is_err());
         signals.arrived();

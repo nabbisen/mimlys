@@ -2,7 +2,7 @@
 
 use crate::app::{App, AppError};
 use crate::client::Applied;
-use crate::commands::{finish, listen_unless_running};
+use crate::commands::finish;
 use crate::follow;
 use crate::messages;
 use crate::output::Output;
@@ -20,13 +20,16 @@ pub async fn run(
     let id = app.resolve_task(task)?;
     let grant_id = resolve_grant(app, id, grant)?;
     // See `grant`.
-    let early = listen_unless_running(app, id, interaction)?;
-    let revoked = match &early {
-        Some(signals) => signals.requesting(follow::InRequest::other(app), || {
-            app.client.revoke_capability(id, grant_id)
-        }),
-        None => app.client.revoke_capability(id, grant_id),
+    let running = app.reader.get_task(id)?.task.state == mimlys_core::task::TaskState::Running;
+    let follows = !out.json() && !running;
+    let signals = if out.json() {
+        follow::listen_alone(app)
+    } else {
+        follow::listen(app, interaction)
     };
+    let revoked = signals.requesting(follow::InRequest::other(app, out, follows), |request| {
+        app.client.under(request).revoke_capability(id, grant_id)
+    });
     follow::hold_before_follow().await;
     let Applied::Done(grant) = revoked? else {
         crate::commands::applied_earlier_gone(out, "revoke_capability", id);
@@ -37,7 +40,6 @@ pub async fn run(
     if out.json() {
         return Ok(());
     }
-    let signals = early.unwrap_or_else(|| follow::listen(app, interaction));
     finish(app, id, &signals, interaction, out).await
 }
 

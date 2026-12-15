@@ -215,8 +215,8 @@ pub async fn resume(
     };
     // The stop signals first: the request starts the task (handoff 014e-5).
     let signals = follow::listen(app, interaction);
-    signals.requesting(follow::InRequest::other(app), || {
-        app.client.resume_task(id, extend)
+    signals.requesting(follow::InRequest::other(app, out, !app.detach), |request| {
+        app.client.under(request).resume_task(id, extend)
     })?;
     finish(app, id, &signals, interaction, out).await
 }
@@ -225,7 +225,10 @@ pub async fn resume(
 /// another process the task is never `running` (the data directory is locked).
 pub fn pause(app: &App, task: &str, out: &Output) -> Result<(), AppError> {
     let id = app.resolve_task(task)?;
-    app.client.pause_task(id)?;
+    let signals = follow::listen_alone(app);
+    signals.requesting(follow::InRequest::alone(app, out), |request| {
+        app.client.under(request).pause_task(id)
+    })?;
     print_view(&app.reader.get_task(id)?, out);
     Ok(())
 }
@@ -263,7 +266,11 @@ pub fn delete(
     }
     // A deletion sent once more that took effect before: the task is gone, and what it held is
     // what was shown above (the first answer is not kept).
-    let footprint = match app.client.delete_task(id, audit)? {
+    let signals = follow::listen_alone(app);
+    let deleted = signals.requesting(follow::InRequest::alone(app, out), |request| {
+        app.client.under(request).delete_task(id, audit)
+    })?;
+    let footprint = match deleted {
         Deleted::Footprint(footprint) => footprint,
         Deleted::Gone => view.footprint.clone(),
     };
@@ -275,7 +282,11 @@ pub fn delete(
 /// `task cancel`.
 pub fn cancel(app: &App, task: &str, out: &Output) -> Result<(), AppError> {
     let id = app.resolve_task(task)?;
-    app.client.cancel_task(id)?;
+    // A cancel waits for the step in flight, at most LIM-O19: a stop signal is heard meanwhile.
+    let signals = follow::listen_alone(app);
+    signals.requesting(follow::InRequest::alone(app, out), |request| {
+        app.client.under(request).cancel_task(id)
+    })?;
     print_view(&app.reader.get_task(id)?, out);
     Ok(())
 }

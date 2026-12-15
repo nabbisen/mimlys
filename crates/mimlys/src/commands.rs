@@ -105,21 +105,6 @@ pub async fn finish_from(
     Ok(())
 }
 
-/// The stop signals of `grant` and `revoke`, whose request can start the task (it rejects the
-/// approval the change invalidates, and the driver goes on) and can also **wait for the step in
-/// flight** of a task that is running (the notice `waiting_for_step`). Listened for before the
-/// request when the task is not running, as every command that follows does (handoff 014e-5);
-/// for a task that is running the request may wait, and a stop signal that ended the wait must not
-/// be held until it is over: `None`, and the command listens after the request, as it did.
-pub fn listen_unless_running(
-    app: &App,
-    task_id: TaskId,
-    interaction: &dyn Interaction,
-) -> Result<Option<std::sync::Arc<follow::Signals>>, AppError> {
-    let running = app.reader.get_task(task_id)?.task.state == TaskState::Running;
-    Ok((!running).then(|| follow::listen(app, interaction)))
-}
-
 /// A request that took effect before (a repeat after a broken connection found it recorded) and
 /// whose task has been deleted since, so that what it made (a grant, a snapshot, a promotion) went
 /// with the task's data (external design §4, "The recorded outcome"; handoff 014c, item 7). It is

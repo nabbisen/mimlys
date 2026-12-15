@@ -902,11 +902,9 @@ async fn run_routed(
     if let Some(task) = target.as_ref().and_then(|t| t.task.as_ref())
         && let Ok(Some(change)) = app.client.model_change(task.task_id)
     {
-        mimlys::output::diag(mimlys::messages::model_changed_notice(
-            &change.backend,
-            &change.was,
-            &change.now,
-        ));
+        // Said once per command (external design §20): the follower says it from the event only
+        // when this did not.
+        mimlys::output::model_changed_notice(&change.backend, &change.was, &change.now);
     }
     let interactive =
         !cli.json && std::io::stdin().is_terminal() && mimlys::output::stdout_is_terminal();

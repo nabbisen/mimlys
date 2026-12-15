@@ -62,7 +62,13 @@ pub fn run(
             && (overwrite_edited
                 || (interactive && interaction.confirm(messages::REVERT_OVERWRITE_CONFIRM)));
         // See `promote`.
-        let Applied::Done(reversed) = app.client.revert_promotion(id, promotion_id, overwrite)?
+        let signals = crate::follow::listen_alone(app);
+        let Applied::Done(reversed) =
+            signals.requesting(crate::follow::InRequest::alone(app, out), |request| {
+                app.client
+                    .under(request)
+                    .revert_promotion(id, promotion_id, overwrite)
+            })?
         else {
             crate::commands::applied_earlier_gone(out, "revert_promotion", id);
             return Ok(());
@@ -85,7 +91,14 @@ pub fn run(
         }
         None => None,
     };
-    let Applied::Done(record) = app.client.rollback_workspace(id, snapshot_id)? else {
+    let signals = crate::follow::listen_alone(app);
+    let Applied::Done(record) =
+        signals.requesting(crate::follow::InRequest::alone(app, out), |request| {
+            app.client
+                .under(request)
+                .rollback_workspace(id, snapshot_id)
+        })?
+    else {
         crate::commands::applied_earlier_gone(out, "rollback_workspace", id);
         return Ok(());
     };

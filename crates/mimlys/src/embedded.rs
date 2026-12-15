@@ -132,9 +132,14 @@ async fn drive(me: Weak<InProcess>, wake: Arc<Notify>) {
     loop {
         let Some(host) = me.upgrade() else { return };
         match host.driver.step_once().await {
-            Turn::Ran { .. } | Turn::Released(_) | Turn::Failed(_) => {
+            turn @ (Turn::Ran { .. } | Turn::Released(_) | Turn::Failed(_)) => {
                 host.changed.notify_one();
                 drop(host);
+                // The test seam of handoff 019b (debug builds only): the driver stops between
+                // two steps, with the task `running` and no step in flight.
+                if matches!(turn, Turn::Ran { .. }) {
+                    crate::follow::hold_request("between_steps", crate::follow::HeldAt::Before);
+                }
             }
             Turn::Idle => {
                 host.changed.notify_one();
@@ -160,10 +165,15 @@ impl Transport for InProcess {
         envelope: Envelope,
         notice: &dyn Fn(Notice),
     ) -> Result<Response, ConnectionBroken> {
+        // The test seam of handoff 019b (debug builds only): the request is held where its
+        // test names, in the process that handles it, the command's (embedded) or the daemon's.
+        let name = envelope.request.name();
+        crate::follow::hold_request(name, crate::follow::HeldAt::Before);
         let _one_at_a_time = self
             .takes_a_place(&envelope.request)
             .then(|| self.starting.lock().unwrap_or_else(PoisonError::into_inner));
         let response = self.driver.handle_noticing(envelope, notice);
+        crate::follow::hold_request(name, crate::follow::HeldAt::After);
         // The request may have made a task `running`, or ended the wait of a task.
         self.ensure_driving();
         self.notify();

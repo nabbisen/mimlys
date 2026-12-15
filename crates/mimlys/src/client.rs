@@ -198,6 +198,10 @@ pub struct Client {
     /// answered "the task is gone" (external design §4, "The recorded outcome"). Shared by the
     /// clones of the client.
     deletions: Arc<Mutex<HashSet<RequestId>>>,
+    /// The id the next request is sent under, when the command made it before the request was
+    /// sent ([`Client::under`]): taken by that request, once. A client that was not given one
+    /// makes the id of each request itself.
+    next: Arc<Mutex<Option<RequestId>>>,
 }
 
 /// What a deletion came to, as the client says it (external design §4).
@@ -242,7 +246,32 @@ impl Client {
             transport,
             session,
             deletions: Arc::default(),
+            next: Arc::default(),
         }
+    }
+
+    /// This client, whose **next request is sent under `request_id`**: the id a command made
+    /// before it sent its request, so that it knows which request is in flight (REQ-CLI-005;
+    /// external design §19.2: the second stop signal's `interrupted` document names it). The id
+    /// is used by the first request this returned client sends, and by no other: the ones after
+    /// it get ids of their own, as every request does.
+    #[must_use]
+    pub fn under(&self, request_id: RequestId) -> Self {
+        Self {
+            transport: Arc::clone(&self.transport),
+            session: self.session.clone(),
+            deletions: Arc::clone(&self.deletions),
+            next: Arc::new(Mutex::new(Some(request_id))),
+        }
+    }
+
+    /// The id of the next request: the one [`Client::under`] gave, once, else a new one.
+    fn next_id(&self) -> RequestId {
+        self.next
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or_else(|| RequestId::new(&SystemIds))
     }
 
     /// The session every request carries.
@@ -282,7 +311,7 @@ impl Client {
 
     /// Sends `request` under a new id, and returns its reply, or the error the runtime gave.
     pub fn send(&self, request: Request) -> Result<Reply, RuntimeError> {
-        self.send_as(RequestId::new(&SystemIds), request)
+        self.send_as(self.next_id(), request)
     }
 
     /// Sends `request` under `request_id`: a request sent once more, after a connection broke,
@@ -331,7 +360,7 @@ impl Client {
         request: Request,
         pick: impl FnOnce(Reply) -> Result<T, Box<Reply>>,
     ) -> Result<Applied<T>, RuntimeError> {
-        match self.applied_as(RequestId::new(&SystemIds), request)? {
+        match self.applied_as(self.next_id(), request)? {
             Applied::Done(reply) => pick(reply)
                 .map(Applied::Done)
                 .map_err(|other| unexpected_reply(what, &other)),
@@ -615,7 +644,7 @@ impl Client {
     /// `delete_task`. A deletion sent once more, after it took effect, is answered that the
     /// task is gone ([`Deleted::Gone`]), never as an error (external design §4).
     pub fn delete_task(&self, task_id: TaskId, audit: bool) -> Result<Deleted, RuntimeError> {
-        self.delete_task_as(RequestId::new(&SystemIds), task_id, audit)
+        self.delete_task_as(self.next_id(), task_id, audit)
     }
 
     /// `delete_task` under `request_id`: the id of a deletion sent before (014c's repeat).

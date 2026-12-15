@@ -365,8 +365,12 @@ pub fn pending_non_interactive(task_id: &str, kind: WaitKind) -> String {
         ),
     }
 }
-/// A stop signal arrived once.
+/// A stop signal arrived once, and a step holds the task: the pause is noted and taken when the
+/// step has finished (external design §19.2; from 0.16 the runtime's answer says which pause it is).
 pub const SIGNAL_PAUSING: &str = "stop signal: the task pauses when the step in flight has finished (press Ctrl-C again to cancel it)";
+/// A stop signal arrived once, and no step was in flight: the pause was applied at once (from 0.16;
+/// RFC 019 decision 3).
+pub const SIGNAL_PAUSED_NOW: &str = "stop signal: the task pauses now: no step was in flight";
 /// A stop signal arrived while the user was asked to decide or to answer
 /// (REQ-CLI-005). Nothing runs at a prompt and the task holds nothing, so
 /// nothing is paused or cancelled: the task waits as it did, and the line says
@@ -394,6 +398,12 @@ pub const SIGNAL_TASK_BEING_CREATED: &str = "stop signal: the task is being crea
 /// The first stop signal came while the request of another verb that starts the task was in
 /// flight (`task resume`, `approve`, `reject`, `answer`, `grant`, `revoke`): as above.
 pub const SIGNAL_REQUEST_BEING_HANDLED: &str = "stop signal: the request is being handled; the task pauses as soon as it is started (press Ctrl-C again to leave now)";
+/// The first stop signal came while the request of a command that follows no task was in flight
+/// (`task cancel`, `task pause`, `promote`, `rollback`, `task delete`, `task prune`, `grant` and
+/// `revoke` with `--json`, and every `--detach` command; from 0.16): there is no task to pause,
+/// so the line says only what is true.
+pub const SIGNAL_REQUEST_BEING_HANDLED_ALONE: &str =
+    "stop signal: the request is being handled (press Ctrl-C again to leave now)";
 /// The second stop signal came while the request that creates the task was still in flight: the
 /// command leaves at once (LIM-O1), and says what it leaves, in the words of where the creation
 /// goes on or ends. Embedded, the process is the creation, and ends with it: what is left is what

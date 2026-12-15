@@ -124,6 +124,40 @@ fn reader_gone_by_poll() -> bool {
     false
 }
 
+/// The error document of a command that is ending now, written to standard output whole and
+/// flushed, whatever the output's state (REQ-CLI-005; external design §19.2): the command that a
+/// second stop signal ends while its request is in flight (`interrupted`). A reader that has gone
+/// does not stop the exit: the write is dropped, as every write is (REQ-CLI-009).
+pub fn error_document(error: &AppError) {
+    let mut text = error.to_json().to_string();
+    text.push('\n');
+    put(text.as_bytes(), true);
+}
+
+/// The models a notice of a change was said for in this process: a command says each change once,
+/// whichever of its starts and its followers meets it first (external design §20).
+static MODEL_NOTICES: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+
+/// Says, on standard error, that the backend serves another model than the task last ran with
+/// (`messages::model_changed_notice`), **once for these two models** in this command: the start
+/// says it before any step is decided, and the follower says it again from the event
+/// `task.model_changed` only when the start did not (REQ-MDL-010; RFC 019 decision 4). Whether
+/// this call said it.
+pub fn model_changed_notice(backend: &str, was: &str, now: &str) -> bool {
+    let key = (backend.to_owned(), was.to_owned(), now.to_owned());
+    {
+        let mut said = MODEL_NOTICES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if said.contains(&key) {
+            return false;
+        }
+        said.push(key);
+    }
+    diag(crate::messages::model_changed_notice(backend, was, now));
+    true
+}
+
 /// Where output goes and in which form.
 #[derive(Clone, Copy, Debug)]
 pub struct Output {
@@ -210,5 +244,35 @@ impl Output {
                 &error.to_string(),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model_changed_notice;
+
+    /// REQ-MDL-010 (handoff 019b, item 7): a command says the notice of one change **once**,
+    /// whichever meets it first (the start, or a follower from the event); another change is
+    /// another notice.
+    /// (`mutation: the follower's notice said again after the start said it`: the second call
+    /// would say it.)
+    #[test]
+    fn req_mdl_010_the_notice_of_a_change_is_said_once_per_command() {
+        assert!(
+            model_changed_notice("unit-b", "m-1", "m-2"),
+            "the start says it"
+        );
+        assert!(
+            !model_changed_notice("unit-b", "m-1", "m-2"),
+            "the follower, meeting the event, does not say it again"
+        );
+        assert!(
+            model_changed_notice("unit-b", "m-2", "m-3"),
+            "another change"
+        );
+        assert!(
+            model_changed_notice("unit-c", "m-1", "m-2"),
+            "another backend"
+        );
     }
 }

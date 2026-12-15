@@ -128,6 +128,17 @@ pub enum AppError {
         /// The holder's process id, when it recorded itself.
         pid: Option<u32>,
     },
+    /// A second stop signal ended the command while its request was in flight (external design
+    /// §18, §19.2; RFC 019 decision 3): the command does not know whether the request took
+    /// effect, and `request` is the id the events it wrote carry. Made by the command alone, never
+    /// by the runtime or a daemon, and only to be written: the process then exits 1.
+    #[error("{message}")]
+    Interrupted {
+        /// The leaving line's words.
+        message: String,
+        /// The id of the request that was in flight; never its content.
+        request: String,
+    },
     /// A task reference matched nothing or more than one task.
     #[error("{detail}")]
     TaskRef {
@@ -231,6 +242,7 @@ impl AppError {
             AppError::UntrustedPlace { .. } | AppError::UntrustedPeer { .. } => "denied",
             AppError::Reported { kind, .. } => kind,
             AppError::StoreInUse { .. } => "conflict",
+            AppError::Interrupted { .. } => mimlys_core::runtime::KIND_INTERRUPTED,
             AppError::TaskRef {
                 not_found: true, ..
             } => "not_found",
@@ -262,6 +274,7 @@ impl AppError {
             | AppError::UntrustedPlace { .. }
             | AppError::UntrustedPeer { .. }
             | AppError::StoreInUse { .. }
+            | AppError::Interrupted { .. }
             | AppError::TaskRef { .. } => None,
         }
     }
@@ -301,6 +314,7 @@ impl AppError {
             // answers a repeat with (external design §4).
             AppError::Runtime(e) => e.detail().unwrap_or_else(|| serde_json::json!({})),
             AppError::StoreInUse { pid, .. } => serde_json::json!({ "holder_pid": pid }),
+            AppError::Interrupted { request, .. } => serde_json::json!({ "request": request }),
             AppError::UntrustedPlace { path, .. } => serde_json::json!({
                 "reason": UNTRUSTED_PLACE,
                 "path": path.to_string_lossy(),

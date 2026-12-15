@@ -2,7 +2,7 @@
 
 use crate::app::{App, AppError, Fault};
 use crate::client::Applied;
-use crate::commands::{finish, listen_unless_running};
+use crate::commands::finish;
 use crate::follow;
 use crate::messages;
 use crate::output::Output;
@@ -23,16 +23,22 @@ pub async fn run(
         fault: Fault::InvalidRequest,
     })?;
     app.check_host_tool_grant(&kind)?;
-    // The stop signals before the request, when it cannot wait for a step (handoff 014e-5).
-    let early = listen_unless_running(app, id, interaction)?;
+    // The stop signals are heard while the request is in flight, whatever the task's state
+    // (handoff 019b, item 3): the request of a task that is running waits for the step in flight,
+    // and a second signal leaves it. The first signal's line promises a pause only when the
+    // command will follow the task the request starts.
+    let running = app.reader.get_task(id)?.task.state == mimlys_core::task::TaskState::Running;
+    let follows = !out.json() && !running;
+    let signals = if out.json() {
+        follow::listen_alone(app)
+    } else {
+        follow::listen(app, interaction)
+    };
     // Sent once, but a repeat after a broken connection may find it recorded and its task deleted
     // since: it took effect, and the task is gone.
-    let granted = match &early {
-        Some(signals) => signals.requesting(follow::InRequest::other(app), || {
-            app.client.grant_capability(id, kind)
-        }),
-        None => app.client.grant_capability(id, kind),
-    };
+    let granted = signals.requesting(follow::InRequest::other(app, out, follows), |request| {
+        app.client.under(request).grant_capability(id, kind)
+    });
     follow::hold_before_follow().await;
     let Applied::Done(grant) = granted? else {
         crate::commands::applied_earlier_gone(out, "grant_capability", id);
@@ -46,6 +52,5 @@ pub async fn run(
     if out.json() {
         return Ok(());
     }
-    let signals = early.unwrap_or_else(|| follow::listen(app, interaction));
     finish(app, id, &signals, interaction, out).await
 }

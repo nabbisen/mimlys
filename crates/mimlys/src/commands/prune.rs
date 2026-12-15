@@ -403,6 +403,9 @@ pub fn run(
         |o| orphans::remove(&app.data_dir, &o.name),
         |o, left| out.line(messages::prune_no_task_removed(o, left)),
     );
+    // Each deletion is a request, and each is heard for a stop signal while it is in flight
+    // (handoff 019b, item 3): a second signal names the deletion in flight.
+    let signals = crate::follow::listen_alone(app);
     let outcome = execute(
         &found,
         |c| {
@@ -410,7 +413,11 @@ pub fn run(
                 detail: format!("`{}` is not a task id", c.task_id),
                 fault: Fault::Internal,
             })?);
-            Ok(match app.client.delete_task(id, audit)? {
+            let deleted = signals
+                .requesting(crate::follow::InRequest::alone(app, out), |request| {
+                    app.client.under(request).delete_task(id, audit)
+                })?;
+            Ok(match deleted {
                 Deleted::Footprint(footprint) => footprint,
                 // Gone: it was deleted before, and what it held is what the plan showed.
                 Deleted::Gone => c.footprint.clone(),
