@@ -101,6 +101,7 @@ The scope's review of 0.15.0 (`076d3e2`) found:
   - `config_version = 1`, refused with the conversion named;
   - `status --json`'s `backend`.
 - **Changed for scripts:** a second stop signal under `--json` now writes a document (kind `interrupted`) where it wrote nothing.
+  - From the review of 019b: `task prune` sends no deletion after the first stop signal, and ends with exit 1, its report (the tasks not reached `untouched`) and the kind `interrupted` with no `detail.request`, where the signal ended the process at once. A new SPI write, `Persistence::record_step_model`, carries `task.model_changed` with the step's model (one crash point, `step_model`).
 - **Additive:**
   - the kind `interrupted`;
   - the event `task.model_changed`;

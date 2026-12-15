@@ -88,6 +88,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 3 | [019a-3 After review: the request asked again in one write; a cancel withdraws its question, gives a true reason and counts its steps; the stuck task's view](./019a-one-transition-one-write/implementation-handoff.md#after-review-019a-3) | RFC 019 | 019a-2 |
 | 4 | [019a-4 After review: two tests (an unreadable approval silences `task show`'s line; a withdrawn question's time)](./019a-one-transition-one-write/implementation-handoff.md#after-review-019a-4-tests-only) | RFC 019 | 019a-3 |
 | 5 | [019b The stop signal says what is true; a model change is told to whoever follows](./019b-the-stop-signal-and-the-model-change/implementation-handoff.md) | RFC 019 | 019a |
+| 6 | [019b-2 After review: a prune stops at the first signal; a grant says the pause that follows; the follower's notice tested](./019b-the-stop-signal-and-the-model-change/implementation-handoff.md#after-review-019b-2-a-prune-stops-at-the-first-signal-a-grant-says-the-pause-that-follows) | RFC 019 | 019b |
 
 ## Release 0.15
 
