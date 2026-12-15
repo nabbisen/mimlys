@@ -183,6 +183,19 @@ Ctrl-C (and SIGTERM on Unix) once asks for a pause. Three things follow at once:
   without a model request, and the task pauses.
 - The task pauses when what is in flight has finished.
 
+The first signal says which pause it is (from 0.16). With a step in flight:
+
+```text
+stop signal: the task pauses when the step in flight has finished (press Ctrl-C again to cancel it)
+```
+
+With no step in flight (the task is between two steps), the pause is applied at
+once, and the line says so:
+
+```text
+stop signal: the task pauses now: no step was in flight
+```
+
 A step still running LIM-O1 less one second after the signal (4 seconds) has
 what can be undone interrupted: its model request, a read, a write inside the
 workspace (its changes are rolled back). The process says so once the step has
@@ -236,8 +249,37 @@ stop signal: the task is being created; it pauses as soon as it exists (press Ct
 ```
 
 (The commands that continue a task say `the request is being handled; the task
-pauses as soon as it is started`.) A second signal while the request is still in
+pauses as soon as it is started`.) **From 0.16 every command that sends a request
+that changes something listens while it is in flight**: `run`, `task new`, `demo`,
+`task resume`, `approve`, `reject`, `answer`, `grant`, `revoke`, `task pause`,
+`task cancel`, `task delete`, `task prune`, `promote` and `rollback`, also with
+`--detach` and `--hold`, embedded or served. A command that follows no task
+(`task cancel`, `task pause`, `task delete`, `task prune`, `promote`, `rollback`,
+`--detach`, `--hold`, and `grant` and `revoke` with `--json` or of a task that is
+running) says only what is true:
+
+```text
+stop signal: the request is being handled (press Ctrl-C again to leave now)
+```
+
+A signal that came just before the request was sent is said when it is sent, and
+is the first. The commands that only read (`status`, `task show`, `task list`,
+`events`, `metrics`) have nothing to leave, and a stop signal ends them as it
+always did.
+
+A second signal while the request is still in
 flight ends the command at once, within LIM-O1, with exit code 1, and says so.
+**Under `--json` it writes one document first (from 0.16),** error kind
+`interrupted`, whose message is the line it says on standard error and whose
+`detail.request` is the id the request was sent under (the `request_id` of the
+events it wrote, when it took effect):
+
+```json
+{"error": {"kind": "interrupted", "message": "stop signal: leaving now; ...", "detail": {"request": "<id>"}}}
+```
+
+Before 0.16 a second signal wrote no document. A closed standard output does
+not stop the command from leaving.
 What it leaves depends on how far the creation had come, and a task is there only
 whole: its record, its grants, its events and the snapshot it starts from are
 written together, or not at all (from 0.16).
@@ -321,7 +363,7 @@ contract (REQ-CLI-004):
 | `task delete` | `{footprint, deleted, audit?}` |
 | `toolchain revoke --all` | `{removed: [{path, source: runtime \| user, found_by: record \| scan}], failed: [{path, reason}], profile_deleted, record_deleted, per_task_entries? (Windows; only when there were per-task entries to remove): {removed, failed: [{path, reason}]}}`, and `daemon?: {stopped: true, pid, paused, queued, stalled?, also_stopped?}` when a daemon ran it and stopped to do so (Windows; absent otherwise); on a partial failure the same object is printed and the exit code is 1. When the store is still held after that stop's wait, `daemon` is `{pid, paused, queued, stalled?, also_stopped?, holder_pid}` with no `stopped`, and the exit code is 1 (`unavailable`, component `daemon`, as for `daemon stop`) |
 | `check` | `{ok, config_path, data_dir, data_dir_in_temporary_directory, config, default_backend, deprecations, external_tools, undeclared_external_tools, host_tools, host_tools_allow_paths}` (`config.backends` is the table of backends, a version-1 file's `[backend]` being `backends.default`; `default_backend`: whether a backend is named `default`; `deprecations`: `["config_version_1"]` for a version-1 file; `host_tools_allow_paths`: the names of the declarations with `allow_paths = true`) |
-| any error | `{"error": {"kind", "message", "detail"}}` with kind from `invalid_request`, `not_found`, `state`, `denied`, `conflict`, `unavailable`, `internal`; **every `unavailable` carries `detail.component`**, which names what could not be reached: `model_backend` (the model backend), `tool_provider` (the tools' provider), `permissions` (the permissions of a directory mimlys writes could not be applied: another runtime holds their lock, or it cannot be taken; Windows), `download` (an interpreter download that failed, or one whose file is not the pinned build, with `url` and `last_status` beside it where there is one) or `daemon` (from 0.15: a daemon that this command cannot use, because it does not answer, the connection was lost and not made again, it refuses the request, or it runs another version, configuration or secret; the message names `mimlys daemon status` or `mimlys daemon restart`: what a restart or a wait can help); a script can match on the word. **From 0.15, a daemon that went away under a request** adds `detail.reason`: `not_sent` (none of the request left, so it did nothing; it can be run again) or `answer_lost` (it was sent and may have taken effect; the message names the command that shows whether it did). **`denied`** is also what mimlys refuses on purpose, for safety, and a restart does not change: a place on this machine that it cannot keep private (a data directory that another account owns, a link where mimlys's own directory must be, a registry directory or a socket that fails the daemon's own check), with `detail.reason: "untrusted_place"` and `detail.path`; **a process of another account at the daemon's address** (a daemon of another account, or a server that took the pipe's name), with `detail.reason: "untrusted_peer"`, the message naming the account where the system gives it and **no `mimlys daemon restart`**, which cannot help; and the daemon's refusal of a request from its own tree (a tool run by a task) or from a client whose process id the system did not give, with `detail.reason` `own_tree` or `no_peer_pid` (the reason the daemon's `daemon.refused` event records). **`invalid_request`** is also a socket path past the system's limit (the remedy is yours: a shorter runtime directory). **What a daemon says of its own failure keeps its kind:** an error that the daemon answers a request with (`model probe`, `toolchain grant`, `revoke`) has the kind, the component and the detail keys the daemon gave, and a daemon that did not start (`daemon start`, or the start of `serve = "on_demand"`) has the kind its own process gave (`invalid_request` for a configuration it could not load, `denied` for a place it refuses), and `unavailable` with `detail.component: "daemon"` only when the process ended without saying one. **`internal`** is a defect of mimlys, or a failure of this machine that it did not expect; its message on the terminal ends with what to do, once (report it, with the output of `mimlys --version` and `mimlys status --json`), and `message` in `--json` does not repeat it. **A command whose document is a report of its own** (`model probe`, `task prune`, `toolchain revoke --all`, `status` of a configuration that does not load, and, from 0.15, a `daemon stop` or `daemon restart` that found the store still held, or a `toolchain revoke --all` whose stop did) carries the same `error` object beside its report when it exits 1, so that a script reads the kind of every exit 1 in one place; no field of the report changes |
+| any error | `{"error": {"kind", "message", "detail"}}` with kind from `invalid_request`, `not_found`, `state`, `denied`, `conflict`, `unavailable`, `interrupted`, `internal`; **`interrupted` (from 0.16, exit code 1) is only what a second stop signal says when it leaves a request in flight**, with `detail.request`, the id the request was sent under; the runtime and the daemon never answer with it; **every `unavailable` carries `detail.component`**, which names what could not be reached: `model_backend` (the model backend), `tool_provider` (the tools' provider), `permissions` (the permissions of a directory mimlys writes could not be applied: another runtime holds their lock, or it cannot be taken; Windows), `download` (an interpreter download that failed, or one whose file is not the pinned build, with `url` and `last_status` beside it where there is one) or `daemon` (from 0.15: a daemon that this command cannot use, because it does not answer, the connection was lost and not made again, it refuses the request, or it runs another version, configuration or secret; the message names `mimlys daemon status` or `mimlys daemon restart`: what a restart or a wait can help); a script can match on the word. **From 0.15, a daemon that went away under a request** adds `detail.reason`: `not_sent` (none of the request left, so it did nothing; it can be run again) or `answer_lost` (it was sent and may have taken effect; the message names the command that shows whether it did). **`denied`** is also what mimlys refuses on purpose, for safety, and a restart does not change: a place on this machine that it cannot keep private (a data directory that another account owns, a link where mimlys's own directory must be, a registry directory or a socket that fails the daemon's own check), with `detail.reason: "untrusted_place"` and `detail.path`; **a process of another account at the daemon's address** (a daemon of another account, or a server that took the pipe's name), with `detail.reason: "untrusted_peer"`, the message naming the account where the system gives it and **no `mimlys daemon restart`**, which cannot help; and the daemon's refusal of a request from its own tree (a tool run by a task) or from a client whose process id the system did not give, with `detail.reason` `own_tree` or `no_peer_pid` (the reason the daemon's `daemon.refused` event records). **`invalid_request`** is also a socket path past the system's limit (the remedy is yours: a shorter runtime directory). **What a daemon says of its own failure keeps its kind:** an error that the daemon answers a request with (`model probe`, `toolchain grant`, `revoke`) has the kind, the component and the detail keys the daemon gave, and a daemon that did not start (`daemon start`, or the start of `serve = "on_demand"`) has the kind its own process gave (`invalid_request` for a configuration it could not load, `denied` for a place it refuses), and `unavailable` with `detail.component: "daemon"` only when the process ended without saying one. **`internal`** is a defect of mimlys, or a failure of this machine that it did not expect; its message on the terminal ends with what to do, once (report it, with the output of `mimlys --version` and `mimlys status --json`), and `message` in `--json` does not repeat it. **A command whose document is a report of its own** (`model probe`, `task prune`, `toolchain revoke --all`, `status` of a configuration that does not load, and, from 0.15, a `daemon stop` or `daemon restart` that found the store still held, or a `toolchain revoke --all` whose stop did) carries the same `error` object beside its report when it exits 1, so that a script reads the kind of every exit 1 in one place; no field of the report changes |
 
 ### Words a newer release wrote
 
