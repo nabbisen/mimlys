@@ -784,6 +784,29 @@ impl Runtime {
         })
     }
 
+    /// The change of model that `step` makes, as its decision recorded the model (`step.backend`
+    /// and `step.model`): against the model the last step of the task that recorded one named, or
+    /// against the task's creation when no step did (the comparison [`Runtime::model_change`]
+    /// makes of the model the backend names now). `None` when the model is the same, or either is
+    /// not known.
+    fn model_changed_by(
+        &self,
+        task: &Task,
+        step: &Step,
+    ) -> Result<Option<super::ModelChange>, RuntimeError> {
+        let (Some(backend), Some(now)) = (&step.backend, &step.model) else {
+            return Ok(None);
+        };
+        Ok(match self.model_last_ran_with(task)? {
+            Some(was) if &was != now => Some(super::ModelChange {
+                backend: backend.clone(),
+                was,
+                now: now.clone(),
+            }),
+            _ => None,
+        })
+    }
+
     async fn new_step(
         &self,
         task: Task,
@@ -825,6 +848,27 @@ impl Runtime {
         step.model = backend_model;
         step.transport = measures.as_ref().map(|_| transport);
         step.measures = measures;
+        // A model that is not the one the task last ran with is told to whoever follows
+        // (REQ-MDL-010; RFC 019 decision 4): `task.model_changed` is written in the write that
+        // records this step's model, so that the model and the event are there together, or
+        // neither is. A step whose model is the same, or either of whose models is not known,
+        // writes none and records its model with the writes it always made.
+        if let Some(change) = self.model_changed_by(&task, &step)? {
+            persistence.record_step_model(
+                &step,
+                &self.event(
+                    Actor::Runtime,
+                    Some(task.task_id),
+                    Some(step.step_id),
+                    None,
+                    Event::TaskModelChanged {
+                        backend: change.backend,
+                        was: change.was,
+                        now: change.now,
+                    },
+                ),
+            )?;
+        }
         let raw = match decided {
             Ok(bytes) => bytes,
             Err(BackendError::Cancelled) => {

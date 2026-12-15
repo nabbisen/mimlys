@@ -1151,6 +1151,19 @@ impl Runtime {
             }))
     }
 
+    /// The model the task last ran with: the last step that recorded a model, else the task's
+    /// creation (external design §20). `None` when neither knows one.
+    pub(crate) fn model_last_ran_with(&self, task: &Task) -> Result<Option<String>, RuntimeError> {
+        let last_step_model = self
+            .deps
+            .persistence
+            .load_steps(task.task_id)?
+            .into_iter()
+            .rev()
+            .find_map(|s| s.model);
+        Ok(last_step_model.or_else(|| task.versions.backend.as_ref()?.model.clone()))
+    }
+
     /// The model the task's backend names now when it is not the one the task last ran with: the
     /// last step that recorded a model, else the task's creation (external design §20). The task
     /// goes on, and the command that starts it says both models (a notice at the start); each
@@ -1161,14 +1174,7 @@ impl Runtime {
         let now = self
             .guard(MODEL_BACKEND, || backend.backend.describe())?
             .model;
-        let last_step_model = self
-            .deps
-            .persistence
-            .load_steps(task.task_id)?
-            .into_iter()
-            .rev()
-            .find_map(|s| s.model);
-        let was = last_step_model.or_else(|| task.versions.backend.as_ref()?.model.clone());
+        let was = self.model_last_ran_with(task)?;
         Ok(match (was, now) {
             (Some(was), Some(now)) if was != now => Some(ModelChange {
                 backend: backend.name,

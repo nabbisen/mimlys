@@ -2670,6 +2670,18 @@ pub mod fake {
             })
         }
 
+        fn record_step_model(
+            &self,
+            step: &Step,
+            event: &EventRecord,
+        ) -> Result<(), PersistenceError> {
+            self.write("step_model", |i| {
+                upsert(&mut i.steps, step, |s| s.step_id == step.step_id);
+                i.events.push(event.clone());
+                Ok(())
+            })
+        }
+
         fn record_proposed(
             &self,
             step: &Step,
@@ -3375,6 +3387,14 @@ pub trait Persistence: PersistenceRead {
     /// A step started.
     fn record_step_started(&self, step: &Step, event: &EventRecord)
     -> Result<(), PersistenceError>;
+
+    /// The step as its decision found it (the backend, the model and the transport it was asked
+    /// with, and the measures of its request), with the event `task.model_changed`, in one write
+    /// (REQ-PERS-003; RFC 019 decision 4; from 0.16). It is the write that **records the step's
+    /// model** for a step whose model is not the one the task last ran with: the model and the
+    /// event are there together, or neither is. A step whose model is the same, or not known,
+    /// records its model in the writes it always made, and is given no write of this kind.
+    fn record_step_model(&self, step: &Step, event: &EventRecord) -> Result<(), PersistenceError>;
 
     /// Line 1: the proposal with its hash.
     fn record_proposed(

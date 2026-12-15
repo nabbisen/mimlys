@@ -83,6 +83,13 @@ struct Proc {
 
 impl Proc {
     fn start(data: &Path, decisions: Vec<Value>, ids_from: u64) -> Self {
+        Self::start_on(data, decisions, ids_from, None)
+    }
+
+    /// As [`Proc::start`], on a backend that names `model`.
+    fn start_on(data: &Path, decisions: Vec<Value>, ids_from: u64, model: Option<&str>) -> Self {
+        let backend = ScriptedBackend::with_decisions(decisions);
+        backend.set_model(model);
         let store = Arc::new(crate::sqlite::open(data).unwrap());
         let tools = Arc::new(FakeToolProvider::new(vec![read_file()]));
         tools.script("read_file", ExecutionOutcome::succeeded(json!({}), 1));
@@ -95,7 +102,7 @@ impl Proc {
             .push("read_file".into());
         let runtime = Runtime::new(RuntimeDeps {
             persistence: store.clone(),
-            backend: Arc::new(ScriptedBackend::with_decisions(decisions)),
+            backend: Arc::new(backend),
             backend_name: "default".to_owned(),
             workspaces: Arc::new(FakeWorkspaces::new(tools.clone())),
             policy,
@@ -1101,4 +1108,90 @@ fn creation_child() {
     });
     // The creation is killed before this returns; a child that is not has made nothing it names.
     drop(made);
+}
+
+/// The child of the test below: the second step of the task, decided by another model, under
+/// `MIMLYS_CRASH_AT`.
+#[cfg(feature = "crash-injection")]
+#[test]
+fn model_changed_child() {
+    let Ok(data) = std::env::var(CHILD_DIR) else {
+        return;
+    };
+    let id = TaskId::from_uuid(std::env::var(CHILD_TASK).unwrap().parse().unwrap());
+    Proc::start_on(
+        Path::new(&data),
+        vec![complete()],
+        5_000_000,
+        Some("model-b"),
+    )
+    .step(id);
+}
+
+/// REQ-MDL-010, REQ-PERS-003 (RFC 019 decision 4; handoff 019b, item 6): the step whose model is
+/// another than the task last ran with records its model and `task.model_changed` **in one write**
+/// (`step_model`). The process is killed at that write, before and after its commit: after the kill
+/// the step's model and the event are together, or neither is there; never the model without the
+/// event, which the next step would then take for the model the task already ran with, and never
+/// the event without the model.
+#[cfg(feature = "crash-injection")]
+#[test]
+fn req_pers_003_a_killed_model_change_leaves_the_steps_model_and_its_event_together() {
+    for (phase, whole) in [("before", false), ("after", true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        // The setup: a task that ran a step on `model-a` and waits for an answer; answered, it runs.
+        let id = {
+            let p = Proc::start_on(&data, vec![ask()], 1_000, Some("model-a"));
+            let id = p.create(|_| {}).unwrap();
+            p.step(id);
+            send(
+                &p.runtime,
+                &session(),
+                Request::AnswerQuestion {
+                    task_id: id,
+                    answer: "this one".into(),
+                },
+            )
+            .unwrap();
+            id
+        };
+        kill_child(
+            "store::one_write_tests::model_changed_child",
+            &[
+                (CHILD_DIR, data.to_string_lossy().into_owned()),
+                (CHILD_TASK, id.to_string()),
+            ],
+            &format!("step_model.{phase}"),
+        );
+        let p = Proc::start(&data, vec![], 9_000_000);
+        let steps = p.store.load_steps(id).unwrap();
+        let second = steps.last().expect("the second step began");
+        assert_eq!(steps.len(), 2, "{phase}: the step began before the kill");
+        let events = p.store.events_since(0, Some(id), 10_000).unwrap();
+        let told: Vec<&Event> = events
+            .iter()
+            .map(|e| &e.record.event)
+            .filter(|e| matches!(e, Event::TaskModelChanged { .. }))
+            .collect();
+        // The model is recorded when the event is, and not otherwise.
+        assert_eq!(
+            second.model.as_deref(),
+            whole.then_some("model-b"),
+            "{phase}: the step's model"
+        );
+        assert_eq!(told.len(), usize::from(whole), "{phase}: the event");
+        if whole {
+            assert_eq!(
+                told[0],
+                &Event::TaskModelChanged {
+                    backend: "default".into(),
+                    was: "model-a".into(),
+                    now: "model-b".into(),
+                }
+            );
+        }
+        // The first step never recorded the event of a change it did not make.
+        assert_eq!(steps[0].model.as_deref(), Some("model-a"));
+    }
 }

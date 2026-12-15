@@ -87,6 +87,11 @@ fn every_event() -> Vec<Event> {
         Event::ApprovalInvalidated {
             approval_id: ApprovalId::new(&ids),
         },
+        Event::TaskModelChanged {
+            backend: "default".into(),
+            was: "model-a".into(),
+            now: "model-b".into(),
+        },
         Event::QuestionAsked {
             question_id: QuestionId::new(&ids),
         },
@@ -197,6 +202,7 @@ fn req_obs_001_event_vocabulary_matches_ed_17_1() {
             "approval.requested",
             "approval.decided",
             "approval.invalidated",
+            "task.model_changed",
             "question.asked",
             "question.answered",
             "question.withdrawn",

@@ -259,16 +259,24 @@ fn recorded_message(reason: &str, error_kind: Option<&str>) -> String {
 }
 
 /// The error kinds of external design §18: the words an event records (`kind`) and a response
-/// carries.
-const ERROR_KINDS: [&str; 7] = [
+/// carries. **The one list**: the command line's own kind, `interrupted` (from 0.16; RFC 019
+/// decision 3), is in it, though the runtime and a daemon never make it: a command makes it when a
+/// second stop signal ends it while its request is in flight (external design §19.2).
+pub const ERROR_KINDS: [&str; 8] = [
     "invalid_request",
     "not_found",
     "state",
     "denied",
     "conflict",
     "unavailable",
+    "interrupted",
     "internal",
 ];
+
+/// The kind of the error document a command writes when a second stop signal ends it while its
+/// request is in flight (external design §18, §19.2; RFC 019 decision 3). Never made by the
+/// runtime or a daemon.
+pub const KIND_INTERRUPTED: &str = "interrupted";
 
 /// The kind of external design §18 that `word` is, or `None` for a word this release does not
 /// know (a newer release's, or a corrupt one): what a client does with a kind that crossed the

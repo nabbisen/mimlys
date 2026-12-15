@@ -857,6 +857,13 @@ impl Persistence for Store {
         })
     }
 
+    fn record_step_model(&self, step: &Step, event: &EventRecord) -> Result<(), PersistenceError> {
+        self.transaction("step_model", |tx| {
+            upsert_step(tx, step)?;
+            append_event(tx, event)
+        })
+    }
+
     fn record_proposed(
         &self,
         step: &Step,

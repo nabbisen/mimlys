@@ -1266,6 +1266,26 @@ fn crash_child_sequence() {
             .record_question_update(&task, &question, &[fx.event(&task, Event::StepStarted)])
             .unwrap();
     }
+    // A step whose decision records another model than the last step's (handoff 019b, item 6):
+    // the step's model and `task.model_changed` are one write.
+    {
+        let mut step = Step::start(StepId::new(&fx.ids), task.task_id, 10, fx.now());
+        step.backend = Some("fake".into());
+        step.model = Some("model-b".into());
+        store
+            .record_step_model(
+                &step,
+                &fx.event(
+                    &task,
+                    Event::TaskModelChanged {
+                        backend: "fake".into(),
+                        was: "model-a".into(),
+                        now: "model-b".into(),
+                    },
+                ),
+            )
+            .unwrap();
+    }
     // A person's verb that ends pending work (handoff 019a-2): a task that waits for an approval,
     // rejected: the decision, the action's end, the step's outcome and the task's new state are
     // one write.

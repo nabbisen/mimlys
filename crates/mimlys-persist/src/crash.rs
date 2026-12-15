@@ -8,9 +8,10 @@
 /// Each is one transaction: `<point>.before` aborts with its writes made and not committed,
 /// `<point>.after` with them committed (REQ-PERS-003: either every record and event of the
 /// transition is there, or none).
-pub const POINTS: [&str; 19] = [
+pub const POINTS: [&str; 20] = [
     "create_task",
     "step_started",
+    "step_model",
     "proposed",
     "validation",
     "approval_request",

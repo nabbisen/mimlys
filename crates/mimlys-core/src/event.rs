@@ -277,6 +277,20 @@ pub enum Event {
         /// The request.
         approval_id: ApprovalId,
     },
+    /// The first step decided by another model than the one the task last ran with (from 0.16;
+    /// RFC 019 decision 4; external design §17.1, §20): the model the last step that recorded one
+    /// named, or, when no step did, the one the task's creation recorded, and the model this step
+    /// was decided with. Written in the write that records that step's model, and only when both
+    /// models are known.
+    #[serde(rename = "task.model_changed")]
+    TaskModelChanged {
+        /// The backend's name.
+        backend: String,
+        /// The model the task last ran with.
+        was: String,
+        /// The model this step was decided with.
+        now: String,
+    },
     /// A question was asked.
     #[serde(rename = "question.asked")]
     QuestionAsked {
@@ -469,6 +483,7 @@ impl Event {
             Event::PlanApprovalRequested { .. } => "plan.approval_requested",
             Event::PlanApprovalDecided { .. } => "plan.approval_decided",
             Event::ApprovalInvalidated { .. } => "approval.invalidated",
+            Event::TaskModelChanged { .. } => "task.model_changed",
             Event::QuestionAsked { .. } => "question.asked",
             Event::QuestionAnswered { .. } => "question.answered",
             Event::QuestionWithdrawn { .. } => "question.withdrawn",
