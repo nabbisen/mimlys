@@ -104,6 +104,7 @@ The scope's review of 0.15.0 (`076d3e2`) found:
 - **Additive:**
   - the kind `interrupted`;
   - the event `task.model_changed`;
+  - from 019a-3: the event `question.withdrawn`, the question's status `withdrawn`, the approval's reason `task_cancelled`, and `task show`'s line for a task an older release left waiting for a decision already made;
   - `conflict`'s `with`;
   - the line that tells a task an older release left without its starting snapshot.
 - **Unchanged, unless a handoff finds otherwise and says so:**
@@ -111,7 +112,7 @@ The scope's review of 0.15.0 (`076d3e2`) found:
   - `config_version` 2;
   - the daemon's frame (1) and hello (1);
   - the decision schema (1).
-- The event schema (2) gains one event, which is additive by §22.
+- The event schema (2) gains two events (`task.model_changed`; `question.withdrawn`, from 019a-3), which are additive by §22.
 
 ## Phases
 

@@ -1,6 +1,6 @@
 # Handoff 019a — One transition, one write; a creation whole or absent (release 0.16, phase 1)
 
-**Status (2026-12-14): items 1 to 3 landed at `34d4680`** (#316; `.git-exclude/reviewed/handoff-019a/README.md`). **019a-2 landed at `aa26b65`** (#317; `.git-exclude/reviewed/handoff-019a-2/README.md`). **019a-3 is open** (below).
+**Status (2026-12-14): items 1 to 3 landed at `34d4680`** (#316; `.git-exclude/reviewed/handoff-019a/README.md`). **019a-2 landed at `aa26b65`** (#317; `.git-exclude/reviewed/handoff-019a-2/README.md`). **019a-3 landed at `2976797`** (#318; `.git-exclude/reviewed/handoff-019a-3/README.md`). **019a-4 (tests only) is open** (below).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decisions 1 and 2. **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14.
 
@@ -168,7 +168,7 @@ Run each, and report what fails:
 
 ## After review: 019a-3
 
-**Status (2026-12-14):** open. **From.** The review of 019a-2 (`.git-exclude/reviewed/handoff-019a-2/README.md`), which answers the request's three questions and the lead's four points.
+**Status (2026-12-15):** landed at `2976797` (#318). **From.** The review of 019a-2 (`.git-exclude/reviewed/handoff-019a-2/README.md`), which answers the request's three questions and the lead's four points.
 
 **Specification** (amended before this section):
 - **REQ-PERS-003:** a question that a cancel ends is `withdrawn` in the same write; a request asked again because the grant set changed is one write.
@@ -238,3 +238,34 @@ Run each alone, and report what fails:
   - the mutations' results;
   - CI's run with every skip counted against its baseline.
 - **Open PRs and branches** named, with why each is open.
+
+## After review: 019a-4 (tests only)
+
+**Status (2026-12-15):** open. **From.** The review of 019a-3 (`.git-exclude/reviewed/handoff-019a-3/README.md`). Two of my mutations survived. Each is a test the code needs, not a defect in it. **No spec change.**
+
+**Purpose.**
+- **`task show`'s silence for an unreadable approval is untested.** 019a-3 added a condition: when the task has an approval record this release cannot read, `task show` prints no line. I accepted it, because that record might be the pending request, and "Cancel it" would then be advice that loses the task. If the condition were dropped, no test would fail.
+- **A withdrawn question's time is untested.** `Question::withdraw` sets `answered_at`, which the record's documentation now calls "when answered, expired or withdrawn". If it stopped setting it, no test would fail.
+
+### Items
+
+1. **`task show` with an unreadable approval record.**
+   - Set up a task that waits for an approval with none `pending` or `approved`. Add a raw approval record of a newer release (`FakePersistence::hold_raw` with `RecordKind::Approval`).
+   - The view's `decision_already_made` must be `false`.
+   - Without the raw record, it must be `true`.
+   - A core test is enough.
+2. **`Question::withdraw`.**
+   - It sets `status` to `withdrawn` and `answered_at` to `now`.
+   - On a question that is not `pending` (answered, expired or withdrawn already), it returns `NotPending` and changes nothing.
+
+### Mutations
+
+Run each alone, and report what fails:
+1. `read.rs`: the condition on unreadable approval records removed.
+2. `Question::withdraw`: `answered_at` not set.
+
+### Return
+
+- **The review request** at `.git-exclude/review-requests/019a-4-two-tests/README.md`, with the mutations' results and CI's run with every skip counted against its baseline.
+- **Open PRs and branches** named, with why each is open.
+- **019a-4 can go in the same PR as 019b's first commits, or alone.** Say which.
