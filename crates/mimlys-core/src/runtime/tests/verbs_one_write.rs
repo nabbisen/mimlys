@@ -552,3 +552,38 @@ fn req_pers_003_a_cancel_counts_the_steps_it_ends_in_the_cancelled_task() {
             ))
     );
 }
+
+/// What `task show` says of the task: whether it tells a decision already made.
+fn says_a_decision_was_made(h: &Harness, id: TaskId) -> bool {
+    let reader = Reader::new(h.persistence.clone(), h.workspaces.clone(), h.clock.clone());
+    match reader.show_task(id).unwrap() {
+        TaskShown::Whole { view, .. } => view.decision_already_made,
+        TaskShown::Newer { .. } => panic!("the task reads"),
+    }
+}
+
+/// REQ-PERS-003, REQ-MAIN-006 (handoff 019a-4, item 1): `task show` tells that a task's decision
+/// was already made when it waits for an approval and the store holds none that is `pending` or
+/// `approved`; and it **says nothing** when the task has an approval record that this release cannot
+/// read (a newer release's), which might be the pending one, so that "Cancel it" is never advice
+/// that loses the task.
+#[test]
+fn req_pers_003_task_show_says_nothing_of_a_decision_when_an_approval_record_cannot_be_read() {
+    let (h, id) = waiting();
+    // A request pending: nothing is said.
+    assert!(!says_a_decision_was_made(&h, id));
+    // The request is invalidated and nothing is pending: the task a release before 0.16 left.
+    let mut approval = h.persistence.load_pending_approval(id).unwrap().unwrap();
+    approval.invalidate(crate::approval::InvalidationReason::GrantsChanged);
+    let task = h.persistence.load_task(id).unwrap().unwrap();
+    h.persistence
+        .record_approval_decision(&task, &approval, &[])
+        .unwrap();
+    assert!(says_a_decision_was_made(&h, id));
+    // An approval record of a newer release is held beside it: it might be the pending request.
+    let mut record = serde_json::to_value(&approval).unwrap();
+    record["status"] = json!("a_status_of_a_newer_release");
+    h.persistence
+        .hold_raw(id, crate::newer::RecordKind::Approval, &record.to_string());
+    assert!(!says_a_decision_was_made(&h, id));
+}

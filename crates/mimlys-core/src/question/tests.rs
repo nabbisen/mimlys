@@ -89,3 +89,45 @@ fn req_apr_010_a_cancelled_task_withdraws_its_question() {
         Err(QuestionError::NotPending)
     );
 }
+
+/// REQ-APR-010, REQ-PERS-003 (handoff 019a-4, item 2): withdrawing a pending question sets its
+/// status and its time (`answered_at`, which the record names "when answered, expired or
+/// withdrawn"); a question that is not pending, whether answered, expired or withdrawn already, is
+/// refused with `NotPending` and is not changed.
+#[test]
+fn req_apr_010_a_withdrawn_question_has_its_time_and_only_a_pending_one_is_withdrawn() {
+    let (mut q, clock) = question("x?");
+    assert_eq!(q.answered_at, None);
+    clock.advance_millis(7);
+    let now = clock.now();
+    q.withdraw(now).unwrap();
+    assert_eq!(q.status, QuestionStatus::Withdrawn);
+    assert_eq!(q.answered_at, Some(now));
+    // Withdrawn already: refused, and the time stays the first one.
+    let later = now.plus_millis(5).unwrap();
+    let before = q.clone();
+    assert_eq!(q.withdraw(later), Err(QuestionError::NotPending));
+    assert_eq!(q, before);
+    // Answered.
+    let (mut answered, clock) = question("y?");
+    answered.answer("ok", Actor::Runtime, clock.now()).unwrap();
+    let before = answered.clone();
+    clock.advance_millis(5);
+    assert_eq!(
+        answered.withdraw(clock.now()),
+        Err(QuestionError::NotPending)
+    );
+    assert_eq!(answered, before);
+    // Expired.
+    let (mut expired, clock) = question("z?");
+    expired.expires_at = Some(clock.now().plus_millis(5).unwrap());
+    clock.advance_millis(5);
+    assert!(expired.expire(clock.now()));
+    let before = expired.clone();
+    clock.advance_millis(5);
+    assert_eq!(
+        expired.withdraw(clock.now()),
+        Err(QuestionError::NotPending)
+    );
+    assert_eq!(expired, before);
+}
