@@ -1,6 +1,6 @@
 # Handoff 019a — One transition, one write; a creation whole or absent (release 0.16, phase 1)
 
-**Status (2026-12-14): items 1 to 3 landed at `34d4680`** (#316; `.git-exclude/reviewed/handoff-019a/README.md`). **019a-2 landed at `aa26b65`** (#317; `.git-exclude/reviewed/handoff-019a-2/README.md`). **019a-3 landed at `2976797`** (#318; `.git-exclude/reviewed/handoff-019a-3/README.md`). **019a-4 (tests only) is reviewed, Go** (#319; `.git-exclude/reviewed/handoff-019a-4/README.md`), and lands once rebased on `50b72db` and green.
+**Status (2026-12-15): items 1 to 3 landed at `34d4680`** (#316; `.git-exclude/reviewed/handoff-019a/README.md`). **019a-2 landed at `aa26b65`** (#317; `.git-exclude/reviewed/handoff-019a-2/README.md`). **019a-3 landed at `2976797`** (#318; `.git-exclude/reviewed/handoff-019a-3/README.md`). **019a-4 (tests only) landed at `34e35d4`** (#319; `.git-exclude/reviewed/handoff-019a-4/README.md`). 019a is complete.
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decisions 1 and 2. **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14.
 
@@ -241,7 +241,7 @@ Run each alone, and report what fails:
 
 ## After review: 019a-4 (tests only)
 
-**Status (2026-12-15):** reviewed, Go (#319); lands once rebased on `50b72db` and green. **From.** The review of 019a-3 (`.git-exclude/reviewed/handoff-019a-3/README.md`). Two of my mutations survived. Each is a test the code needs, not a defect in it. **No spec change.**
+**Status (2026-12-15):** landed at `34e35d4` (#319), rebased on `64477d7`. **From.** The review of 019a-3 (`.git-exclude/reviewed/handoff-019a-3/README.md`). Two of my mutations survived. Each is a test the code needs, not a defect in it. **No spec change.**
 
 **Purpose.**
 - **`task show`'s silence for an unreadable approval is untested.** 019a-3 added a condition: when the task has an approval record this release cannot read, `task show` prints no line. I accepted it, because that record might be the pending request, and "Cancel it" would then be advice that loses the task. If the condition were dropped, no test would fail.
