@@ -1246,9 +1246,7 @@ fn print_new(
 
 /// The notice of a model change, when `record` is the event `task.model_changed`: said once per
 /// command, in the start's words. Whether this call said it.
-fn say_model_change(
-    record: &mimlys_core::newer::Read<mimlys_core::event::EventRecord>,
-) -> bool {
+fn say_model_change(record: &mimlys_core::newer::Read<mimlys_core::event::EventRecord>) -> bool {
     if let mimlys_core::newer::Read::Known(record) = record
         && let mimlys_core::event::Event::TaskModelChanged { backend, was, now } = &record.event
     {
@@ -1752,7 +1750,11 @@ mod tests {
         assert!(say_model_change(&changed("m-1", "m-2")));
         assert!(!say_model_change(&changed("m-1", "m-2")));
         // The start said it first: the follower does not say it again.
-        assert!(crate::output::model_changed_notice("follower-test", "m-2", "m-3"));
+        assert!(crate::output::model_changed_notice(
+            "follower-test",
+            "m-2",
+            "m-3"
+        ));
         assert!(!say_model_change(&changed("m-2", "m-3")));
         // An event that is no change of model says nothing.
         assert!(!say_model_change(&record(Event::StepStarted)));
