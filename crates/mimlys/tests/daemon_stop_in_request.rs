@@ -885,9 +885,12 @@ fn req_cli_005_the_prune_says_in_words_that_a_stop_signal_stopped_it_embedded() 
 /// (`mutation: grant of a running task with today's alone line`.)
 #[test]
 fn req_cli_005_grant_of_a_running_task_says_the_pause_that_follows_served() {
+    // Two slow steps: the request waits for the step in flight, and the command takes the signal
+    // as the task's own when the request is answered, so the pause falls at the end of the step
+    // that is then in flight. A next step that took no time would let the task finish first.
     let slow =
         json!({"raw": serde_json::to_string(&read("src/lib.rs")).unwrap(), "delay_ms": 8000});
-    let env = Env::new(&[slow, read("src/lib.rs"), complete()], true);
+    let env = Env::new(&[slow.clone(), slow, complete()], true);
     let scope = env.scope();
     let (code, value) = env.json(&["run", "goal", "--scope", &scope, "--detach"]);
     assert_eq!(code, 0, "{value}");
