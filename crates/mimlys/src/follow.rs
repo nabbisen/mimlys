@@ -1929,7 +1929,7 @@ mod tests {
         use mimlys_core::spi::Persistence;
         use mimlys_core::spi::fake::{FakePersistence, FakeToolProvider, FakeWorkspaces};
         let ids = ScriptedIds::default();
-        let task_id = TaskId::from_uuid(uuid::Uuid::from_u128(0x019b_2));
+        let task_id = TaskId::from_uuid(uuid::Uuid::from_u128(0x19b2));
         let persistence = Arc::new(FakePersistence::default());
         for event in [
             Event::StepStarted,
