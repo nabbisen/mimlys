@@ -279,6 +279,9 @@ left in flight). Its first line is said once for the whole prune:
 stop signal: the deletion in flight finishes and no other task is deleted (press Ctrl-C again to leave now)
 ```
 
+A signal that comes between two deletions says no line of its own: the closing
+message says that a stop signal stopped the prune. A signal during the last
+deletion leaves nothing unreached, and the prune ends as it would have (exit 0).
 A deletion cannot be undone, so a Ctrl-C that meant to keep the tasks keeps them.
 A second signal while a deletion is in flight leaves at once, as above.
 

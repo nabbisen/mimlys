@@ -1,6 +1,6 @@
 # Handoff 019b — The stop signal says what is true; a model change is told to whoever follows (release 0.16, phase 2)
 
-**Status (2026-12-15):** landed at `50b72db` (review: `.git-exclude/reviewed/handoff-019b/README.md`); 019b-2 open, below.
+**Status (2026-12-19):** landed at `50b72db` (review: `.git-exclude/reviewed/handoff-019b/README.md`); 019b-2 landed at `691831e` (#321; review: `.git-exclude/reviewed/handoff-019b-2/README.md`). 019b is complete.
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decisions 3 and 4. **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14. 019a is done; 019a-4 (two tests) can go beside this.
 
@@ -130,7 +130,7 @@ Run each alone, and report what fails:
 
 ## After review: 019b-2 (a prune stops at the first signal; a grant says the pause that follows)
 
-**Status (2026-12-15):** open. **From.** The review of 019b (`.git-exclude/reviewed/handoff-019b/README.md`). 019b landed at `50b72db`. **This must land before 0.16 is released**: item 1 fixes a change that 019b made.
+**Status (2026-12-19):** landed at `691831e` (#321). **From.** The review of 019b (`.git-exclude/reviewed/handoff-019b/README.md`). 019b landed at `50b72db`. **This must land before 0.16 is released**: item 1 fixes a change that 019b made.
 
 **Specification** (amended before this section):
 - **External design §19.2:**
