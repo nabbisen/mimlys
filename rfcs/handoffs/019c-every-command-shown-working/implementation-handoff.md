@@ -106,6 +106,13 @@ The order below is the order the work builds on. The PRs are yours to cut. A PR 
 
    One CHANGELOG line under "Added" for 0.16: every command of the book has an example that CI runs on Linux, macOS and Windows. Read the CHANGELOG diff from line 1 before you push.
 
+7. **Apart from the book: a pause line for a task that has already ended** (from the review of 019b-2, `.git-exclude/reviewed/handoff-019b-2/README.md`, answer 1). **Measure first; it is not a defect anyone has shown.**
+   - A held first signal is taken when the command binds (`Signals::bind_step`, `follow.rs`). It sends `StopAtBoundary`. When the task has ended in the meantime, the runtime refuses, and `pausing_of` maps any refusal to `Pausing::AtBoundary`. So the follower may say `SIGNAL_PAUSING` ("the task pauses when the step in flight has finished") about a task that has completed, before it reports the end.
+   - **Write the test first:** `grant` of a running task whose remaining step takes no time (the first version of 019b-2's grant test, which ended `completed` 3 times in 30). Show what standard error says.
+   - **If the line is said:** a refusal because the task has ended says no pause line, and the task's own end is what the command reports. Other refusals keep today's behaviour. The test then fails before the fix and passes after.
+   - **If it is not said,** report the test as it is and change nothing.
+   - It is here, not in its own handoff, so that it does not wait: 0.16 must not ship a line that is untrue.
+
 ## Tests
 
 - **The check's own test** (`scripts/test-check-book-blocks.sh`, or its Rust successor) over every fixture, the new ones included, and the CRLF reruns.
@@ -122,6 +129,7 @@ Run each alone, and report what fails:
 4. the guard does not look past global options (`mimlys --json task list` counts as no command);
 5. the runner runs each block in a new shell again;
 6. the only tested block of `task pause` removed from its page.
+7. item 7's fix undone, if there is one.
 
 ## Return
 
