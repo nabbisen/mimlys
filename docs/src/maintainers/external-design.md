@@ -1349,22 +1349,23 @@ Every task records the decision, event and action schema versions, the policy ha
   - every action is pinned by hash.
 - **Until 0.15 is published,** the root is 0.14.0's book. That is true to what a user installs from that release.
 
-### 22.3 Tested blocks (REQ-ENG-009; RFC 018 decision 8, from 0.15)
+### 22.3 Tested blocks (REQ-ENG-009; RFC 018 decision 8, from 0.15; RFC 019 decision 5, from 0.16)
 
-**The pages for new users are:**
+**The pages** (from 0.16; through 0.15 the pages for new users only):
 - `README.md`;
-- `docs/src/introduction.md`;
-- every page under the book's "For new users" part.
+- **every page that `docs/src/SUMMARY.md` links**, in every part: for new users, for integrators and for maintainers.
+
+There is one way to mark a block, and one runner. **The `<!-- tested -->` marker of `tests/book_examples.rs` is retired** in 0.16, and that runner with it: it ran blocks that their own page marked `untested=illustration`, so a reader could not tell from a block whether it was run. Each of its blocks became `tested`, or carries an honest reason. The marker is refused from then on.
 
 **In them, a command block a user may copy is a fenced block whose language is `sh` or `powershell`.** Its info string carries exactly one mark:
 - **`tested`** (`sh,tested`, `powershell,tested`): CI runs it;
 - **`untested=<reason>`**, the reason one of:
-  - `install`: it downloads or installs mimlys itself;
+  - `install`: it downloads or installs mimlys itself, or downloads a part of it (the JavaScript interpreter);
   - `model`: it needs a model engine;
   - `machine`: it changes the person's system beyond mimlys's own folders (uninstalling, a grant on a user folder);
   - `illustration`: it shows a shape to adapt, such as a placeholder path, and is not meant to be run as written.
 
-**The languages are a list of what is allowed, not of what is refused.** In those pages, a fenced block's language is one of:
+**The languages are a list of what is allowed, not of what is refused.** In those pages (from 0.16 every page: `console` is not on the list; a command is `sh`, and what it prints is `text`), a fenced block's language is one of:
 - **command languages:** `sh` and `powershell`;
 - **output and configuration languages:** `text`, `toml`, `json` and `diff`.
 
@@ -1372,7 +1373,7 @@ Anything else is refused, naming the line and the language, and so is a block wi
 
 **Which shell, at a glance** (from 0.15; the owner's finding of 2026-12-04, that the README showed `mimlys demo --yes` and `mimlys init` twice). Neither GitHub nor the book shows a block's language. So a reader sees two identical blocks as the same command written twice, and cannot tell which of two different blocks is theirs. A command block is therefore exactly one of these:
 - **One block for both shells,** when the command is the same in both: a `sh` block marked `both-shells`, written last (`sh,tested,both-shells`), with no twin and no label. The runner runs it with `sh` on Linux and macOS and with `powershell` on Windows. RFC 018's "PowerShell beside `sh` for every command a user types" is met by this one block, run in both.
-- **Twins,** when the command differs: a `sh` block followed by its `powershell` twin, each under its label. The label is a paragraph of its own, the last one before the block: exactly `On Linux and macOS:` before the `sh` twin, and exactly `On Windows:` before the `powershell` one. A `<!-- tested -->` marker of `tests/book_examples.rs` may stand between the label and the fence.
+- **Twins,** when the command differs: a `sh` block followed by its `powershell` twin, each under its label. The label is a paragraph of its own, the last one before the block: exactly `On Linux and macOS:` before the `sh` twin, and exactly `On Windows:` before the `powershell` one.
 - **A block for one platform:** `unix-only` on a `sh` block, under `On Linux and macOS:`; `windows-only` on a `powershell` block, under `On Windows:`.
 
 `unix-only`, `windows-only` and `both-shells` exclude one another, and are written last. `both-shells` is written on a `sh` block only, so that a command has one spelling. Output and configuration blocks (`text`, `toml`, `json`, `diff`) are not command blocks and carry no label.
@@ -1385,7 +1386,7 @@ Anything else is refused, naming the line and the language, and so is a block wi
 
 **Which renderer judges.** `README.md` is read as GitHub renders it, and the book's pages as mdbook renders them; a page of the book can be read on GitHub too. So the rules hold under both, on every page. Where the two differ, the stricter reading wins: an unclosed `<!--` hides what follows on GitHub, though mdbook closes it.
 
-**The check,** `scripts/check-book-blocks.sh`, is a job of its own in `ci.yml`. The same job runs its committed test: fixture pages for every refusal below and a control page that passes. It fails on:
+**The check,** `scripts/check-book-blocks.sh`, is a job of its own in `ci.yml`. **From 0.16 it reads the pages with a Markdown parser** (`pulldown-cmark`, the parser mdbook renders with; a dev-dependency only, never a dependency of a published crate), and the runner reads them with the same code, so the check and the runner cannot disagree on what a block is. Its rules are the same as the line reader's: a refusal below that the line reader made because it could not read a shape stays a rule of how the pages are written (a command at the margin, never in a list or a quote), and its fixtures keep their expectations. The same job runs its committed test: fixture pages for every refusal below and a control page that passes. It fails on:
 - a command block with no mark, or two marks;
 - a reason outside the set;
 - a missing twin;
@@ -1405,11 +1406,15 @@ Anything else is refused, naming the line and the language, and so is a block wi
 
   Such a page is written another way: a command under a nested list item, or inside a note, is moved out of it.
 
-**What the check does not see.** A line reader cannot know every way raw HTML, or text that shows nothing, can hide a block or stand for a label (018d-7's questions 3 and 5). No page for new users holds raw HTML but the `<!-- tested -->` marker, and the architect's review reads every change to those pages. In the release that prepares 1.0, a Markdown parser replaces the line reader, and the check reads the pages as they are rendered.
+**Raw HTML** (from 0.16). Through 0.15 a line reader could not know every way raw HTML, or text that shows nothing, can hide a block or stand for a label (018d-7's questions 3 and 5). The parser sees it: **the pages hold no raw HTML**, inline or as a block, but a comment that stands on lines of its own at the margin and closes there; anything else is refused, naming the line. An autolink (`<https://…>`) is a link, not HTML.
+
+**Every command is shown working** (from 0.16; REQ-ENG-009). A test of `crates/mimlys` walks the program's own command tree (`Cli::command()` of clap; the argument definitions live in the library for it, hidden from its documentation) and fails for any leaf command that no `tested` block runs **on both families**: by a `both-shells` block, or by a `sh` block and a `powershell` block. A block runs a command when one of its lines calls `mimlys` with that command's words, after any global options. clap's own `help` is not a command of mimlys. The one command allowed without such a block is named in the test with its reason: **`init`**, which needs a model engine; its block is run by the model job (RFC 019 decision 6), which then takes it off the list. A new command without an example cannot land.
+
+**The reference page** (`reference/cli.md`) keeps its table, and each command's row links to the block on the page that teaches it; the same test checks that the linked page holds a `tested` block that runs it.
 
 **The runner,** a test of `crates/mimlys` (`tests/book_blocks.rs`), runs the `tested` blocks:
 - **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows (`powershell -NoProfile`, `$ErrorActionPreference = 'Stop'`). A `both-shells` block runs in both: with `sh -e` on Linux and macOS, and as a `powershell` block on Windows.
-- **In what world:** a page's blocks run in order, in one world of their own: a temporary home and data directory, with the built `mimlys` and `mimlys-worker` first on `PATH`, and nothing of the runner's.
+- **In what world:** a page's blocks run in order, in one world of their own: a temporary home and data directory, with the built `mimlys` and `mimlys-worker` first on `PATH`, and nothing of the runner's. **From 0.16 they run in one shell, as a person types them into one terminal:** a variable that one block sets is there in the next (`task=$(…)` once, then `$task`), and a failure still names its page and block. **The world holds one file more** when the run has it: the JavaScript interpreter this release pins (`MIMLYS_QJS_WASM`, fetched by the job and checked against its SHA-256), at the name the page gives it, for the example of `interpreters install --from`; a run without it fails that page, never passes it.
 - **What passes:** a block passes when it exits 0.
 - **What fails:** a block that needs something the world lacks fails, and says which page and block failed.
 
