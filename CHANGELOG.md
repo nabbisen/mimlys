@@ -9,6 +9,13 @@ announced here under "Changed".
 
 ## [Unreleased]
 
+### Security
+
+- `mimlys-exec` (REQ-ARCH-007; THR-17): **the WebAssembly engine is Wasmtime 50.0.5.** 0.15.0 pinned 50.0.4 exactly. Only Wasmtime's own packages move, all by one patch version. **Three advisories were published on 2026-12-18, and none reached mimlys:**
+  - RUSTSEC-2026-0691: a nested entry into WebAssembly on an async fiber got a fresh stack limit, and a guest could abort the host. mimlys runs its modules synchronously: it never turns on Wasmtime's async support, though the `async` code is in the build through `wasmtime-wasi`.
+  - RUSTSEC-2026-0692: Winch's `table.copy`, `table.fill` and `table.init`. mimlys builds Cranelift alone, never Winch.
+  - RUSTSEC-2026-0693: garbage collection on another thread. mimlys does not build Wasmtime's garbage collection.
+
 ### Fixed
 
 - `mimlys-core`, `mimlys-persist` (handoff 019a; REQ-PERS-003; RFC 019 decision 1; external design §16.2): **a transition and the events that record it are one write.** Until now the step's end, an approval request, an approval decision (`approve`, `reject`, a revoke that withdrew an approval, an expiry found at the start) and an answer committed the task's new state, and wrote `task.state_changed` in a second transaction. A process killed between the two left a task `waiting_user` or `completed` that no event recorded, and `events` told another story than `task show`. Now the state and its events are committed together, or neither is. The order of the events and their positions are as they were; only the number of transactions changes. A question asked by the model is the same: the question, the step's end, the task's wait and their events are one write.
