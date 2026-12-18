@@ -101,16 +101,28 @@ pub(crate) enum Pausing {
     AtBoundary,
     /// No step was in flight: the pause was applied (`Reply::Task`).
     Now,
+    /// The runtime refused because the task has ended since the signal came (handoff 019c,
+    /// item 7): there is no pause to say, and the task's own end is what the command reports.
+    Ended,
 }
 
 /// The pause that the runtime's answer to the first stop signal says it is: `Reply::Task`, the
 /// pause was applied (no step was in flight); `Reply::Noted`, a step holds the task and takes it.
 /// An answer that is neither, or an error (the task ended as the signal came), is the line that was
 /// always said.
-fn pausing_of(answer: Result<Reply, mimlys_core::runtime::RuntimeError>) -> Pausing {
+///
+/// A refusal for a state (`RuntimeError::State`) when `task_ended` says the task is in a terminal
+/// state is [`Pausing::Ended`]: the pause the signal asked for will not come (handoff 019c, item
+/// 7). Any other refusal is the line that was always said.
+fn pausing_of(
+    answer: Result<Reply, mimlys_core::runtime::RuntimeError>,
+    task_ended: impl FnOnce() -> bool,
+) -> Pausing {
+    use mimlys_core::runtime::RuntimeError;
     match answer {
         Ok(Reply::Task(_)) => Pausing::Now,
         Ok(Reply::Noted(_)) => Pausing::AtBoundary,
+        Err(RuntimeError::State(_)) if task_ended() => Pausing::Ended,
         other => {
             interrupted(other.map(|_| ()));
             Pausing::AtBoundary
@@ -149,9 +161,16 @@ impl StepOf {
 
 impl Interrupt for StepOf {
     fn start_no_new_action(&self) -> Pausing {
-        pausing_of(self.send(Request::StopAtBoundary {
-            task_id: self.task_id,
-        }))
+        pausing_of(
+            self.send(Request::StopAtBoundary {
+                task_id: self.task_id,
+            }),
+            || {
+                self.runtime
+                    .get_task(self.task_id)
+                    .is_ok_and(|view| view.task.state.is_terminal())
+            },
+        )
     }
 
     fn interrupt(&self) {
@@ -651,13 +670,12 @@ impl Signals {
                     }
                     // The runtime's answer says which pause it is: taken when the step in flight
                     // has finished, or applied now because none was in flight (item 5).
-                    None => self.say(
-                        match pausing {
-                            Pausing::AtBoundary => messages::SIGNAL_PAUSING,
-                            Pausing::Now => messages::SIGNAL_PAUSED_NOW,
-                        }
-                        .to_owned(),
-                    ),
+                    None => match pausing {
+                        Pausing::AtBoundary => self.say(messages::SIGNAL_PAUSING.to_owned()),
+                        Pausing::Now => self.say(messages::SIGNAL_PAUSED_NOW.to_owned()),
+                        // The task has ended: no pause is coming, and nothing is said of one.
+                        Pausing::Ended => return,
+                    },
                 }
                 let step = Arc::clone(step);
                 let shared = Arc::clone(self);
@@ -1675,6 +1693,43 @@ mod tests {
         assert_eq!(signals.lines(), [waiting()]);
     }
 
+    /// REQ-CLI-005 (handoff 019c, item 7; external design §19.2): **a refusal because the task has
+    /// ended says no pause line.** A held first signal is sent as a stop at the boundary when the
+    /// command binds; the task may have ended since, and the runtime refuses (`StateError`). The
+    /// follower then says nothing of a pause that will not come: the task's own end is what the
+    /// command reports. A refusal for another reason keeps the line that was always said.
+    /// (`mutation: the fix undone`: the refusal is said as the pause at the boundary.)
+    #[tokio::test(start_paused = true)]
+    async fn req_cli_005_a_refusal_because_the_task_ended_says_no_pause_line() {
+        use mimlys_core::runtime::RuntimeError;
+        use mimlys_core::task::StateError;
+        let refusal = || {
+            Err(RuntimeError::State(StateError::Illegal {
+                from: "completed".into(),
+                input: "pause".into(),
+            }))
+        };
+        // The task has ended: no line.
+        let pausing = pausing_of(refusal(), || true);
+        assert_eq!(pausing, Pausing::Ended);
+        let signals = Arc::new(Signals::new());
+        let (fake, step) = step();
+        *fake.pausing.lock().unwrap() = Some(pausing);
+        signals.stopped(&step, grace());
+        assert!(signals.lines().is_empty(), "{:?}", signals.lines());
+        // A refusal while the task has not ended, or a task that is not known: today's line.
+        assert_eq!(pausing_of(refusal(), || false), Pausing::AtBoundary);
+        assert_eq!(
+            pausing_of(
+                Err(RuntimeError::NotFound {
+                    what: "task".into()
+                }),
+                || true
+            ),
+            Pausing::AtBoundary
+        );
+    }
+
     /// REQ-CLI-005 (item 5): what the runtime answered is what is told. `Reply::Task` is the pause
     /// applied; `Reply::Noted` the pause noted for the step's end; anything else, an error
     /// included (the task ended as the signal came), the line that was always said.
@@ -1682,15 +1737,21 @@ mod tests {
     fn req_cli_005_the_runtimes_answer_tells_the_pause() {
         use mimlys_core::runtime::RuntimeError;
         assert_eq!(
-            pausing_of(Err(RuntimeError::NotFound {
-                what: "task".into()
-            })),
+            pausing_of(
+                Err(RuntimeError::NotFound {
+                    what: "task".into()
+                }),
+                || false
+            ),
             Pausing::AtBoundary
         );
         assert_eq!(
-            pausing_of(Ok(Reply::Interrupted {
-                step_in_flight: true
-            })),
+            pausing_of(
+                Ok(Reply::Interrupted {
+                    step_in_flight: true
+                }),
+                || false
+            ),
             Pausing::AtBoundary
         );
     }
