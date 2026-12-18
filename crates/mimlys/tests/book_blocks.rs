@@ -13,10 +13,20 @@
 //!   that ends a line, the exit code of the last native command: PowerShell's `-File` does not
 //!   carry one command's failure to the end of a script). A `both-shells` block runs on all three:
 //!   with `sh -e` on Linux and macOS, and as a `powershell` block on Windows.
-//! - **In what world:** the blocks of a page run in order, in one world of their own: a temporary
+//! - **In what shell:** the blocks of a page run in order **in one shell**, as a person types them
+//!   into one terminal (external design 22.3, from 0.16): a variable one block sets is there in the
+//!   next, and so is a `cd`. On Unix a driver script (`sh -e`) sources one file for each block, and
+//!   prints a mark before each; on Windows a driver (`powershell -File`) dot-sources one file for
+//!   each block in one session, each statement followed by the exit code of the last native
+//!   command. The output is cut at the marks, so a failure names its page, its block and the
+//!   block's line, with what the page printed up to it.
+//! - **In what world:** the blocks of a page run in one world of their own: a temporary
 //!   home, with the built `mimlys` and `mimlys-worker` first on `PATH`, and nothing of the
-//!   runner's environment. (On Windows the known folders are the system's and the variables do not
-//!   move them: a block meets the machine's own `%LOCALAPPDATA%` there, as `first_hour.rs` says.)
+//!   runner's environment. The world holds one file more when the run has it: the pinned
+//!   JavaScript interpreter (`MIMLYS_QJS_WASM`), copied to the working directory at the name the
+//!   page gives it after `interpreters install ... --from`. A run without it fails that page.
+//!   (On Windows the known folders are the system's and the variables do not move them: a block
+//!   meets the machine's own `%LOCALAPPDATA%` there, as `first_hour.rs` says.)
 //! - **What passes:** a block that exits 0. **What fails:** any other end, and the failure says
 //!   which page and which block, with its text and what it printed.
 //!
@@ -33,7 +43,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod common;
-use common::run_bounded;
 
 /// The reasons a block may give for not being run (external design §22.3).
 const REASONS: [&str; 4] = ["install", "model", "machine", "illustration"];
@@ -351,12 +360,12 @@ impl World {
         cmd
     }
 
-    /// The command that runs one block's script file.
-    fn block_command(&self, lang: Lang, script: &Path) -> Command {
+    /// The command that runs a page's driver script: one shell for all the blocks of the page.
+    fn page_command(&self, lang: Lang, driver: &Path) -> Command {
         match lang {
             Lang::Sh => {
                 let mut cmd = self.command("sh");
-                cmd.arg("-e").arg(script);
+                cmd.arg("-e").arg(driver);
                 cmd
             }
             Lang::PowerShell => {
@@ -371,7 +380,7 @@ impl World {
                     "Bypass",
                     "-File",
                 ])
-                .arg(script);
+                .arg(driver);
                 cmd
             }
         }
@@ -424,9 +433,55 @@ fn powershell_script(text: &str) -> String {
     out
 }
 
-/// Runs the tested blocks of one page, in order, in a world of its own. `Ok` holds one line per
-/// block; `Err` says which page and block failed, with its text and what it printed.
+/// What the driver of a page prints before each block, with the block's number after it: the
+/// output of the page is cut at these lines, and the last one seen names the block that failed.
+const BLOCK_MARK: &str = "@@mimlys-book-block@@";
+
+/// The interpreter file a page asks for, by the name the page gives it: the argument of `--from`
+/// in a line that calls `interpreters install`, in a tested block that runs here. `None` for a page
+/// that does not install one.
+fn interpreter_name(blocks: &[(Lang, &Block)]) -> Option<String> {
+    for (_, block) in blocks {
+        for line in block.text.lines() {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if !words.windows(2).any(|w| w == ["interpreters", "install"]) {
+                continue;
+            }
+            let unquote = |w: &str| w.trim_matches(['"', '\'']).to_owned();
+            for (k, word) in words.iter().enumerate() {
+                if *word == "--from" {
+                    return words.get(k + 1).map(|w| unquote(w));
+                }
+                if let Some(name) = word.strip_prefix("--from=") {
+                    return Some(unquote(name));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The interpreter file this run has: the one `MIMLYS_QJS_WASM` names, which CI fetches and checks
+/// against the pinned SHA-256 (`scripts/fetch-interpreter.sh`).
+fn interpreter_of_the_run() -> Option<PathBuf> {
+    std::env::var_os("MIMLYS_QJS_WASM")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+}
+
+/// Runs the tested blocks of one page, in order, in one shell, in a world of its own, with the
+/// interpreter file of this run. `Ok` holds one line per block; `Err` says which page and block
+/// failed, with its text and what the page printed.
 fn run_page(page: &str, markdown: &str) -> Result<Vec<String>, String> {
+    run_page_with(page, markdown, interpreter_of_the_run().as_deref())
+}
+
+/// [`run_page`] with the interpreter file given (`None`: a run that has none).
+fn run_page_with(
+    page: &str,
+    markdown: &str,
+    interpreter: Option<&Path>,
+) -> Result<Vec<String>, String> {
     let blocks: Vec<(Lang, Block)> = command_blocks(page, markdown)?
         .into_iter()
         .filter_map(|block| block.shell_on(HERE).map(|shell| (shell, block)))
@@ -435,41 +490,115 @@ fn run_page(page: &str, markdown: &str) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     let world = World::new();
-    let mut report = Vec::new();
-    let mut result = Ok(());
-    for (k, (shell, block)) in blocks.iter().enumerate() {
-        let (n, m) = (k + 1, blocks.len());
-        let (lang, name, script) = match shell {
-            Lang::Sh => ("sh", "block.sh", block.text.clone()),
-            Lang::PowerShell => ("powershell", "block.ps1", powershell_script(&block.text)),
+    // The one file the world holds beyond `mimlys` (external design 22.3): the interpreter, at the
+    // name the page gives it. A run without it fails the page, never passes it.
+    let refs: Vec<(Lang, &Block)> = blocks.iter().map(|(l, b)| (*l, b)).collect();
+    if let Some(name) = interpreter_name(&refs) {
+        let relative = Path::new(&name);
+        if relative.is_absolute() || relative.components().any(|c| c.as_os_str() == "..") {
+            return Err(format!(
+                "{page}: the page installs the interpreter from `{name}`, which is not a path inside the world: write a name relative to the working directory"
+            ));
+        }
+        let Some(from) = interpreter else {
+            return Err(format!(
+                "{page}: the page installs the interpreter from `{name}`, and this run has no interpreter file (MIMLYS_QJS_WASM names none): fetch it with scripts/fetch-interpreter.sh, as CI does"
+            ));
         };
-        let lang = if block.both_shells {
-            format!("both-shells, as {lang}")
-        } else {
-            lang.to_owned()
+        let to = world.path("work").join(relative);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::copy(from, &to).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
+    }
+    let shell = blocks[0].0;
+    let m = blocks.len();
+    let mut driver = match shell {
+        Lang::Sh => String::new(),
+        Lang::PowerShell => String::from("$ErrorActionPreference = 'Stop'\n"),
+    };
+    for (k, (lang, block)) in blocks.iter().enumerate() {
+        let n = k + 1;
+        let (name, script) = match lang {
+            Lang::Sh => ("block.sh", block.text.clone()),
+            Lang::PowerShell => ("block.ps1", powershell_script(&block.text)),
         };
         let path = world.path("t").join(format!("{n}-{name}"));
         std::fs::write(&path, script).unwrap();
-        let mut cmd = world.block_command(*shell, &path);
-        let out = run_bounded(&mut cmd, world.dir.path());
-        if out.code() != 0 {
-            result = Err(format!(
-                "{page}: tested block {n} of {m} (line {}, {lang}) failed with exit code {}:\n----- the block\n{}----- standard output\n{}\n----- standard error\n{}",
-                block.line,
-                out.code(),
-                block.text,
-                out.stdout.trim_end(),
-                out.stderr.trim_end()
-            ));
-            break;
+        let path = path.to_string_lossy().into_owned();
+        match lang {
+            Lang::Sh => {
+                driver.push_str(&format!("printf '%s\\n' '{BLOCK_MARK} {n}'\n. '{path}'\n"))
+            }
+            Lang::PowerShell => {
+                driver.push_str(&format!("Write-Output '{BLOCK_MARK} {n}'\n. '{path}'\n"))
+            }
         }
-        report.push(format!(
-            "ok  {page}  block {n} of {m}  (line {}, {lang})",
-            block.line
+    }
+    let name = if shell == Lang::Sh {
+        "driver.sh"
+    } else {
+        "driver.ps1"
+    };
+    let driver_path = world.path("t").join(name);
+    std::fs::write(&driver_path, driver).unwrap();
+    // One bound for the page: each of its blocks may take what one run may, at most half an hour.
+    let bound = (common::BOUND * m as u32).min(std::time::Duration::from_secs(1800));
+    let mut cmd = world.page_command(shell, &driver_path);
+    let out = common::run_bounded_for(&mut cmd, world.dir.path(), bound);
+    world.stop_daemon();
+    // The output, cut at the blocks' marks.
+    let mut printed: Vec<String> = Vec::new();
+    for line in out.stdout.lines() {
+        if line.starts_with(BLOCK_MARK) {
+            printed.push(String::new());
+        } else if let Some(last) = printed.last_mut() {
+            last.push_str(line);
+            last.push('\n');
+        }
+    }
+    let started = printed.len();
+    let lang_of = |block: &Block, shell: Lang| {
+        let lang = if shell == Lang::Sh {
+            "sh"
+        } else {
+            "powershell"
+        };
+        if block.both_shells {
+            format!("both-shells, as {lang}")
+        } else {
+            lang.to_owned()
+        }
+    };
+    if out.code() != 0 || started < m {
+        let n = started.max(1);
+        let (shell, block) = &blocks[n - 1];
+        return Err(format!(
+            "{page}: tested block {n} of {m} (line {}, {}) failed with exit code {}:\n----- the block\n{}----- what the page printed up to it (standard output)\n{}\n----- standard error\n{}",
+            block.line,
+            lang_of(block, *shell),
+            out.code(),
+            block.text,
+            printed
+                .iter()
+                .map(|p| p.trim_end())
+                .collect::<Vec<_>>()
+                .join("\n-----\n"),
+            out.stderr.trim_end()
         ));
     }
-    world.stop_daemon();
-    result.map(|()| report)
+    Ok(blocks
+        .iter()
+        .enumerate()
+        .map(|(k, (shell, block))| {
+            format!(
+                "ok  {page}  block {} of {m}  (line {}, {})",
+                k + 1,
+                block.line,
+                lang_of(block, *shell)
+            )
+        })
+        .collect())
 }
 
 /// The repository's root, or `None` in a source tree without the book (a packaged crate carries
@@ -724,4 +853,92 @@ fn req_eng_009_the_powershell_script_checks_each_statement() {
     // `--d`; not inside the here-string, the braces, or after the comment or the continued line.
     assert_eq!(checks, 4, "{script}");
     assert!(script.starts_with("$ErrorActionPreference = 'Stop'\n"));
+}
+
+/// REQ-ENG-009 (from 0.16): the blocks of a page run in one shell, as one terminal: a variable that
+/// one block sets is there in the next, and so is a `cd`; and a failure names the block that failed.
+#[test]
+fn req_eng_009_the_blocks_of_a_page_run_in_one_shell() {
+    let page = "scratch/one-shell.md";
+    let markdown = "```sh,tested\ntask=abc123\nmkdir -p sub\ncd sub\n```\n\n\
+                    ```powershell,tested\n$task = 'abc123'\nNew-Item -ItemType Directory -Force sub | Out-Null\nSet-Location sub\n```\n\n\
+                    text\n\n\
+                    ```sh,tested\ntest \"$task\" = abc123\ncase \"$(pwd)\" in */work/sub) ;; *) exit 4 ;; esac\n```\n\n\
+                    ```powershell,tested\nif ($task -ne 'abc123') { exit 4 }\nif (-not ((Get-Location).Path -like '*\\work\\sub')) { exit 4 }\n```\n";
+    let ran = run_page(page, markdown).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    // A block that fails is the page's failure, and it is named: here the second, whose variable
+    // the first did not set.
+    let markdown = "```sh,tested\ntask=abc123\n```\n\n```powershell,tested\n$task = 'abc123'\n```\n\n\
+                    text\n\n```sh,tested\ntest \"$task\" = other\n```\n\n\
+                    ```powershell,tested\nif ($task -ne 'other') { exit 1 }\n```\n";
+    let err = run_page(page, markdown).unwrap_err();
+    assert!(err.contains(page), "{err}");
+    assert!(err.contains("tested block 2 of 2"), "{err}");
+    assert!(err.contains("exit code 1"), "{err}");
+    // And the output up to it is shown, the first block's included.
+    let markdown = "```sh,tested\necho first\n```\n\n```powershell,tested\nWrite-Output 'first'\n```\n\n\
+                    text\n\n```sh,tested\necho second\nfalse\n```\n\n\
+                    ```powershell,tested\nWrite-Output 'second'\ncmd /c exit 1\n```\n";
+    let err = run_page(page, markdown).unwrap_err();
+    assert!(err.contains("tested block 2 of 2"), "{err}");
+    assert!(err.contains("first") && err.contains("second"), "{err}");
+}
+
+/// REQ-ENG-009 (from 0.16): the interpreter's file is copied into the world at the name the page
+/// gives it, and a run without it fails the page: it never passes it.
+#[test]
+fn req_eng_009_the_interpreter_file_is_in_the_world_of_the_page_that_needs_it() {
+    let page = "scratch/interpreter.md";
+    let markdown = "```sh,tested\necho interpreters install javascript --from qjs.wasm\ntest -s qjs.wasm\n```\n\n\
+                    ```powershell,tested\nWrite-Output 'interpreters install javascript --from qjs.wasm'\n\
+                    if (-not (Test-Path qjs.wasm)) { exit 4 }\n```\n";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file.wasm");
+    std::fs::write(&file, b"not an interpreter").unwrap();
+    let ran = run_page_with(page, markdown, Some(&file)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    // No file: the page fails, saying why, and nothing ran.
+    let err = run_page_with(page, markdown, None).unwrap_err();
+    assert!(err.contains(page) && err.contains("qjs.wasm"), "{err}");
+    assert!(err.contains("no interpreter file"), "{err}");
+    // A page that does not install one needs none.
+    let ran = run_page_with(
+        page,
+        "```sh,tested,both-shells\nmimlys --version\n```\n",
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ran.len(), 1);
+    // A name outside the world is refused.
+    let outside = markdown.replace("qjs.wasm", "../qjs.wasm");
+    let err = run_page_with(page, &outside, Some(&file)).unwrap_err();
+    assert!(err.contains("not a path inside the world"), "{err}");
+    // The name is read from the page: `--from NAME`, `--from=NAME`, quoted or not.
+    let name = |text: &str| {
+        let block = Block {
+            lang: Lang::Sh,
+            tested: true,
+            unix_only: false,
+            windows_only: false,
+            both_shells: true,
+            line: 1,
+            text: text.to_owned(),
+        };
+        interpreter_name(&[(Lang::Sh, &block)])
+    };
+    assert_eq!(
+        name("mimlys interpreters install javascript --from qjs.wasm\n").as_deref(),
+        Some("qjs.wasm")
+    );
+    assert_eq!(
+        name("mimlys interpreters install javascript --from=qjs.wasm\n").as_deref(),
+        Some("qjs.wasm")
+    );
+    assert_eq!(
+        name("mimlys --json interpreters install javascript --from 'a.wasm'\n").as_deref(),
+        Some("a.wasm")
+    );
+    assert_eq!(name("mimlys interpreters install javascript\n"), None);
+    assert_eq!(name("mimlys interpreters list --from x\n"), None);
 }

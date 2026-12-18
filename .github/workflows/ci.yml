@@ -425,4 +425,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: book-blocks
+      # The interpreter's file (handoff 019c, item 3): the page that shows `interpreters install
+      # --from` has the pinned module in its world, as the tests of the `check` job have it.
+      # Fetched with retries and verified against the pinned SHA-256, cached by that hash.
+      - id: qjs
+        shell: bash
+        run: echo "sha256=$(scripts/pinned-interpreter.sh sha256)" >> "$GITHUB_OUTPUT"
+      - id: qjs-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/qjs/qjs-wasi.wasm
+          key: qjs-wasi-${{ steps.qjs.outputs.sha256 }}
+      - if: steps.qjs-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/fetch-interpreter.sh "$RUNNER_TEMP/qjs/qjs-wasi.wasm"
+      - shell: bash
+        run: echo "MIMLYS_QJS_WASM=$RUNNER_TEMP/qjs/qjs-wasi.wasm" >> "$GITHUB_ENV"
       - run: cargo test -p mimlys --all-features --test book_blocks -- --nocapture --test-threads=1

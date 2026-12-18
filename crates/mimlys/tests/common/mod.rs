@@ -277,6 +277,12 @@ static RUNS: AtomicU64 = AtomicU64::new(0);
 /// Runs `cmd` to its end within [`BOUND`], its streams in files under `dir`.
 /// Panics with both streams when the bound passes.
 pub fn run_bounded(cmd: &mut Command, dir: &Path) -> Bounded {
+    run_bounded_for(cmd, dir, bound())
+}
+
+/// [`run_bounded`] with a bound of the caller's own: a run that is many steps (the blocks of a
+/// book page, in one shell) needs more than one step's bound.
+pub fn run_bounded_for(cmd: &mut Command, dir: &Path, bound: Duration) -> Bounded {
     let n = RUNS.fetch_add(1, Ordering::Relaxed);
     // The stack-margin guard (REQ-CLI-001, handoff 009h item 8): every `mimlys`
     // a suite runs through here has the command thread's stack at a quarter of
@@ -321,7 +327,6 @@ pub fn run_bounded(cmd: &mut Command, dir: &Path) -> Bounded {
         .stderr(std::fs::File::create(&err_path).unwrap());
     let mut child = cmd.spawn().expect("spawn");
     let started = Instant::now();
-    let bound = bound();
     let status = loop {
         if let Some(s) = child.try_wait().unwrap() {
             break Some(s);
