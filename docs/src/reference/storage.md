@@ -97,13 +97,92 @@ keep.
 
 Look first, then choose how much to remove:
 
-<!-- tested -->
-```sh,untested=illustration,both-shells
-mimlys status --storage
-mimlys task prune --older-than 7d
-mimlys task prune --state cancelled,failed --yes
-mimlys task delete <task>
+The examples on this page use the scripted model, so that they run anywhere; with a model of your
+own the same commands apply. Make a folder with one file that has a spelling mistake, a script of
+decisions that stands in for the model (one decision per step, the first a plan), and a
+configuration of its own that points at both and keeps its tasks in that folder:
+
+On Linux and macOS:
+
+```sh,tested
+mkdir -p mimlys-tryout/project
+printf 'Hello, wrold!\n' > mimlys-tryout/project/greeting.txt
+cat > mimlys-tryout/script.json <<'EOF'
+[
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "done"}
+]
+EOF
+cat > mimlys-tryout/try.toml <<EOF
+config_version = 2
+
+[runtime]
+data_dir = "$PWD/mimlys-tryout/data"
+
+[backends.default]
+kind = "fake"
+script = "$PWD/mimlys-tryout/script.json"
+EOF
+config=mimlys-tryout/try.toml
 ```
+
+On Windows:
+
+```powershell,tested
+New-Item -ItemType Directory -Force mimlys-tryout\project | Out-Null
+[System.IO.File]::WriteAllText("$PWD\mimlys-tryout\project\greeting.txt", "Hello, wrold!`n")
+@'
+[
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "done"}
+]
+'@ | Set-Content -Encoding ascii mimlys-tryout\script.json
+@"
+config_version = 2
+
+[runtime]
+data_dir = '$PWD\mimlys-tryout\data'
+
+[backends.default]
+kind = "fake"
+script = '$PWD\mimlys-tryout\script.json'
+"@ | Set-Content -Encoding ascii mimlys-tryout\try.toml
+$config = 'mimlys-tryout\try.toml'
+```
+
+Run a task, and find it (this folder holds one):
+
+On Linux and macOS:
+
+```sh,tested
+mimlys --config "$config" run "fix the spelling in greeting.txt" --scope mimlys-tryout/project
+task=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+```
+
+On Windows:
+
+```powershell,tested
+mimlys --config $config run "fix the spelling in greeting.txt" --scope mimlys-tryout\project
+$task = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+```
+
+Then look, and choose how much to remove. Each line that removes something has `--yes`, which
+answers for you; without it the command lists what it would remove and asks first (and, without a
+terminal, removes nothing):
+
+```sh,tested,both-shells
+mimlys --config "$config" status --storage
+mimlys --config "$config" task prune --older-than 7d --yes
+mimlys --config "$config" task prune --state cancelled,failed --yes
+mimlys --config "$config" task delete "$task" --yes
+```
+
+This task is a few minutes old and `completed`, so both `prune` lines find nothing to remove, and
+`task delete` removes it.
 
 - `mimlys task prune` lists the finished tasks that match (`--state` takes
   `completed`, `failed`, `cancelled`; `--older-than` takes `30s`, `15m`, `2h`,

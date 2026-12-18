@@ -138,13 +138,85 @@ The gate is in the task's own record, not in the configuration or in the process
 across a restart, a recovery and `task resume`; a task that was halted while it waited is still
 gated when you resume it.
 
-<!-- tested -->
-```sh,untested=illustration,both-shells
-mimlys run "add a helper" --scope <project> --plan-first
+The examples on this page use the scripted model, so that they run anywhere; with a model of your
+own the same commands apply. Make a folder with one file that has a spelling mistake, a script of
+decisions that stands in for the model (one decision per step, the first a plan), and a
+configuration of its own that points at both and keeps its tasks in that folder:
+
+On Linux and macOS:
+
+```sh,tested
+mkdir -p mimlys-tryout/project
+printf 'Hello, wrold!\n' > mimlys-tryout/project/greeting.txt
+cat > mimlys-tryout/script.json <<'EOF'
+[
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "done"}
+]
+EOF
+cat > mimlys-tryout/try.toml <<EOF
+config_version = 2
+
+[runtime]
+data_dir = "$PWD/mimlys-tryout/data"
+
+[backends.default]
+kind = "fake"
+script = "$PWD/mimlys-tryout/script.json"
+EOF
+config=mimlys-tryout/try.toml
 ```
 
-That is the whole of it with the scripted model of the book's own tests: the task waits for its
-plan, the plan is shown, and the command says how to approve it. A task without `--plan-first`
+On Windows:
+
+```powershell,tested
+New-Item -ItemType Directory -Force mimlys-tryout\project | Out-Null
+[System.IO.File]::WriteAllText("$PWD\mimlys-tryout\project\greeting.txt", "Hello, wrold!`n")
+@'
+[
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "done"}
+]
+'@ | Set-Content -Encoding ascii mimlys-tryout\script.json
+@"
+config_version = 2
+
+[runtime]
+data_dir = '$PWD\mimlys-tryout\data'
+
+[backends.default]
+kind = "fake"
+script = '$PWD\mimlys-tryout\script.json'
+"@ | Set-Content -Encoding ascii mimlys-tryout\try.toml
+$config = 'mimlys-tryout\try.toml'
+```
+
+Now run the task with `--plan-first`. It waits for its plan, shows it, and says how to approve it.
+Then find the task (this folder holds one) and approve the plan:
+
+On Linux and macOS:
+
+```sh,tested
+mimlys --config "$config" run "fix the spelling in greeting.txt" --scope mimlys-tryout/project --plan-first
+task=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+```
+
+On Windows:
+
+```powershell,tested
+mimlys --config $config run "fix the spelling in greeting.txt" --scope mimlys-tryout\project --plan-first
+$task = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+```
+
+```sh,tested,both-shells
+mimlys --config "$config" approve "$task" --note "go ahead"
+```
+
+A task without `--plan-first`
 behaves as it always did, and its record has no `plan_first` key.
 
 ## What reaches the model at each step
@@ -357,11 +429,10 @@ prints nothing; the event `snapshot.journals_recovered` records it. Until then
 You see all of it from any terminal, and none of these commands changes
 anything:
 
-<!-- tested -->
-```sh,untested=illustration,both-shells
-mimlys task show <task>
-mimlys events <task>
-mimlys metrics --task <task>
+```sh,tested,both-shells
+mimlys --config "$config" task show "$task"
+mimlys --config "$config" events "$task"
+mimlys --config "$config" metrics --task "$task"
 ```
 
 **What a tool printed.** The model reads at most 4 000 characters of what a script or a
@@ -373,10 +444,9 @@ is on the disk through it), a
 result's in the task's record. `mimlys task output` shows them, and none of this changes
 anything:
 
-<!-- tested -->
-```sh,untested=illustration,both-shells
-mimlys task output <task>
-mimlys task output <task> --result
+```sh,tested,both-shells
+mimlys --config "$config" task output "$task"
+mimlys --config "$config" task output "$task" --result
 ```
 
 Without a flag it says, for the task's latest action that ran (name another by its id or at
@@ -405,9 +475,8 @@ resumed.
 **Fork.** To go on from where a finished task left off, start a new task
 from it:
 
-<!-- tested -->
-```sh,untested=illustration,both-shells
-mimlys task new retry --from-task <task> --hold
+```sh,tested,both-shells
+mimlys --config "$config" task new retry --from-task "$task" --hold
 ```
 
 (Give a goal of more than one word in quotes.) The new task gets a workspace
@@ -430,9 +499,8 @@ started until you `task resume` it.
 the meantime, backs up what it will overwrite, asks, and writes.
 `mimlys promote <task> --patch` prints the patch and writes nothing:
 
-<!-- tested -->
-```sh,untested=illustration,both-shells
-mimlys promote <task> --patch
+```sh,tested,both-shells
+mimlys --config "$config" promote "$task" --patch
 ```
 
 In order, a promotion:

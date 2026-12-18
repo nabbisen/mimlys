@@ -7,7 +7,7 @@ several engines, one clean answer. This chapter sets it up.
 
 ## Install and declare
 
-```sh
+```sh,untested=install,both-shells
 cargo install rypsok --locked --version 0.10.0   # the version mimlys is tested with
 rypsok serve --help                              # serve answers on stdin and stdout
 ```
@@ -26,7 +26,7 @@ config_version = 1
 follow_cross_host_redirects = false
 ```
 
-```sh
+```sh,untested=install,both-shells
 rypsok check --config ~/.config/mimlys/rypsok.toml
 ```
 
@@ -87,7 +87,9 @@ is for operators.
 
 ## A first search
 
-```sh
+On Linux and macOS:
+
+```sh,untested=model,unix-only
 mimlys run "what does the Rust 2024 edition change about `impl Trait`? cite two pages" \
   --profile research --grant network:doc.rust-lang.org --grant network:blog.rust-lang.org
 ```

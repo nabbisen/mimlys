@@ -84,11 +84,84 @@ mimlys status
   running, and mimlys runs 1 at a time (LIM-X1): …`, naming the task that runs, and the task stays as it was (a command
   drives one task, so you rarely meet this); that is a refusal, not a wait.
 
-<!-- tested -->
-```sh,untested=illustration,both-shells
-mimlys task list
-mimlys status
-mimlys events <task> --follow
+The examples on this page use the scripted model, so that they run anywhere; with a model of your
+own the same commands apply. Make a folder with one file that has a spelling mistake, a script of
+decisions that stands in for the model (one decision per step, the first a plan), and a
+configuration of its own that points at both and keeps its tasks in that folder:
+
+On Linux and macOS:
+
+```sh,tested
+mkdir -p mimlys-tryout/project
+printf 'Hello, wrold!\n' > mimlys-tryout/project/greeting.txt
+cat > mimlys-tryout/script.json <<'EOF'
+[
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "done"}
+]
+EOF
+cat > mimlys-tryout/try.toml <<EOF
+config_version = 2
+
+[runtime]
+data_dir = "$PWD/mimlys-tryout/data"
+
+[backends.default]
+kind = "fake"
+script = "$PWD/mimlys-tryout/script.json"
+EOF
+config=mimlys-tryout/try.toml
+```
+
+On Windows:
+
+```powershell,tested
+New-Item -ItemType Directory -Force mimlys-tryout\project | Out-Null
+[System.IO.File]::WriteAllText("$PWD\mimlys-tryout\project\greeting.txt", "Hello, wrold!`n")
+@'
+[
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "done"}
+]
+'@ | Set-Content -Encoding ascii mimlys-tryout\script.json
+@"
+config_version = 2
+
+[runtime]
+data_dir = '$PWD\mimlys-tryout\data'
+
+[backends.default]
+kind = "fake"
+script = '$PWD\mimlys-tryout\script.json'
+"@ | Set-Content -Encoding ascii mimlys-tryout\try.toml
+$config = 'mimlys-tryout\try.toml'
+```
+
+Run a task, find it (this folder holds one), then look at your tasks and at the task's events.
+`events --follow` of a task that has ended prints its record and returns:
+
+On Linux and macOS:
+
+```sh,tested
+mimlys --config "$config" run "fix the spelling in greeting.txt" --scope mimlys-tryout/project
+task=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+```
+
+On Windows:
+
+```powershell,tested
+mimlys --config $config run "fix the spelling in greeting.txt" --scope mimlys-tryout\project
+$task = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+```
+
+```sh,tested,both-shells
+mimlys --config "$config" task list
+mimlys --config "$config" status
+mimlys --config "$config" events "$task" --follow
 ```
 
 

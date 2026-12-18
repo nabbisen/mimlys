@@ -21,8 +21,8 @@ On Linux and macOS:
 mimlys --version
 ```
 
-<p>On Windows:</p>
-<br>
+On Windows:
+>
 
 ```sh,tested,both-shells
 mimlys --version

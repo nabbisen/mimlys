@@ -13,3 +13,5 @@ On Windows:
 ```powershell,tested
 mimlys.exe status
 ```
+
+<!-- refuse: 9: raw HTML, which the pages do not hold (a tag, inline or as a block): write Markdown; a comment may stand on lines of its own at the margin, closed there -->

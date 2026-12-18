@@ -1400,7 +1400,7 @@ Anything else is refused, naming the line and the language, and so is a block wi
   - a closing fence, or a line of a block, out of step with its opening fence;
   - a fence inside a comment or raw HTML;
   - `<pre>`, `<script>`, `<style>` and `<textarea>`;
-  - an mdbook `{{#…}}` directive other than `{{#title …}}`;
+  - an mdbook `\{{#…}}` directive other than `\{{#title …}}`;
   - a byte order mark, or a bare carriage return;
   - a `<!--` that its line does not close, unless it opens a comment of several lines at the margin: GitHub hides what follows, up to the next `-->`, and a label with it (018d-7).
 

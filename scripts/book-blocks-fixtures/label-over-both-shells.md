@@ -9,7 +9,7 @@ mimlys --version
 
 On Linux and macOS:
 
-<!-- tested -->
+
 ```sh,tested,both-shells
 mimlys --version
 ```

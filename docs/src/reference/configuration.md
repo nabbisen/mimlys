@@ -241,8 +241,13 @@ model = "qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf"
 backend = "large"                        # `deep` is the larger model you name
 ```
 
-```console
-$ mimlys run "fix the failing test" --effort deep
+```sh,untested=model,both-shells
+mimlys run "fix the failing test" --effort deep
+```
+
+It begins with the line that says which level and which backend you got:
+
+```text
 effort    deep (you chose): steps 40, deadline 2h, backend large (qwen2.5-14b-instruct-q4_k_m-00001-of-00003.gguf)
 ```
 
@@ -415,7 +420,7 @@ task and ten runs on one machine; a model that does not return structured
 calls does not act. The example below shows how a model is configured; it does
 not promise that your model drives a task.
 
-```sh
+```sh,untested=install,both-shells
 # llama.cpp: a context of 16 384 tokens, the chat template with tools
 llama-server -m qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf --port 8080 -c 16384 --jinja
 # Ollama: the same files, with the context set in a Modelfile (see below)
@@ -506,7 +511,7 @@ PARAMETER num_ctx 16384
 
 The `*` matches both parts of the model (`-00001-of-00002.gguf` and `-00002-of-00002.gguf`, from [Qwen's listing](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF)), which stand side by side in the Modelfile's folder; Ollama's own page on importing a model says to name the parts of a split model this way. Naming the first part alone does not work: `ollama create` stops with `invalid split GGUF: … has 1 shards, expected 2`. The project ran `ollama create` (Ollama 0.40.22) with this Modelfile on the two parts of the 7B build, and it made the model, with `num_ctx 16384` and the tools capability; the 14B build, in three parts, was not run with it.
 
-```sh
+```sh,untested=install,both-shells
 ollama create qwen2.5-7b-instruct-16k -f Modelfile
 ```
 
@@ -569,14 +574,72 @@ tells you whether the engine answers and accepts tools; **`mimlys model probe`
 tells you whether the model acts**, on this machine, under the transport in
 force, before you wait on a task to find out.
 
-<!-- tested -->
-```sh
-mimlys model probe                    # every local backend, one after the other
-mimlys status                         # shows the last result of each, with its date
+The examples here use the scripted model, so that they run anywhere: the script makes the edit the
+probe asks for, so each backend is found to act. With a model of your own, the same commands
+measure it. Make a script, and a configuration of its own with two backends that read it and keep
+its data in the folder:
+
+On Linux and macOS:
+
+```sh,tested
+mkdir -p mimlys-tryout
+cat > mimlys-tryout/script.json <<'EOF'
+[
+  {"decision": "act", "tool": "replace_in_file", "arguments": {"path": "probe.txt", "find": "red", "replace": "blue"}},
+  {"decision": "complete", "summary": "done"}
+]
+EOF
+cat > mimlys-tryout/try.toml <<EOF
+config_version = 2
+
+[runtime]
+data_dir = "$PWD/mimlys-tryout/data"
+
+[backends.default]
+kind = "fake"
+script = "$PWD/mimlys-tryout/script.json"
+
+[backends.small]
+kind = "fake"
+script = "$PWD/mimlys-tryout/script.json"
+EOF
+config=mimlys-tryout/try.toml
 ```
 
-```sh
-mimlys model probe small              # one backend, by the name in [backends.<name>]
+On Windows:
+
+```powershell,tested
+New-Item -ItemType Directory -Force mimlys-tryout | Out-Null
+@'
+[
+  {"decision": "act", "tool": "replace_in_file", "arguments": {"path": "probe.txt", "find": "red", "replace": "blue"}},
+  {"decision": "complete", "summary": "done"}
+]
+'@ | Set-Content -Encoding ascii mimlys-tryout\script.json
+@"
+config_version = 2
+
+[runtime]
+data_dir = '$PWD\mimlys-tryout\data'
+
+[backends.default]
+kind = "fake"
+script = '$PWD\mimlys-tryout\script.json'
+
+[backends.small]
+kind = "fake"
+script = '$PWD\mimlys-tryout\script.json'
+"@ | Set-Content -Encoding ascii mimlys-tryout\try.toml
+$config = 'mimlys-tryout\try.toml'
+```
+
+```sh,tested,both-shells
+mimlys --config "$config" model probe                    # every local backend, one after the other
+mimlys --config "$config" status                         # shows the last result of each, with its date
+```
+
+```sh,tested,both-shells
+mimlys --config "$config" model probe small              # one backend, by the name in [backends.<name>]
 ```
 
 The probe runs one small task against the real model, in a scope that mimlys

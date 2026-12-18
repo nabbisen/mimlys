@@ -357,21 +357,30 @@ jobs:
       - name: the production file is untouched
         run: git diff --exit-code
 
-  # REQ-ENG-009 (handoff 018d, external design 22.3): every command block of the pages for new
-  # users carries its mark and has its twin. A job of its own, light (no toolchain): it reads the
-  # Markdown of README.md, docs/src/introduction.md and the part "For new users" of SUMMARY.md.
-  # It then runs the check's own test (scripts/test-check-book-blocks.sh).
+  # REQ-ENG-009 (handoffs 018d and 019c, external design 22.3): every command block of the book
+  # carries its mark and has its twin. A job of its own that changes nothing `check` runs: the
+  # check is a Rust test target (crates/mimlys/tests/book_check.rs, a Markdown parser as a
+  # dev-dependency), so the job has the toolchain and the cache of `book-blocks-run`; it reads
+  # README.md, docs/src/introduction.md and every page SUMMARY.md links, in every part. It then
+  # runs the check's own test (scripts/test-check-book-blocks.sh).
   book-blocks:
     name: the book's command blocks are marked
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: book-blocks
       - run: scripts/check-book-blocks.sh
       # The check's own test: a fixture page for each refusal (no mark, two marks, a reason outside
-      # the set, a twin missing either way, each refused language) and a control that passes, each
-      # judged with its own reason and printed with its verdict. A rule removed from the check, or a
-      # language dropped from its list, fails here and nowhere else (no page holds a `bash` block).
+      # the set, a twin missing either way, each refused language, raw HTML, the retired marker) and
+      # a control that passes, each judged with its own reason and printed with its verdict. A rule
+      # removed from the check, or a language dropped from its list, fails here and nowhere else
+      # (no page holds a `bash` block).
       - name: the check refuses what it says (each fixture, its verdict)
         run: scripts/test-check-book-blocks.sh
 

@@ -17,12 +17,12 @@ On Linux and macOS:
 
 &nbsp;
 
-<br>
+<!-- a note -->
 
 +
 >
 
-<!-- tested -->
+
 ```toml,a note
 x = 1
 ```

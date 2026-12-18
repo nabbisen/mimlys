@@ -35,6 +35,8 @@ mimlys-core = { path = "../mimlys-core", version = "0.15.0", features = ["test-s
 mimlys-model = { path = "../mimlys-model", version = "0.15.0", features = ["mock-server"] }
 rusqlite.workspace = true
 tempfile = "3"
+# The parser the book's check and runner read the pages with (tests/book).
+pulldown-cmark.workspace = true
 # Paused time, for the stop signals' grace (REQ-CLI-005).
 tokio = { workspace = true, features = ["test-util"] }
 wat = "1"
@@ -80,6 +82,12 @@ workspace = true
 [[bin]]
 name = "mimlys-mcp-testserver"
 required-features = ["test-bins"]
+
+# The check of the book's command blocks (scripts/check-book-blocks.sh): a program of its own, with
+# its own output and exit code, not a libtest harness.
+[[test]]
+name = "book_check"
+harness = false
 
 [[test]]
 name = "m5_mcp"

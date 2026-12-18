@@ -1,12 +1,16 @@
-//! The command blocks of the pages for new users, run (REQ-ENG-009; RFC 018 decision 8; external
-//! design §22.3; handoff 018d).
+//! The command blocks of the book's pages, run (REQ-ENG-009; RFC 018 decision 8; RFC 019 decision
+//! 5; external design §22.3; handoffs 018d and 019c).
 //!
-//! The pages for new users are `README.md`, `docs/src/introduction.md` and every page that
-//! `docs/src/SUMMARY.md` links under its part "For new users". In them a command block is a fenced
+//! The pages are `README.md`, `docs/src/introduction.md` and every page that `docs/src/SUMMARY.md`
+//! links, in every part (through 0.15, the pages for new users only). The reader is the check's
+//! own (`tests/book/`, which reads with `pulldown-cmark`), so that the two cannot disagree on what a
+//! block is. In them a command block is a fenced
 //! block whose language is `sh` or `powershell`, with one mark (`tested`, or `untested=<reason>`)
 //! and, optionally, `unix-only`, `windows-only` or `both-shells` (a `sh` block that is the command
 //! for both shells). `scripts/check-book-blocks.sh` refuses a block that is not marked, a twin that
-//! is missing, a label that is missing and the rest; this runner **runs** the `tested` blocks:
+//! is missing, a label that is missing and the rest; this runner **runs** the `tested` blocks. There
+//! is one way to mark a block and one runner: the `<!-- tested -->` marker and `book_examples.rs`
+//! are retired (from 0.16):
 //!
 //! - **Where:** `sh` blocks on Linux and macOS (`sh -e`), and `powershell` blocks on Windows
 //!   (`powershell -NoProfile`, with `$ErrorActionPreference = 'Stop'` and, after each statement
@@ -44,232 +48,8 @@ use std::process::Command;
 
 mod common;
 
-/// The reasons a block may give for not being run (external design §22.3).
-const REASONS: [&str; 4] = ["install", "model", "machine", "illustration"];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Lang {
-    Sh,
-    PowerShell,
-}
-
-/// The two kinds of platform the blocks are written for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Platform {
-    /// Linux and macOS.
-    Unix,
-    Windows,
-}
-
-const HERE: Platform = if cfg!(windows) {
-    Platform::Windows
-} else {
-    Platform::Unix
-};
-
-/// A command block of a page.
-#[derive(Debug)]
-struct Block {
-    lang: Lang,
-    tested: bool,
-    unix_only: bool,
-    windows_only: bool,
-    /// One block for the two shells (written as `sh`).
-    both_shells: bool,
-    /// The line of its opening fence, from 1.
-    line: usize,
-    text: String,
-}
-
-impl Block {
-    /// The shell `platform` runs it with, if it runs it at all: `sh` on Unix, `powershell` on
-    /// Windows, not the other platform's own, and a `both-shells` block with each one's own.
-    fn shell_on(&self, platform: Platform) -> Option<Lang> {
-        let runs = |shell| match shell {
-            Lang::Sh => self.lang == Lang::Sh && !self.windows_only,
-            Lang::PowerShell => {
-                self.both_shells || (self.lang == Lang::PowerShell && !self.unix_only)
-            }
-        };
-        let shell = match platform {
-            Platform::Unix => Lang::Sh,
-            Platform::Windows => Lang::PowerShell,
-        };
-        (self.tested && runs(shell)).then_some(shell)
-    }
-}
-
-/// The white space Markdown knows around a fence: a space and a tab, and not the other characters
-/// `str::trim` takes (a no-break space before three backticks makes no fence).
-const BLANK: [char; 2] = [' ', '\t'];
-
-/// The columns a line is indented, a tab going to the next multiple of 4.
-fn indent(line: &str) -> usize {
-    line.chars()
-        .take_while(|c| BLANK.contains(c))
-        .fold(0, |n, c| if c == '\t' { n + 4 - n % 4 } else { n + 1 })
-}
-
-/// The fence a line opens, if it does: its character, its length and its info string. Not one
-/// indented four columns or more, and not backticks with another backtick after them.
-fn opens(line: &str) -> Option<(char, usize, String)> {
-    if indent(line) > 3 {
-        return None;
-    }
-    let t = line.trim_start_matches(BLANK);
-    let c = t.chars().next()?;
-    if c != '`' && c != '~' {
-        return None;
-    }
-    let n = t.chars().take_while(|x| *x == c).count();
-    if n < 3 || (c == '`' && t[n..].contains('`')) {
-        return None;
-    }
-    Some((c, n, t[n..].trim_matches(BLANK).to_owned()))
-}
-
-/// Whether `line` closes a fence of `c`, `n` long, whose opening line was indented `opened_at`.
-fn closes(line: &str, c: char, n: usize, opened_at: usize) -> bool {
-    let t = line.trim_matches(BLANK);
-    indent(line) <= opened_at + 3 && t.chars().count() >= n && t.chars().all(|x| x == c)
-}
-
-/// The command blocks of a Markdown page, in order. On a page that
-/// `scripts/check-book-blocks.sh` accepts, they are the blocks it judged: the shapes the two
-/// could read differently (a fence in a quote, in a comment, on a list marker's line, ...) it
-/// refuses. An `Err` names the page and the line of a block whose info string is not one the check
-/// accepts (the check names it first; the runner does not run what it does not understand).
-fn command_blocks(page: &str, markdown: &str) -> Result<Vec<Block>, String> {
-    let lines: Vec<&str> = markdown.lines().collect();
-    let mut blocks = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        let Some((c, n, info)) = opens(lines[i]) else {
-            i += 1;
-            continue;
-        };
-        let opener = i;
-        let opened_at = indent(lines[i]);
-        let mut body = Vec::new();
-        i += 1;
-        while i < lines.len() && !closes(lines[i], c, n, opened_at) {
-            let line = lines[i];
-            let strip = line.len() - line.trim_start_matches(' ').len();
-            body.push(&line[strip.min(opened_at)..]);
-            i += 1;
-        }
-        if i >= lines.len() {
-            return Err(format!(
-                "{page}:{}: a fenced block that is never closed",
-                opener + 1
-            ));
-        }
-        i += 1;
-        let mut words = info.split(',');
-        let lang = words
-            .next()
-            .unwrap_or_default()
-            .split_whitespace()
-            .next()
-            .unwrap_or_default();
-        let lang = match lang {
-            "sh" => Lang::Sh,
-            "powershell" => Lang::PowerShell,
-            _ => continue,
-        };
-        let at = format!("{page}:{}", opener + 1);
-        let (mut marks, mut tested) = (0, false);
-        let (mut unix_only, mut windows_only, mut both_shells) = (false, false, false);
-        for word in words.map(str::trim) {
-            match word {
-                "tested" => {
-                    marks += 1;
-                    tested = true;
-                }
-                "unix-only" => unix_only = true,
-                "windows-only" => windows_only = true,
-                "both-shells" => both_shells = true,
-                w if w
-                    .strip_prefix("untested=")
-                    .is_some_and(|r| REASONS.contains(&r)) =>
-                {
-                    marks += 1;
-                }
-                w => return Err(format!("{at}: `{w}` in the info string is no mark")),
-            }
-        }
-        if marks != 1 {
-            return Err(format!("{at}: {marks} marks, not one"));
-        }
-        if both_shells && (lang != Lang::Sh || unix_only || windows_only) {
-            return Err(format!(
-                "{at}: `both-shells` is written on a `sh` block, with no platform word"
-            ));
-        }
-        let mut text = body.join("\n");
-        text.push('\n');
-        blocks.push(Block {
-            lang,
-            tested,
-            unix_only,
-            windows_only,
-            both_shells,
-            line: opener + 1,
-            text,
-        });
-    }
-    Ok(blocks)
-}
-
-/// The pages `SUMMARY.md` links under its part "For new users", as paths relative to `docs/src`.
-fn new_user_pages(summary: &str) -> Vec<String> {
-    let mut pages = Vec::new();
-    let mut inside = false;
-    for line in summary.lines() {
-        if line.starts_with("# ") {
-            inside = line == "# For new users";
-            continue;
-        }
-        if !inside {
-            continue;
-        }
-        let mut rest = line;
-        while let Some(at) = rest.find("](") {
-            rest = &rest[at + 2..];
-            let Some(end) = rest.find(')') else { break };
-            let target = rest[..end].trim_start_matches("./");
-            rest = &rest[end + 1..];
-            if target.ends_with(".md") && !target.contains("://") {
-                pages.push(target.to_owned());
-            }
-        }
-    }
-    pages
-}
-
-/// The pages for new users of the repository at `root`: name and path.
-fn pages(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
-    let mut pages = vec![
-        ("README.md".to_owned(), root.join("README.md")),
-        (
-            "docs/src/introduction.md".to_owned(),
-            root.join("docs/src/introduction.md"),
-        ),
-    ];
-    let summary = std::fs::read_to_string(root.join("docs/src/SUMMARY.md"))
-        .map_err(|e| format!("docs/src/SUMMARY.md: {e}"))?;
-    let listed = new_user_pages(&summary);
-    if listed.is_empty() {
-        return Err("the part \"For new users\" of SUMMARY.md links no page".into());
-    }
-    for page in listed {
-        pages.push((
-            format!("docs/src/{page}"),
-            root.join("docs/src").join(&page),
-        ));
-    }
-    Ok(pages)
-}
+mod book;
+use book::{Block, HERE, Lang, command_blocks};
 
 /// The world of a page: a home of its own and the built binaries first on `PATH`.
 struct World {
@@ -625,7 +405,9 @@ fn req_eng_009_the_tested_blocks_of_the_pages_for_new_users_run() {
         return;
     };
     let mut ran = 0;
-    for (name, path) in pages(&root).unwrap_or_else(|e| panic!("{e}")) {
+    let book = book::pages(&root);
+    assert!(book.fails.is_empty(), "{}", book.fails.join("\n"));
+    for (name, path) in book.pages {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         let report = run_page(&name, &text).unwrap_or_else(|e| panic!("{e}"));
         for line in &report {
@@ -687,8 +469,8 @@ fn req_eng_009_each_block_has_its_shell_on_each_platform() {
         let page = format!("```{info}\nls\n```\n");
         let block = command_blocks("p.md", &page).unwrap().remove(0);
         (
-            block.shell_on(Platform::Unix),
-            block.shell_on(Platform::Windows),
+            block.shell_on(book::Platform::Unix),
+            block.shell_on(book::Platform::Windows),
         )
     };
     let (sh, ps) = (Some(Lang::Sh), Some(Lang::PowerShell));
@@ -747,36 +529,82 @@ fn req_eng_009_the_marks_and_the_parser() {
         assert_eq!(here, [3, 15]);
     }
     for (bad, why) in [
-        ("```sh\nls\n```\n", "0 marks"),
+        ("```sh\nls\n```\n", "no mark"),
         ("```sh,tested,untested=model\nls\n```\n", "2 marks"),
-        ("```sh,untested=nothing\nls\n```\n", "no mark"),
-        ("```sh,tested,fast\nls\n```\n", "no mark"),
+        ("```sh,untested=nothing\nls\n```\n", "the reason `nothing`"),
+        ("```sh,tested,fast\nls\n```\n", "`fast` in the info string"),
         ("```sh,tested\nls\n", "never closed"),
     ] {
         let err = command_blocks("p.md", bad).unwrap_err();
         assert!(err.starts_with("p.md:1: "), "{err}");
         assert!(err.contains(why), "{bad:?}: {err}");
     }
-    // A block of another language, or of another spelling, is not a command block here (the
-    // check refuses it by name).
-    for other in ["bash", "SH,tested", "PowerShell,tested"] {
+    // A block of another language, or of another spelling, is no command block: the check refuses
+    // it by name, and the runner does not run a page it refuses.
+    for (other, why) in [
+        ("bash", "not on the list"),
+        ("SH,tested", "not spelled so"),
+        ("PowerShell,tested", "not spelled so"),
+        ("console", "not on the list"),
+    ] {
         let page = format!("```{other}\nls\n```\n");
-        assert!(command_blocks("p.md", &page).unwrap().is_empty(), "{page}");
+        let err = command_blocks("p.md", &page).unwrap_err();
+        assert!(err.contains(why), "{page}: {err}");
     }
     // What is no fence opens none, so the block after it is still read: backticks that are
-    // inline code, a no-break space before them, four columns of indentation.
-    for not_a_fence in ["```a``` b", "\u{a0}```text", "    ```"] {
+    // inline code, a no-break space before them.
+    for not_a_fence in ["```a``` b", "\u{a0}```text"] {
         let page = format!("{not_a_fence}\n\n```sh,tested\nls\n```\n");
         let blocks = command_blocks("p.md", &page).unwrap();
         assert_eq!(blocks.len(), 1, "{page:?}");
         assert_eq!(blocks[0].line, 3, "{page:?}");
     }
+    // Indented four columns, it is a code block with no language, which is refused.
+    let err = command_blocks("p.md", "    ```\n\n```sh,tested\nls\n```\n").unwrap_err();
+    assert!(err.contains("indented"), "{err}");
     // A closing fence indented four more than its opening one is the block's text.
     let blocks = command_blocks("p.md", "```sh,tested\n    ```\nls\n```\n").unwrap();
     assert_eq!(blocks[0].text, "    ```\nls\n");
-    // The pages: the part "For new users" and no other.
-    let summary = "# Summary\n\n[Introduction](./introduction.md)\n\n# For new users\n\n- [A](./a.md)\n  - [B](./sub/b.md)\n- [C](https://example.org/c.md)\n\n# For integrators\n\n- [D](./d.md)\n";
-    assert_eq!(new_user_pages(summary), ["a.md", "sub/b.md"]);
+    // The raw HTML the pages do not hold, and the marker that is retired, are refused too: the
+    // runner reads the page as the check does.
+    for (html, why) in [
+        ("Run <span>this</span>.\n", "raw HTML"),
+        ("<!-- tested -->\n```sh,tested\nls\n```\n", "retired"),
+    ] {
+        let err = command_blocks("p.md", html).unwrap_err();
+        assert!(err.contains(why), "{html}: {err}");
+    }
+}
+
+/// REQ-ENG-009 (from 0.16): the pages are `README.md`, the introduction and every page that
+/// `SUMMARY.md` links, in every part.
+#[test]
+fn req_eng_009_the_pages_are_every_page_summary_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("docs/src");
+    std::fs::create_dir_all(src.join("sub")).unwrap();
+    std::fs::write(dir.path().join("README.md"), "# r\n").unwrap();
+    for page in ["introduction", "a", "sub/b", "c"] {
+        std::fs::write(src.join(format!("{page}.md")), "# p\n").unwrap();
+    }
+    std::fs::write(
+        src.join("SUMMARY.md"),
+        "# Summary\n\n[Introduction](./introduction.md)\n\n# For new users\n\n- [A](./a.md)\n  - [B](./sub/b.md)\n- [X](https://example.org/x.md)\n\n# For maintainers\n\n- [C](./c.md)\n",
+    )
+    .unwrap();
+    let book = book::pages(dir.path());
+    assert!(book.fails.is_empty(), "{:?}", book.fails);
+    let names: Vec<&str> = book.pages.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "README.md",
+            "docs/src/introduction.md",
+            "docs/src/a.md",
+            "docs/src/sub/b.md",
+            "docs/src/c.md"
+        ]
+    );
 }
 
 /// REQ-ENG-009: the runner reads a page the check accepts as the check does: each fixture page of
@@ -834,8 +662,8 @@ fn req_eng_009_the_runner_reads_the_passing_fixtures_as_the_check_does() {
         let both = format!(" {both} both-shells,");
         let runs = format!(
             "tested blocks run: {} on Linux and macOS, {} on Windows -->",
-            on(Platform::Unix),
-            on(Platform::Windows)
+            on(book::Platform::Unix),
+            on(book::Platform::Windows)
         );
         assert!(
             said.contains(&both) && said.ends_with(&runs),
@@ -929,6 +757,7 @@ fn req_eng_009_the_interpreter_file_is_in_the_world_of_the_page_that_needs_it() 
             both_shells: true,
             line: 1,
             text: text.to_owned(),
+            ok: true,
         };
         interpreter_name(&[(Lang::Sh, &block)])
     };

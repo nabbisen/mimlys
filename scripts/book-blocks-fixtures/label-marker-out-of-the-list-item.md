@@ -4,7 +4,7 @@
 
   On Linux and macOS:
 
-<!-- tested -->
+<!-- a note -->
   ```sh,tested
   mimlys status
   ```

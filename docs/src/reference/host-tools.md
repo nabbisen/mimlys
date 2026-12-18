@@ -7,9 +7,11 @@ this machine, and never otherwise. This chapter sets up `cargo test`.
 
 ## The tier line
 
-```sh
+```sh,tested,both-shells
 mimlys status
 ```
+
+On a desktop session of Linux, the tier lines look like this:
 
 ```text
 tier            full
@@ -173,7 +175,9 @@ you before any host tool runs. To grant it to every task of a profile,
 write `host_tools = ["cargo_test"]` under `[policy.profiles.<name>]`;
 `run_host_tool` itself is never written in `tools`.
 
-```sh
+On Linux and macOS:
+
+```sh,untested=model,unix-only
 mimlys run "the test in src/lib.rs fails: fix it" --scope . --grant host_tool:cargo_test \
   --completion-check '{"tool": "run_host_tool", "arguments": {"tool": "cargo_test"}}'
 ```
@@ -256,7 +260,9 @@ it is the honest report, and the tier is not affected. **To bound the CPU
 anyway, bound the whole runtime** with the system's own tool, which works on
 every Linux machine with systemd:
 
-```sh
+On Linux and macOS:
+
+```sh,untested=machine,unix-only
 systemd-run --user --scope -p CPUQuota=200% mimlys run "fix the failing test"
 ```
 
@@ -562,7 +568,9 @@ a directory that merely inherits the container's permission from a parent you
 granted reads `acl_not_applied` too, and `mimlys toolchain grant <path>` adds
 the entry it lacks.
 
-<a id="what-a-tool-may-do-in-the-workspaces"></a>**What a tool may do in the workspaces.** A host tool reaches **only its own
+### What a tool may do in the workspaces
+
+A host tool reaches **only its own
 task's workspace**. The worker is made for one task (the first execution of
 another task replaces it, as on macOS), and its token carries one capability
 derived from that task's identifier, which the tools it starts inherit. The

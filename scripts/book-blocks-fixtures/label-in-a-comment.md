@@ -10,7 +10,7 @@ mimlys status
 
 On Windows:
 
-<!-- tested -->
+-->
 ```powershell,tested
 mimlys.exe status
 ```

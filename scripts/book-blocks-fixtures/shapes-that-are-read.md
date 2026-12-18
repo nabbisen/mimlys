@@ -34,25 +34,23 @@ A closing fence indented four more than its opening one is the block's text:
 Three backticks that are inline code: ``` and, at the start of a line,
 ```a``` here.
 
-<!-- tested -->
-
 <!--
 A comment of several lines, at the margin.
 -->
 
-A comment closed on its line, twice: <!-- a --> <!-- b -->, and `<!--` in code is only text.
+A comment closed on its line, alone on it:
 
-<!-- one --> <!-- another -->
+<!-- a comment, closed on its line -->
+
+And `<!--` in code is only text.
 
 On Linux and macOS:
-
-<!-- tested -->
 
 ```sh,tested,unix-only
 id -u
 ```
 
-<id> is a placeholder at the start of a line, and `<pre>` in code is only text.
+\<id> is a placeholder at the start of a line, and `<pre>` in code is only text.
 
 An escaped directive is text: \{{#include nothing}}.
 

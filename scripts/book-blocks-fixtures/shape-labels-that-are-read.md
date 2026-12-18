@@ -9,10 +9,9 @@ On Linux and macOS:
 mimlys status
 ```
 
-The other test's marker right under the label ends its paragraph:
+A fence right under the label ends its paragraph:
 
 On Windows:
-<!-- tested -->
 ```powershell,tested
 mimlys.exe status
 ```

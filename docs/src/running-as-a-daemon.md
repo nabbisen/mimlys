@@ -33,13 +33,71 @@ first.
 
 ## Starting, stopping, restarting
 
-<!-- tested -->
-```sh,untested=illustration,both-shells
-mimlys daemon start                              # starts it, detached, and returns when it answers
-mimlys daemon status                             # its process, version, uptime, clients, tasks
-mimlys run "edit the project" --detach --scope <scratch>  # the daemon runs it; this returns
-mimlys daemon restart                            # stop, start, and resume what the stop paused
-mimlys daemon stop                               # pause what runs, list it, end
+The examples on this page use the scripted model, so that they run anywhere; with a model of your
+own the same commands apply. Make a folder with one file that has a spelling mistake, a script of
+decisions that stands in for the model (one decision per step, the first a plan), and a
+configuration of its own that points at both and keeps its tasks in that folder:
+
+On Linux and macOS:
+
+```sh,tested
+mkdir -p mimlys-tryout/project
+printf 'Hello, wrold!\n' > mimlys-tryout/project/greeting.txt
+cat > mimlys-tryout/script.json <<'EOF'
+[
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "done"}
+]
+EOF
+cat > mimlys-tryout/try.toml <<EOF
+config_version = 2
+
+[runtime]
+data_dir = "$PWD/mimlys-tryout/data"
+
+[backends.default]
+kind = "fake"
+script = "$PWD/mimlys-tryout/script.json"
+EOF
+config=mimlys-tryout/try.toml
+```
+
+On Windows:
+
+```powershell,tested
+New-Item -ItemType Directory -Force mimlys-tryout\project | Out-Null
+[System.IO.File]::WriteAllText("$PWD\mimlys-tryout\project\greeting.txt", "Hello, wrold!`n")
+@'
+[
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "done"}
+]
+'@ | Set-Content -Encoding ascii mimlys-tryout\script.json
+@"
+config_version = 2
+
+[runtime]
+data_dir = '$PWD\mimlys-tryout\data'
+
+[backends.default]
+kind = "fake"
+script = '$PWD\mimlys-tryout\script.json'
+"@ | Set-Content -Encoding ascii mimlys-tryout\try.toml
+$config = 'mimlys-tryout\try.toml'
+```
+
+Start the daemon, ask how it is, hand it a task with `--detach`, restart it and stop it:
+
+```sh,tested,both-shells
+mimlys --config "$config" daemon start                    # starts it, detached, and returns when it answers
+mimlys --config "$config" daemon status                   # its process, version, uptime, clients, tasks
+mimlys --config "$config" run "fix the spelling in greeting.txt" --detach --scope mimlys-tryout/project
+mimlys --config "$config" daemon restart                  # stop, start, and resume what the stop paused
+mimlys --config "$config" daemon stop                     # pause what runs, list it, end
 ```
 
 - **`daemon start`** returns once the daemon answers. `--foreground` keeps it attached, for a

@@ -6,18 +6,15 @@ A command that is the same in both shells is written once:
 mimlys	--version
 ```
 
-Twins, each under its label, with the other test's marker between a label and its fence:
+Twins, each under its label:
 
 On Linux and macOS:
 
-<!-- tested -->
 ```sh,tested
 mimlys status
 ```
 
 On Windows:
-
-<!-- tested -->
 
 ```powershell,tested
 mimlys.exe status
