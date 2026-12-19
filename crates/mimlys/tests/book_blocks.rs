@@ -460,6 +460,145 @@ fn req_eng_009_the_install_page_gives_the_pinned_address_of_the_interpreters_fil
     );
 }
 
+/// REQ-ENG-009 (handoff 019c-8, item 1): a `grant` the book shows adds what the task lacks. Each
+/// `grant <task> tool <name>` of a block is read against the profile of the task made last before it
+/// (the profile `--profile` names on the `run` or `task new` line, else the default, `workspace`), as the
+/// shipped policy holds it: the tool must not be one that profile already has, or the page teaches a grant
+/// that changes nothing. The page's own configuration overlays only `approval_tools`.
+/// (`mutation: the example's task is made under the workspace profile again`)
+#[test]
+fn req_eng_009_a_grant_in_the_book_adds_what_the_task_lacks() {
+    let Some(root) = repository() else {
+        common::skip(
+            "req_eng_009_a_grant_in_the_book_adds_what_the_task_lacks",
+            "the book is not in this source tree",
+        );
+        return;
+    };
+    let policy = mimlys_core::policy::Policy::shipped();
+    let mut seen = 0;
+    let book = book::pages(&root);
+    for (name, path) in book.pages {
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let blocks = command_blocks(&name, &text).unwrap_or_else(|e| panic!("{e}"));
+        let mut profile = policy.default_profile.clone();
+        for block in blocks.iter().filter(|b| b.lang == Lang::Sh) {
+            for (n, line) in block.text.lines().enumerate() {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                let after = |word: &str| {
+                    words
+                        .iter()
+                        .position(|w| *w == word)
+                        .and_then(|i| words.get(i + 1))
+                        .map(|w| w.trim_matches(|c| c == '"' || c == '\''))
+                };
+                let makes =
+                    words.windows(2).any(|w| w == ["task", "new"]) || words.contains(&"run");
+                if makes && words.contains(&"mimlys") {
+                    profile = after("--profile")
+                        .map_or_else(|| policy.default_profile.clone(), str::to_owned);
+                }
+                if let (Some(_), Some(tool)) = (
+                    words.iter().position(|w| *w == "grant"),
+                    words
+                        .iter()
+                        .position(|w| *w == "tool")
+                        .and_then(|i| words.get(i + 1)),
+                ) {
+                    let tool = tool.trim_matches(|c| c == '"' || c == '\'' || c == ')');
+                    let held = policy.profiles.get(&profile).unwrap_or_else(|| {
+                        panic!("{name}: the profile {profile} is not a shipped one")
+                    });
+                    assert!(
+                        !held.tools.iter().any(|t| t == tool),
+                        "{name}, line {}: the example grants the tool {tool} to a task of the profile {profile}, which already has it: a grant that changes nothing",
+                        block.line + 1 + n
+                    );
+                    seen += 1;
+                }
+            }
+        }
+    }
+    assert!(seen > 0, "the book shows no `grant ... tool ...`");
+}
+
+/// The test that runs every page of the book, by its name.
+const EVERY_PAGE: &str = "req_eng_009_the_tested_blocks_of_every_page_run";
+
+/// REQ-ENG-009 (handoff 019c-8, item 3): the test that runs every page runs once for each platform, in
+/// `book-blocks-run`, and the `check` job skips it by name in its workspace run and in its served run (a
+/// runtime skip would be counted in the skip lines). The job `book-blocks-run` does not skip it. The name in
+/// the workflow is the test's own.
+/// (`mutation: the skip taken out of the check job's workspace run, or put into book-blocks-run`)
+#[test]
+fn req_eng_009_the_page_runner_runs_in_its_own_job_only() {
+    let Some(root) = repository() else {
+        common::skip(
+            "req_eng_009_the_page_runner_runs_in_its_own_job_only",
+            "the workflow is not in this source tree",
+        );
+        return;
+    };
+    let Ok(ci) = std::fs::read_to_string(root.join(".github/workflows/ci.yml")) else {
+        common::skip(
+            "req_eng_009_the_page_runner_runs_in_its_own_job_only",
+            "the workflow is not in this source tree",
+        );
+        return;
+    };
+    assert!(
+        include_str!("book_blocks.rs").contains(&format!("fn {EVERY_PAGE}()")),
+        "the test that runs every page is not called {EVERY_PAGE}"
+    );
+    let skip = format!("--skip {EVERY_PAGE}");
+    // The jobs, each from its two-space-indented key to the next one.
+    let mut jobs: Vec<(String, Vec<&str>)> = Vec::new();
+    for line in ci.lines() {
+        if line.starts_with("  ")
+            && !line.starts_with("   ")
+            && line.trim_end().ends_with(':')
+            && !line.trim_start().starts_with('#')
+        {
+            jobs.push((line.trim().trim_end_matches(':').to_owned(), Vec::new()));
+        } else if let Some((_, lines)) = jobs.last_mut() {
+            lines.push(line);
+        }
+    }
+    let job = |key: &str| {
+        jobs.iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, lines)| lines)
+            .unwrap_or_else(|| panic!(".github/workflows/ci.yml has no job {key}"))
+    };
+    let runs = |lines: &Vec<&str>| {
+        lines
+            .iter()
+            .filter(|l| !l.trim_start().starts_with('#') && l.contains("cargo test"))
+            .map(|l| l.trim().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let check = runs(job("check"));
+    for (what, wanted) in [
+        ("the workspace run", "cargo test --workspace"),
+        ("the served run", "MIMLYS_TEST_SERVED=1 cargo test"),
+    ] {
+        let line = check
+            .iter()
+            .find(|l| l.contains(wanted))
+            .unwrap_or_else(|| panic!("the check job has no line of {what} ({wanted})"));
+        assert!(
+            line.contains(&skip),
+            "the check job's {what} does not skip {EVERY_PAGE} (`{skip}`): {line}"
+        );
+    }
+    let own = runs(job("book-blocks-run"));
+    assert!(
+        own.iter().any(|l| l.contains("--test book_blocks"))
+            && own.iter().all(|l| !l.contains("--skip")),
+        "book-blocks-run must run the whole of book_blocks and skip nothing: {own:?}"
+    );
+}
+
 /// REQ-ENG-009: a tested block that exits non-zero fails the run, naming the page and the block
 /// (a scratch page, not one of the book's).
 #[test]
