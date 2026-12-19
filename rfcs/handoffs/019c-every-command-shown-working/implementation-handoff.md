@@ -170,6 +170,7 @@ Run each alone, and report what fails:
 **For the lead, in `follow.rs` (item 7's follow-up, not the agent's):**
 
 8. **A task deleted meanwhile says no pause line either.** #324 keeps today's line for `NotFound`, as item 7 said. But the line is as untrue there: a task the command followed and the runtime no longer knows has been deleted, and no pause will come. `NotFound` joins `Ended` (call the value what fits both). Add a case to `req_cli_005_a_refusal_because_the_task_ended_says_no_pause_line`. Every other refusal keeps the line.
+   - **And the second signal.** After `Ended`, the stage stays `PAUSE`, so a second signal takes the cancel branch (`Signals::stopped`, the `_` arm) and says `SIGNAL_CANCELLING` (or the anyway line) about a task that has ended or is gone. Once the pause is `Ended`, a later signal says no cancel line either, and sends nothing: the task's end is what the command reports. A unit test shows both signals silent.
 
 ## Answers to the questions of the request (019c items 1 to 6)
 
