@@ -10,6 +10,97 @@ A **step** is one round: mimlys builds a request, the model answers with one
 decision, mimlys checks it, and, if it is an action, runs it and records what
 came of it. The next step's request carries the result.
 
+## The examples on this page
+
+The examples use the scripted model, so that they run anywhere; with a model of your own the same
+commands apply. A script of decisions stands in for the model, one decision for each step, in
+order. A daemon is one process and keeps its place in the script from one command to the next
+(a command that is a process of its own starts the script again), so the configuration sets
+`serve = "on_demand"`: the first command starts the daemon (see [Running mimlys as a
+daemon](./running-as-a-daemon.md)), and the last example stops it. The script is the whole page's,
+and the tasks below take its decisions in turn: the first two are for the question, the next four
+for the plan-first task, and so on. The configuration also makes the profile ask before every
+`write_file`, so that a write waits for you (`approval_tools`).
+
+On Linux and macOS:
+
+```sh,tested
+mkdir -p mimlys-tryout/project
+printf 'Hello, wrold!\n' > mimlys-tryout/project/greeting.txt
+cat > mimlys-tryout/script.json <<'EOF'
+[
+  {"decision": "ask_user", "question": "Which file holds the greeting?"},
+  {"decision": "complete", "summary": "the answer was enough"},
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "fixed"},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "HELLO, WORLD!\n"}, "reason": "make it loud"},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, World!\n"}, "reason": "capitalise it"},
+  {"decision": "complete", "summary": "capitalised"},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "complete", "summary": "read it"},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello!\n"}, "reason": "shorten it"}
+]
+EOF
+cat > mimlys-tryout/try.toml <<EOF
+config_version = 2
+
+[runtime]
+data_dir = "$PWD/mimlys-tryout/data"
+serve = "on_demand"
+
+[backends.default]
+kind = "fake"
+script = "$PWD/mimlys-tryout/script.json"
+
+[policy.profiles.workspace]
+approval_tools = ["write_file"]
+EOF
+config=mimlys-tryout/try.toml
+```
+
+On Windows:
+
+```powershell,tested
+New-Item -ItemType Directory -Force mimlys-tryout\project | Out-Null
+[System.IO.File]::WriteAllText("$PWD\mimlys-tryout\project\greeting.txt", "Hello, wrold!`n")
+@'
+[
+  {"decision": "ask_user", "question": "Which file holds the greeting?"},
+  {"decision": "complete", "summary": "the answer was enough"},
+  {"decision": "plan", "steps": ["read the file", "fix it"]},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
+  {"decision": "complete", "summary": "fixed"},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "HELLO, WORLD!\n"}, "reason": "make it loud"},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, World!\n"}, "reason": "capitalise it"},
+  {"decision": "complete", "summary": "capitalised"},
+  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
+  {"decision": "complete", "summary": "read it"},
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello!\n"}, "reason": "shorten it"}
+]
+'@ | Set-Content -Encoding ascii mimlys-tryout\script.json
+@"
+config_version = 2
+
+[runtime]
+data_dir = '$PWD\mimlys-tryout\data'
+serve = "on_demand"
+
+[backends.default]
+kind = "fake"
+script = '$PWD\mimlys-tryout\script.json'
+
+[policy.profiles.workspace]
+approval_tools = ["write_file"]
+"@ | Set-Content -Encoding ascii mimlys-tryout\try.toml
+$config = 'mimlys-tryout\try.toml'
+```
+
+Each task is found by `task list`, which lists the newest first; a block that has a task to name
+reads its id into a variable, and the blocks after it use the variable.
+
 ## What your goal becomes
 
 The goal is the text you typed, of 1 to 4000 characters (mimlys refuses an
@@ -35,6 +126,27 @@ after its `run` has ended (a `run` without a terminal ends at the question),
 answer with `mimlys answer <task> <text>` from any terminal. While a `run`
 still holds the store, another terminal's `answer` is refused, naming that
 process ([Getting started](./getting-started.md)).
+
+The scripted model's first decision is a question. `run` with no terminal ends at the question
+and says how to answer; then answer it:
+
+On Linux and macOS:
+
+```sh,tested
+mimlys --config "$config" run "find the greeting" --scope mimlys-tryout/project
+asked=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+```
+
+On Windows:
+
+```powershell,tested
+mimlys --config $config run "find the greeting" --scope mimlys-tryout\project
+$asked = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+```
+
+```sh,tested,both-shells
+mimlys --config "$config" answer "$asked" "greeting.txt"
+```
 
 Where this is written: [Decisions, tools and observations](./reference/decisions-and-tools.md#one-decision-per-step),
 [the segments of a request](./maintainers/external-design.md#151-segments-in-order),
@@ -138,65 +250,8 @@ The gate is in the task's own record, not in the configuration or in the process
 across a restart, a recovery and `task resume`; a task that was halted while it waited is still
 gated when you resume it.
 
-The examples on this page use the scripted model, so that they run anywhere; with a model of your
-own the same commands apply. Make a folder with one file that has a spelling mistake, a script of
-decisions that stands in for the model (one decision per step, the first a plan), and a
-configuration of its own that points at both and keeps its tasks in that folder:
-
-On Linux and macOS:
-
-```sh,tested
-mkdir -p mimlys-tryout/project
-printf 'Hello, wrold!\n' > mimlys-tryout/project/greeting.txt
-cat > mimlys-tryout/script.json <<'EOF'
-[
-  {"decision": "plan", "steps": ["read the file", "fix it"]},
-  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
-  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
-  {"decision": "complete", "summary": "done"}
-]
-EOF
-cat > mimlys-tryout/try.toml <<EOF
-config_version = 2
-
-[runtime]
-data_dir = "$PWD/mimlys-tryout/data"
-
-[backends.default]
-kind = "fake"
-script = "$PWD/mimlys-tryout/script.json"
-EOF
-config=mimlys-tryout/try.toml
-```
-
-On Windows:
-
-```powershell,tested
-New-Item -ItemType Directory -Force mimlys-tryout\project | Out-Null
-[System.IO.File]::WriteAllText("$PWD\mimlys-tryout\project\greeting.txt", "Hello, wrold!`n")
-@'
-[
-  {"decision": "plan", "steps": ["read the file", "fix it"]},
-  {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
-  {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, world!\n"}, "reason": "fix the spelling"},
-  {"decision": "complete", "summary": "done"}
-]
-'@ | Set-Content -Encoding ascii mimlys-tryout\script.json
-@"
-config_version = 2
-
-[runtime]
-data_dir = '$PWD\mimlys-tryout\data'
-
-[backends.default]
-kind = "fake"
-script = '$PWD\mimlys-tryout\script.json'
-"@ | Set-Content -Encoding ascii mimlys-tryout\try.toml
-$config = 'mimlys-tryout\try.toml'
-```
-
-Now run the task with `--plan-first`. It waits for its plan, shows it, and says how to approve it.
-Then find the task (this folder holds one) and approve the plan:
+Now run a task with `--plan-first`. It waits for its plan, shows it, and says how to approve it.
+Then find the task and approve the plan:
 
 On Linux and macOS:
 
@@ -216,8 +271,9 @@ $task = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_i
 mimlys --config "$config" approve "$task" --note "go ahead"
 ```
 
-A task without `--plan-first`
-behaves as it always did, and its record has no `plan_first` key.
+The plan is approved, the task acts, and it waits for you again: the configuration asks before
+every `write_file` (see [How an action is checked](#how-an-action-is-checked)). A task without
+`--plan-first` behaves as it always did, and its record has no `plan_first` key.
 
 ## What reaches the model at each step
 
@@ -356,6 +412,41 @@ SIGTERM while the prompt waits, the process ends with exit code 0 within LIM-O1,
 the task stays `waiting_user`, and one line says how to decide later; a decision
 typed as the signal arrives is not applied.
 
+The plan-first task above waits for its write. `approve` runs the action at once, and the task goes
+on (the scripted model then says it is done):
+
+```sh,tested,both-shells
+mimlys --config "$config" approve "$task"
+```
+
+A second task, whose first proposal is a write, shows the rest. A `grant` adds a capability to one
+task, within the ceiling of your configuration, and prints its id; the approval the task waits
+for is then shown again under the new grants, because an approval is for one action under one set
+of grants. `revoke` takes the grant away. `reject` with a note sends the model back to propose
+again, and the second proposal is approved:
+
+On Linux and macOS:
+
+```sh,tested
+mimlys --config "$config" run "capitalise the greeting" --scope mimlys-tryout/project
+second=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+grant=$(mimlys --config "$config" --json grant "$second" tool replace_in_file | grep -o '"grant_id":"[^"]*"' | cut -d'"' -f4)
+```
+
+On Windows:
+
+```powershell,tested
+mimlys --config $config run "capitalise the greeting" --scope mimlys-tryout\project
+$second = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+$grant = (mimlys --config $config --json grant $second tool replace_in_file | ConvertFrom-Json).grant_id
+```
+
+```sh,tested,both-shells
+mimlys --config "$config" revoke "$second" "$grant"
+mimlys --config "$config" reject "$second" --note "not so loud"
+mimlys --config "$config" approve "$second"
+```
+
 **Confinement.** The built-in file tools work through one handle rooted at the
 task's private copy of your project; a symbolic link that leaves it does not
 open. `run_script` and `run_wasm` run in a separate process, `mimlys-worker`,
@@ -472,6 +563,48 @@ administrator's ceiling. `approve`, `reject` and `answer` continue a task that
 waits. `completed`, `failed` and `cancelled` are final: such a task cannot be
 resumed.
 
+A task given one step (`--steps 1`) halts when the step is used, and `task resume` with
+`--extend-steps` continues it:
+
+On Linux and macOS:
+
+```sh,tested
+mimlys --config "$config" run "read the greeting" --scope mimlys-tryout/project --steps 1
+halted=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+```
+
+On Windows:
+
+```powershell,tested
+mimlys --config $config run "read the greeting" --scope mimlys-tryout\project --steps 1
+$halted = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+```
+
+```sh,tested,both-shells
+mimlys --config "$config" task resume "$halted" --extend-steps 5
+```
+
+**Cancel.** `mimlys task cancel <task>` ends a task that has not finished, and nothing more is
+done for it. A task that waits for a write, as the next one does, is cancelled where it waits:
+
+On Linux and macOS:
+
+```sh,tested
+mimlys --config "$config" run "shorten the greeting" --scope mimlys-tryout/project
+last=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+```
+
+On Windows:
+
+```powershell,tested
+mimlys --config $config run "shorten the greeting" --scope mimlys-tryout\project
+$last = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+```
+
+```sh,tested,both-shells
+mimlys --config "$config" task cancel "$last"
+```
+
 **Fork.** To go on from where a finished task left off, start a new task
 from it:
 
@@ -501,6 +634,13 @@ the meantime, backs up what it will overwrite, asks, and writes.
 
 ```sh,tested,both-shells
 mimlys --config "$config" promote "$task" --patch
+```
+
+That ends the examples of this page. The daemon they started ends by itself after `daemon_idle`,
+and `daemon stop` ends it now:
+
+```sh,tested,both-shells
+mimlys --config "$config" daemon stop
 ```
 
 In order, a promotion:

@@ -251,6 +251,52 @@ action rolled back, an action that cannot be undone listed as of unknown outcome
 you. **`--detach` returns as soon as the task is running** and leaves it to the daemon, so it needs
 one: without a daemon it is refused, before anything is created.
 
+To pause such a task, give the scripted model a slow step first: each decision of this script takes
+six seconds, so the task is still running when the pause comes; it works on a folder of its own, because the task that
+the first example paused still holds the project. (The daemon reads the script when
+it starts, so the script is written before the daemon starts.)
+
+On Linux and macOS:
+
+```sh,tested
+mkdir -p mimlys-tryout/slow
+printf 'Hello, wrold!\n' > mimlys-tryout/slow/greeting.txt
+cat > mimlys-tryout/script.json <<'EOF'
+[
+  {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
+  {"raw": "{\"decision\":\"complete\",\"summary\":\"done\"}", "delay_ms": 6000}
+]
+EOF
+mimlys --config "$config" daemon start
+mimlys --config "$config" run "read the greeting" --scope mimlys-tryout/slow --detach
+slow=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+```
+
+On Windows:
+
+```powershell,tested
+New-Item -ItemType Directory -Force mimlys-tryout\slow | Out-Null
+[System.IO.File]::WriteAllText("$PWD\mimlys-tryout\slow\greeting.txt", "Hello, wrold!`n")
+@'
+[
+  {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
+  {"raw": "{\"decision\":\"complete\",\"summary\":\"done\"}", "delay_ms": 6000}
+]
+'@ | Set-Content -Encoding ascii mimlys-tryout\script.json
+mimlys --config $config daemon start
+mimlys --config $config run "read the greeting" --scope mimlys-tryout\slow --detach
+$slow = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+```
+
+`task pause` says that the step is in flight and that the request is taken when it has ended; the
+task pauses at its next boundary. `daemon stop` then waits for that boundary and lists the task it
+paused, with the command that resumes it:
+
+```sh,tested,both-shells
+mimlys --config "$config" task pause "$slow"
+mimlys --config "$config" daemon stop
+```
+
 ### What a daemon reads when it starts
 
 A daemon reads your configuration file and the value of each secret (`env:NAME`) **once, when it

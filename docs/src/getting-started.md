@@ -243,6 +243,26 @@ Get-Content mimlys-tryout\project\greeting.txt
 
 `--yes` answers the question for you (it is also what a script needs: without a terminal, `promote` does not ask). In your own work, run `mimlys promote <task>` alone and read the diff before you answer. The last line shows the project's file, now `Hello, world!`.
 
+To undo a promotion, `mimlys rollback <task> --promotion <id>` puts the backup back. The task's record holds the promotion's id (`task show` lists it); read it as the task's id was read, and reverse it (`--yes` answers its question, as above):
+
+On Linux and macOS:
+
+```sh,tested
+promotion=$(mimlys --config "$config" --json task show "$task" | grep -o '"promotion_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+mimlys --config "$config" rollback "$task" --promotion "$promotion" --yes
+cat mimlys-tryout/project/greeting.txt
+```
+
+On Windows:
+
+```powershell,tested
+$promotion = (mimlys --config $config --json task show $task | ConvertFrom-Json).promotions[0].promotion_id
+mimlys --config $config rollback $task --promotion $promotion --yes
+Get-Content mimlys-tryout\project\greeting.txt
+```
+
+The last line shows the project's file as it was, `Hello, wrold!`.
+
 If the task is not done, or your project moved on, [How a task runs](./how-a-task-runs.md) says what a task can end as and how to continue it.
 
 ## 8. Tidying up

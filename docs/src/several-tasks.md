@@ -165,6 +165,13 @@ mimlys --config "$config" events "$task" --follow
 ```
 
 
+`mimlys runtime reap` removes what a crash left in the registry. In a world where no runtime
+crashed, which is where these examples run, it says so, and that is what it should say:
+
+```sh,tested,both-shells
+mimlys --config "$config" runtime reap
+```
+
 ## With a daemon: the line
 
 A daemon runs one task at a time and puts the next ones in line. A task whose step failed (it is `running` in the store, and `task show` says it is stalled) is not one that runs, and holds no place. `mimlys task show <id>` of a task that waits says what it waits behind, and `mimlys status` lists the line. A client that closes does not stop its task. Ctrl-C in the client that follows it pauses the task at its next boundary. `mimlys daemon stop` pauses what runs, lists it, and resumes none: nothing resumes by itself.

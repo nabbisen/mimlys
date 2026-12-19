@@ -113,7 +113,13 @@ mimlys interpreters install javascript
 
 You need a Rust toolchain (version 1.97 or later, from [rustup.rs](https://rustup.rs)) and a C compiler (on Windows, the Visual Studio Build Tools), and the build takes a while: Wasmtime is large. `--locked` builds with the dependency versions this release was tested with; without it every dependency is resolved to whatever is newest on the day you install. `cargo` puts both programs in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin`), together.
 
-The second command installs the JavaScript interpreter that `run_script` uses: a pinned QuickJS build, downloaded and checked against its SHA-256 before it is stored under your data directory. (The archives do not hold it, so that nothing is downloaded behind your back; the demo does not need it.) `mimlys interpreters list` shows what is installed; offline, give the file with `--from FILE`.
+The second command installs the JavaScript interpreter that `run_script` uses: a pinned QuickJS build, downloaded and checked against its SHA-256 before it is stored under your data directory. (The archives do not hold it, so that nothing is downloaded behind your back; the demo does not need it.) `mimlys interpreters list` shows what is installed; offline, give the file with `--from FILE`. The file is the build's own module, `qjs-wasi.wasm`, which you already have (the book's tests put it in the folder they run in); it is checked against the same hash as a download:
+
+```sh,tested,both-shells
+mimlys interpreters list
+mimlys interpreters install javascript --from qjs-wasi.wasm
+mimlys interpreters list
+```
 
 ## What next
 

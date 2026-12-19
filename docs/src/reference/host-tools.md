@@ -502,6 +502,12 @@ is the read set above.
 
 ## What `toolchain list` shows
 
+```sh,tested,both-shells
+mimlys toolchain list
+```
+
+With a tool declared, and on a machine of your own, it looks like this:
+
 ```text
 read            /home/me/.cargo/bin
 read            /home/me/.rustup
@@ -567,6 +573,18 @@ nothing. Only an entry of the directory's own, with the wanted rights, counts:
 a directory that merely inherits the container's permission from a parent you
 granted reads `acl_not_applied` too, and `mimlys toolchain grant <path>` adds
 the entry it lacks.
+
+To see the two commands work without touching a folder of yours, make a folder of the example's
+own, grant it, list, and revoke it. On Linux and macOS the kernel takes the declared paths from
+the worker's specification, so both say `nothing to apply`; on Windows they add and remove the
+container's permission on that folder, and on no other:
+
+```sh,tested,both-shells
+mkdir tc
+mimlys toolchain grant tc --yes
+mimlys toolchain list
+mimlys toolchain revoke tc --yes
+```
 
 ### What a tool may do in the workspaces
 
