@@ -251,8 +251,9 @@ action rolled back, an action that cannot be undone listed as of unknown outcome
 you. **`--detach` returns as soon as the task is running** and leaves it to the daemon, so it needs
 one: without a daemon it is refused, before anything is created.
 
-To pause such a task, give the scripted model a slow step first: each decision of this script takes
-six seconds, so the task is still running when the pause comes. It works on a folder of its own, so
+To pause such a task, give the scripted model slow steps first: this script has five decisions of
+six seconds each, so the task is still running thirty seconds after it was started, and the pause
+comes well within that. It works on a folder of its own, so
 that it does not meet the task of the first example, which may still hold the project. (The daemon
 reads the script when it starts, so the script is written before the daemon starts.)
 
@@ -263,6 +264,9 @@ mkdir -p mimlys-tryout/slow
 printf 'Hello, wrold!\n' > mimlys-tryout/slow/greeting.txt
 cat > mimlys-tryout/script.json <<'EOF'
 [
+  {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
+  {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
+  {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
   {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
   {"raw": "{\"decision\":\"complete\",\"summary\":\"done\"}", "delay_ms": 6000}
 ]
@@ -279,6 +283,9 @@ New-Item -ItemType Directory -Force mimlys-tryout\slow | Out-Null
 [System.IO.File]::WriteAllText("$PWD\mimlys-tryout\slow\greeting.txt", "Hello, wrold!`n")
 @'
 [
+  {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
+  {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
+  {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
   {"raw": "{\"decision\":\"act\",\"tool\":\"read_file\",\"arguments\":{\"path\":\"greeting.txt\"}}", "delay_ms": 6000},
   {"raw": "{\"decision\":\"complete\",\"summary\":\"done\"}", "delay_ms": 6000}
 ]
