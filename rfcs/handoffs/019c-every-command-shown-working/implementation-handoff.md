@@ -1,6 +1,6 @@
 # Handoff 019c — One way to mark a block; every command shown working (release 0.16, phase 2)
 
-**Status (2026-12-19):** items 1 to 6 reviewed: the stack #323 to #328 lands after 019c-8, below. Item 7 reviewed, Go (#324).
+**Status (2026-12-19):** items 1 to 8 landed: item 7 at `542b3fc` (#324), item 8 at `1783d8f` (#329), and the stack #323 to #328 with 019c-8's items 1 to 7 at `8f9b8f8`. Open: 019c-9, below (four small points).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decision 5 (1.0 condition 4). **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14. Phase 1 is done: 019a and 019b have landed.
 
@@ -145,7 +145,7 @@ Run each alone, and report what fails:
 
 ## After review: 019c-8 (the stack's fixes before it lands)
 
-**Status (2026-12-19):** open. **From.** The review of 019c items 1 to 6 (`.git-exclude/reviewed/handoff-019c/README.md`). The stack #323, #325, #326, #327 and #328 is sound, and it lands as one fast-forward to its top once these are done and CI is green on every job. Item 7 (#324) is reviewed apart and lands on its own.
+**Status (2026-12-19):** landed (`1783d8f`, `8f9b8f8`); review `.git-exclude/reviewed/handoff-019c-8/README.md`. **From.** The review of 019c items 1 to 6 (`.git-exclude/reviewed/handoff-019c/README.md`). The stack #323, #325, #326, #327 and #328 is sound, and it lands as one fast-forward to its top once these are done and CI is green on every job. Item 7 (#324) is reviewed apart and lands on its own.
 
 **First: rebase the stack onto `f47e80f`** (Wasmtime 50.0.5, which turns the audit green). `Cargo.toml` and `Cargo.lock` conflict, because the `pulldown-cmark` line sits beside the Wasmtime pins: keep the pins at `=50.0.5` and add `pulldown-cmark` and `unicase` alone. The fixes may go into the PR each belongs to, or on top as commits of their own: your choice. Say which.
 
@@ -185,3 +185,17 @@ Run each alone, and report what fails:
 
 - **The review request** at `.git-exclude/review-requests/019c-8-the-stacks-fixes/README.md`: each item with what changed, the stack's heads after the rebase, CI on the top of the stack (every job, every skip line against its baseline), and `check (windows-latest)`'s time.
 - **Open PRs and branches** named, with why each is open.
+
+## After review: 019c-9 (four small points after the stack landed)
+
+**Status (2026-12-19):** open. **From.** The review of 019c-8 (`.git-exclude/reviewed/handoff-019c-8/README.md`). The 019c stack and 019c-8 have landed. None of these is a defect in what the product does: (a) is a sentence that teaches a wrong reason, and (b), (c) and (d) make a guard say what its name says. For the agent; one PR, on `main`.
+
+(a) **The reason `revoke` voids the waiting request** (`how-a-task-runs.md`, "How an action is checked", the second task). The page says the waiting approval "was for one action under the grants in force when it was asked, so it is void". That reason covers any change of the grants, but a revoke of a grant the action did **not** use asks the request again (external design §16.2: "a request asked again because the grant set changed (a grant, or a revoke of a grant the action did not use)"), and only a revoke of a grant the action **used** withdraws it (`grant_revoked`). Say the true reason: the write needed the grant that was taken away, so its request is withdrawn, and the task goes on without the write. Do not add a block for the other case.
+
+(b) **The page runner only in `book-blocks-run`, held by a rule** (`ci.yml`, `book_blocks.rs`). The jobs `rosetta` and `msrv` also run `cargo test --workspace` and so the page runner. Give them the same `--skip` (each with the comment's reason, or one comment that the others name). Then widen `req_eng_009_the_page_runner_runs_in_its_own_job_only`: **every** `cargo test` line of `ci.yml` outside `book-blocks-run` carries the skip, and `book-blocks-run`'s carries none, so that a job added later cannot run the pages without the test saying so. Mutation: the skip taken out of the `msrv` job.
+
+(c) **`daemon_served.rs:832`** (`req_sec_016_a_request_from_the_daemons_own_tree_is_refused_and_recorded`) runs on Windows and reads the error from the start of the stream (`said.starts_with("error (denied): ")`). Read it through `common::error_line`, or, if a log line cannot come before it, say why in one comment there, as for the reads left in item 7.
+
+(d) **The mdbook version the reader's options were checked against** (`tests/book/mod.rs`, the comment of 019c-8's answer 5). Add a test that the mdbook version `.github/workflows/book.yml` installs is the version the comment names, so that a bump of mdbook fails until its options are checked again and both are moved together. Read the version from the workflow's text, as the workflow test reads `ci.yml`. Mutation: the workflow's version changed.
+
+**Return.** `.git-exclude/review-requests/019c-9-four-small-points/README.md`: the diff, the three mutations and their output, and the skip lines of the four `check` jobs against the baselines. Name the times of `rosetta` and `msrv` before and after.
