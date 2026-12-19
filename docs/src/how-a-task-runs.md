@@ -409,7 +409,7 @@ Before you decide you can see every argument in full: `[v]iew` at the prompt, or
 long to name on the card is refused before it is recorded (`arguments_do_not_fit`).
 An approval is for that one action under the grants in force when you gave it: if
 the grants changed before it ran, the approval is void and the action does not
-run. `mimlys approve <task> --note "…"` adds a note of yours, at most 500 characters, which the
+run. **A card answers only itself:** a key at the prompt decides the request the card showed, so if another terminal grants while you read it, the request is asked again under the new grants, and your key decides nothing: the prompt says `the request was asked again: here it is as it stands now` and shows the new card (a plan replaced meanwhile says `the plan was replaced: here is the new one`); if another terminal decided it, the prompt follows the task and says nothing of a decision it did not make. From a script, `mimlys approve <task> --approval <id>` (or `--plan <version>`) does the same: it is refused, with the error kind `state`, if that is no longer what waits. `mimlys approve <task> --note "…"` adds a note of yours, at most 500 characters, which the
 model reads with the action's result as your own words (`approval_note`), as a rejection's note is
 `rejection_note`. Rejecting continues the task, or halts it with `--halt` (or with
 `on_reject = "halt"` in the profile). At the prompt, `r` does what the profile's
