@@ -14,25 +14,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    let mut root = None;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--root" => match args.next() {
-                Some(dir) => root = Some(PathBuf::from(dir)),
-                None => {
-                    eprintln!("usage: scripts/check-book-blocks.sh [--root DIR]");
-                    return ExitCode::from(2);
-                }
-            },
-            // The flags of a test run (`cargo test -- --nocapture`) are not the check's.
-            flag if flag.starts_with("--") && root.is_none() => {}
-            _ => {
-                eprintln!("usage: scripts/check-book-blocks.sh [--root DIR]");
-                return ExitCode::from(2);
-            }
-        }
-    }
+    let Ok(root) = book::check_args(std::env::args().skip(1)) else {
+        eprintln!("usage: scripts/check-book-blocks.sh [--root DIR]");
+        return ExitCode::from(2);
+    };
     let root = root.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
     if !root.join("docs/src/SUMMARY.md").is_file() && !root.join("README.md").is_file() {
         // A source tree without the book (a packaged crate carries only its own directory).

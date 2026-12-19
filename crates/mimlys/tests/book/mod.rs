@@ -1537,6 +1537,28 @@ impl Checked {
     }
 }
 
+/// What the check's command line says: the root to check (`--root DIR`), or none. `Err` is a command
+/// line that is wrong. The flags of a test run are not the check's and are read past, with the value
+/// that some of them take (`cargo test ... -- --skip NAME --test-threads 1`): CI runs this target with the
+/// `--skip` that its other tests are given (handoff 019c-8, item 3).
+pub fn check_args(args: impl IntoIterator<Item = String>) -> Result<Option<PathBuf>, ()> {
+    let mut args = args.into_iter();
+    let mut root = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--root" => root = Some(PathBuf::from(args.next().ok_or(())?)),
+            // The libtest flags that take their value as the next word.
+            "--skip" | "--test-threads" | "--format" | "--color" | "--logfile"
+            | "--report-time" | "--ensure-time" | "--shuffle-seed" | "-Z" => {
+                args.next().ok_or(())?;
+            }
+            flag if flag.starts_with('-') && root.is_none() => {}
+            _ => return Err(()),
+        }
+    }
+    Ok(root)
+}
+
 /// Checks the book at `root`.
 pub fn check(root: &Path) -> Checked {
     let mut out = Checked::default();

@@ -130,6 +130,31 @@ fn verdict(scratch: &Path, page: &[u8], header: &[u8]) -> Result<String, String>
     }
 }
 
+/// REQ-ENG-009 (handoff 019c-8, item 3): the check's command line is its own (`--root DIR`), and the
+/// flags of a test run are read past with their values: CI runs this target with the `--skip NAME` that
+/// the other tests of the run are given, and a word that was no flag's value made the check refuse the run.
+/// (`mutation: a flag's value taken for a word of the check's own`)
+#[test]
+fn req_eng_009_the_checks_command_line_reads_past_the_flags_of_a_test_run() {
+    let words = |line: &[&str]| book::check_args(line.iter().map(|w| (*w).to_owned()));
+    assert_eq!(words(&[]), Ok(None));
+    assert_eq!(words(&["--nocapture"]), Ok(None));
+    assert_eq!(
+        words(&["--skip", "req_eng_009_the_tested_blocks_of_every_page_run"]),
+        Ok(None)
+    );
+    assert_eq!(words(&["--test-threads", "1", "--quiet"]), Ok(None));
+    assert_eq!(words(&["--root", "dir"]), Ok(Some(PathBuf::from("dir"))));
+    assert_eq!(
+        words(&["--skip", "x", "--root", "dir"]),
+        Ok(Some(PathBuf::from("dir")))
+    );
+    // What is wrong: a word of no flag, a `--root` with no directory, a `--skip` with no name.
+    assert_eq!(words(&["stray"]), Err(()));
+    assert_eq!(words(&["--root"]), Err(()));
+    assert_eq!(words(&["--skip"]), Err(()));
+}
+
 /// REQ-ENG-009: every fixture page is judged as its verdict lines say, with the check's own
 /// reasons and no other; two also with CRLF line ends; every structure as its `expect` says; and
 /// every language the check allows has a fixture that passes.
