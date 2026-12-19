@@ -774,6 +774,15 @@ fn inside(what: &str, from: usize) -> String {
 impl Reader {
     fn walk(&mut self) {
         let (text, offs) = Offsets::of(&self.lines);
+        // The options of mdbook 0.5.4 (the version CI installs, `.github/workflows/book.yml`), so that this
+        // reader sees the structure of a page as the book's renderer does (handoff 019c-8, answer 5).
+        // They were found by running that version on a page that uses each syntax, and reading the HTML
+        // it wrote (the source of mdbook was not read): tables, footnotes (the `[^1]` form, not the old
+        // `^[inline]` one), strikethrough, task lists, heading attributes (`{#id .class}`), GFM
+        // (a block quote's `[!NOTE]` tag) and definition lists are on; superscript, subscript, math,
+        // wiki links, the metadata blocks (`---` and `+++`) and container extensions (`:::`) are off. The two
+        // lists match. Smart punctuation is also on in mdbook; it changes the text of a rendering (quotes,
+        // dashes, ellipses), never a block's shape, and a command block's text is code, so it is left off here.
         let mut opts = Options::empty();
         opts.insert(Options::ENABLE_TABLES);
         opts.insert(Options::ENABLE_FOOTNOTES);
