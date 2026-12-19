@@ -141,7 +141,7 @@ On Windows:
 
 ```powershell,tested
 mimlys --config $config run "find the greeting" --scope mimlys-tryout\project
-$asked = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+$asked = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
 ```
 
 ```sh,tested,both-shells
@@ -264,7 +264,7 @@ On Windows:
 
 ```powershell,tested
 mimlys --config $config run "fix the spelling in greeting.txt" --scope mimlys-tryout\project --plan-first
-$task = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+$task = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
 ```
 
 ```sh,tested,both-shells
@@ -437,7 +437,7 @@ On Windows:
 
 ```powershell,tested
 mimlys --config $config run "capitalise the greeting" --scope mimlys-tryout\project
-$second = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+$second = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
 $grant = (mimlys --config $config --json grant $second tool replace_in_file | ConvertFrom-Json).grant_id
 ```
 
@@ -577,7 +577,7 @@ On Windows:
 
 ```powershell,tested
 mimlys --config $config run "read the greeting" --scope mimlys-tryout\project --steps 1
-$halted = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+$halted = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
 ```
 
 ```sh,tested,both-shells
@@ -598,7 +598,7 @@ On Windows:
 
 ```powershell,tested
 mimlys --config $config run "shorten the greeting" --scope mimlys-tryout\project
-$last = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+$last = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
 ```
 
 ```sh,tested,both-shells

@@ -285,7 +285,7 @@ New-Item -ItemType Directory -Force mimlys-tryout\slow | Out-Null
 '@ | Set-Content -Encoding ascii mimlys-tryout\script.json
 mimlys --config $config daemon start
 mimlys --config $config run "read the greeting" --scope mimlys-tryout\slow --detach
-$slow = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+$slow = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
 ```
 
 `task pause` says that the step is in flight and that the request is taken when it has ended; the

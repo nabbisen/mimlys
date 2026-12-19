@@ -235,7 +235,7 @@ On Windows:
 
 ```powershell,tested
 $config = 'mimlys-tryout\try.toml'
-$task = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+$task = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
 mimlys --config $config promote $task --patch
 mimlys --config $config promote $task --yes
 Get-Content mimlys-tryout\project\greeting.txt

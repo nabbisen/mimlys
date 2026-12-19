@@ -155,7 +155,7 @@ On Windows:
 
 ```powershell,tested
 mimlys --config $config run "fix the spelling in greeting.txt" --scope mimlys-tryout\project
-$task = @(mimlys --config $config --json task list | ConvertFrom-Json)[0].task_id
+$task = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
 ```
 
 ```sh,tested,both-shells
