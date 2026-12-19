@@ -1,6 +1,6 @@
 # Handoff 019h — A decision names what it answers (release 0.16)
 
-**Status (2026-12-19):** open.
+**Status (2026-12-20):** landed at `eb5ffc6` (#331; review `.git-exclude/reviewed/handoff-019h/README.md`). Open: 019h-2, below.
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), Amendment 1, decision 10. **From.** A partner's letter of 2026-12-19, confirmed against the code at `986ac42`. The owner sent our reply, which commits this to 0.16. It does not depend on 019c-9, and the two can go side by side: they touch different files, except `CHANGELOG.md`.
 
@@ -65,3 +65,34 @@ Run each alone, and report it with its diff and its output:
 - what holds the comparison and the decision together (item 1);
 - the four mutations and their output;
 - CI on the head, with the skip lines of the four `check` jobs, Rosetta and the minimum Rust version against the baselines (not served 28, 28, 21, 25; skipped tests 0, 0, 0, 2, Rosetta 0, minimum Rust version 0; other skips 0, 0, 0, 2).
+
+## After review: 019h-2 (a key that decided nothing says so; a name of the other kind is `state`)
+
+**Status (2026-12-20):** open. **From.** The review of 019h (`.git-exclude/reviewed/handoff-019h/README.md`). External design §10.4 is amended first: its first two bullets. For the agent; one PR, on `main`.
+
+1. **A name of the other kind is `state`, not `invalid_request`** (`control.rs`, `answering_fits`).
+   - **The case.** A person reads plan card v1. Another terminal approves the plan, and the task runs and proposes an action that waits for approval. The person's key then sends `plan_version` 1 while the task waits for an approval. Today that is `invalid_request`, which `refusal()` does not read again, so the command ends with an error where it should go on. The fault is the spec's (§10.4 said "the one that fits what the task waits for"); it is amended.
+   - Only **both** fields at once stays `invalid_request`. A name of the kind the task does not wait for now is `NotPending` (`state`), with the detail of what waits now, like any other name that is not pending.
+   - Test: the case above, embedded through the runtime (unit) and through the prompt with a daemon. Mutation: the cross-kind arm kept as `invalid_request`.
+2. **A key that decided nothing says so** (`follow.rs`; answers the agent's question 2).
+   - Today, when the refused request is not asked again, nothing is said: the person pressed `a`, then sees a different card, or the task go on, and may think the key counted. If the other place rejected, they believe they approved.
+   - After a `NotPending` refusal, when no card waits for the same action (or no new plan version waits), say one line before anything else: `your key decided nothing: that request is no longer pending` (or `…: that plan is no longer pending`; the words are yours, and they must say both facts). Then go on as today.
+   - Do not say who decided or how: the follower does not know it (a revoke can withdraw, a cancel can end), and the store records it.
+   - `the request was asked again` stays for the same action, as built.
+   - Test: the "decided elsewhere" test now asserts the new line once, and still that no line claims a decision. A new test covers a request decided elsewhere followed by a card of another action: the new line, then that card, and not `asked again`. Mutation: the new line removed.
+3. **`revoke`'s short prefix matches `--approval`'s** (`commands/revoke.rs`, `resolve_grant`; answers the agent's question 5).
+   - A prefix of fewer than four characters says `no active grant starts with ab` (`not_found`), which can be untrue.
+   - Make it `invalid_request` with the remedy, in `--approval`'s words. Share the one helper if it fits.
+   - Test and mutation, as for the flag's.
+4. **The book and the CHANGELOG.**
+   - `how-a-task-runs.md` ("A card answers only itself") and `cli.md`: the new line, and the `state` refusal for a name of the other kind.
+   - **Edit the two 019h lines** in `CHANGELOG.md` `[Unreleased]` rather than adding new ones: they describe 0.16's behaviour, which no release has shipped yet. Remove "says nothing of a decision it did not make", and "and the one that fits what the task waits for, or `invalid_request` naming the field". Add one Fixed line for `revoke`'s prefix.
+   - Read the CHANGELOG's diff from line 1.
+
+**Answers to the other questions of 019h's request.**
+- **(1) The prompt's tests, served only:** enough. No seam.
+- **(3) The refusal kept across a `running` re-read:** right. With item 2 the rule is: the first card or end that follows the refusal gets one of the two lines.
+- **(4) `pending` as the record's object:** keep it; one shape with `task show --json`.
+- **(6) The message names the id:** fine.
+
+**Return.** `.git-exclude/review-requests/019h-2-a-key-that-decided-nothing/README.md`: the diff's map, the mutations with their output, and CI on the head with the skip lines against the baselines.
