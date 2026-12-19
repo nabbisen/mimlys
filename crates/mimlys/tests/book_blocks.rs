@@ -525,11 +525,11 @@ fn req_eng_009_a_grant_in_the_book_adds_what_the_task_lacks() {
 /// The test that runs every page of the book, by its name.
 const EVERY_PAGE: &str = "req_eng_009_the_tested_blocks_of_every_page_run";
 
-/// REQ-ENG-009 (handoff 019c-8, item 3): the test that runs every page runs once for each platform, in
-/// `book-blocks-run`, and the `check` job skips it by name in its workspace run and in its served run (a
-/// runtime skip would be counted in the skip lines). The job `book-blocks-run` does not skip it. The name in
-/// the workflow is the test's own.
-/// (`mutation: the skip taken out of the check job's workspace run, or put into book-blocks-run`)
+/// REQ-ENG-009 (handoff 019c-8, item 3; 019c-9, point b): the test that runs every page runs once for each
+/// platform, in `book-blocks-run`. Every `cargo test` line of `ci.yml` outside that job (the `check` job's two
+/// runs, `rosetta`, `msrv` and the rest) skips it by name (a runtime skip would be counted in the skip
+/// lines), and `book-blocks-run` skips nothing. The name in the workflow is the test's own.
+/// (`mutation: the skip taken out of the msrv job, or put into book-blocks-run`)
 #[test]
 fn req_eng_009_the_page_runner_runs_in_its_own_job_only() {
     let Some(root) = repository() else {
@@ -577,25 +577,95 @@ fn req_eng_009_the_page_runner_runs_in_its_own_job_only() {
             .map(|l| l.trim().to_owned())
             .collect::<Vec<_>>()
     };
-    let check = runs(job("check"));
-    for (what, wanted) in [
-        ("the workspace run", "cargo test --workspace"),
-        ("the served run", "MIMLYS_TEST_SERVED=1 cargo test"),
+    // The rule: every `cargo test` line of the workflow outside `book-blocks-run` carries the skip, so that a
+    // job added later cannot run the pages without this test saying so.
+    let mut held = 0;
+    for (key, lines) in &jobs {
+        if key == "book-blocks-run" {
+            continue;
+        }
+        for line in runs(lines) {
+            assert!(
+                line.contains(&skip),
+                "the job {key} runs `cargo test` without `{skip}` (the pages run in book-blocks-run alone): {line}"
+            );
+            held += 1;
+        }
+    }
+    // The jobs that run the whole suite are among those held (a rule that read no line would hold nothing).
+    for (what, key, wanted) in [
+        ("the workspace run", "check", "cargo test --workspace"),
+        ("the served run", "check", "MIMLYS_TEST_SERVED=1 cargo test"),
+        ("the Rosetta run", "rosetta", "cargo test --workspace"),
+        (
+            "the run of the minimum Rust version",
+            "msrv",
+            "cargo test --workspace",
+        ),
     ] {
-        let line = check
-            .iter()
-            .find(|l| l.contains(wanted))
-            .unwrap_or_else(|| panic!("the check job has no line of {what} ({wanted})"));
         assert!(
-            line.contains(&skip),
-            "the check job's {what} does not skip {EVERY_PAGE} (`{skip}`): {line}"
+            runs(job(key)).iter().any(|l| l.contains(wanted)),
+            "the job {key} has no line of {what} ({wanted})"
         );
     }
+    assert!(
+        held >= 4,
+        "only {held} line(s) of `cargo test` read outside book-blocks-run"
+    );
     let own = runs(job("book-blocks-run"));
     assert!(
         own.iter().any(|l| l.contains("--test book_blocks"))
             && own.iter().all(|l| !l.contains("--skip")),
         "book-blocks-run must run the whole of book_blocks and skip nothing: {own:?}"
+    );
+}
+
+/// REQ-ENG-009 (handoff 019c-9, point d): the mdbook version the workflows install is the one the reader's
+/// options were checked against (`book::MDBOOK_CHECKED`, named in the comment of `Reader::walk`). A bump of
+/// mdbook fails here until its options are checked again, and the workflow and the constant move together.
+/// Every `cargo install mdbook --version V` of `book.yml` and `ci.yml` is read, and `book.yml` has one.
+/// (`mutation: the version in book.yml changed`)
+#[test]
+fn req_eng_009_the_mdbook_version_the_workflows_install_is_the_one_the_readers_options_were_checked_against()
+ {
+    let name = "req_eng_009_the_mdbook_version_the_workflows_install_is_the_one_the_readers_options_were_checked_against";
+    let Some(root) = repository() else {
+        common::skip(name, "the workflows are not in this source tree");
+        return;
+    };
+    let mut in_book = 0;
+    for file in ["book.yml", "ci.yml"] {
+        let Ok(text) = std::fs::read_to_string(root.join(".github/workflows").join(file)) else {
+            common::skip(name, "the workflows are not in this source tree");
+            return;
+        };
+        for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+            if let Some(at) = line.find("cargo install mdbook --version ") {
+                let version = line[at + "cargo install mdbook --version ".len()..]
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default();
+                assert_eq!(
+                    version,
+                    book::MDBOOK_CHECKED,
+                    ".github/workflows/{file} installs mdbook {version}, and the reader's options were checked against {}: check them again (the comment in tests/book/mod.rs says how) and move both",
+                    book::MDBOOK_CHECKED
+                );
+                if file == "book.yml" {
+                    in_book += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        in_book > 0,
+        ".github/workflows/book.yml installs no mdbook (`cargo install mdbook --version V`)"
+    );
+    assert!(
+        include_str!("book/mod.rs")
+            .contains(&format!("The options of mdbook {}", book::MDBOOK_CHECKED)),
+        "the comment of Reader::walk does not name mdbook {}",
+        book::MDBOOK_CHECKED
     );
 }
 
