@@ -32,7 +32,7 @@ GitHub's "Resolve conflicts" merges, and so does "Update branch" where GitHub of
 2. **A change of design goes through an RFC:** see [rfcs/README.md](./rfcs/README.md).
 3. **Open a pull request.** Every change is reviewed by the architect.
 4. **History stays linear:** rebase on `main`; no merge commits.
-5. **CI must pass.** A command block in the README or in the book's pages for new users follows §22.3 of the external design.
+5. **CI must pass.** A command block in the README or in any page of the book follows §22.3 of the external design.
 
 ## Where the rules live
 

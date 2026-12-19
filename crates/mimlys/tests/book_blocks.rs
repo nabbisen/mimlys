@@ -393,13 +393,13 @@ fn repository() -> Option<PathBuf> {
     root.join("docs/src/SUMMARY.md").is_file().then_some(root)
 }
 
-/// REQ-ENG-009: every `tested` block of the pages for new users runs, in order, in a world of its
+/// REQ-ENG-009: every `tested` block of every page runs, in order, in a world of its
 /// own, and exits 0.
 #[test]
-fn req_eng_009_the_tested_blocks_of_the_pages_for_new_users_run() {
+fn req_eng_009_the_tested_blocks_of_every_page_run() {
     let Some(root) = repository() else {
         common::skip(
-            "req_eng_009_the_tested_blocks_of_the_pages_for_new_users_run",
+            "req_eng_009_the_tested_blocks_of_every_page_run",
             "the book is not in this source tree",
         );
         return;
@@ -418,7 +418,45 @@ fn req_eng_009_the_tested_blocks_of_the_pages_for_new_users_run() {
     println!("{ran} tested block(s) ran on this platform");
     assert!(
         ran > 0,
-        "no tested block ran: the pages for new users have none for this platform, or none was read"
+        "no tested block ran: the pages have none for this platform, or none was read"
+    );
+}
+
+/// REQ-ENG-009 (handoff 019c-8, item 2): the address the install page gives for the interpreter's file is
+/// the pin's, so that the page cannot go stale. Every address of the interpreter's project that the
+/// page writes must be exactly the pinned one, and the page must write it at least once.
+#[test]
+fn req_eng_009_the_install_page_gives_the_pinned_address_of_the_interpreters_file() {
+    let Some(root) = repository() else {
+        common::skip(
+            "req_eng_009_the_install_page_gives_the_pinned_address_of_the_interpreters_file",
+            "the book is not in this source tree",
+        );
+        return;
+    };
+    let pin = mimlys_exec::interpreters::pinned("javascript")
+        .expect("the javascript interpreter is pinned")
+        .url;
+    let page =
+        std::fs::read_to_string(root.join("docs/src/install.md")).expect("docs/src/install.md");
+    let origin = "https://github.com/quickjs-ng/";
+    let mut seen = 0;
+    for (at, _) in page.match_indices(origin) {
+        let end = page[at..]
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '`' | ')' | '>' | '"' | '\'' | ',' | ';')
+            })
+            .map_or(page.len(), |n| at + n);
+        let address = page[at..end].trim_end_matches('.');
+        assert_eq!(
+            address, pin,
+            "docs/src/install.md gives an address for the interpreter's file that is not the pinned one"
+        );
+        seen += 1;
+    }
+    assert!(
+        seen > 0,
+        "docs/src/install.md does not give the address of the interpreter's file"
     );
 }
 
