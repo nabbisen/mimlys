@@ -432,9 +432,9 @@ capability to that one task, within the ceiling of your configuration, and print
 `write_file`, which the profile does not hold, so the task may now propose a write (and the
 configuration makes the profile ask before one). `task resume` starts the task, and it waits for your
 approval of its first write. `reject` with a note sends the model back to propose again, and the
-second proposal waits as well. `revoke` takes the grant away: the approval that waits was for one
-action under the grants in force when it was asked, so it is void, the task goes on without the
-write, and the greeting stays as it was.
+second proposal waits as well. `revoke` takes the grant away: the write needed the grant that was
+taken away, so the request that waits for it is withdrawn, the task goes on without the write, and the
+greeting stays as it was.
 
 On Linux and macOS:
 
