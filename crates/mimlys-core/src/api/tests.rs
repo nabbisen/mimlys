@@ -49,7 +49,7 @@ fn create_everything() -> CreateTask {
     }
 }
 
-use crate::ids::{SnapshotId, TaskId};
+use crate::ids::{ApprovalId, SnapshotId, TaskId};
 
 /// One request of every kind, with every optional argument present.
 fn every_request() -> Vec<Request> {
@@ -81,11 +81,15 @@ fn every_request() -> Vec<Request> {
         Request::ApproveAction {
             task_id,
             note: Some("fine".into()),
+            approval_id: Some(ApprovalId::new(&ids)),
+            plan_version: None,
         },
         Request::RejectAction {
             task_id,
             note: Some("no".into()),
             halt: Some(true),
+            approval_id: None,
+            plan_version: Some(2),
         },
         Request::AnswerQuestion {
             task_id,
@@ -272,6 +276,20 @@ fn req_arch_004_every_error_means_the_same_after_a_round_trip() {
             restore_error: Some("disk full".into()),
             restore_hint: "mimlys rollback t --promotion p".into(),
         },
+        RuntimeError::NotPending {
+            named: "approval 018f0000-0000-7000-8000-000000000001".into(),
+            state: "waiting_user".into(),
+            pending: Some(crate::task::PendingItem::Plan { version: 2 }),
+            approval_id: None,
+            plan_version: Some(2),
+        },
+        RuntimeError::NotPending {
+            named: "plan version 1".into(),
+            state: "running".into(),
+            pending: None,
+            approval_id: None,
+            plan_version: None,
+        },
         RuntimeError::Backend(BackendError::Timeout),
         RuntimeError::Backend(BackendError::Unavailable {
             detail: "connection refused".into(),
@@ -291,6 +309,43 @@ fn req_arch_004_every_error_means_the_same_after_a_round_trip() {
         assert_eq!(read.to_string(), error.to_string());
         assert_eq!(read.kind(), error.kind());
     }
+}
+
+/// REQ-APR-007 (external design §10.4): a decision that names nothing is the request it was before
+/// 0.16, byte for byte (no `approval_id`, no `plan_version`), so that an older reader of the wire
+/// sees nothing new; a decision that names one carries it, and reads back as it was. A frame of
+/// 0.15, which has neither key, reads as a decision that names nothing.
+///
+/// Mutation: `skip_serializing_if` removed from the two fields, so that a decision that names
+/// nothing writes `null` keys.
+#[test]
+fn req_apr_007_a_decision_that_names_nothing_has_no_name_on_the_wire() {
+    let ids = ids();
+    let task_id = TaskId::new(&ids);
+    let plain = Request::ApproveAction {
+        task_id,
+        note: None,
+        approval_id: None,
+        plan_version: None,
+    };
+    let value = serde_json::to_value(&plain).unwrap();
+    assert!(value.get("approval_id").is_none(), "{value}");
+    assert!(value.get("plan_version").is_none(), "{value}");
+    let named = Request::RejectAction {
+        task_id,
+        note: None,
+        halt: None,
+        approval_id: Some(ApprovalId::new(&ids)),
+        plan_version: None,
+    };
+    let value = serde_json::to_value(&named).unwrap();
+    assert!(value.get("approval_id").is_some(), "{value}");
+    assert!(value.get("plan_version").is_none(), "{value}");
+    let back: Request = serde_json::from_value(value).unwrap();
+    assert_eq!(back, named);
+    // A request of 0.15: the keys are not there.
+    let old = serde_json::json!({"request": "approve_action", "task_id": task_id, "note": null});
+    assert_eq!(serde_json::from_value::<Request>(old).unwrap(), plain);
 }
 
 /// A response answers the id that was sent.

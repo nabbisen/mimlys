@@ -19,14 +19,33 @@ pub(super) fn by_the_verb(h: &Harness, request: Request) -> Result<Reply, Runtim
         }
         Request::PauseTask { task_id } => Reply::Task(Box::new(r.pause_task(s, task_id)?)),
         Request::CancelTask { task_id } => Reply::Task(Box::new(r.cancel_task(s, task_id)?)),
-        Request::ApproveAction { task_id, note } => {
-            Reply::Task(Box::new(r.approve_action(s, task_id, note)?))
+        Request::ApproveAction {
+            task_id,
+            note,
+            approval_id,
+            plan_version,
+        } => {
+            let answering = Answering {
+                approval_id,
+                plan_version,
+            };
+            Reply::Task(Box::new(r.approve_action(s, task_id, note, answering)?))
         }
         Request::RejectAction {
             task_id,
             note,
             halt,
-        } => Reply::Task(Box::new(r.reject_action(s, task_id, note, halt)?)),
+            approval_id,
+            plan_version,
+        } => {
+            let answering = Answering {
+                approval_id,
+                plan_version,
+            };
+            Reply::Task(Box::new(
+                r.reject_action(s, task_id, note, halt, answering)?,
+            ))
+        }
         Request::AnswerQuestion { task_id, answer } => {
             Reply::Task(Box::new(r.answer_question(s, task_id, &answer)?))
         }
@@ -175,6 +194,8 @@ pub(super) fn scenario(
             Request::ApproveAction {
                 task_id: id,
                 note: Some("fine".into()),
+                approval_id: None,
+                plan_version: None,
             },
         ),
     );
@@ -259,6 +280,8 @@ pub(super) fn scenario(
                 task_id: other,
                 note: None,
                 halt: Some(true),
+                approval_id: None,
+                plan_version: None,
             },
         ),
     );

@@ -109,6 +109,14 @@ pub enum Command {
         /// A note for the model, in your own words.
         #[arg(long, value_name = "TEXT")]
         note: Option<String>,
+        /// Answer only this approval request (its id, or a prefix of four characters or more, as
+        /// `task show --json` gives it); refused, deciding nothing, if it is no longer pending.
+        #[arg(long, value_name = "ID", conflicts_with = "plan")]
+        approval: Option<String>,
+        /// Answer only this version of a plan-first task's plan; refused, deciding nothing, if it
+        /// is no longer the plan that waits.
+        #[arg(long, value_name = "VERSION", conflicts_with = "approval")]
+        plan: Option<u32>,
         /// Return when the task is running, without following it (a daemon runs it; it needs one).
         #[arg(long)]
         detach: bool,
@@ -123,6 +131,14 @@ pub enum Command {
         /// Halt the task instead of continuing.
         #[arg(long)]
         halt: bool,
+        /// Answer only this approval request (its id, or a prefix of four characters or more, as
+        /// `task show --json` gives it); refused, deciding nothing, if it is no longer pending.
+        #[arg(long, value_name = "ID", conflicts_with = "plan")]
+        approval: Option<String>,
+        /// Answer only this version of a plan-first task's plan; refused, deciding nothing, if it
+        /// is no longer the plan that waits.
+        #[arg(long, value_name = "VERSION", conflicts_with = "approval")]
+        plan: Option<u32>,
         /// Return when the task is running, without following it (a daemon runs it; it needs one).
         #[arg(long)]
         detach: bool,

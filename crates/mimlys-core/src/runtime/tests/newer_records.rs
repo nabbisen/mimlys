@@ -56,11 +56,15 @@ fn req_main_006_every_verb_that_changes_a_task_refuses_a_newer_word_and_writes_n
         ("cancel_task", h.runtime.cancel_task(s, id).map(drop)),
         (
             "approve_action",
-            h.runtime.approve_action(s, id, None).map(drop),
+            h.runtime
+                .approve_action(s, id, None, Answering::default())
+                .map(drop),
         ),
         (
             "reject_action",
-            h.runtime.reject_action(s, id, None, None).map(drop),
+            h.runtime
+                .reject_action(s, id, None, None, Answering::default())
+                .map(drop),
         ),
         (
             "answer_question",

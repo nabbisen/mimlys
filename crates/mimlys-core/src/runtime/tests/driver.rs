@@ -865,6 +865,8 @@ fn req_sched_001_an_approval_a_rejection_and_a_revocation_wait_for_the_place() {
             Request::ApproveAction {
                 task_id: waiting,
                 note: None,
+                approval_id: None,
+                plan_version: None,
             },
         ))
         .into_result()
@@ -884,6 +886,8 @@ fn req_sched_001_an_approval_a_rejection_and_a_revocation_wait_for_the_place() {
                 task_id: waiting,
                 note: None,
                 halt: Some(false),
+                approval_id: None,
+                plan_version: None,
             },
         ))
         .into_result()
@@ -977,6 +981,8 @@ fn req_sched_001_a_decision_that_halts_the_task_leaves_it_out_of_the_line() {
                 task_id: waiting,
                 note: None,
                 halt: Some(true),
+                approval_id: None,
+                plan_version: None,
             },
         ))
         .into_result()

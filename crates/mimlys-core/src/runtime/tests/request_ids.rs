@@ -207,6 +207,8 @@ fn req_arch_004_a_refused_request_is_answered_afresh_when_it_is_sent_again() {
     let approve = Request::ApproveAction {
         task_id: task,
         note: None,
+        approval_id: None,
+        plan_version: None,
     };
     let refused = h.runtime.handle(envelope(&h, id, approve.clone()));
     assert!(matches!(refused.outcome, Outcome::Failed(_)), "{refused:?}");

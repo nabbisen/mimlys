@@ -58,7 +58,7 @@ fn req_pers_003_reject_is_one_write() {
     let (w, e) = marks(&h, id);
     let task = h
         .runtime
-        .reject_action(&h.session, id, None, Some(false))
+        .reject_action(&h.session, id, None, Some(false), Answering::default())
         .unwrap();
     assert_eq!(task.state, TaskState::Running);
     let (writes, events) = since(&h, id, w, e);
@@ -89,7 +89,7 @@ fn req_pers_003_reject_that_halts_is_one_write() {
     let (w, e) = marks(&h, id);
     let task = h
         .runtime
-        .reject_action(&h.session, id, None, Some(true))
+        .reject_action(&h.session, id, None, Some(true), Answering::default())
         .unwrap();
     assert!(matches!(task.state, TaskState::Halted { .. }), "{task:?}");
     let (writes, events) = since(&h, id, w, e);
@@ -110,7 +110,7 @@ fn req_pers_003_a_failed_reject_leaves_the_approval_pending() {
     h.persistence.fail_write("work_ended");
     assert!(
         h.runtime
-            .reject_action(&h.session, id, None, Some(false))
+            .reject_action(&h.session, id, None, Some(false), Answering::default())
             .is_err()
     );
     still_pending(&h, id);
@@ -270,7 +270,9 @@ fn leave_action_running(h: &Harness, id: TaskId) {
 #[test]
 fn req_pers_003_cancel_with_an_action_running_is_one_write() {
     let (h, id) = waiting();
-    h.runtime.approve_action(&h.session, id, None).unwrap();
+    h.runtime
+        .approve_action(&h.session, id, None, Answering::default())
+        .unwrap();
     leave_action_running(&h, id);
     let (w, e) = marks(&h, id);
     let task = h.runtime.cancel_task(&h.session, id).unwrap();
@@ -365,7 +367,10 @@ fn req_pers_003_a_grant_that_asks_the_request_again_is_one_write() {
         Some(crate::approval::InvalidationReason::GrantsChanged)
     );
     // The task waits for the new request, and approving it works.
-    let task = h.runtime.approve_action(&h.session, id, None).unwrap();
+    let task = h
+        .runtime
+        .approve_action(&h.session, id, None, Answering::default())
+        .unwrap();
     assert_eq!(task.state, TaskState::Running);
 }
 
@@ -513,7 +518,9 @@ fn req_pers_003_a_cancel_counts_the_steps_it_ends_in_the_cancelled_task() {
         })
     });
     assert_eq!(h.step(id).outcome, StepOutcome::Waited);
-    h.runtime.approve_action(&h.session, id, None).unwrap();
+    h.runtime
+        .approve_action(&h.session, id, None, Answering::default())
+        .unwrap();
     leave_action_running(&h, id);
     assert_eq!(h.state(id), TaskState::Running);
     let counted = h.runtime.get_task(id).unwrap().task.counters.steps;

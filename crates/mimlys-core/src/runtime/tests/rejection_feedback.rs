@@ -643,20 +643,29 @@ fn req_dec_010_a_rejected_approval_counts_with_the_trees_identity() {
     };
     // 1: approved and run (the decision saw the base tree).
     assert_eq!(h.step(id).outcome, StepOutcome::Waited);
-    h.runtime.approve_action(&h.session, id, None).unwrap();
+    h.runtime
+        .approve_action(&h.session, id, None, Answering::default())
+        .unwrap();
     assert_eq!(h.step(id).outcome, StepOutcome::Continued);
     // 2: rejected by the user (the decision saw the written tree: a fresh run).
     assert_eq!(h.step(id).outcome, StepOutcome::Waited);
-    h.runtime.reject_action(&h.session, id, None, None).unwrap();
+    h.runtime
+        .reject_action(&h.session, id, None, None, Answering::default())
+        .unwrap();
     assert_eq!(identical(), 1);
     // 3: approved and run on the same tree: the second identical decision.
     assert_eq!(h.step(id).outcome, StepOutcome::Waited);
-    h.runtime.approve_action(&h.session, id, None).unwrap();
+    h.runtime
+        .approve_action(&h.session, id, None, Answering::default())
+        .unwrap();
     assert_eq!(h.step(id).outcome, StepOutcome::Continued);
     assert_eq!(identical(), 2);
     // 4: rejected by the user on the same tree: the third, which halts.
     assert_eq!(h.step(id).outcome, StepOutcome::Waited);
-    let task = h.runtime.reject_action(&h.session, id, None, None).unwrap();
+    let task = h
+        .runtime
+        .reject_action(&h.session, id, None, None, Answering::default())
+        .unwrap();
     assert_eq!(
         task.state,
         TaskState::Halted {

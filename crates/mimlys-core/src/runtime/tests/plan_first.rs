@@ -244,7 +244,10 @@ fn req_task_015_the_first_plan_waits_and_nothing_acted() {
 fn req_task_015_approve_ends_the_gate_and_an_act_runs() {
     let (h, id) = gated(vec![first(&["read a"]), act("read_file", "a")]);
     h.step(id);
-    let after = h.runtime.approve_action(&user(&h), id, None).unwrap();
+    let after = h
+        .runtime
+        .approve_action(&user(&h), id, None, Answering::default())
+        .unwrap();
     assert_eq!(after.state, TaskState::Running);
     assert_eq!(after.plan_approved, Some(1));
     assert!(after.pending.is_none());
@@ -282,7 +285,12 @@ fn req_task_015_an_approval_note_reaches_the_model_beside_the_plan() {
     let (h, id) = gated(vec![first(&["read a"]), act("read_file", "a")]);
     h.step(id);
     h.runtime
-        .approve_action(&user(&h), id, Some("do not touch b.rs".into()))
+        .approve_action(
+            &user(&h),
+            id,
+            Some("do not touch b.rs".into()),
+            Answering::default(),
+        )
         .unwrap();
     h.step(id);
     let second = request(&h, 1);
@@ -309,12 +317,12 @@ fn req_task_015_a_note_over_the_bound_is_refused_and_the_task_still_waits() {
     let long = "x".repeat(crate::limits::LIM_D2_REASON_CHARS + 1);
     assert!(
         h.runtime
-            .approve_action(&user(&h), id, Some(long.clone()))
+            .approve_action(&user(&h), id, Some(long.clone()), Answering::default())
             .is_err()
     );
     assert!(
         h.runtime
-            .reject_action(&user(&h), id, Some(long), None)
+            .reject_action(&user(&h), id, Some(long), None, Answering::default())
             .is_err()
     );
     assert_eq!(h.state(id), waiting_plan());
@@ -327,7 +335,9 @@ fn req_task_015_a_note_over_the_bound_is_refused_and_the_task_still_waits() {
 fn req_task_015_a_second_plan_after_approval_does_not_wait() {
     let (h, id) = gated(vec![first(&["read a"]), plan(&["read a", "read b"])]);
     h.step(id);
-    h.runtime.approve_action(&user(&h), id, None).unwrap();
+    h.runtime
+        .approve_action(&user(&h), id, None, Answering::default())
+        .unwrap();
     let result = h.step(id);
     assert_eq!(result.outcome, StepOutcome::Continued);
     assert_eq!(result.state, TaskState::Running);
@@ -352,7 +362,13 @@ fn req_task_015_reject_with_a_note_keeps_the_gate() {
     h.step(id);
     let after = h
         .runtime
-        .reject_action(&user(&h), id, Some("too much".into()), Some(false))
+        .reject_action(
+            &user(&h),
+            id,
+            Some("too much".into()),
+            Some(false),
+            Answering::default(),
+        )
         .unwrap();
     assert_eq!(after.state, TaskState::Running);
     assert!(after.plan_required(), "rejecting does not end the gate");
@@ -415,7 +431,13 @@ fn req_task_015_a_rejected_plan_in_the_tool_calls_transport() {
     });
     h.step(id);
     h.runtime
-        .reject_action(&user(&h), id, Some("too much".into()), Some(false))
+        .reject_action(
+            &user(&h),
+            id,
+            Some("too much".into()),
+            Some(false),
+            Answering::default(),
+        )
         .unwrap();
     h.step(id);
     let messages = &h.backend.requests()[1].messages;
@@ -438,7 +460,7 @@ fn req_task_015_reject_halt_halts_approval_rejected() {
     h.step(id);
     let after = h
         .runtime
-        .reject_action(&user(&h), id, None, Some(true))
+        .reject_action(&user(&h), id, None, Some(true), Answering::default())
         .unwrap();
     assert_eq!(
         after.state,
@@ -463,7 +485,10 @@ fn req_task_015_the_profiles_on_reject_halts_a_rejected_plan() {
         r.profile = Some("read_only".into());
     });
     h.step(id);
-    let after = h.runtime.reject_action(&user(&h), id, None, None).unwrap();
+    let after = h
+        .runtime
+        .reject_action(&user(&h), id, None, None, Answering::default())
+        .unwrap();
     assert!(matches!(
         after.state,
         TaskState::Halted {
@@ -498,7 +523,7 @@ fn req_task_015_rejected_plans_count_toward_the_rejection_budget() {
         h.step(id);
         let after = h
             .runtime
-            .reject_action(&user(&h), id, None, Some(false))
+            .reject_action(&user(&h), id, None, Some(false), Answering::default())
             .unwrap();
         if n < 2 {
             assert_eq!(after.state, TaskState::Running);
@@ -524,7 +549,10 @@ fn req_task_015_the_gate_is_read_from_the_record() {
     let back: Task = serde_json::from_str(&record).unwrap();
     assert!(back.plan_first && back.plan_required());
     assert_eq!(back.pending, Some(PendingItem::Plan { version: 1 }));
-    let approved = h.runtime.approve_action(&user(&h), id, None).unwrap();
+    let approved = h
+        .runtime
+        .approve_action(&user(&h), id, None, Answering::default())
+        .unwrap();
     let back: Task = serde_json::from_str(&serde_json::to_string(&approved).unwrap()).unwrap();
     assert_eq!(back.plan_approved, Some(1));
     assert!(!back.plan_required());
@@ -632,7 +660,12 @@ fn req_task_015_an_actions_approval_note_reaches_the_model() {
     let id = h.create_with(|r| r.profile = Some("read_only".into()));
     assert_eq!(h.step(id).outcome, StepOutcome::Waited);
     h.runtime
-        .approve_action(&user(&h), id, Some("only this once".into()))
+        .approve_action(
+            &user(&h),
+            id,
+            Some("only this once".into()),
+            Answering::default(),
+        )
         .unwrap();
     h.step(id);
     // The second request is made after the first action's observation.
@@ -711,7 +744,9 @@ fn plan_first_run(wire: Wire) -> Harness {
         ],
     );
     h.step(id);
-    h.runtime.approve_action(&user(&h), id, None).unwrap();
+    h.runtime
+        .approve_action(&user(&h), id, None, Answering::default())
+        .unwrap();
     h.step(id);
     h.step(id);
     assert_eq!(h.backend.requests().len(), 3);
@@ -809,7 +844,7 @@ fn req_task_015_the_prefix_is_byte_stable_through_the_gate_and_its_end() {
         );
         h.step(id);
         h.runtime
-            .approve_action(&user(&h), id, Some("only a".into()))
+            .approve_action(&user(&h), id, Some("only a".into()), Answering::default())
             .unwrap();
         h.step(id);
         h.step(id);
@@ -879,10 +914,18 @@ fn req_task_015_the_prefix_at_an_approval_after_a_rejection_is_the_instructions_
         );
         h.step(id);
         h.runtime
-            .reject_action(&user(&h), id, Some("too much".into()), Some(false))
+            .reject_action(
+                &user(&h),
+                id,
+                Some("too much".into()),
+                Some(false),
+                Answering::default(),
+            )
             .unwrap();
         h.step(id);
-        h.runtime.approve_action(&user(&h), id, None).unwrap();
+        h.runtime
+            .approve_action(&user(&h), id, None, Answering::default())
+            .unwrap();
         h.step(id);
         let requests = h.backend.requests();
         assert_eq!(requests.len(), 3);

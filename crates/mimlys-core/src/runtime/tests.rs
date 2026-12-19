@@ -4,6 +4,7 @@
 use super::*;
 use crate::action::ActionStatus;
 use crate::action::{EffectKind, EffectView};
+use crate::api::Answering;
 use crate::approval::ApprovalStatus;
 use crate::clock::FakeClock;
 use crate::grant::GrantKind;
@@ -20,6 +21,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod approval_card;
+mod decision_names;
 mod definitions_bound;
 mod driver;
 mod effort_levels;
@@ -469,7 +471,10 @@ fn req_apr_approval_round_trip() {
         h.runtime.run_step(id).now_or_never_err(),
         "a waiting task has no step"
     );
-    let task = h.runtime.approve_action(&h.session, id, None).unwrap();
+    let task = h
+        .runtime
+        .approve_action(&h.session, id, None, Answering::default())
+        .unwrap();
     assert_eq!(task.state, TaskState::Running);
     let cont = h.step(id);
     assert_eq!(cont.outcome, StepOutcome::Continued);
@@ -512,7 +517,13 @@ fn req_apr_007_reject_continue_or_halt() {
     h.step(id);
     let task = h
         .runtime
-        .reject_action(&h.session, id, Some("not that file".into()), None)
+        .reject_action(
+            &h.session,
+            id,
+            Some("not that file".into()),
+            None,
+            Answering::default(),
+        )
         .unwrap();
     assert_eq!(task.state, TaskState::Running);
     let actions = h.persistence.load_actions(id).unwrap();
@@ -524,7 +535,7 @@ fn req_apr_007_reject_continue_or_halt() {
     h.step(id);
     let task = h
         .runtime
-        .reject_action(&h.session, id, None, Some(true))
+        .reject_action(&h.session, id, None, Some(true), Answering::default())
         .unwrap();
     assert_eq!(
         task.state,
@@ -561,7 +572,11 @@ fn req_apr_009_revocation_invalidates_pending_approval() {
     assert_eq!(h.state(id), TaskState::Running);
     let approvals = h.persistence.load_approvals(id).unwrap();
     assert!(matches!(approvals[0].status, ApprovalStatus::Invalidated));
-    assert!(h.runtime.approve_action(&h.session, id, None).is_err());
+    assert!(
+        h.runtime
+            .approve_action(&h.session, id, None, Answering::default())
+            .is_err()
+    );
     assert!(h.tools.calls().is_empty());
 }
 
@@ -573,7 +588,9 @@ fn req_apr_009_approved_then_revoked_does_not_run() {
     let h = Harness::with_policy(vec![act("write_file", "a")], approval_policy());
     let id = h.create();
     h.step(id);
-    h.runtime.approve_action(&h.session, id, None).unwrap();
+    h.runtime
+        .approve_action(&h.session, id, None, Answering::default())
+        .unwrap();
     let grants = h.runtime.get_task(id).unwrap().grants;
     let write = grants
         .iter()
@@ -641,7 +658,9 @@ fn req_apr_010_question_round_trip() {
     );
     assert!(h.runtime.get_task(id).unwrap().pending_question.is_some());
     assert!(
-        h.runtime.approve_action(&h.session, id, None).is_err(),
+        h.runtime
+            .approve_action(&h.session, id, None, Answering::default())
+            .is_err(),
         "a question is not an approval"
     );
     let task = h.runtime.answer_question(&h.session, id, "main").unwrap();
@@ -1254,7 +1273,9 @@ fn req_sched_002_one_step_and_one_execution_at_a_time_per_task() {
     assert_eq!(provider.at_call.lock().unwrap().len(), 1, "one execution");
 
     // Approved, the held step ends its own step before the next one starts.
-    runtime.approve_action(&session, id, None).unwrap();
+    runtime
+        .approve_action(&session, id, None, Answering::default())
+        .unwrap();
     let state = futures_block(runtime.run_until_wait(id)).unwrap();
     assert!(
         matches!(state, TaskState::Completed { .. }),
@@ -1491,7 +1512,10 @@ fn req_apr_007_on_reject_default_from_profile() {
     let h = Harness::with_policy(vec![act("write_file", "a")], policy);
     let id = h.create();
     h.step(id);
-    let task = h.runtime.reject_action(&h.session, id, None, None).unwrap();
+    let task = h
+        .runtime
+        .reject_action(&h.session, id, None, None, Answering::default())
+        .unwrap();
     assert!(matches!(task.state, TaskState::Halted { .. }));
 }
 
@@ -1553,7 +1577,9 @@ fn req_apr_009_grant_change_rebinds_pending_approval() {
     let third = h.runtime.get_task(id).unwrap().pending_approval.unwrap();
     assert_ne!(third.approval_id, second.approval_id);
     // Approving the current request runs the action once.
-    h.runtime.approve_action(&h.session, id, None).unwrap();
+    h.runtime
+        .approve_action(&h.session, id, None, Answering::default())
+        .unwrap();
     assert_eq!(h.step(id).outcome, StepOutcome::Continued);
     assert_eq!(h.tools.calls().len(), 1);
     assert_eq!(
