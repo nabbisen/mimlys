@@ -90,6 +90,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 5 | [019b The stop signal says what is true; a model change is told to whoever follows](./019b-the-stop-signal-and-the-model-change/implementation-handoff.md) | RFC 019 | 019a |
 | 6 | [019b-2 After review: a prune stops at the first signal; a grant says the pause that follows; the follower's notice tested](./019b-the-stop-signal-and-the-model-change/implementation-handoff.md#after-review-019b-2-a-prune-stops-at-the-first-signal-a-grant-says-the-pause-that-follows) | RFC 019 | 019b |
 | 7 | [019c One way to mark a block; every command shown working](./019c-every-command-shown-working/implementation-handoff.md) | RFC 019 | 019b |
+| 8 | [019c-8 After review: the stack's fixes (a grant that widens, the interpreter's file in the reader's terms, the page runner in its own job, the pause's window, a Windows test that meets a log line)](./019c-every-command-shown-working/implementation-handoff.md#after-review-019c-8-the-stacks-fixes-before-it-lands) | RFC 019 | 019c |
 
 ## Release 0.15
 

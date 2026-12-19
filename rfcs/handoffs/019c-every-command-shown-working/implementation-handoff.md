@@ -1,6 +1,6 @@
 # Handoff 019c — One way to mark a block; every command shown working (release 0.16, phase 2)
 
-**Status (2026-12-19):** open.
+**Status (2026-12-19):** items 1 to 6 reviewed: the stack #323 to #328 lands after 019c-8, below. Item 7 reviewed, Go (#324).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decision 5 (1.0 condition 4). **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14. Phase 1 is done: 019a and 019b have landed.
 
@@ -141,4 +141,46 @@ Run each alone, and report what fails:
   - the `book-blocks-run` job's time per platform, before and after;
   - the mutations' results;
   - CI's run with every skip counted against its baseline. The `not served` counts should not move: the book runner is not a served test. If they move, say why.
+- **Open PRs and branches** named, with why each is open.
+
+## After review: 019c-8 (the stack's fixes before it lands)
+
+**Status (2026-12-19):** open. **From.** The review of 019c items 1 to 6 (`.git-exclude/reviewed/handoff-019c/README.md`). The stack #323, #325, #326, #327 and #328 is sound, and it lands as one fast-forward to its top once these are done and CI is green on every job. Item 7 (#324) is reviewed apart and lands on its own.
+
+**First: rebase the stack onto `f47e80f`** (Wasmtime 50.0.5, which turns the audit green). `Cargo.toml` and `Cargo.lock` conflict, because the `pulldown-cmark` line sits beside the Wasmtime pins: keep the pins at `=50.0.5` and add `pulldown-cmark` and `unicase` alone. The fixes may go into the PR each belongs to, or on top as commits of their own: your choice. Say which.
+
+1. **The `grant` example must add what the task lacks** (`how-a-task-runs.md`, "How an action is checked").
+   - Today it grants `tool replace_in_file` to a task of the `workspace` profile, which already has every built-in tool (`Policy::shipped`, `policy.rs:268-285`). The text says that "a `grant` adds a capability to one task" and that the waiting approval "is shown again under the new grants": the example adds nothing, so it teaches what is not so.
+   - Make the grant one that widens the task within the ceiling. For example, a task run with `--profile read_only`, granted `tool write_file`; or a network destination, with the ceiling's keys in the page's configuration. Say which, and why.
+   - The text then says what changed for the task.
+2. **The interpreter's file: say where a person gets it** (`install.md`).
+   - Today the page says the file is one "you already have (the book's tests put it in the folder they run in)". That speaks to the tests, not to the reader.
+   - Say it in the reader's terms. The file is the pinned module that `interpreters install` downloads, from the address it prints as it downloads. Fetch it on a machine that has the network (or from that address with a browser) and bring it over. `--from` checks it against the same hash. The test world's copy is the runner's business, and the page does not mention it.
+   - If the page names the address, a test checks that it is the pin's (`scripts/pinned-interpreter.sh url`), so that the page cannot go stale.
+3. **The page runner runs once per platform, in its own job.**
+   - `check (windows-latest)` took 51 minutes on #327, and reached its 60-minute limit on #326 and #328 (24 minutes on `main`).
+   - **The cause is not only the cold cache.** The `check` job runs `tests/book_blocks.rs`, every page, twice: in the workspace run and in the served run. On Windows that is about 250 s each (#327's run 50424858247, job log). `book-blocks-run` runs it a third time, which is its purpose.
+   - Run the test that runs every page (`req_eng_009_the_tested_blocks_of_the_pages_for_new_users_run`) only in `book-blocks-run`. The `check` job keeps the runner's own tests (the fixtures, one shell, the PowerShell script, the world). The shape is yours, for example a `--skip` of that one test name in the `check` job's two runs, with a comment that says why. Do not add a runtime skip that would count in the skip lines.
+   - Report `check (windows-latest)`'s time after, with a warm cache.
+4. **`task pause`: a window that does not depend on the runner's speed** (`running-as-a-daemon.md`). Today the script has two slow decisions (six seconds each), so a runner that stalls twelve seconds between `run --detach` and `task pause` meets an ended task, and the page fails. Give the script more slow decisions (five, for example). The pause still lands at the first boundary, and `daemon stop` waits at most one decision, so the run is no longer, and the window is thirty seconds. No `--wait` (see the answers).
+5. **`scripts/check-skip-tier.sh`:** revert its mode change (100644 to 100755, in `d02d0ed`). Nothing needs it.
+6. **Names that still say "for new users":** `req_eng_009_the_tested_blocks_of_the_pages_for_new_users_run` (and any other name or comment that says the pages are those for new users) now runs every page. Rename it, and keep `REQ-ENG-009` in the name.
+7. **A test that fails on Windows when a log line comes first** (`tests/error_kinds.rs:167`, `req_cli_010_an_internal_error_ends_once_with_what_to_do_in_text_only`). It failed on `main`'s run 50402903770, on a docs-only commit. Its `interpreters install nolang` met another test's hold of the worker's permissions (Windows), and the command logged `waiting for another runtime's write of the permissions …` at INFO, on standard error, before its error line. The log line is the product's design (logging at `info` on standard error); the test's `starts_with` is what is wrong. Read the error from the line that starts with `error (`, and assert that no other line is an error. Look for the same pattern in the tests that read the first line of standard error on Windows, and fix those too; name them.
+
+**For the lead, in `follow.rs` (item 7's follow-up, not the agent's):**
+
+8. **A task deleted meanwhile says no pause line either.** #324 keeps today's line for `NotFound`, as item 7 said. But the line is as untrue there: a task the command followed and the runtime no longer knows has been deleted, and no pause will come. `NotFound` joins `Ended` (call the value what fits both). Add a case to `req_cli_005_a_refusal_because_the_task_ended_says_no_pause_line`. Every other refusal keeps the line.
+
+## Answers to the questions of the request (019c items 1 to 6)
+
+1. **One script for the page, in page order: accepted** for `how-a-task-runs.md`. It uses an existing key (`serve = "on_demand"`), and the page says so once. Add one plain sentence for a reader who runs only some of the examples: the decisions are taken in order, so the examples are run in order, all of them, from the first block.
+2. **A `--wait` for `task pause`: no.** It would be a new flag in the contract just before the freeze, for a test. Item 4 widens the window instead, at no cost.
+3. **The `grant` example:** item 1.
+4. **The Windows timeout:** item 3. Do not raise the limit: the job should return near its old time once the page runner runs only where it belongs.
+5. **Parser options:** keep them. Record in the module's comment which options mdbook enables (from mdbook's source, at the version CI installs), and that the two lists match. If they do not, use mdbook's.
+6. **The lead's question on superseded runs:** cancelling a run of a commit that is no longer a PR's head is allowed to the lead and the agent from now on: `gh run cancel <id>`, only for runs of commits that no branch has as its head. Say which in the request.
+
+## Return
+
+- **The review request** at `.git-exclude/review-requests/019c-8-the-stacks-fixes/README.md`: each item with what changed, the stack's heads after the rebase, CI on the top of the stack (every job, every skip line against its baseline), and `check (windows-latest)`'s time.
 - **Open PRs and branches** named, with why each is open.
