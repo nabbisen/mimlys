@@ -333,7 +333,8 @@ fn req_apr_007_a_grant_at_the_card_names_nothing_and_says_no_refusal() {
 /// that the request is no longer pending, and then the card of the other action is shown: not
 /// `asked again`, since that request was not. The next key decides the new card.
 ///
-/// Mutations: the line removed; the line said as `asked again` for any card that waits.
+/// Mutations: the line removed; the comparison of the action removed (`asked again` for any card
+/// that waits).
 #[test]
 fn req_apr_007_a_key_at_a_request_decided_elsewhere_then_shows_the_card_of_another_action() {
     let served = Served::new(&[write_file(), write_file(), complete()]);
