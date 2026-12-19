@@ -59,7 +59,13 @@ jobs:
       # output); clear the file so that a restored cache cannot add lines.
       - run: rm -f target/tmp/skips.log
         shell: bash
-      - run: cargo test --workspace --all-features --no-fail-fast
+      # The test that runs every page of the book (`req_eng_009_the_tested_blocks_of_every_page_run`)
+      # is skipped here, in this run and in the served run below: it runs once per platform, in the job
+      # `book-blocks-run`, which is its purpose. Here it ran twice more, about 250 s each on Windows
+      # (handoff 019c-8, item 3). The runner's own tests (the fixtures, one shell per page, the
+      # PowerShell script, the world) stay in this job. `--skip` is libtest's own: it adds no line
+      # to the skip counts below.
+      - run: cargo test --workspace --all-features --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run
       # The suite, served (handoff 014c, "Tests"): every integration test of `mimlys` again, its
       # environment's commands going through a daemon that the harness starts for the environment
       # (crates/mimlys/tests/common/served.rs). A test that cannot be served says why, by name,
@@ -78,7 +84,7 @@ jobs:
           rm -f target/tmp/skips-served.log target/tmp/skips-embedded.log
           if [ -f target/tmp/skips.log ]; then mv target/tmp/skips.log target/tmp/skips-embedded.log; fi
           status=0
-          MIMLYS_TEST_SERVED=1 cargo test -p mimlys --all-features --tests --no-fail-fast || status=$?
+          MIMLYS_TEST_SERVED=1 cargo test -p mimlys --all-features --tests --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run || status=$?
           if [ -f target/tmp/skips.log ]; then mv target/tmp/skips.log target/tmp/skips-served.log; fi
           if [ -f target/tmp/skips-embedded.log ]; then mv target/tmp/skips-embedded.log target/tmp/skips.log; fi
           exit "$status"
