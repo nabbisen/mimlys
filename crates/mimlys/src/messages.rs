@@ -306,6 +306,13 @@ pub const GRANT_PROMPT: &str = "Grant (`tool NAME`, `host_tool NAME`, `network D
 pub fn grant_issued(id: &str, kind: &str) -> String {
     format!("grant {id} issued: {kind}")
 }
+/// The decision at a card was refused because the request had been asked again (a grant, or a
+/// revoke of a grant the action did not use, from another place; REQ-APR-007): said once, before
+/// the request as it stands now is shown. Nothing was decided.
+pub const REQUEST_ASKED_AGAIN: &str = "the request was asked again: here it is as it stands now";
+/// The decision at a plan was refused because the plan was replaced by a later version (rejected
+/// elsewhere, then planned again; REQ-APR-007): said once, before the new plan is shown.
+pub const PLAN_REPLACED: &str = "the plan was replaced: here is the new one";
 /// A grant or a revocation waits for the step in flight of the task to end, and then applies
 /// (external design §4): said once, when it begins to wait.
 pub fn waiting_for_step(task: &str) -> String {
@@ -3013,6 +3020,13 @@ mod tests {
             E::DecisionAlreadyMade {
                 task_id: mimlys_core::ids::TaskId::from_uuid(uuid::Uuid::from_u128(8)),
             },
+            E::NotPending {
+                named: "approval 00000000-0000-0000-0000-000000000009".into(),
+                state: "waiting_user".into(),
+                pending: None,
+                approval_id: None,
+                plan_version: None,
+            },
             E::Denied {
                 detail: "steps 9 exceed the ceiling 5".into(),
             },
@@ -3059,6 +3073,7 @@ mod tests {
                 | E::State(_)
                 | E::NoBaseSnapshot { .. }
                 | E::DecisionAlreadyMade { .. }
+                | E::NotPending { .. }
                 | E::Denied { .. }
                 | E::Conflict { .. }
                 | E::Unavailable { .. }

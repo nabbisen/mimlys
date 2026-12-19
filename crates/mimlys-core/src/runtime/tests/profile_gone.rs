@@ -94,8 +94,14 @@ fn req_apr_007_every_decision_that_sets_a_task_running_is_refused_for_a_profile_
 
     let gone = without_scribe(&h);
     let events = h.persistence.events().len();
-    refusal(gone.approve_action(&h.session, approval, None).unwrap_err());
-    refusal(gone.approve_action(&h.session, plan, None).unwrap_err());
+    refusal(
+        gone.approve_action(&h.session, approval, None, Answering::default())
+            .unwrap_err(),
+    );
+    refusal(
+        gone.approve_action(&h.session, plan, None, Answering::default())
+            .unwrap_err(),
+    );
     refusal(
         gone.answer_question(&h.session, question, "main")
             .unwrap_err(),
@@ -103,11 +109,17 @@ fn req_apr_007_every_decision_that_sets_a_task_running_is_refused_for_a_profile_
     refusal(gone.resume_task(&h.session, held, None).unwrap_err());
     // A rejection that does not halt, as it was (handoff 018b-6), and one that halts too.
     refusal(
-        gone.reject_action(&h.session, approval, None, Some(false))
-            .unwrap_err(),
+        gone.reject_action(
+            &h.session,
+            approval,
+            None,
+            Some(false),
+            Answering::default(),
+        )
+        .unwrap_err(),
     );
     refusal(
-        gone.reject_action(&h.session, approval, None, Some(true))
+        gone.reject_action(&h.session, approval, None, Some(true), Answering::default())
             .unwrap_err(),
     );
 
@@ -133,14 +145,16 @@ fn req_apr_007_every_decision_that_sets_a_task_running_is_refused_for_a_profile_
 
     // The profile is back: each goes through, and its task runs.
     h.runtime
-        .approve_action(&h.session, approval, None)
+        .approve_action(&h.session, approval, None, Answering::default())
         .unwrap();
     assert_eq!(h.state(approval), TaskState::Running);
     h.runtime
         .answer_question(&h.session, question, "main")
         .unwrap();
     assert_eq!(h.state(question), TaskState::Running);
-    h.runtime.approve_action(&h.session, plan, None).unwrap();
+    h.runtime
+        .approve_action(&h.session, plan, None, Answering::default())
+        .unwrap();
     assert_eq!(h.state(plan), TaskState::Running);
     // (Few tasks run at once: the held one is resumed after the others are cancelled.)
     for id in [approval, question, plan] {
@@ -240,6 +254,8 @@ fn req_sched_002_the_driver_lets_go_of_a_task_halted_for_its_profile_and_refuses
         request: Request::ApproveAction {
             task_id: waiting_id,
             note: None,
+            approval_id: None,
+            plan_version: None,
         },
     });
     let Outcome::Failed(error) = response.outcome else {

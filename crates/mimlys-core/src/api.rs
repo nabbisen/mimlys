@@ -159,7 +159,7 @@
 //! ```
 
 use crate::grant::{Grant, GrantKind};
-use crate::ids::{GrantId, PromotionId, RequestId, SnapshotId, TaskId};
+use crate::ids::{ApprovalId, GrantId, PromotionId, RequestId, SnapshotId, TaskId};
 use crate::runtime::{CreateTask, EffortPlan, ModelChange, RuntimeError, Session, StartRefusal};
 use crate::snapshot::{Footprint, Promotion, PromotionPlan, SnapshotRecord};
 use crate::task::{Extension, Task};
@@ -175,6 +175,35 @@ pub struct Envelope {
     pub session: Session,
     /// What is asked.
     pub request: Request,
+}
+
+/// What a decision (`approve_action`, `reject_action`) names that it answers (REQ-APR-007; RFC 019
+/// Amendment 1, from 0.16): the approval request, or the plan by its version. Neither is what a
+/// decision was before 0.16: whatever is pending.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Answering {
+    /// The approval request.
+    pub approval_id: Option<ApprovalId>,
+    /// The plan of a plan-first task.
+    pub plan_version: Option<u32>,
+}
+
+impl Answering {
+    /// The approval request that a decision answers.
+    pub fn approval(approval_id: ApprovalId) -> Self {
+        Self {
+            approval_id: Some(approval_id),
+            plan_version: None,
+        }
+    }
+
+    /// The plan, by its version, that a decision answers.
+    pub fn plan(version: u32) -> Self {
+        Self {
+            approval_id: None,
+            plan_version: Some(version),
+        }
+    }
 }
 
 /// What is asked. One variant per verb of external design §4 and one per ask; the arguments are
@@ -207,6 +236,14 @@ pub enum Request {
         task_id: TaskId,
         /// The user's own words for the model.
         note: Option<String>,
+        /// The approval request this decision answers (from 0.16; REQ-APR-007): refused as
+        /// `state`, deciding nothing, when it is no longer the one pending. At most one of this
+        /// and `plan_version`; neither: whatever is pending, as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval_id: Option<ApprovalId>,
+        /// The plan this decision answers (from 0.16; REQ-APR-007), by its version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan_version: Option<u32>,
     },
     /// `reject_action`, or a plan-first task's plan (REQ-APR-007, REQ-TASK-015).
     RejectAction {
@@ -216,6 +253,13 @@ pub enum Request {
         note: Option<String>,
         /// Halt the task; the profile's `on_reject` when absent.
         halt: Option<bool>,
+        /// The approval request this decision answers (from 0.16; REQ-APR-007), as
+        /// [`Request::ApproveAction`]'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval_id: Option<ApprovalId>,
+        /// The plan this decision answers (from 0.16; REQ-APR-007), by its version.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan_version: Option<u32>,
     },
     /// `answer_question` (REQ-APR-010).
     AnswerQuestion {

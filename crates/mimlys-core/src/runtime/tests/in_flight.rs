@@ -221,11 +221,15 @@ fn req_dec_001_a_request_that_needs_no_step_is_refused_while_one_is_in_flight_an
             Request::ApproveAction {
                 task_id: id,
                 note: None,
+                approval_id: None,
+                plan_version: None,
             },
             Request::RejectAction {
                 task_id: id,
                 note: None,
                 halt: None,
+                approval_id: None,
+                plan_version: None,
             },
             Request::AnswerQuestion {
                 task_id: id,
@@ -516,6 +520,8 @@ fn req_task_006_a_cancel_in_progress_refuses_the_other_requests() {
         Request::ApproveAction {
             task_id: id,
             note: None,
+            approval_id: None,
+            plan_version: None,
         },
     ] {
         let refused = send(&r.h, request).unwrap_err();

@@ -328,6 +328,8 @@ impl Row {
                     Request::ApproveAction {
                         task_id: id,
                         note: None,
+                        approval_id: None,
+                        plan_version: None,
                     },
                 )
                 .unwrap();
@@ -340,6 +342,8 @@ impl Row {
                         task_id: id,
                         note: None,
                         halt: Some(false),
+                        approval_id: None,
+                        plan_version: None,
                     },
                 )
                 .unwrap();
@@ -578,6 +582,8 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                             Request::ApproveAction {
                                 task_id: id,
                                 note: None,
+                                approval_id: None,
+                                plan_version: None,
                             },
                         )
                         .unwrap();
@@ -740,6 +746,8 @@ fn req_pers_003_a_killed_transition_leaves_its_state_and_its_events_together() {
                         Request::ApproveAction {
                             task_id: id,
                             note: None,
+                            approval_id: None,
+                            plan_version: None,
                         },
                     )
                     .unwrap();

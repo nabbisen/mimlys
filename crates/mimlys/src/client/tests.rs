@@ -4,7 +4,7 @@
 
 use super::*;
 use mimlys_core::action::{EffectKind, EffectView};
-use mimlys_core::api::{Did, Notice, Outcome};
+use mimlys_core::api::{Answering, Did, Notice, Outcome};
 use mimlys_core::clock::{Clock, FakeClock};
 use mimlys_core::ids::ScriptedIds;
 use mimlys_core::path::PlatformRules;
@@ -117,8 +117,8 @@ fn req_arch_004_a_typed_call_sends_the_request_of_its_verb() {
     // The replies do not answer these requests: only what was sent is judged.
     let _ = client.pause_task(task);
     let _ = client.cancel_task(task);
-    let _ = client.approve_action(task, Some("fine".into()));
-    let _ = client.reject_action(task, None, Some(true));
+    let _ = client.approve_action(task, Some("fine".into()), Answering::default());
+    let _ = client.reject_action(task, None, Some(true), Answering::default());
     let _ = client.answer_question(task, "main");
     let _ = client.resume_task(task, None);
     let _ = client.delete_task(task, true);
@@ -140,7 +140,9 @@ fn req_arch_004_a_typed_call_sends_the_request_of_its_verb() {
         seen[2].request,
         Request::ApproveAction {
             task_id: task,
-            note: Some("fine".into())
+            note: Some("fine".into()),
+            approval_id: None,
+            plan_version: None,
         }
     );
     assert_eq!(
@@ -148,7 +150,9 @@ fn req_arch_004_a_typed_call_sends_the_request_of_its_verb() {
         Request::RejectAction {
             task_id: task,
             note: None,
-            halt: Some(true)
+            halt: Some(true),
+            approval_id: None,
+            plan_version: None,
         }
     );
     assert_eq!(
@@ -536,6 +540,8 @@ fn req_arch_004_a_repeat_of_a_refused_request_is_answered_afresh_through_the_cli
     let request = Request::ApproveAction {
         task_id: id,
         note: None,
+        approval_id: None,
+        plan_version: None,
     };
     let (first, second) = w.twice(request.clone());
     let first = first.unwrap_err();

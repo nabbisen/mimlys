@@ -6,6 +6,7 @@
 use super::loop_::{HolderState, PROVIDER, state_changed};
 use super::{MODEL_BACKEND, Runtime, RuntimeError, Session};
 use crate::action::{Action, ActionInput, ActionStatus, EffectKind, can_be_undone};
+use crate::api::Answering;
 use crate::approval::{ApprovalRequest, ApprovalStatus, InvalidationReason, UserDecision};
 use crate::clock::Instant;
 use crate::event::{Actor, ApprovalDecision, Event};
@@ -1497,13 +1498,19 @@ impl Runtime {
     /// for (REQ-TASK-015). The action runs at the task's next step, under the grants in force
     /// then; an approved plan ends the gate, and the task runs. The optional `note` is the
     /// user's own words for the model (`approval_note`), bounded as a rejection's note is.
+    ///
+    /// **A decision names what it answers** (REQ-APR-007; external design §10.4): `answering` is
+    /// compared with the request or the plan that is pending where that is read, in the write
+    /// claim that the decision is written under, so that no grant or revoke comes between the two.
     pub(crate) fn approve_action(
         &self,
         session: &Session,
         task_id: TaskId,
         note: Option<String>,
+        answering: Answering,
     ) -> Result<Task, RuntimeError> {
         let task = self.writable(task_id)?;
+        self.answering_fits(&task, answering)?;
         // Approving sets the task running again: a task whose backend or profile the
         // configuration no longer has is not started, and stays as it was (the approval, or the
         // plan, stays pending).
@@ -1514,9 +1521,9 @@ impl Runtime {
                 wait_kind: WaitKind::Plan
             }
         ) {
-            return self.decide_plan(session, task, PlanVerdict::Approve { note });
+            return self.decide_plan(session, task, PlanVerdict::Approve { note }, answering);
         }
-        let (task, mut approval) = self.pending_approval_of(task)?;
+        let (task, mut approval) = self.pending_approval_of(task, answering)?;
         let now = self.deps.clock.now();
         approval
             .decide(UserDecision::Approve { note }, session.actor(), now)
@@ -1563,8 +1570,10 @@ impl Runtime {
         task_id: TaskId,
         note: Option<String>,
         halt: Option<bool>,
+        answering: Answering,
     ) -> Result<Task, RuntimeError> {
         let task = self.writable(task_id)?;
+        self.answering_fits(&task, answering)?;
         // A rejection that does not halt sets the task running again: a task whose backend the
         // configuration no longer has is not started, and stays as it was. The profile is read
         // first, whatever `halt` says: a rejection of a task whose profile is gone is refused,
@@ -1580,9 +1589,9 @@ impl Runtime {
                 wait_kind: WaitKind::Plan
             }
         ) {
-            return self.decide_plan(session, task, PlanVerdict::Reject { note, halt });
+            return self.decide_plan(session, task, PlanVerdict::Reject { note, halt }, answering);
         }
-        let (task, mut approval) = self.pending_approval_of(task)?;
+        let (task, mut approval) = self.pending_approval_of(task, answering)?;
         let now = self.deps.clock.now();
         let profile = self.profile_of(&task)?;
         let halt = halt.unwrap_or(profile.on_reject == crate::policy::OnReject::Halt);
@@ -2147,8 +2156,73 @@ impl Runtime {
         })
     }
 
-    /// The task waiting for an approval, with that approval.
-    fn pending_approval_of(&self, task: Task) -> Result<(Task, ApprovalRequest), RuntimeError> {
+    /// Whether what a decision names can be what the task waits for (REQ-APR-007; external design
+    /// §10.4): `invalid_request` when it names both an approval and a plan, or the one that is not
+    /// what the task waits for (an approval for a plan, a plan for an approval); `state`, deciding
+    /// nothing, when it names either and the task waits for neither (it was decided elsewhere, or
+    /// it waits for a question). A decision that names nothing is as it always was. Whether the
+    /// name is the one that waits is judged where the pending item is read, not here.
+    fn answering_fits(&self, task: &Task, answering: Answering) -> Result<(), RuntimeError> {
+        let wait = match &task.state {
+            TaskState::WaitingUser { wait_kind } => Some(*wait_kind),
+            _ => None,
+        };
+        match (answering.approval_id, answering.plan_version) {
+            (None, None) => Ok(()),
+            (Some(_), Some(_)) => Err(RuntimeError::InvalidRequest {
+                detail: "`approval_id` and `plan_version` name two things: a decision answers one"
+                    .into(),
+            }),
+            (Some(_), None) if wait == Some(WaitKind::Plan) => Err(RuntimeError::InvalidRequest {
+                detail: "`approval_id` names an approval request, and the task waits for a plan: name its `plan_version`"
+                    .into(),
+            }),
+            (None, Some(_)) if wait == Some(WaitKind::Approval) => {
+                Err(RuntimeError::InvalidRequest {
+                    detail: "`plan_version` names a plan, and the task waits for an approval request: name its `approval_id`"
+                        .into(),
+                })
+            }
+            _ if matches!(wait, Some(WaitKind::Approval | WaitKind::Plan)) => Ok(()),
+            _ => Err(self.not_pending(task, answering, None)),
+        }
+    }
+
+    /// The refusal of a decision that names what is not pending (external design §10.4): the
+    /// task's `state` and `pending`, and the request or the plan that waits now, when one does.
+    /// `waiting` is the approval request that waits now, when the caller has read it.
+    fn not_pending(
+        &self,
+        task: &Task,
+        answering: Answering,
+        waiting: Option<crate::ids::ApprovalId>,
+    ) -> RuntimeError {
+        let named = match (answering.approval_id, answering.plan_version) {
+            (Some(id), _) => format!("approval {id}"),
+            (None, Some(version)) => format!("plan version {version}"),
+            (None, None) => "the request".into(),
+        };
+        RuntimeError::NotPending {
+            named,
+            state: task.state.name().into(),
+            pending: task.pending,
+            approval_id: waiting,
+            plan_version: match task.pending {
+                Some(PendingItem::Plan { version }) => Some(version),
+                _ => None,
+            },
+        }
+    }
+
+    /// The task waiting for an approval, with that approval. A decision that names an approval
+    /// (`answering`) is refused, as `state` and deciding nothing, when the pending one is another:
+    /// the comparison is made on the request that is read here, and the caller writes its
+    /// decision on that same request, under the same write claim.
+    fn pending_approval_of(
+        &self,
+        task: Task,
+        answering: Answering,
+    ) -> Result<(Task, ApprovalRequest), RuntimeError> {
         let task_id = task.task_id;
         if !matches!(
             task.state,
@@ -2173,6 +2247,11 @@ impl Runtime {
                 from: "approved".into(),
                 input: "approve_action".into(),
             }));
+        }
+        if let Some(named) = answering.approval_id
+            && named != approval.approval_id
+        {
+            return Err(self.not_pending(&task, answering, Some(approval.approval_id)));
         }
         Ok((task, approval))
     }
@@ -2206,11 +2285,18 @@ impl Runtime {
         session: &Session,
         task: Task,
         verdict: PlanVerdict,
+        answering: Answering,
     ) -> Result<Task, RuntimeError> {
         let now = self.deps.clock.now();
         let mut step = self.plan_wait_step(&task)?;
         let mut wait = step.plan_wait.take().expect("the step holds the wait");
         let version = wait.version;
+        // The comparison, on the plan that is read here and decided below.
+        if let Some(named) = answering.plan_version
+            && named != version
+        {
+            return Err(self.not_pending(&task, answering, None));
+        }
         let (decision, note, input) = match verdict {
             PlanVerdict::Approve { note } => {
                 (ApprovalDecision::Approved, note, TaskInput::PlanApproved)

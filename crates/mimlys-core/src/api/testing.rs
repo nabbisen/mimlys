@@ -83,7 +83,12 @@ pub fn approve_action(
     task(send(
         runtime,
         session,
-        Request::ApproveAction { task_id, note },
+        Request::ApproveAction {
+            task_id,
+            note,
+            approval_id: None,
+            plan_version: None,
+        },
     )?)
 }
 
@@ -102,6 +107,8 @@ pub fn reject_action(
             task_id,
             note,
             halt,
+            approval_id: None,
+            plan_version: None,
         },
     )?)
 }

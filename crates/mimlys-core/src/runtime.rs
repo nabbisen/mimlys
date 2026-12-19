@@ -130,6 +130,26 @@ pub enum RuntimeError {
         /// The task.
         task_id: TaskId,
     },
+    /// A decision that names an approval request or a plan that is no longer pending (REQ-APR-007;
+    /// RFC 019 Amendment 1; external design §10.4): it decided nothing and wrote nothing. The
+    /// kind is `state`, and the detail is the task's `state` and `pending` and, when something
+    /// else waits now, its `approval_id` or `plan_version`.
+    #[error("{}", not_pending_message(named, state, *approval_id, *plan_version))]
+    NotPending {
+        /// What the decision named: `approval <id>` or `plan version <n>`.
+        named: String,
+        /// The task's state now.
+        state: String,
+        /// What the task waits for now, as its record says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pending: Option<crate::task::PendingItem>,
+        /// The approval request that waits now, when one does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval_id: Option<crate::ids::ApprovalId>,
+        /// The version of the plan that waits now, when one does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan_version: Option<u32>,
+    },
     /// Beyond the ceiling or not allowed.
     #[error("denied: {detail}")]
     Denied {
@@ -258,6 +278,22 @@ fn recorded_message(reason: &str, error_kind: Option<&str>) -> String {
     }
 }
 
+/// What a decision that named something no longer pending says (external design §10.4): what it
+/// named, then what the task does now.
+fn not_pending_message(
+    named: &str,
+    state: &str,
+    approval_id: Option<crate::ids::ApprovalId>,
+    plan_version: Option<u32>,
+) -> String {
+    let now = match (approval_id, plan_version) {
+        (Some(id), _) => format!("the task now waits for approval {id}"),
+        (None, Some(version)) => format!("the task now waits for plan version {version}"),
+        (None, None) => format!("the task is {state}"),
+    };
+    format!("{named} is no longer pending, so nothing was decided; {now}")
+}
+
 /// The error kinds of external design §18: the words an event records (`kind`) and a response
 /// carries. **The one list**: the command line's own kind, `interrupted` (from 0.16; RFC 019
 /// decision 3), is in it, though the runtime and a daemon never make it: a command makes it when a
@@ -292,6 +328,7 @@ impl RuntimeError {
             RuntimeError::InvalidRequest { .. } => "invalid_request",
             RuntimeError::NotFound { .. } => "not_found",
             RuntimeError::State(_)
+            | RuntimeError::NotPending { .. }
             | RuntimeError::NoBaseSnapshot { .. }
             | RuntimeError::DecisionAlreadyMade { .. } => "state",
             RuntimeError::Denied { .. } | RuntimeError::DaemonRefused { .. } => "denied",
@@ -354,6 +391,7 @@ impl RuntimeError {
             RuntimeError::InvalidRequest { .. }
             | RuntimeError::NotFound { .. }
             | RuntimeError::State(_)
+            | RuntimeError::NotPending { .. }
             | RuntimeError::NoBaseSnapshot { .. }
             | RuntimeError::DecisionAlreadyMade { .. }
             | RuntimeError::Denied { .. }
@@ -386,6 +424,25 @@ impl RuntimeError {
                 Some(serde_json::json!({ "paths": paths, "kept": kept }))
             }
             RuntimeError::Recorded { error_detail, .. } => error_detail.clone(),
+            RuntimeError::NotPending {
+                state,
+                pending,
+                approval_id,
+                plan_version,
+                ..
+            } => {
+                let mut detail = serde_json::json!({ "state": state });
+                if let Some(pending) = pending {
+                    detail["pending"] = serde_json::json!(pending);
+                }
+                if let Some(id) = approval_id {
+                    detail["approval_id"] = serde_json::json!(id);
+                }
+                if let Some(version) = plan_version {
+                    detail["plan_version"] = serde_json::json!(version);
+                }
+                Some(detail)
+            }
             RuntimeError::DaemonRefused { reason, .. }
             | RuntimeError::DaemonLost { reason, .. } => {
                 Some(serde_json::json!({ "reason": reason }))

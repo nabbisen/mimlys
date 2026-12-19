@@ -734,12 +734,18 @@ fn req_mdl_010_a_backend_removed_from_the_file_refuses_the_start_and_the_task_st
     let events = h.persistence.events().len();
     refusal(
         h.runtime
-            .approve_action(&h.session, approval, None)
+            .approve_action(&h.session, approval, None, Answering::default())
             .unwrap_err(),
     );
     refusal(
         h.runtime
-            .reject_action(&h.session, approval, None, Some(false))
+            .reject_action(
+                &h.session,
+                approval,
+                None,
+                Some(false),
+                Answering::default(),
+            )
             .unwrap_err(),
     );
     refusal(
@@ -764,7 +770,7 @@ fn req_mdl_010_a_backend_removed_from_the_file_refuses_the_start_and_the_task_st
     assert!(default.requests().is_empty(), "and nothing moved");
     // A rejection that halts needs no backend: it only ends the task's wait.
     h.runtime
-        .reject_action(&h.session, approval, None, Some(true))
+        .reject_action(&h.session, approval, None, Some(true), Answering::default())
         .unwrap();
     assert!(matches!(h.state(approval), TaskState::Halted { .. }));
 

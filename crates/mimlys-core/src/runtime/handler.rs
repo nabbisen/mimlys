@@ -11,7 +11,7 @@
 use super::requests::Scope;
 use super::steps::{Held, Note, Noted, OnStep, WriteGuard};
 use super::{Runtime, RuntimeError, Session};
-use crate::api::{Envelope, Notice, Outcome, Reply, Request, Response};
+use crate::api::{Answering, Envelope, Notice, Outcome, Reply, Request, Response};
 use crate::ids::{RequestId, TaskId};
 use crate::task::{Task, TaskState};
 
@@ -164,17 +164,40 @@ impl Runtime {
             Request::CancelTask { task_id } => {
                 Reply::Task(Box::new(self.cancel_task(session, task_id)?))
             }
-            Request::ApproveAction { task_id, note } => {
+            Request::ApproveAction {
+                task_id,
+                note,
+                approval_id,
+                plan_version,
+            } => {
+                // The claim is held from here to the reply, and a grant or a revoke needs it too:
+                // what the decision names is compared with what is pending, and the decision is
+                // written, with no grant between (REQ-APR-007; external design §10.4).
                 let _held = self.held_without_step(task_id, "approve_action")?;
-                Reply::Task(Box::new(self.approve_action(session, task_id, note)?))
+                let answering = Answering {
+                    approval_id,
+                    plan_version,
+                };
+                Reply::Task(Box::new(
+                    self.approve_action(session, task_id, note, answering)?,
+                ))
             }
             Request::RejectAction {
                 task_id,
                 note,
                 halt,
+                approval_id,
+                plan_version,
             } => {
+                // The claim is held as an approval's is: see above.
                 let _held = self.held_without_step(task_id, "reject_action")?;
-                Reply::Task(Box::new(self.reject_action(session, task_id, note, halt)?))
+                let answering = Answering {
+                    approval_id,
+                    plan_version,
+                };
+                Reply::Task(Box::new(
+                    self.reject_action(session, task_id, note, halt, answering)?,
+                ))
             }
             Request::AnswerQuestion { task_id, answer } => {
                 let _held = self.held_without_step(task_id, "answer_question")?;

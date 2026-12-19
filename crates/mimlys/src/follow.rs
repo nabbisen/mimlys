@@ -10,9 +10,11 @@ use crate::client::{Applied, Client};
 use crate::messages;
 use crate::output::Output;
 use crate::prompt::{Decision, Interaction, PlanDecision, StopHandle};
-use mimlys_core::api::{Reply, Request};
+use mimlys_core::api::{Answering, Reply, Request};
+use mimlys_core::ids::ActionId;
 use mimlys_core::ids::{RequestId, SystemIds, TaskId};
 use mimlys_core::limits::LIM_O1_STOP_MS;
+use mimlys_core::runtime::RuntimeError;
 use mimlys_core::runtime::{Reader, TaskView};
 use mimlys_core::spi::PositionedEvent;
 use mimlys_core::step::StepOutcome;
@@ -1091,6 +1093,10 @@ pub async fn drive_with(
     // A task that is running is the driver's: it takes the task whoever made it so.
     client.attach(task_id);
     let mut rolled_back = false;
+    // What the last decision was refused for (REQ-APR-007): said once, before the card that
+    // follows it. It is not said when the task ends or waits for something else, and not of a
+    // decision this follower did not make.
+    let mut refusal_of_last: Option<Refused> = None;
     loop {
         let view = runtime.get_task(task_id)?;
         let printed = print_new(&runtime, task_id, &mut position, interaction, out)?;
@@ -1153,16 +1159,29 @@ pub async fn drive_with(
                             return Ok(leave_at_prompt(signals, view, interaction));
                         }
                         let on_reject = app.on_reject_of(&view.task.profile);
+                        // The request was shown, and was asked again: the same action waits
+                        // under a new request.
+                        if refusal_of_last.take() == Some(Refused::Request(approval.action_id)) {
+                            out.line(messages::REQUEST_ASKED_AGAIN);
+                        }
                         let decision = interaction.approve(&approval, step_index, on_reject);
                         if signals.end_prompt() {
                             return Ok(leave_at_prompt(signals, view, interaction));
                         }
+                        // The card's decision names the request it showed (REQ-APR-007).
+                        let shown = Answering::approval(approval.approval_id);
                         match decision {
                             Decision::Approve => {
-                                client.approve_action(task_id, None)?;
+                                refusal_of_last = refusal(
+                                    client.approve_action(task_id, None, shown),
+                                    Refused::Request(approval.action_id),
+                                )?;
                             }
                             Decision::Reject { note, halt } => {
-                                client.reject_action(task_id, note, halt)?;
+                                refusal_of_last = refusal(
+                                    client.reject_action(task_id, note, halt, shown),
+                                    Refused::Request(approval.action_id),
+                                )?;
                             }
                             Decision::Grant(kind) => {
                                 // Sent once: it never took effect before. The task is read
@@ -1187,16 +1206,27 @@ pub async fn drive_with(
                             return Ok(leave_at_prompt(signals, view, interaction));
                         }
                         let on_reject = app.on_reject_of(&view.task.profile);
+                        if refusal_of_last.take() == Some(Refused::Plan) {
+                            out.line(messages::PLAN_REPLACED);
+                        }
                         let decision = interaction.plan(&task_id.to_string(), &plan, on_reject);
                         if signals.end_prompt() {
                             return Ok(leave_at_prompt(signals, view, interaction));
                         }
+                        // The plan's decision names the version it showed (REQ-APR-007).
+                        let shown = Answering::plan(plan.version);
                         match decision {
                             PlanDecision::Approve { note } => {
-                                client.approve_action(task_id, note)?;
+                                refusal_of_last = refusal(
+                                    client.approve_action(task_id, note, shown),
+                                    Refused::Plan,
+                                )?;
                             }
                             PlanDecision::Reject { note, halt } => {
-                                client.reject_action(task_id, note, halt)?;
+                                refusal_of_last = refusal(
+                                    client.reject_action(task_id, note, halt, shown),
+                                    Refused::Plan,
+                                )?;
                             }
                             PlanDecision::Cancel => {
                                 client.cancel_task(task_id)?;
@@ -1211,6 +1241,7 @@ pub async fn drive_with(
                         if !signals.begin_prompt() {
                             return Ok(leave_at_prompt(signals, view, interaction));
                         }
+                        refusal_of_last = None;
                         let answer = interaction.answer(&question);
                         if signals.end_prompt() {
                             return Ok(leave_at_prompt(signals, view, interaction));
@@ -1243,6 +1274,30 @@ pub async fn drive_with(
                 return Ok(view);
             }
         }
+    }
+}
+
+/// What a decision at a card was refused for: the card is read again, and, when it waits again,
+/// the line that says why comes before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    /// The request of this action, which was asked again.
+    Request(ActionId),
+    /// The plan, which was replaced.
+    Plan,
+}
+
+/// The answer to a decision that named what it answered (REQ-APR-007; external design §10.4):
+/// `Some(refused)` when what it named was no longer pending, so that nothing was decided and the
+/// task is read again; any other error is the command's, as it always was.
+fn refusal(
+    answer: Result<mimlys_core::task::Task, RuntimeError>,
+    refused: Refused,
+) -> Result<Option<Refused>, AppError> {
+    match answer {
+        Ok(_) => Ok(None),
+        Err(RuntimeError::NotPending { .. }) => Ok(Some(refused)),
+        Err(other) => Err(other.into()),
     }
 }
 
@@ -1533,6 +1588,38 @@ mod tests {
         ] {
             assert!(!code.contains(forbidden), "the follower calls {forbidden}");
         }
+    }
+
+    /// REQ-APR-007: of the answers to a decision that named what it answered, only the refusal for
+    /// what is no longer pending is a refusal that reads the task again; a decision that took effect
+    /// is none, and every other error is the command's own, as it always was (`[g]` never reaches
+    /// this: a grant names nothing).
+    ///
+    /// Mutation: every error of a decision is taken for a refusal.
+    #[test]
+    fn req_apr_007_only_a_decision_for_what_is_not_pending_is_read_again() {
+        use mimlys_core::task::StateError;
+        let action = ActionId::from_uuid(uuid::Uuid::from_u128(1));
+        let refused = RuntimeError::NotPending {
+            named: "approval x".into(),
+            state: "waiting_user".into(),
+            pending: None,
+            approval_id: None,
+            plan_version: None,
+        };
+        assert_eq!(
+            refusal(Err(refused), Refused::Request(action)).unwrap(),
+            Some(Refused::Request(action))
+        );
+        let other = RuntimeError::State(StateError::Illegal {
+            from: "running".into(),
+            input: "approve_action".into(),
+        });
+        assert!(refusal(Err(other), Refused::Plan).is_err());
+        let invalid = RuntimeError::InvalidRequest {
+            detail: "`plan_version` names a plan".into(),
+        };
+        assert!(refusal(Err(invalid), Refused::Plan).is_err());
     }
 
     /// REQ-CLI-005, LIM-O1: the grace is LIM-O1 less one second.

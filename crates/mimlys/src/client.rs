@@ -8,7 +8,9 @@
 //! process (embedded mode); 014c adds the daemon's socket behind the same [`Transport`], so
 //! that REQ-ARCH-009 holds by construction: a command is written once.
 
-use mimlys_core::api::{AlreadyApplied, Envelope, Notice, Outcome, Reply, Request, Response};
+use mimlys_core::api::{
+    AlreadyApplied, Answering, Envelope, Notice, Outcome, Reply, Request, Response,
+};
 use mimlys_core::grant::{Grant, GrantKind};
 use mimlys_core::ids::{GrantId, PromotionId, RequestId, SnapshotId, SystemIds, TaskId};
 use mimlys_core::runtime::{
@@ -507,8 +509,14 @@ impl Client {
         &self,
         task_id: TaskId,
         note: Option<String>,
+        answering: Answering,
     ) -> Result<Task, RuntimeError> {
-        task(self.send(Request::ApproveAction { task_id, note })?)
+        task(self.send(Request::ApproveAction {
+            task_id,
+            note,
+            approval_id: answering.approval_id,
+            plan_version: answering.plan_version,
+        })?)
     }
 
     /// `reject_action`.
@@ -517,11 +525,14 @@ impl Client {
         task_id: TaskId,
         note: Option<String>,
         halt: Option<bool>,
+        answering: Answering,
     ) -> Result<Task, RuntimeError> {
         task(self.send(Request::RejectAction {
             task_id,
             note,
             halt,
+            approval_id: answering.approval_id,
+            plan_version: answering.plan_version,
         })?)
     }
 

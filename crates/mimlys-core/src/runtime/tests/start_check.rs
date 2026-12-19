@@ -119,7 +119,9 @@ fn req_sec_010_every_start_is_checked_not_only_resume() {
     let before = h.backend.requests().len();
     assert_eq!(before, 1);
     h.backend.set_remote(true);
-    h.runtime.approve_action(&h.session, id, None).unwrap();
+    h.runtime
+        .approve_action(&h.session, id, None, Answering::default())
+        .unwrap();
     assert_eq!(h.step(id).state, halted_policy(), "approve");
     assert_eq!(h.backend.requests().len(), before, "approve: nothing sent");
     assert!(
@@ -133,7 +135,13 @@ fn req_sec_010_every_start_is_checked_not_only_resume() {
     assert_eq!(h.step(id).outcome, StepOutcome::Waited);
     h.backend.set_remote(true);
     h.runtime
-        .reject_action(&h.session, id, Some("no".into()), None)
+        .reject_action(
+            &h.session,
+            id,
+            Some("no".into()),
+            None,
+            Answering::default(),
+        )
         .unwrap();
     assert_eq!(h.step(id).state, halted_policy(), "reject");
     assert_eq!(h.backend.requests().len(), 1, "reject: nothing sent");

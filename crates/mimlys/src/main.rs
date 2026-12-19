@@ -895,12 +895,21 @@ async fn dispatch(
         Command::Promote { patch: true, .. } => {
             unreachable!("routed to the reader by ReadCommand::of")
         }
-        Command::Approve { task, note, .. } => {
-            commands::approve::run(app, &task, note, terminal, out).await
-        }
+        Command::Approve {
+            task,
+            note,
+            approval,
+            plan,
+            ..
+        } => commands::approve::run(app, &task, note, (approval, plan), terminal, out).await,
         Command::Reject {
-            task, note, halt, ..
-        } => commands::reject::run(app, &task, note, halt, terminal, out).await,
+            task,
+            note,
+            halt,
+            approval,
+            plan,
+            ..
+        } => commands::reject::run(app, &task, note, halt, (approval, plan), terminal, out).await,
         Command::Answer { task, text, .. } => {
             commands::answer::run(app, &task, &text, terminal, out).await
         }
