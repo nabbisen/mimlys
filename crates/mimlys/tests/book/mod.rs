@@ -15,6 +15,8 @@
 
 #![allow(dead_code)]
 
+pub mod guard;
+
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;

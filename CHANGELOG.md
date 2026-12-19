@@ -44,6 +44,7 @@ announced here under "Changed".
 ### Added
 
 - `mimlys-core`, `mimlys` (handoff 019b; REQ-MDL-010; external design §17.1, §20; **a new event**): **`task.model_changed {backend, was, now}`** is written when a step's decision records a model that differs from the last model a step recorded (else the task's at creation), **in the same write that records that step's model**; it is not written when either model is unknown. **Every command that drives or follows a task says the notice** (`backend ... serves model ... now`) **once** when it meets the event, embedded or served; the start's own notice, when it said the same change, is not said again. `mimlys events` shows the event's line and says no notice.
+- Documentation (handoff 019c; REQ-ENG-009; external design §22.3): **every command of the book has an example that CI runs on Linux, macOS and Windows.** Each page that teaches a command writes its own scripted-model try-out and runs the command in a `tested` block; a test walks the command line's own grammar and fails, naming the command, when a command has none on both families (`init`, which needs a model engine, is the one named exception); each row of the command reference links to its example. One reader, a Markdown parser (`pulldown-cmark`, a development dependency only), serves the check, the runner and that test; the `<!-- tested -->` marker and its runner are retired, and a page holds no raw HTML.
 
 ## [0.15.0] - 2026-12-14
 
