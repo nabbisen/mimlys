@@ -109,8 +109,8 @@ jobs:
             --setenv=RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
             --setenv=MIMLYS_QJS_WASM="$MIMLYS_QJS_WASM" \
             sh scripts/with-delegated-cgroup.sh sh -ec '
-              cargo test --workspace --all-features --test m7b_cpu_part --test m6a_host_tools
-              cargo test --workspace --all-features --test m6a_host_tools m6a_clauses_hold_inside_a_host_tool -- --nocapture'
+              cargo test --workspace --all-features --test m7b_cpu_part --test m6a_host_tools -- --skip req_eng_009_the_tested_blocks_of_every_page_run
+              cargo test --workspace --all-features --test m6a_host_tools m6a_clauses_hold_inside_a_host_tool -- --nocapture --skip req_eng_009_the_tested_blocks_of_every_page_run'
       - name: skipped tests, counted per platform
         if: always()
         shell: bash
@@ -158,7 +158,7 @@ jobs:
       - name: the first hour, as this runner shows it
         if: always()
         shell: bash
-        run: MIMLYS_TEST_TRANSCRIPT=1 cargo test -p mimlys --all-features --test first_hour a_transcript_of_the_first_hour -- --nocapture
+        run: MIMLYS_TEST_TRANSCRIPT=1 cargo test -p mimlys --all-features --test first_hour a_transcript_of_the_first_hour -- --nocapture --skip req_eng_009_the_tested_blocks_of_every_page_run
 
   # REQ-PLAT-002 (macOS x86_64): the Intel build and tests under Rosetta on the
   # arm runner. A job of its own, so a Rosetta problem never hides the native
@@ -199,7 +199,10 @@ jobs:
       # With `--target`, CARGO_TARGET_TMPDIR is `target/<triple>/tmp` (verified), not `target/tmp`.
       - run: rm -f target/x86_64-apple-darwin/tmp/skips.log
         shell: bash
-      - run: cargo test --workspace --all-features --target x86_64-apple-darwin --no-fail-fast
+      # The pages run once for each platform, in `book-blocks-run`; see the `check` job's comment above its
+      # `cargo test`, and the test `req_eng_009_the_page_runner_runs_in_its_own_job_only`, which holds every
+      # `cargo test` line outside that job to the skip (handoff 019c-9, point b).
+      - run: cargo test --workspace --all-features --target x86_64-apple-darwin --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run
       - name: skipped tests, counted per platform
         if: always()
         shell: bash
@@ -249,7 +252,9 @@ jobs:
       # output); clear the file so that a restored cache cannot add lines.
       - run: rm -f target/tmp/skips.log
         shell: bash
-      - run: cargo test --workspace --all-features --no-fail-fast
+      # The pages run once for each platform, in `book-blocks-run`; see the `check` job's comment above its
+      # `cargo test`, and the test `req_eng_009_the_page_runner_runs_in_its_own_job_only` (handoff 019c-9, point b).
+      - run: cargo test --workspace --all-features --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run
       - name: skipped tests, counted per platform
         if: always()
         shell: bash

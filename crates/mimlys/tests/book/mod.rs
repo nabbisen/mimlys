@@ -771,10 +771,16 @@ fn inside(what: &str, from: usize) -> String {
     )
 }
 
+/// The mdbook version whose options the reader's (set in `Reader::walk`) were checked against. The workflows
+/// install a version of their own; a test (`req_eng_009_the_mdbook_version_the_workflows_install_is_the_one_the_readers_options_were_checked_against`)
+/// fails when it is another, so that a bump of mdbook fails until the options are checked again and the two move together.
+pub const MDBOOK_CHECKED: &str = "0.5.4";
+
 impl Reader {
     fn walk(&mut self) {
         let (text, offs) = Offsets::of(&self.lines);
-        // The options of mdbook 0.5.4 (the version CI installs, `.github/workflows/book.yml`), so that this
+        // The options of mdbook 0.5.4 (the version CI installs, `.github/workflows/book.yml`; it is `MDBOOK_CHECKED`, and
+        // a test holds the two to each other), so that this
         // reader sees the structure of a page as the book's renderer does (handoff 019c-8, answer 5).
         // They were found by running that version on a page that uses each syntax, and reading the HTML
         // it wrote (the source of mdbook was not read): tables, footnotes (the `[^1]` form, not the old
