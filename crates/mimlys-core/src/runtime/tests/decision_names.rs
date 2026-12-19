@@ -193,12 +193,12 @@ fn req_apr_007_a_request_decided_elsewhere_is_refused_as_state() {
     assert!(matches!(plain, RuntimeError::State(_)), "{plain:?}");
 }
 
-/// REQ-APR-007: both fields, an `approval_id` for a plan and a `plan_version` for an approval are
-/// `invalid_request`, and the message names the field; nothing is decided.
+/// REQ-APR-007: both fields at once are `invalid_request`, and the message names them; nothing is
+/// decided. Only that: a name of a kind the task does not wait for is `state` (the next test).
 ///
-/// Mutation: the check that the name fits what the task waits for removed.
+/// Mutation: the check of both fields removed.
 #[test]
-fn req_apr_007_a_name_that_does_not_fit_the_wait_is_invalid_request() {
+fn req_apr_007_both_names_at_once_are_invalid_request() {
     let (h, id) = waiting();
     let pending = pending_id(&h, id);
     let before = marks(&h, id);
@@ -206,23 +206,67 @@ fn req_apr_007_a_name_that_does_not_fit_the_wait_is_invalid_request() {
         approval_id: Some(pending),
         plan_version: Some(1),
     };
-    for (answering, field) in [
-        (both, "`approval_id` and `plan_version`"),
-        (Answering::plan(1), "`plan_version`"),
-    ] {
-        for rejecting in [false, true] {
-            let refused = if rejecting {
-                h.runtime
-                    .reject_action(&h.session, id, None, None, answering)
-            } else {
-                h.runtime.approve_action(&h.session, id, None, answering)
-            }
-            .unwrap_err();
-            assert_eq!(refused.kind(), "invalid_request", "{refused}");
-            assert!(refused.to_string().contains(field), "{refused}");
+    for rejecting in [false, true] {
+        let refused = if rejecting {
+            h.runtime.reject_action(&h.session, id, None, None, both)
+        } else {
+            h.runtime.approve_action(&h.session, id, None, both)
         }
+        .unwrap_err();
+        assert_eq!(refused.kind(), "invalid_request", "{refused}");
+        assert!(
+            refused
+                .to_string()
+                .contains("`approval_id` and `plan_version`"),
+            "{refused}"
+        );
     }
     assert_eq!(marks(&h, id), before);
+}
+
+/// REQ-APR-007 (019h-2, item 1): a name of the kind the task does not wait for now is `state`, not
+/// `invalid_request`, and decides nothing; its detail says what waits now. The case: a plan card is
+/// read, another place approves the plan, the task runs and an action waits for approval: the key
+/// sends `plan_version` 1 to a task that waits for an approval. And the other way: an `approval_id`
+/// for a task that waits for a plan.
+///
+/// Mutation: the cross-kind arm kept as `invalid_request` (the arm of 019h).
+#[test]
+fn req_apr_007_a_name_of_the_other_kind_is_state_and_says_what_waits_now() {
+    let h = Harness::with_policy(
+        vec![
+            json!({"decision": "plan", "steps": ["write the file"]}),
+            act("write_file", "src/lib.rs"),
+        ],
+        approval_policy(),
+    );
+    let id = h.create_with(|r| r.plan_first = true);
+    h.step(id);
+    // Another place approves the plan; the task runs, and an action waits for approval.
+    h.runtime
+        .approve_action(&h.session, id, None, Answering::plan(1))
+        .unwrap();
+    assert_eq!(h.step(id).outcome, StepOutcome::Waited);
+    let waiting_now = pending_id(&h, id);
+    let before = marks(&h, id);
+    for rejecting in [false, true] {
+        let named = Answering::plan(1);
+        let refused = if rejecting {
+            h.runtime
+                .reject_action(&h.session, id, None, Some(false), named)
+        } else {
+            h.runtime.approve_action(&h.session, id, None, named)
+        }
+        .unwrap_err();
+        assert_eq!(refused.kind(), "state", "{refused}");
+        let detail = refused.detail().unwrap();
+        assert_eq!(detail["state"], "waiting_user", "{detail}");
+        assert_eq!(detail["pending"]["pending"], "approval", "{detail}");
+        assert_eq!(detail["approval_id"], waiting_now.to_string(), "{detail}");
+        assert!(detail.get("plan_version").is_none(), "{detail}");
+        assert!(refused.to_string().contains("plan version 1"), "{refused}");
+        assert_eq!(marks(&h, id), before, "rejecting: {rejecting}");
+    }
 
     // An `approval_id` for a plan the task waits for.
     let (h, id) = gated_plan_waiting();
@@ -236,8 +280,11 @@ fn req_apr_007_a_name_that_does_not_fit_the_wait_is_invalid_request() {
             Answering::approval(ApprovalId::new(&crate::ids::SystemIds)),
         )
         .unwrap_err();
-    assert_eq!(refused.kind(), "invalid_request", "{refused}");
-    assert!(refused.to_string().contains("`approval_id`"), "{refused}");
+    assert_eq!(refused.kind(), "state", "{refused}");
+    let detail = refused.detail().unwrap();
+    assert_eq!(detail["pending"]["pending"], "plan", "{detail}");
+    assert_eq!(detail["plan_version"], 1, "{detail}");
+    assert!(detail.get("approval_id").is_none(), "{detail}");
     assert_eq!(marks(&h, id), before);
 }
 

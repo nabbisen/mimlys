@@ -126,14 +126,14 @@ fn req_apr_007_the_approval_flag_takes_a_prefix_of_four_characters_or_more() {
     assert_eq!(code, 0, "{stdout}\n{stderr}");
 }
 
-/// REQ-APR-007: `--approval` with `--plan` is a usage error (exit 2); a flag that does not fit
-/// what the task waits for is `invalid_request` and names the field the wire has; `--plan` of a
-/// plan that is no longer the one that waits is `state`; and without a flag `approve` and `reject`
+/// REQ-APR-007: `--approval` with `--plan` is a usage error (exit 2); a flag of the kind that the
+/// task does not wait for now (`--plan` for a task that waits for an approval) is `state`, deciding
+/// nothing, with what waits now in the detail (019h-2); and without a flag `approve` and `reject`
 /// mean what they did.
 ///
-/// Mutation: the parser's `conflicts_with` removed.
+/// Mutations: the parser's `conflicts_with` removed; the cross-kind arm kept as `invalid_request`.
 #[test]
-fn req_apr_007_the_flags_are_exclusive_and_must_fit_what_the_task_waits_for() {
+fn req_apr_007_the_flags_are_exclusive_and_a_flag_of_the_other_kind_is_state() {
     let env = Env::new(&[write_file(), complete()]);
     let id = env.waiting_task(&[]);
     let pending = env.pending_approval(&id);
@@ -144,14 +144,11 @@ fn req_apr_007_the_flags_are_exclusive_and_must_fit_what_the_task_waits_for() {
         assert!(stderr.contains("cannot be used with"), "{stderr}");
         let (code, error) = env.json(&[verb, &id, "--plan", "1"]);
         assert_eq!(code, 1, "{error}");
-        assert_eq!(error["error"]["kind"], "invalid_request", "{error}");
-        assert!(
-            error["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("`plan_version`"),
-            "{error}"
-        );
+        assert_eq!(error["error"]["kind"], "state", "{error}");
+        let detail = &error["error"]["detail"];
+        assert_eq!(detail["pending"]["pending"], "approval", "{error}");
+        assert_eq!(detail["approval_id"], pending.as_str(), "{error}");
+        assert!(detail.get("plan_version").is_none(), "{error}");
     }
     env.assert_untouched(&id, &events, &pending);
     // Without a flag: what is pending.
@@ -160,8 +157,8 @@ fn req_apr_007_the_flags_are_exclusive_and_must_fit_what_the_task_waits_for() {
 }
 
 /// REQ-APR-007, the plan gate: a plan-first task waits for its plan. `--plan` of another version is
-/// `state` with the version that waits in the detail; `--approval` for a plan is `invalid_request`;
-/// nothing is decided; and the version that waits is decided by its number.
+/// `state` with the version that waits in the detail, and so is `--approval` for a plan; nothing is
+/// decided; and the version that waits is decided by its number.
 ///
 /// Mutation: the comparison removed from the runtime's decision of a plan.
 #[test]
@@ -194,14 +191,8 @@ fn req_apr_007_a_plan_flag_names_the_version_it_answers() {
             "00000000-0000-7000-8000-000000000000",
         ]);
         assert_eq!(code, 1, "{error}");
-        assert_eq!(error["error"]["kind"], "invalid_request", "{error}");
-        assert!(
-            error["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("`approval_id`"),
-            "{error}"
-        );
+        assert_eq!(error["error"]["kind"], "state", "{error}");
+        assert_eq!(error["error"]["detail"]["plan_version"], 1, "{error}");
         assert_eq!(env.event_names(&id), events);
         assert_eq!(env.view(&id)["task"]["state"], "waiting_user");
     }
@@ -210,4 +201,36 @@ fn req_apr_007_a_plan_flag_names_the_version_it_answers() {
     let (code, stdout, stderr) = env.run(&["approve", &id, "--plan", "1"]);
     assert_eq!(code, 0, "{stdout}\n{stderr}");
     assert_eq!(env.view(&id)["task"]["plan_approved"], 1);
+}
+
+/// REQ-CAP-005, REQ-APR-007 (019h-2, item 3): `revoke` takes a prefix of a grant's id as
+/// `--approval` takes a prefix of an approval's: one of fewer than four characters is
+/// `invalid_request` with the remedy, in the same words, where it said `no active grant starts with
+/// ab` (`not_found`), which could be untrue; one of four or more that matches none is `not_found`;
+/// and nothing is revoked.
+///
+/// Mutation: the prefix of fewer than four characters is dropped by the filter again.
+#[test]
+fn req_cap_005_a_short_prefix_of_a_grant_is_invalid_request_as_an_approvals_is() {
+    let env = Env::new(&[write_file(), complete()]);
+    let id = env.waiting_task(&[]);
+    let grants = env.view(&id)["grants"].as_array().unwrap().len();
+    let events = env.event_names(&id);
+    let grant = env.view(&id)["grants"][0]["grant_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (code, error) = env.json(&["revoke", &id, &grant[..3]]);
+    assert_eq!(code, 1, "{error}");
+    assert_eq!(error["error"]["kind"], "invalid_request", "{error}");
+    let message = error["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("is too short: give four characters or more of the grant id"),
+        "{message}"
+    );
+    let (code, error) = env.json(&["revoke", &id, "ffffffff"]);
+    assert_eq!(code, 1, "{error}");
+    assert_eq!(error["error"]["kind"], "not_found", "{error}");
+    assert_eq!(env.view(&id)["grants"].as_array().unwrap().len(), grants);
+    assert_eq!(env.event_names(&id), events);
 }

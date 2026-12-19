@@ -111,6 +111,8 @@ impl Person {
 const CARD: &str = "[a]pprove";
 const ASKED_AGAIN: &str = "the request was asked again: here it is as it stands now";
 const REPLACED: &str = "the plan was replaced: here is the new one";
+const KEY_REQUEST: &str = "your key decided nothing: that request is no longer pending";
+const KEY_PLAN: &str = "your key decided nothing: that plan is no longer pending";
 
 /// The task's id, once the card is shown.
 fn task_of(env: &Env) -> String {
@@ -189,12 +191,13 @@ fn req_apr_007_a_key_at_a_card_that_was_asked_again_decides_nothing_and_shows_th
     assert_eq!(env.view(&id)["task"]["state"], "completed");
 }
 
-/// REQ-APR-007: another place decides the request while its card is shown. The key is refused;
-/// no line says the request was asked again, or claims a decision this prompt did not make;
-/// the follower reads the task and follows it to its end. The decision on record is the other
-/// client's, once.
+/// REQ-APR-007 (019h-2, item 2): another place decides the request while its card is shown. The key
+/// is refused; one line says that the key decided nothing and that the request is no longer
+/// pending, once, before the task is followed to its end; no line says the request was asked again,
+/// or claims a decision, or says who decided. The decision on record is the other client's, once.
 ///
-/// Mutation: the follower reports the refusal as an error (it ends 1 with `error (state)`).
+/// Mutations: the follower reports the refusal as an error (it ends 1 with `error (state)`); the
+/// line removed.
 #[test]
 fn req_apr_007_a_key_at_a_card_decided_elsewhere_is_refused_and_the_task_is_followed() {
     let served = Served::new(&[write_file(), complete()]);
@@ -212,9 +215,17 @@ fn req_apr_007_a_key_at_a_card_decided_elsewhere_is_refused_and_the_task_is_foll
     assert_eq!(person.ends(), 0, "{}", person.said());
     let said = person.said();
     // The one decision the screen shows is the other client's, as the event that records it.
-    for line in [ASKED_AGAIN, REPLACED, "error (", "your decision"] {
+    for line in [ASKED_AGAIN, REPLACED, KEY_PLAN, "error (", "your decision"] {
         assert!(!said.contains(line), "`{line}` in:\n{said}");
     }
+    assert_eq!(said.matches(KEY_REQUEST).count(), 1, "{said}");
+    // Before anything else: before the events that follow the key.
+    let at = said.find(KEY_REQUEST).unwrap();
+    assert!(said[at..].contains("approval.decided"), "{said}");
+    assert!(
+        said[at..].find("approval.decided") > Some(KEY_REQUEST.len()),
+        "{said}"
+    );
     assert_eq!(said.matches("approval.decided").count(), 1, "{said}");
     assert_eq!(said.matches(CARD).count(), 1, "{said}");
     assert_eq!(
@@ -314,5 +325,86 @@ fn req_apr_007_a_grant_at_the_card_names_nothing_and_says_no_refusal() {
     let said = person.said();
     assert!(said.contains("issued"), "{said}");
     assert!(!said.contains(ASKED_AGAIN), "{said}");
+    assert_eq!(env.view(&id)["task"]["state"], "completed");
+}
+
+/// REQ-APR-007 (019h-2, item 2): the other place decides the request, and the task goes on to an
+/// action of another that waits for approval. The key, refused, says that it decided nothing and
+/// that the request is no longer pending, and then the card of the other action is shown: not
+/// `asked again`, since that request was not. The next key decides the new card.
+///
+/// Mutations: the line removed; the line said as `asked again` for any card that waits.
+#[test]
+fn req_apr_007_a_key_at_a_request_decided_elsewhere_then_shows_the_card_of_another_action() {
+    let served = Served::new(&[write_file(), write_file(), complete()]);
+    let env = &served.0;
+    let scope = env.scope();
+    let mut person = Person::at(
+        env,
+        &["run", "write it", "--scope", scope.to_str().unwrap()],
+    );
+    person.wait_for(CARD, 1);
+    let id = task_of(env);
+    let first = env.pending_approval(&id);
+    // The other client approves; the task runs, and the second action waits for approval.
+    let (code, stdout, stderr) = env.run(&["approve", &id]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let second = env.pending_approval(&id);
+    assert_ne!(first, second);
+    person.type_line("a");
+    person.wait_for(KEY_REQUEST, 1);
+    person.wait_for(CARD, 2);
+    assert_eq!(env.pending_approval(&id), second, "the key decided nothing");
+    let said = person.said();
+    assert!(!said.contains(ASKED_AGAIN), "{said}");
+    assert!(said.rfind(KEY_REQUEST) < said.rfind(CARD), "{said}");
+    person.type_line("a");
+    assert_eq!(person.ends(), 0, "{}", person.said());
+    assert_eq!(person.said().matches(KEY_REQUEST).count(), 1);
+    assert_eq!(env.view(&id)["task"]["state"], "completed");
+}
+
+/// REQ-APR-007 (019h-2, items 1 and 2): a plan card is read; another place approves the plan; the
+/// task runs and an action waits for approval. The key names `plan_version` 1 for a task that
+/// waits for an approval: refused as `state` (not `invalid_request`, which would end the command),
+/// the line says that the key decided nothing and that the plan is no longer pending, and the
+/// approval card is shown. The next key approves the action.
+///
+/// Mutation: the cross-kind arm kept as `invalid_request` (the command ends with an error).
+#[test]
+fn req_apr_007_a_key_at_a_plan_approved_elsewhere_shows_the_action_that_waits() {
+    let served = Served::new(&[plan(&["write the notes"]), write_file(), complete()]);
+    let env = &served.0;
+    let scope = env.scope();
+    let mut person = Person::at(
+        env,
+        &[
+            "run",
+            "write it",
+            "--plan-first",
+            "--scope",
+            scope.to_str().unwrap(),
+        ],
+    );
+    person.wait_for("Plan to approve", 1);
+    let id = task_of(env);
+    let (code, stdout, stderr) = env.run(&["approve", &id]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let waiting = env.pending_approval(&id);
+    person.type_line("a");
+    person.wait_for(KEY_PLAN, 1);
+    person.wait_for(CARD, 1);
+    assert_eq!(
+        env.pending_approval(&id),
+        waiting,
+        "the key decided nothing"
+    );
+    let said = person.said();
+    assert!(
+        !said.contains(REPLACED) && !said.contains("error ("),
+        "{said}"
+    );
+    person.type_line("a");
+    assert_eq!(person.ends(), 0, "{}", person.said());
     assert_eq!(env.view(&id)["task"]["state"], "completed");
 }

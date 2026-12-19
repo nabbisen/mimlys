@@ -313,6 +313,15 @@ pub const REQUEST_ASKED_AGAIN: &str = "the request was asked again: here it is a
 /// The decision at a plan was refused because the plan was replaced by a later version (rejected
 /// elsewhere, then planned again; REQ-APR-007): said once, before the new plan is shown.
 pub const PLAN_REPLACED: &str = "the plan was replaced: here is the new one";
+/// The decision at a card was refused because what it answered is no longer pending, and no card
+/// for the same action waits (the other place decided it, the task goes on or has ended, another
+/// action waits): said once, first, so that nobody takes the key for a decision. It says nothing of
+/// who decided.
+pub const KEY_REQUEST_NO_LONGER_PENDING: &str =
+    "your key decided nothing: that request is no longer pending";
+/// As [`KEY_REQUEST_NO_LONGER_PENDING`], for a plan.
+pub const KEY_PLAN_NO_LONGER_PENDING: &str =
+    "your key decided nothing: that plan is no longer pending";
 /// A grant or a revocation waits for the step in flight of the task to end, and then applies
 /// (external design §4): said once, when it begins to wait.
 pub fn waiting_for_step(task: &str) -> String {

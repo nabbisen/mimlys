@@ -1093,12 +1093,16 @@ pub async fn drive_with(
     // A task that is running is the driver's: it takes the task whoever made it so.
     client.attach(task_id);
     let mut rolled_back = false;
-    // What the last decision was refused for (REQ-APR-007): said once, before the card that
-    // follows it. It is not said when the task ends or waits for something else, and not of a
-    // decision this follower did not make.
+    // What the last decision was refused for (REQ-APR-007; external design §10.4): one line is
+    // said for it, before anything else, when the task has been read again: that the request was
+    // asked again or the plan replaced, when a card for it waits, and otherwise that the key
+    // decided nothing because what it answered is no longer pending. Never who decided.
     let mut refusal_of_last: Option<Refused> = None;
     loop {
         let view = runtime.get_task(task_id)?;
+        if let Some(refused) = refusal_of_last.take() {
+            out.line(refusal_line(refused, &view));
+        }
         let printed = print_new(&runtime, task_id, &mut position, interaction, out)?;
         if printed.step_started {
             // What the watchdog did before this step began did not touch it.
@@ -1159,11 +1163,6 @@ pub async fn drive_with(
                             return Ok(leave_at_prompt(signals, view, interaction));
                         }
                         let on_reject = app.on_reject_of(&view.task.profile);
-                        // The request was shown, and was asked again: the same action waits
-                        // under a new request.
-                        if refusal_of_last.take() == Some(Refused::Request(approval.action_id)) {
-                            out.line(messages::REQUEST_ASKED_AGAIN);
-                        }
                         let decision = interaction.approve(&approval, step_index, on_reject);
                         if signals.end_prompt() {
                             return Ok(leave_at_prompt(signals, view, interaction));
@@ -1206,9 +1205,6 @@ pub async fn drive_with(
                             return Ok(leave_at_prompt(signals, view, interaction));
                         }
                         let on_reject = app.on_reject_of(&view.task.profile);
-                        if refusal_of_last.take() == Some(Refused::Plan) {
-                            out.line(messages::PLAN_REPLACED);
-                        }
                         let decision = interaction.plan(&task_id.to_string(), &plan, on_reject);
                         if signals.end_prompt() {
                             return Ok(leave_at_prompt(signals, view, interaction));
@@ -1219,13 +1215,13 @@ pub async fn drive_with(
                             PlanDecision::Approve { note } => {
                                 refusal_of_last = refusal(
                                     client.approve_action(task_id, note, shown),
-                                    Refused::Plan,
+                                    Refused::Plan(plan.version),
                                 )?;
                             }
                             PlanDecision::Reject { note, halt } => {
                                 refusal_of_last = refusal(
                                     client.reject_action(task_id, note, halt, shown),
-                                    Refused::Plan,
+                                    Refused::Plan(plan.version),
                                 )?;
                             }
                             PlanDecision::Cancel => {
@@ -1241,7 +1237,6 @@ pub async fn drive_with(
                         if !signals.begin_prompt() {
                             return Ok(leave_at_prompt(signals, view, interaction));
                         }
-                        refusal_of_last = None;
                         let answer = interaction.answer(&question);
                         if signals.end_prompt() {
                             return Ok(leave_at_prompt(signals, view, interaction));
@@ -1277,14 +1272,45 @@ pub async fn drive_with(
     }
 }
 
-/// What a decision at a card was refused for: the card is read again, and, when it waits again,
-/// the line that says why comes before it.
+/// What a decision at a card was refused for: the task is read again, and one line says why the key
+/// decided nothing ([`refusal_line`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refused {
-    /// The request of this action, which was asked again.
+    /// The request of this action.
     Request(ActionId),
-    /// The plan, which was replaced.
-    Plan,
+    /// The plan of this version.
+    Plan(u32),
+}
+
+/// The one line for a key that decided nothing, said once the task is read again (REQ-APR-007;
+/// external design §10.4). **A card that waits for the same action** (a request asked again keeps
+/// its action) **or a later version of the plan** says it was asked again or replaced. Anything
+/// else (the other place decided it, the task goes on or has ended, another action waits) says that
+/// the key decided nothing and that what it answered is no longer pending. It never says who
+/// decided, nor how: the follower does not know, and the store records it.
+fn refusal_line(refused: Refused, view: &TaskView) -> &'static str {
+    match (refused, &view.task.state) {
+        (
+            Refused::Request(action),
+            TaskState::WaitingUser {
+                wait_kind: WaitKind::Approval,
+            },
+        ) if view
+            .pending_approval
+            .as_ref()
+            .is_some_and(|a| a.action_id == action) =>
+        {
+            messages::REQUEST_ASKED_AGAIN
+        }
+        (
+            Refused::Plan(shown),
+            TaskState::WaitingUser {
+                wait_kind: WaitKind::Plan,
+            },
+        ) if view.plan.as_ref().is_some_and(|p| p.version > shown) => messages::PLAN_REPLACED,
+        (Refused::Request(_), _) => messages::KEY_REQUEST_NO_LONGER_PENDING,
+        (Refused::Plan(_), _) => messages::KEY_PLAN_NO_LONGER_PENDING,
+    }
 }
 
 /// The answer to a decision that named what it answered (REQ-APR-007; external design §10.4):
@@ -1615,11 +1641,11 @@ mod tests {
             from: "running".into(),
             input: "approve_action".into(),
         });
-        assert!(refusal(Err(other), Refused::Plan).is_err());
+        assert!(refusal(Err(other), Refused::Plan(1)).is_err());
         let invalid = RuntimeError::InvalidRequest {
             detail: "`plan_version` names a plan".into(),
         };
-        assert!(refusal(Err(invalid), Refused::Plan).is_err());
+        assert!(refusal(Err(invalid), Refused::Plan(1)).is_err());
     }
 
     /// REQ-CLI-005, LIM-O1: the grace is LIM-O1 less one second.

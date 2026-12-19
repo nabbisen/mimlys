@@ -2157,11 +2157,13 @@ impl Runtime {
     }
 
     /// Whether what a decision names can be what the task waits for (REQ-APR-007; external design
-    /// §10.4): `invalid_request` when it names both an approval and a plan, or the one that is not
-    /// what the task waits for (an approval for a plan, a plan for an approval); `state`, deciding
-    /// nothing, when it names either and the task waits for neither (it was decided elsewhere, or
-    /// it waits for a question). A decision that names nothing is as it always was. Whether the
-    /// name is the one that waits is judged where the pending item is read, not here.
+    /// §10.4): `invalid_request` when it names both an approval and a plan, and nothing else is;
+    /// `state` (`NotPending`), deciding nothing, when it names a kind that the task does not wait
+    /// for now: the task waits for neither (it was decided elsewhere, or it waits for a question),
+    /// or for the other kind (a plan approved elsewhere is followed by an action that waits for
+    /// approval). The detail says what waits now. A decision that names nothing is as it always
+    /// was. Whether the name is the one that waits is judged where the pending item is read, not
+    /// here.
     fn answering_fits(&self, task: &Task, answering: Answering) -> Result<(), RuntimeError> {
         let wait = match &task.state {
             TaskState::WaitingUser { wait_kind } => Some(*wait_kind),
@@ -2173,18 +2175,20 @@ impl Runtime {
                 detail: "`approval_id` and `plan_version` name two things: a decision answers one"
                     .into(),
             }),
-            (Some(_), None) if wait == Some(WaitKind::Plan) => Err(RuntimeError::InvalidRequest {
-                detail: "`approval_id` names an approval request, and the task waits for a plan: name its `plan_version`"
-                    .into(),
-            }),
-            (None, Some(_)) if wait == Some(WaitKind::Approval) => {
-                Err(RuntimeError::InvalidRequest {
-                    detail: "`plan_version` names a plan, and the task waits for an approval request: name its `approval_id`"
-                        .into(),
-                })
+            (Some(_), None) if wait == Some(WaitKind::Approval) => Ok(()),
+            (None, Some(_)) if wait == Some(WaitKind::Plan) => Ok(()),
+            _ => {
+                // The request that waits now, when the task waits for one.
+                let waiting = match wait {
+                    Some(WaitKind::Approval) => self
+                        .deps
+                        .persistence
+                        .load_pending_approval(task.task_id)?
+                        .map(|a| a.approval_id),
+                    _ => None,
+                };
+                Err(self.not_pending(task, answering, waiting))
             }
-            _ if matches!(wait, Some(WaitKind::Approval | WaitKind::Plan)) => Ok(()),
-            _ => Err(self.not_pending(task, answering, None)),
         }
     }
 

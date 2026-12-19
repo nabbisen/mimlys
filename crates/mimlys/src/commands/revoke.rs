@@ -50,13 +50,19 @@ fn resolve_grant(
     if let Ok(uuid) = uuid::Uuid::parse_str(text) {
         return Ok(GrantId::from_uuid(uuid));
     }
+    if text.len() < 4 {
+        return Err(crate::commands::approve::too_short(
+            &format!("`{text}`"),
+            "grant",
+        ));
+    }
     let matches: Vec<GrantId> = app
         .reader
         .get_task(task_id)?
         .grants
         .iter()
         .map(|g| g.grant_id)
-        .filter(|g| text.len() >= 4 && g.to_string().starts_with(text))
+        .filter(|g| g.to_string().starts_with(text))
         .collect();
     match matches.as_slice() {
         [one] => Ok(*one),

@@ -54,12 +54,7 @@ pub fn answering(
         return Ok(Answering::approval(ApprovalId::from_uuid(uuid)));
     }
     if text.len() < 4 {
-        return Err(AppError::TaskRef {
-            detail: format!(
-                "`--approval {text}` is too short: give four characters or more of the approval id"
-            ),
-            not_found: false,
-        });
+        return Err(too_short(&format!("`--approval {text}`"), "approval"));
     }
     let matches: Vec<ApprovalId> = app
         .reader
@@ -82,5 +77,15 @@ pub fn answering(
             ),
             not_found: false,
         }),
+    }
+}
+
+/// The refusal of an id given as a prefix of fewer than four characters (`--approval`, `revoke`):
+/// `invalid_request`, saying how to go on. `shown` is what was typed, in the words of its command;
+/// `what` names the id (`approval`, `grant`).
+pub fn too_short(shown: &str, what: &str) -> AppError {
+    AppError::TaskRef {
+        detail: format!("{shown} is too short: give four characters or more of the {what} id"),
+        not_found: false,
     }
 }
