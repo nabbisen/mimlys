@@ -1,6 +1,6 @@
 # RFC 019 — The contract kept
 
-**Status.** Accepted 2026-12-14, by the owner (the scope of 0.16, `.git-exclude/reviewed/scope-0.16/README.md`, "authorized with the recommendations"; decision 8 is option A of its §6). Nothing is delivered yet.
+**Status.** Accepted 2026-12-14, by the owner (the scope of 0.16, `.git-exclude/reviewed/scope-0.16/README.md`, "authorized with the recommendations"; decision 8 is option A of its §6). Amendment 1 (2026-12-19) adds decision 10.
 **Touches.** `mimlys-persist` and `mimlys-core` (one write per transition, a creation whole or absent, `task.model_changed`); `mimlys` (the stop signal's document and lines, the removals, `conflict`'s `with`); the book and its block check; CI (a real model on three platforms); requirements REQ-PERS-003 and §25; external design §16, §17, §18, §19, §22 and a new contract inventory; the six crates' public items.
 **Release.** 0.16.0, the release that prepares 1.0 (milestone M11). 1.0.0 follows it with no change to the contract.
 
@@ -95,6 +95,18 @@ The scope's review of 0.15.0 (`076d3e2`) found:
 
 **Cut point.** If decision 6 runs long on one platform, 0.16.0 ships without that platform's model job, and condition 1 stays open. 1.0.0 waits for it; nothing else moves.
 
+## Amendment 1 (2026-12-19, a decision names what it answers)
+
+**From.** A partner's letter of 2026-12-19, an IDE that runs mimlys and reads its `--json`, confirmed against the code at `986ac42`. The owner sent the reply, which commits this to 0.16 (review `.git-exclude/reviewed/letter-tekstide-2026-12-19/README.md`).
+
+**The defect.** `approve_action` and `reject_action` name only the task, and decide whatever is pending when they arrive. The CLI's prompt shows a card, waits for the key, and sends the decision for the task (`follow.rs`). A grant from another terminal meanwhile asks the request again under a new `approval_id` (external design §16.2), and the key then answers a request its person never saw, under a grant set they never saw. A plan rejected elsewhere does the same to the plan gate. It breaks the promise of REQ-APR-004: an approval is for one action under one grant set.
+
+**Decision 10. A decision names what it answers (REQ-APR-007, amended; external design §5, §10.4).**
+- `approve_action` and `reject_action` take an optional `approval_id` or `plan_version`. A decision that names what is no longer pending is refused with `state`, decides nothing, and its detail names what waits now.
+- The CLI's prompt always names the card or the plan it showed. On that refusal it shows the new one, saying that the request was asked again.
+- `approve` and `reject` take `--approval <id>` and `--plan <version>`. Without them they keep their meaning.
+- **Not taken:** an `Interaction` that sends cards to another application and takes its decisions back. A decision reaches mimlys only from its own user's run of `mimlys`; a client answers through these commands.
+
 ## Compatibility
 
 - **Removed (announced):**
@@ -107,7 +119,8 @@ The scope's review of 0.15.0 (`076d3e2`) found:
   - the event `task.model_changed`;
   - from 019a-3: the event `question.withdrawn`, the question's status `withdrawn`, the approval's reason `task_cancelled`, and `task show`'s line for a task an older release left waiting for a decision already made;
   - `conflict`'s `with`;
-  - the line that tells a task an older release left without its starting snapshot.
+  - the line that tells a task an older release left without its starting snapshot;
+  - from Amendment 1: the request fields `approval_id` and `plan_version`, the flags `--approval` and `--plan` of `approve` and `reject`, the `state` detail keys `approval_id` and `plan_version`, and the prompt's line for a request asked again.
 - **Unchanged, unless a handoff finds otherwise and says so:**
   - the store's schema (4);
   - `config_version` 2;
@@ -122,6 +135,7 @@ The scope's review of 0.15.0 (`076d3e2`) found:
 | 019a | Decisions 1 and 2: one transition, one write; a creation whole or absent |
 | 019b | Decisions 3 and 4: the stop signal's document and lines, its tests in every request; `task.model_changed` |
 | 019c | Decision 5: the book's blocks, the parser, the guard, every command's example |
+| 019h | Decision 10 (Amendment 1): a decision names what it answers |
 | 019d | Decision 6: the model jobs |
 | 019e | Decision 7: the contract's page, its gaps, the removals |
 | 019f | Decision 8: the policy, the hidden items, the exact pins |

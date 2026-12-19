@@ -105,8 +105,8 @@ ApprovalChannel request(rendered) -> decision        (v1: the CLI prompt)
 | `resume_task` | `created`, `paused`, `halted` | → `running`; from `halted` may extend `steps` and `deadline` within the ceiling | REQ-TASK-005 |
 | `pause_task` | `running` | → `paused` at the next step boundary | REQ-TASK-005 |
 | `cancel_task` | any non-terminal | → `cancelled` | REQ-TASK-006 |
-| `approve_action` | `waiting_user` (approval, or from 0.13 a plan-first task's plan) | Records the approval, with the user's optional note; the action starts, or the gate of plan first ends; → `running` | REQ-APR-007, REQ-TASK-015 |
-| `reject_action` | `waiting_user` (approval, or from 0.13 a plan-first task's plan) | Records the rejection with note and `halt` flag; → `running` (for a plan: still gated, the model asked for another) or `halted` | REQ-APR-007, REQ-TASK-015 |
+| `approve_action` | `waiting_user` (approval, or from 0.13 a plan-first task's plan); from 0.16 it may name the request (`approval_id`) or the plan (`plan_version`) it answers, and is refused when that is no longer pending (§10.4) | Records the approval, with the user's optional note; the action starts, or the gate of plan first ends; → `running` | REQ-APR-007, REQ-TASK-015 |
+| `reject_action` | `waiting_user` (approval, or from 0.13 a plan-first task's plan); names what it answers as `approve_action` does (§10.4) | Records the rejection with note and `halt` flag; → `running` (for a plan: still gated, the model asked for another) or `halted` | REQ-APR-007, REQ-TASK-015 |
 | `answer_question` | `waiting_user` (question) | Records the answer; → `running` | REQ-APR-010 |
 | `grant_capability` | any non-terminal | Issues a grant within the ceiling | REQ-CAP-004 |
 | `revoke_capability` | any non-terminal | Revokes a grant | REQ-CAP-005 |
@@ -455,6 +455,16 @@ Lifecycle: `pending → approved → consumed`, or `pending → rejected | expir
 
 ---
 
+
+### 10.4 A decision names what it answers (REQ-APR-007; RFC 019 Amendment 1, from 0.16)
+
+A card can stop being the pending request while a person reads it: a grant from another terminal, or a revoke of a grant the action did not use, asks the request again under a new `approval_id` (§16.2), and a plan rejected elsewhere is followed by another version. A decision sent for "the task" would then answer a request its person never saw.
+
+- **The request names what it answers.** `approve_action` and `reject_action` take an optional `approval_id` (an approval) or `plan_version` (a plan-first task's plan); at most one, and the one that fits what the task waits for, or `invalid_request`. When it names what is no longer pending, the request is refused with `state` and decides nothing. The detail is the task's (`state`, and `pending` while it waits) and, when something else waits now, its `approval_id` or `plan_version`.
+- **The CLI's prompt always names it.** The card and the plan the follower showed are the ones its decision names. On the refusal it reads the task again: it shows the new card, after one line that says the request was asked again (or that the plan was replaced), or it follows the task when the other place decided it. A grant chosen at the card (`[g]`) is not a decision and names nothing.
+- **The commands take it as a flag:** `approve <task> --approval <id>`, `reject <task> --approval <id>`, and `--plan <version>` for a plan; the id is the one `task show --json` gives as `pending_approval.approval_id` (a prefix of four characters or more, as a grant's). Without a flag, `approve <task>` and `reject <task>` keep their meaning: what is pending.
+- **No older peer drops the field:** a client and a daemon of different runtime versions are refused at the hello (§20), so the frame (1) and the hello (1) are unchanged.
+- **Questions need none:** a question, once asked, is withdrawn only by a cancel, which ends the task, and is never replaced while the task waits.
 ## 11. Built-in tools (REQ-TOOL-003)
 
 All paths are relative to the workspace root; absolute paths and `..` segments that leave the root are `denied` at stage 7.
