@@ -252,9 +252,9 @@ you. **`--detach` returns as soon as the task is running** and leaves it to the 
 one: without a daemon it is refused, before anything is created.
 
 To pause such a task, give the scripted model a slow step first: each decision of this script takes
-six seconds, so the task is still running when the pause comes; it works on a folder of its own, because the task that
-the first example paused still holds the project. (The daemon reads the script when
-it starts, so the script is written before the daemon starts.)
+six seconds, so the task is still running when the pause comes. It works on a folder of its own, so
+that it does not meet the task of the first example, which may still hold the project. (The daemon
+reads the script when it starts, so the script is written before the daemon starts.)
 
 On Linux and macOS:
 
