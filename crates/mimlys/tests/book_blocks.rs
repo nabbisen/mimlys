@@ -531,7 +531,12 @@ fn run_page_with(
                 driver.push_str(&format!("printf '%s\\n' '{BLOCK_MARK} {n}'\n. '{path}'\n"))
             }
             Lang::PowerShell => {
-                driver.push_str(&format!("Write-Output '{BLOCK_MARK} {n}'\n. '{path}'\n"))
+                // The block runs as a script block in this session (dot-sourced), not as a file:
+                // an `exit N` of a dot-sourced file only ends that file, and the page would go
+                // on; in a script block it ends the session with N, as a failed block must.
+                driver.push_str(&format!(
+                    "Write-Output '{BLOCK_MARK} {n}'\n. ([scriptblock]::Create([System.IO.File]::ReadAllText('{path}')))\n"
+                ))
             }
         }
     }
@@ -891,7 +896,7 @@ fn req_eng_009_the_blocks_of_a_page_run_in_one_shell() {
 fn req_eng_009_the_interpreter_file_is_in_the_world_of_the_page_that_needs_it() {
     let page = "scratch/interpreter.md";
     let markdown = "```sh,tested\necho interpreters install javascript --from qjs.wasm\ntest -s qjs.wasm\n```\n\n\
-                    ```powershell,tested\nWrite-Output 'interpreters install javascript --from qjs.wasm'\n\
+                    ```powershell,tested\nWrite-Output interpreters install javascript --from qjs.wasm\n\
                     if (-not (Test-Path qjs.wasm)) { exit 4 }\n```\n";
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("file.wasm");
