@@ -101,9 +101,11 @@ pub(crate) enum Pausing {
     AtBoundary,
     /// No step was in flight: the pause was applied (`Reply::Task`).
     Now,
-    /// The runtime refused because the task has ended since the signal came (handoff 019c,
-    /// item 7): there is no pause to say, and the task's own end is what the command reports.
-    Ended,
+    /// The task is over: the runtime refused because it has ended since the signal came, or it no
+    /// longer knows the task (deleted meanwhile) (handoff 019c, items 7 and 8). There is no pause
+    /// to say, and no cancel to say after a second signal: the task's own end is what the command
+    /// reports.
+    Over,
 }
 
 /// The pause that the runtime's answer to the first stop signal says it is: `Reply::Task`, the
@@ -112,8 +114,9 @@ pub(crate) enum Pausing {
 /// always said.
 ///
 /// A refusal for a state (`RuntimeError::State`) when `task_ended` says the task is in a terminal
-/// state is [`Pausing::Ended`]: the pause the signal asked for will not come (handoff 019c, item
-/// 7). Any other refusal is the line that was always said.
+/// state, and a task the runtime does not know (deleted meanwhile), are [`Pausing::Over`]: the
+/// pause the signal asked for will not come (handoff 019c, items 7 and 8). Any other refusal is
+/// the line that was always said.
 fn pausing_of(
     answer: Result<Reply, mimlys_core::runtime::RuntimeError>,
     task_ended: impl FnOnce() -> bool,
@@ -122,7 +125,11 @@ fn pausing_of(
     match answer {
         Ok(Reply::Task(_)) => Pausing::Now,
         Ok(Reply::Noted(_)) => Pausing::AtBoundary,
-        Err(RuntimeError::State(_)) if task_ended() => Pausing::Ended,
+        Err(RuntimeError::State(_)) if task_ended() => Pausing::Over,
+        Err(e @ RuntimeError::NotFound { .. }) => {
+            interrupted(Err(e));
+            Pausing::Over
+        }
         other => {
             interrupted(other.map(|_| ()));
             Pausing::AtBoundary
@@ -216,6 +223,9 @@ pub struct Signals {
     stage: AtomicU8,
     /// Whether the wait for an action that cannot be undone was said.
     waiting_said: AtomicBool,
+    /// Whether the first signal found the task over (ended, or gone): no pause is coming, so a
+    /// later signal says no cancel and sends nothing (handoff 019c, item 8).
+    over: AtomicBool,
     /// Whether the watchdog interrupted the step at the grace: the step's end
     /// then says so, if it ended `cancelled` (never before).
     interrupted: AtomicBool,
@@ -581,6 +591,7 @@ impl Signals {
         Self {
             stage: AtomicU8::new(NONE),
             waiting_said: AtomicBool::new(false),
+            over: AtomicBool::new(false),
             interrupted: AtomicBool::new(false),
             said: Mutex::new(Vec::new()),
             prompt: Mutex::new(Prompt::Idle),
@@ -673,8 +684,12 @@ impl Signals {
                     None => match pausing {
                         Pausing::AtBoundary => self.say(messages::SIGNAL_PAUSING.to_owned()),
                         Pausing::Now => self.say(messages::SIGNAL_PAUSED_NOW.to_owned()),
-                        // The task has ended: no pause is coming, and nothing is said of one.
-                        Pausing::Ended => return,
+                        // The task is over: no pause is coming, and nothing is said of one; a
+                        // later signal says nothing either (the `_` arm).
+                        Pausing::Over => {
+                            self.over.store(true, Ordering::SeqCst);
+                            return;
+                        }
                     },
                 }
                 let step = Arc::clone(step);
@@ -703,6 +718,9 @@ impl Signals {
                 });
             }
             _ => {
+                if self.over.load(Ordering::SeqCst) {
+                    return;
+                }
                 self.stage.store(CANCEL, Ordering::SeqCst);
                 match step.interrupt_anyway() {
                     Some(in_flight) => {
@@ -1693,12 +1711,15 @@ mod tests {
         assert_eq!(signals.lines(), [waiting()]);
     }
 
-    /// REQ-CLI-005 (handoff 019c, item 7; external design §19.2): **a refusal because the task has
-    /// ended says no pause line.** A held first signal is sent as a stop at the boundary when the
-    /// command binds; the task may have ended since, and the runtime refuses (`StateError`). The
-    /// follower then says nothing of a pause that will not come: the task's own end is what the
+    /// REQ-CLI-005 (handoff 019c, items 7 and 8; external design §19.2): **a refusal because the
+    /// task is over says no pause line, and a second signal says no cancel line.** A held first
+    /// signal is sent as a stop at the boundary when the command binds; the task may have ended
+    /// since, and the runtime refuses (`StateError`), or the task was deleted and the runtime does
+    /// not know it (`NotFound`). The follower then says nothing of a pause that will not come, and
+    /// a second signal says nothing of a cancel and sends nothing: the task's own end is what the
     /// command reports. A refusal for another reason keeps the line that was always said.
-    /// (`mutation: the fix undone`: the refusal is said as the pause at the boundary.)
+    /// (`mutation: the fix undone`: the refusal is said as the pause at the boundary; `mutation:
+    /// the second signal`: the cancel branch ignores that the task is over.)
     #[tokio::test(start_paused = true)]
     async fn req_cli_005_a_refusal_because_the_task_ended_says_no_pause_line() {
         use mimlys_core::runtime::RuntimeError;
@@ -1709,30 +1730,50 @@ mod tests {
                 input: "pause".into(),
             }))
         };
-        // The task has ended: no line.
-        let pausing = pausing_of(refusal(), || true);
-        assert_eq!(pausing, Pausing::Ended);
+        let unknown = || {
+            Err(RuntimeError::NotFound {
+                what: "task".into(),
+            })
+        };
+        // The task has ended, or is gone: no line, and no line at a second or a third signal, and
+        // nothing sent to the step.
+        for answer in [refusal(), unknown()] {
+            let pausing = pausing_of(answer, || true);
+            assert_eq!(pausing, Pausing::Over);
+            let signals = Arc::new(Signals::new());
+            let (fake, step) = step();
+            *fake.pausing.lock().unwrap() = Some(pausing);
+            signals.stopped(&step, grace());
+            assert!(signals.lines().is_empty(), "{:?}", signals.lines());
+            signals.stopped(&step, grace());
+            signals.stopped(&step, grace());
+            settle().await;
+            assert!(signals.lines().is_empty(), "{:?}", signals.lines());
+            assert_eq!(fake.interrupted_anyway(), 0, "nothing sent");
+            assert_eq!(fake.interrupted(), 0, "nothing sent");
+        }
+        // The gone task is Over whether or not the task is read as ended.
+        assert_eq!(pausing_of(unknown(), || false), Pausing::Over);
+        // A refusal while the task has not ended: today's line, and a second signal still cancels.
+        assert_eq!(pausing_of(refusal(), || false), Pausing::AtBoundary);
         let signals = Arc::new(Signals::new());
         let (fake, step) = step();
-        *fake.pausing.lock().unwrap() = Some(pausing);
+        *fake.pausing.lock().unwrap() = Some(Pausing::AtBoundary);
         signals.stopped(&step, grace());
-        assert!(signals.lines().is_empty(), "{:?}", signals.lines());
-        // A refusal while the task has not ended, or a task that is not known: today's line.
-        assert_eq!(pausing_of(refusal(), || false), Pausing::AtBoundary);
+        signals.stopped(&step, grace());
         assert_eq!(
-            pausing_of(
-                Err(RuntimeError::NotFound {
-                    what: "task".into()
-                }),
-                || true
-            ),
-            Pausing::AtBoundary
+            signals.lines(),
+            [
+                messages::SIGNAL_PAUSING.to_owned(),
+                messages::SIGNAL_CANCELLING.to_owned()
+            ]
         );
+        assert_eq!(fake.interrupted_anyway(), 1);
     }
 
     /// REQ-CLI-005 (item 5): what the runtime answered is what is told. `Reply::Task` is the pause
-    /// applied; `Reply::Noted` the pause noted for the step's end; anything else, an error
-    /// included (the task ended as the signal came), the line that was always said.
+    /// applied; `Reply::Noted` the pause noted for the step's end; an unknown task (deleted
+    /// meanwhile) says none (`Over`, item 8); anything else the line that was always said.
     #[test]
     fn req_cli_005_the_runtimes_answer_tells_the_pause() {
         use mimlys_core::runtime::RuntimeError;
@@ -1743,7 +1784,7 @@ mod tests {
                 }),
                 || false
             ),
-            Pausing::AtBoundary
+            Pausing::Over
         );
         assert_eq!(
             pausing_of(
