@@ -221,7 +221,10 @@ fn req_cli_010_a_configuration_that_does_not_load_is_the_first_reason() {
         config.display()
     );
     assert_eq!(all[1], format!("next: {next}"), "{stdout}");
-    assert!(stderr.starts_with("error (invalid_request): "), "{stderr}");
+    assert!(
+        common::error_line(&stderr).starts_with("error (invalid_request): "),
+        "{stderr}"
+    );
     let (code, value) = world.json(Some(&config), &["status"]);
     assert_eq!(code, 1, "{value}");
     assert_eq!(value["ready"], false, "{value}");

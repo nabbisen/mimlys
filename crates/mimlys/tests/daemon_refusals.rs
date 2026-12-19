@@ -642,7 +642,7 @@ fn req_cli_010_a_daemon_that_refuses_this_client_is_unavailable_daemon() {
     let text_out = env.run_as(&edited, "secret-value-one", &as_args(&new(&[])[1..]));
     assert_eq!(text_out.code(), 1, "{}", text_out.stderr);
     assert!(
-        text_out.stderr.starts_with("error (unavailable): "),
+        common::error_line(&text_out.stderr).starts_with("error (unavailable): "),
         "{}",
         text_out.stderr
     );

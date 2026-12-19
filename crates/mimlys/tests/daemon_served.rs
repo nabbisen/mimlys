@@ -1235,7 +1235,7 @@ fn req_sec_016_a_peer_with_no_pid_is_refused_saying_so_and_the_refusal_is_record
     // reason its audit records, and a restart does not change it: no `mimlys daemon restart` or
     // `status` in its words, in the text and in `--json`.
     assert!(
-        refused.stderr.starts_with("error (denied): ")
+        common::error_line(&refused.stderr).starts_with("error (denied): ")
             && !refused.stderr.contains("daemon restart")
             && !refused.stderr.contains("daemon status"),
         "{}",

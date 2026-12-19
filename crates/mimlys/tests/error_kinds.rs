@@ -28,7 +28,7 @@ fn req_cli_010_a_run_with_no_backend_to_decide_with_is_invalid_request() {
         let (code, _, stderr) = world.run(None, &["run", "x", "--scope", &scope]);
         assert_eq!(code, 1, "{stderr}");
         assert!(
-            stderr.starts_with("error (invalid_request): "),
+            common::error_line(&stderr).starts_with("error (invalid_request): "),
             "no backend is the person's to give: {stderr}"
         );
         assert!(stderr.contains("no backend to decide with"), "{stderr}");
@@ -77,7 +77,10 @@ fn req_cli_010_an_engine_that_does_not_answer_at_creation_is_unavailable() {
     ] {
         let (code, _, stderr) = world.run(Some(&config), &args);
         assert_eq!(code, 1, "{args:?}: {stderr}");
-        assert!(stderr.starts_with("error (unavailable): "), "{stderr}");
+        assert!(
+            common::error_line(&stderr).starts_with("error (unavailable): "),
+            "{stderr}"
+        );
         // CLR-13: the message names the address it tried, says why in words, and gives the step.
         assert!(
             stderr.contains(&format!("does not answer at {url} (")),
@@ -142,7 +145,7 @@ fn req_cli_010_an_internal_error_ends_once_with_what_to_do_in_text_only() {
     std::fs::create_dir_all(world.data().join("probe-results.json")).unwrap();
     let (code, _, stderr) = world.run(Some(&config), &["model", "probe"]);
     assert_eq!(code, 1, "{stderr}");
-    let line = stderr.trim_end();
+    let line = common::error_line(&stderr);
     assert!(line.starts_with("error (internal): "), "{stderr}");
     let tail = "if nothing on this machine explains it (a full disk, a directory removed while mimlys ran), report it at https://github.com/nabbisen/mimlys/issues with the output of mimlys --version and mimlys status --json";
     assert!(line.ends_with(tail), "{stderr}");
@@ -165,9 +168,28 @@ fn req_cli_010_an_internal_error_ends_once_with_what_to_do_in_text_only() {
     let (code, _, stderr) = world.run(Some(&config), &["interpreters", "install", "nolang"]);
     assert_eq!(code, 1, "{stderr}");
     assert!(
-        stderr.starts_with("error (invalid_request): ") && !stderr.contains("report it at"),
+        common::error_line(&stderr).starts_with("error (invalid_request): ")
+            && !stderr.contains("report it at"),
         "{stderr}"
     );
+}
+
+/// REQ-CLI-010 (handoff 019c-8, item 7): a test reads an error from its own line. The product logs at
+/// `info` on standard error, and on Windows a command that meets another's write of the worker's
+/// permissions says so on a line of its own before the error: the first line is not always the error.
+/// (`mutation: the error read from the first line of the stream`)
+#[test]
+fn req_cli_010_the_error_is_read_from_its_own_line_past_a_log_line_that_comes_first() {
+    let log = r#"{"timestamp":"2026-12-18T22:58:28.802964Z","level":"INFO","fields":{"message":"waiting for another runtime's write of the permissions of the worker"}}"#;
+    let error = "error (invalid_request): no interpreter named nolang; configured: javascript; name one of them";
+    let said = format!("{log}\n{error}\n\nnote: a second line\n");
+    assert_eq!(common::error_line(&said), error);
+    assert_eq!(common::error_line(&format!("{error}\n")), error);
+    // No line is an error: the stream is not one that an error ended.
+    assert!(std::panic::catch_unwind(|| common::error_line(log)).is_err());
+    // A second line is an error too: not a single error, and the test says so.
+    let two = format!("{said}error (internal): another\n");
+    assert!(std::panic::catch_unwind(|| common::error_line(&two)).is_err());
 }
 
 /// REQ-CLI-010: what the person gave and mimlys refused (an argument, a path, a setting) is
@@ -215,7 +237,7 @@ fn req_cli_010_what_the_person_must_fix_is_invalid_request() {
         let (code, _, stderr) = world.run(Some(&config), &args);
         assert_eq!(code, 1, "{what}: {stderr}");
         assert!(
-            stderr.starts_with("error (invalid_request): "),
+            common::error_line(&stderr).starts_with("error (invalid_request): "),
             "{what}: {stderr}"
         );
     }
@@ -239,7 +261,10 @@ fn req_cli_010_a_file_that_cannot_be_read_is_still_internal() {
     assert!(value["error"]["detail"].get("component").is_none());
     let (code, _, stderr) = world.run(Some(&config), &["model", "probe"]);
     assert_eq!(code, 1, "{stderr}");
-    assert!(stderr.starts_with("error (internal): "), "{stderr}");
+    assert!(
+        common::error_line(&stderr).starts_with("error (internal): "),
+        "{stderr}"
+    );
 }
 
 /// REQ-CLI-010: `--detach` with no daemon is refused before anything is created, as a request the
@@ -254,7 +279,7 @@ fn req_cli_010_detach_without_a_daemon_is_invalid_request() {
     let (code, _, stderr) = world.run(Some(&config), &["run", "x", "--scope", &scope, "--detach"]);
     assert_eq!(code, 1, "{stderr}");
     assert!(
-        stderr.starts_with("error (invalid_request): --detach needs a daemon"),
+        common::error_line(&stderr).starts_with("error (invalid_request): --detach needs a daemon"),
         "{stderr}"
     );
     assert!(stderr.contains("mimlys daemon start"), "{stderr}");
@@ -305,7 +330,8 @@ fn req_cli_010_a_data_directory_of_another_owner_is_denied_untrusted_place_on_wi
     let (code, _, stderr) = world.run(Some(&config), &args);
     assert_eq!(code, 1, "{stderr}");
     assert!(
-        stderr.starts_with("error (denied): ") && stderr.contains("is owned by"),
+        common::error_line(&stderr).starts_with("error (denied): ")
+            && stderr.contains("is owned by"),
         "{stderr}"
     );
     assert!(!stderr.contains("report it at"), "{stderr}");
@@ -375,7 +401,8 @@ fn req_cli_010_a_registry_directory_that_is_a_link_is_denied_untrusted_place_for
     let (code, _, stderr) = run(&["daemon", "start", "--foreground"]);
     assert_eq!(code, 1, "{stderr}");
     assert!(
-        stderr.starts_with("error (denied): ") && !stderr.contains("report it at"),
+        common::error_line(&stderr).starts_with("error (denied): ")
+            && !stderr.contains("report it at"),
         "{stderr}"
     );
     assert!(
@@ -424,7 +451,7 @@ fn req_cli_010_a_daemon_that_did_not_start_for_a_place_it_refuses_is_denied_untr
     let (code, _, stderr) = run(&["daemon", "start"]);
     assert_eq!(code, 1, "{stderr}");
     assert!(
-        stderr.starts_with("error (denied): the daemon did not start: ")
+        common::error_line(&stderr).starts_with("error (denied): the daemon did not start: ")
             && !stderr.contains("report it at"),
         "{stderr}"
     );

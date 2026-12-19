@@ -33,6 +33,23 @@ fn bound() -> Duration {
         .map_or(BOUND, Duration::from_secs)
 }
 
+/// The error a command wrote on its standard error: the one line that starts with `error (`.
+/// A line of the log may come first (the product logs at `info` on standard error; on Windows
+/// a command that meets another's write of the worker's permissions says so before it fails),
+/// so a test reads the error from its own line and not from the start of the stream
+/// (handoff 019c-8, item 7). No such line, or a second one, fails the test with the whole stream.
+pub fn error_line(stderr: &str) -> &str {
+    let mut errors = stderr.lines().filter(|l| l.starts_with("error ("));
+    let first = errors
+        .next()
+        .unwrap_or_else(|| panic!("no line of standard error starts with `error (`:\n{stderr}"));
+    assert!(
+        errors.next().is_none(),
+        "more than one line of standard error starts with `error (`:\n{stderr}"
+    );
+    first
+}
+
 /// A registry directory (RFC 013) holding an entry held by this process, for the suites that
 /// run a host tool under confinement: the registry is under the user's runtime directory, outside
 /// every write set (Amendment 1; THR-38), so a tool can neither forge, change nor remove an entry.

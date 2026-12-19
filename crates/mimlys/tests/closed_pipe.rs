@@ -395,7 +395,13 @@ fn standard_error_closed(on: Pipe, take: usize) {
         // The command as a user has it, nothing closed: it says what the case says it does.
         let (code, stdout, stderr) = env.run(&args);
         assert_eq!(code, earned, "{what}: {stdout}\n{stderr}");
-        let said = stderr.lines().next().unwrap_or_default();
+        // An error is read from its own line: a line of the log (at `info`, on standard error) may come
+        // before it, on Windows (handoff 019c-8, item 7). A warning is the first line, by design.
+        let said = if first == "error" {
+            common::error_line(&stderr)
+        } else {
+            stderr.lines().next().unwrap_or_default()
+        };
         assert!(said.starts_with(first), "{what}: {stderr}");
 
         let piped = env.piped_on(&args, take, on);

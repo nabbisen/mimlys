@@ -2620,7 +2620,7 @@ fn req_sec_016_the_client_refuses_a_daemon_of_another_user() {
     // (`untrusted_peer`), and a restart does not change it: no `mimlys daemon restart` or `status`
     // in its words, in the text and in `--json`, on every platform.
     assert!(
-        refused.stderr.starts_with("error (denied): ")
+        common::error_line(&refused.stderr).starts_with("error (denied): ")
             && !refused.stderr.contains("daemon restart")
             && !refused.stderr.contains("daemon status"),
         "{}",
