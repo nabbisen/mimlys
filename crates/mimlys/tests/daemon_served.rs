@@ -829,7 +829,7 @@ fn req_sec_016_a_request_from_the_daemons_own_tree_is_refused_and_recorded() {
     // reason `daemon.refused` records, and no `mimlys daemon restart` or `status` to run (a restart
     // does not change it).
     assert!(
-        said.starts_with("error (denied): ")
+        common::error_line(&said).starts_with("error (denied): ")
             && !said.contains("daemon restart")
             && !said.contains("daemon status"),
         "{said}"
