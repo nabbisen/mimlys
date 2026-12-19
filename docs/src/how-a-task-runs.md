@@ -19,8 +19,9 @@ order. A daemon is one process and keeps its place in the script from one comman
 `serve = "on_demand"`: the first command starts the daemon (see [Running mimlys as a
 daemon](./running-as-a-daemon.md)), and the last example stops it. The script is the whole page's,
 and the tasks below take its decisions in turn: the first two are for the question, the next four
-for the plan-first task, and so on. The configuration also makes the profile ask before every
-`write_file`, so that a write waits for you (`approval_tools`).
+for the plan-first task, and so on. The decisions are taken in order, so run the examples in order,
+all of them, from the first block. The configuration also makes the profiles `workspace` and
+`read_only` ask before every `write_file`, so that a write waits for you (`approval_tools`).
 
 On Linux and macOS:
 
@@ -37,7 +38,7 @@ cat > mimlys-tryout/script.json <<'EOF'
   {"decision": "complete", "summary": "fixed"},
   {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "HELLO, WORLD!\n"}, "reason": "make it loud"},
   {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, World!\n"}, "reason": "capitalise it"},
-  {"decision": "complete", "summary": "capitalised"},
+  {"decision": "complete", "summary": "done without the write"},
   {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
   {"decision": "complete", "summary": "read it"},
   {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello!\n"}, "reason": "shorten it"}
@@ -53,6 +54,9 @@ serve = "on_demand"
 [backends.default]
 kind = "fake"
 script = "$PWD/mimlys-tryout/script.json"
+
+[policy.profiles.read_only]
+approval_tools = ["write_file"]
 
 [policy.profiles.workspace]
 approval_tools = ["write_file"]
@@ -75,7 +79,7 @@ New-Item -ItemType Directory -Force mimlys-tryout\project | Out-Null
   {"decision": "complete", "summary": "fixed"},
   {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "HELLO, WORLD!\n"}, "reason": "make it loud"},
   {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello, World!\n"}, "reason": "capitalise it"},
-  {"decision": "complete", "summary": "capitalised"},
+  {"decision": "complete", "summary": "done without the write"},
   {"decision": "act", "tool": "read_file", "arguments": {"path": "greeting.txt"}},
   {"decision": "complete", "summary": "read it"},
   {"decision": "act", "tool": "write_file", "arguments": {"path": "greeting.txt", "content": "Hello!\n"}, "reason": "shorten it"}
@@ -91,6 +95,9 @@ serve = "on_demand"
 [backends.default]
 kind = "fake"
 script = '$PWD\mimlys-tryout\script.json'
+
+[policy.profiles.read_only]
+approval_tools = ["write_file"]
 
 [policy.profiles.workspace]
 approval_tools = ["write_file"]
@@ -419,32 +426,36 @@ on (the scripted model then says it is done):
 mimlys --config "$config" approve "$task"
 ```
 
-A second task, whose first proposal is a write, shows the rest. A `grant` adds a capability to one
-task, within the ceiling of your configuration, and prints its id; the approval the task waits
-for is then shown again under the new grants, because an approval is for one action under one set
-of grants. `revoke` takes the grant away. `reject` with a note sends the model back to propose
-again, and the second proposal is approved:
+A second task shows the rest. It is made in the `read_only` profile, which holds the three reading
+tools and no write, and held (`--hold`), so that it starts only when you say. A `grant` adds a
+capability to that one task, within the ceiling of your configuration, and prints its id: here
+`write_file`, which the profile does not hold, so the task may now propose a write (and the
+configuration makes the profile ask before one). `task resume` starts the task, and it waits for your
+approval of its first write. `reject` with a note sends the model back to propose again, and the
+second proposal waits as well. `revoke` takes the grant away: the approval that waits was for one
+action under the grants in force when it was asked, so it is void, the task goes on without the
+write, and the greeting stays as it was.
 
 On Linux and macOS:
 
 ```sh,tested
-mimlys --config "$config" run "capitalise the greeting" --scope mimlys-tryout/project
+mimlys --config "$config" task new "capitalise the greeting" --scope mimlys-tryout/project --profile read_only --hold
 second=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
-grant=$(mimlys --config "$config" --json grant "$second" tool replace_in_file | grep -o '"grant_id":"[^"]*"' | cut -d'"' -f4)
+grant=$(mimlys --config "$config" --json grant "$second" tool write_file | grep -o '"grant_id":"[^"]*"' | cut -d'"' -f4)
 ```
 
 On Windows:
 
 ```powershell,tested
-mimlys --config $config run "capitalise the greeting" --scope mimlys-tryout\project
+mimlys --config $config task new "capitalise the greeting" --scope mimlys-tryout\project --profile read_only --hold
 $second = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
-$grant = (mimlys --config $config --json grant $second tool replace_in_file | ConvertFrom-Json).grant_id
+$grant = (mimlys --config $config --json grant $second tool write_file | ConvertFrom-Json).grant_id
 ```
 
 ```sh,tested,both-shells
-mimlys --config "$config" revoke "$second" "$grant"
+mimlys --config "$config" task resume "$second"
 mimlys --config "$config" reject "$second" --note "not so loud"
-mimlys --config "$config" approve "$second"
+mimlys --config "$config" revoke "$second" "$grant"
 ```
 
 **Confinement.** The built-in file tools work through one handle rooted at the
