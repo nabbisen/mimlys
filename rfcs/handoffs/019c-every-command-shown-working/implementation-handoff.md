@@ -1,6 +1,6 @@
 # Handoff 019c — One way to mark a block; every command shown working (release 0.16, phase 2)
 
-**Status (2026-12-19):** items 1 to 8 landed: item 7 at `542b3fc` (#324), item 8 at `1783d8f` (#329), and the stack #323 to #328 with 019c-8's items 1 to 7 at `8f9b8f8`. Open: 019c-9, below (four small points).
+**Status (2026-12-20):** complete. Items 1 to 8 landed: item 7 at `542b3fc` (#324), item 8 at `1783d8f` (#329), and the stack #323 to #328 with 019c-8's items 1 to 7 at `8f9b8f8`; 019c-9 at `2481af3` (#330).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decision 5 (1.0 condition 4). **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14. Phase 1 is done: 019a and 019b have landed.
 
@@ -188,7 +188,7 @@ Run each alone, and report what fails:
 
 ## After review: 019c-9 (four small points after the stack landed)
 
-**Status (2026-12-19):** open. **From.** The review of 019c-8 (`.git-exclude/reviewed/handoff-019c-8/README.md`). The 019c stack and 019c-8 have landed. None of these is a defect in what the product does: (a) is a sentence that teaches a wrong reason, and (b), (c) and (d) make a guard say what its name says. For the agent; one PR, on `main`.
+**Status (2026-12-20):** landed at `2481af3` (#330; review `.git-exclude/reviewed/handoff-019c-9/README.md`). **From.** The review of 019c-8 (`.git-exclude/reviewed/handoff-019c-8/README.md`). The 019c stack and 019c-8 have landed. None of these is a defect in what the product does: (a) is a sentence that teaches a wrong reason, and (b), (c) and (d) make a guard say what its name says. For the agent; one PR, on `main`.
 
 (a) **The reason `revoke` voids the waiting request** (`how-a-task-runs.md`, "How an action is checked", the second task). The page says the waiting approval "was for one action under the grants in force when it was asked, so it is void". That reason covers any change of the grants, but a revoke of a grant the action did **not** use asks the request again (external design §16.2: "a request asked again because the grant set changed (a grant, or a revoke of a grant the action did not use)"), and only a revoke of a grant the action **used** withdraws it (`grant_revoked`). Say the true reason: the write needed the grant that was taken away, so its request is withdrawn, and the task goes on without the write. Do not add a block for the other case.
 
