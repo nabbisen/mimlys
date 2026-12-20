@@ -1369,9 +1369,10 @@ There is one way to mark a block, and one runner. **The `<!-- tested -->` marker
 
 **In them, a command block a user may copy is a fenced block whose language is `sh` or `powershell`.** Its info string carries exactly one mark:
 - **`tested`** (`sh,tested`, `powershell,tested`): CI runs it;
+- **`tested=model`** (from 0.16, RFC 019 decision 6): the model job runs it (§22.5), in a world where an engine serves the job's small model at the engine's usual address; it counts as `tested` for the guard below;
 - **`untested=<reason>`**, the reason one of:
   - `install`: it downloads or installs mimlys itself, or downloads a part of it (the JavaScript interpreter);
-  - `model`: it needs a model engine;
+  - `model`: it starts a model engine, or needs one or a model that the model job does not provide as written (a 7B-class model named by its file, a second backend, a network the job has not); a block the model job can run as written is `tested=model`, not `untested=model`;
   - `machine`: it changes the person's system beyond mimlys's own folders (uninstalling, a grant on a user folder);
   - `illustration`: it shows a shape to adapt, such as a placeholder path, and is not meant to be run as written.
 
@@ -1418,7 +1419,7 @@ Anything else is refused, naming the line and the language, and so is a block wi
 
 **Raw HTML** (from 0.16). Through 0.15 a line reader could not know every way raw HTML, or text that shows nothing, can hide a block or stand for a label (018d-7's questions 3 and 5). The parser sees it: **the pages hold no raw HTML**, inline or as a block, but a comment that stands on lines of its own at the margin and closes there; anything else is refused, naming the line. An autolink (`<https://…>`) is a link, not HTML.
 
-**Every command is shown working** (from 0.16; REQ-ENG-009). A test of `crates/mimlys` walks the program's own command tree (`Cli::command()` of clap; the argument definitions live in the library for it, hidden from its documentation) and fails for any leaf command that no `tested` block runs **on both families**: by a `both-shells` block, or by a `sh` block and a `powershell` block. A block runs a command when one of its lines calls `mimlys` with that command's words, after any global options. clap's own `help` is not a command of mimlys. The one command allowed without such a block is named in the test with its reason: **`init`**, which needs a model engine; its block is run by the model job (RFC 019 decision 6), which then takes it off the list. A new command without an example cannot land.
+**Every command is shown working** (from 0.16; REQ-ENG-009). A test of `crates/mimlys` walks the program's own command tree (`Cli::command()` of clap; the argument definitions live in the library for it, hidden from its documentation) and fails for any leaf command that no `tested` block runs **on both families**: by a `both-shells` block, or by a `sh` block and a `powershell` block. A block runs a command when one of its lines calls `mimlys` with that command's words, after any global options. clap's own `help` is not a command of mimlys. From 0.16 no command is allowed without such a block: `init`, the one exception until the model job, is shown by a `tested=model` block (§22.5). A new command without an example cannot land.
 
 **The reference page** (`reference/cli.md`) keeps its table, and each command's row links to the block on the page that teaches it; the same test checks that the linked page holds a `tested` block that runs it.
 
@@ -1438,6 +1439,26 @@ Anything else is refused, naming the line and the language, and so is a block wi
 - **The issue forms** are a bug, a feature and a question; blank issues are off. A bug asks for `mimlys --version`, the platform and `mimlys status --json`. Each form, and the chooser, points a vulnerability to private reporting.
 
 ---
+
+
+### 22.5 The model jobs (RFC 019 decision 6, from 0.16; 1.0 condition 1)
+
+**What they show.** On Linux, macOS and Windows, a real engine serves a small model on the CI runner's CPU, and mimlys drives it with native tool calls (`decision_transport` resolved to `tool_calls`). Two engines on each platform: llama.cpp (`llama-server`) and Ollama. The repair itself is not asked of the small model: a 7B-class model's repair is run B's evidence (M4 report §7).
+
+- **End to end** means: the M4 task (`tests/m4_demo.rs`'s goal, scope and completion check) reaches a terminal state, or waits for the user, with no runtime error, and its decisions were native tool calls. Whether the completion is `verified` is reported, never required.
+- **The book's `tested=model` blocks** run in the same job, by the page runner's rules (one world and one shell per page), with the engine at its usual address. Among them, on both families, `init`, `model probe`, `status` and the first task of `getting-started.md`. A page holds no word about the job's world: a block is what a person types.
+
+**What they download, and how.**
+- **Pinned by SHA-256:** each engine's release archive for each platform, and the model file. One GGUF file serves both engines: Ollama is given that file (a `Modelfile` that names it), never a model from its registry, so that one hash pins the model on both.
+- **The pins live in one file of the repository**, with each item's address, size and SHA-256, and the model's licence. A script reads it, downloads, and **checks the hash before anything is extracted or run**; a mismatch fails the job and runs nothing.
+- **The downloads are cached by hash.** A cache entry is used only after its hash is checked again.
+- **The job holds no secret:** `permissions: contents: read`, no `secrets.*`, no token sent with a download. The owner's decision of 2026-11-18 covers that CI downloads and runs these engines.
+
+**What fails, and what never skips.**
+- Inside a model job, a missing engine or model fails the job; it is never a skip.
+- **The tests that need a model run in the model jobs only.** Every other job skips them by name, as the page runner is skipped (§22.3, `req_eng_009_the_page_runner_runs_in_its_own_job_only`). The same rule test holds both: no job runs them by accident, and no job reports them passed without an engine.
+
+**Cut point** (RFC 019): if one platform's job runs long (most likely Ollama on a macOS or Windows runner), 0.16.0 ships without it, condition 1 stays open, and 1.0.0 waits for it.
 
 ## 23. Acceptance demonstrations
 

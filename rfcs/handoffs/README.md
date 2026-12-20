@@ -94,6 +94,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 9 | [019c-9 After review: four small points (the reason a revoke withdraws a request, the page runner only in its own job by a rule, a Windows read of an error, the mdbook version the reader matches)](./019c-every-command-shown-working/implementation-handoff.md#after-review-019c-9-four-small-points-after-the-stack-landed) | RFC 019 | 019c-8 |
 | 10 | [019h A decision names what it answers (an approve or a reject bound to the card or the plan it answers)](./019h-a-decision-names-what-it-answers/implementation-handoff.md) | RFC 019 (Amendment 1) | — |
 | 11 | [019h-2 After review: a key that decided nothing says so; a name of the other kind is `state`; `revoke`'s short prefix](./019h-a-decision-names-what-it-answers/implementation-handoff.md#after-review-019h-2-a-key-that-decided-nothing-says-so-a-name-of-the-other-kind-is-state) | RFC 019 (Amendment 1) | 019h |
+| 12 | [019d A real model on CI, three platforms (llama.cpp and Ollama, a small model pinned by hash; the book's model blocks run)](./019d-a-real-model-on-ci/implementation-handoff.md) | RFC 019 | 019c |
 
 ## Release 0.15
 
