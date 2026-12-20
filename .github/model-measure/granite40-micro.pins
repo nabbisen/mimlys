@@ -1,5 +1,0 @@
-meta model.name          granite-4.0-micro, Q4_K_M
-meta model.licence       Apache-2.0
-meta model.repository    https://huggingface.co/ibm-granite/granite-4.0-micro-GGUF
-meta model.revision      55cded3dcb8ab9f0fdd5373f4e960ffb7fda1c61
-file model 2099502528 97c417dcc0534b0737c74016fb2af083cb17c3b51eaac621192d23961b7024eb https://huggingface.co/ibm-granite/granite-4.0-micro-GGUF/resolve/55cded3dcb8ab9f0fdd5373f4e960ffb7fda1c61/granite-4.0-micro-Q4_K_M.gguf

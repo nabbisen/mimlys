@@ -1,5 +1,0 @@
-meta model.name          Qwen3-1.7B, Q8_0
-meta model.licence       Apache-2.0
-meta model.repository    https://huggingface.co/Qwen/Qwen3-1.7B-GGUF
-meta model.revision      90862c4b9d2787eaed51d12237eafdfe7c5f6077
-file model 1834426016 061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/Qwen3-1.7B-Q8_0.gguf

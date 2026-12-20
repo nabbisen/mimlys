@@ -508,13 +508,14 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         engine: [llama-server, ollama]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    # Measured (M4 report 8): one task takes 2 to 6 minutes on a CPU engine, the build 1 to 7, the
+    # engine's start under 3; the bounds are about four times the slowest of those.
+    timeout-minutes: 75
     permissions:
       contents: read
     env:
-      # One task on a CPU engine takes minutes: the bound of one command of the tests, in seconds
-      # (the suites never set it).
-      MIMLYS_TEST_BOUND_SECS: "3000"
+      # One command of the tests may run this long, in seconds (the suites never set it).
+      MIMLYS_TEST_BOUND_SECS: "1500"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

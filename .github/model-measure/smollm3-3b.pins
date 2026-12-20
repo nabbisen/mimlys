@@ -1,5 +1,0 @@
-meta model.name          SmolLM3-3B, Q4_K_M
-meta model.licence       Apache-2.0
-meta model.repository    https://huggingface.co/ggml-org/SmolLM3-3B-GGUF
-meta model.revision      4965cb60b150737b68a0408c36aeefb65078f894
-file model                 1915305312 8334b850b7bd46238c16b0c550df2138f0889bf433809008cc17a8b05761863e https://huggingface.co/ggml-org/SmolLM3-3B-GGUF/resolve/4965cb60b150737b68a0408c36aeefb65078f894/SmolLM3-Q4_K_M.gguf

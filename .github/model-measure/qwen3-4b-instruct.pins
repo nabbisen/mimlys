@@ -1,5 +1,0 @@
-meta model.name          Qwen3-4B-Instruct-2507, Q4_K_M (a conversion by unsloth of Qwen's model)
-meta model.licence       Apache-2.0
-meta model.repository    https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF
-meta model.revision      a06e946bb6b655725eafa393f4a9745d460374c9
-file model 2497281120 3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597 https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf

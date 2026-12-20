@@ -108,3 +108,45 @@ The code of handoff 012 (decisions as native tool calls, RFC 012) at the head of
 How to read it: one model, one task, ten runs on one machine. Ollama's runs 2 to 5 are one deterministic trajectory repeated, and so are llama.cpp's runs 2, 3 and 5; the samples are fewer than ten. The model often wrote text beside its call (83 to 490 characters), which the runtime neither read nor kept, as REQ-DEC-003 says. The runtime's character-based prefix ratio and the engine's token-based cache share agree within 0.01 to 0.08.
 
 **LIM-C1 is fixed at 32 000 characters** (the limits register). The largest request measured was under 12 000 characters, so the budget never applied. At the lowest ratio measured in this transport (3.35 characters per token), 32 000 characters are about 9 600 tokens; with a completion of LIM-M2 (4 096 tokens) that fits a 16 384-token context with room to spare. **An engine needs a context of at least 16 384 tokens**: Ollama's default of 4 096 does not hold one request of this task, which is why the book says to set `num_ctx`.
+
+## 8. The small model on CI (2026-12-20): which model the model job runs
+
+The model job (external design §22.5) runs the M4 task, end to end, through native tool calls, on every platform and both engines, with one pinned GGUF file. This section records how the file was chosen. All of it was measured on GitHub's runners (ubuntu-latest, windows-latest, macos-latest) from the branch of handoff 019d, never on a developer's machine; the engines are the pinned llama.cpp `b13545` (CPU, `--jinja`, 16 384 tokens of context) and Ollama `v0.40.24`, which is given the same file through a `Modelfile`.
+
+**The measure.** A cell is one platform and one engine; three runs per cell. A run is *end to end* (§22.5) when no runtime error is reported, the task is in a terminal state (`completed`, `cancelled`, or `failed` by the model's own `give_up`) or waits for the user (`waiting_user`), and the model's decisions came by native tool calls (`decision.received` of the model's own, `transport` `tool_calls`). A `halted` task is not terminal. Whether the completion check passed (`verified`) is reported and never required.
+
+**The candidates, on ubuntu-latest (3 runs on each engine; 6 runs per row).** Smallest file first. Only permissive licences were measured. Qwen2.5-3B-Instruct is licensed under Qwen's research licence and was not measured.
+
+| Model (Q4_K_M unless noted) | File | Licence | End to end | What the other runs did |
+|---|---|---|---|---|
+| Qwen2.5-0.5B-Instruct | 0.5 GB | Apache-2.0 | 0 of 6 | halted `budget_rejections` (malformed decisions) |
+| Qwen2.5-1.5B-Instruct | 1.1 GB | Apache-2.0 | 0 of 6 | halted `budget_failures` or `convergence` |
+| granite-3.3-2b-instruct | 1.5 GB | Apache-2.0 | 0 of 6 | halted `budget_rejections`: every decision `malformed` |
+| Qwen3-1.7B (Q8_0) | 1.8 GB | Apache-2.0 | 0 of 6 | halted (`convergence`, `budget_failures`, `budget_rejections`) |
+| SmolLM3-3B | 1.9 GB | Apache-2.0 | 0 of 6 | halted `budget_rejections`, 12 minutes a run |
+| granite-4.0-micro | 2.1 GB | Apache-2.0 | 3 of 6 | llama-server: 3 of 3 `waiting_user`; Ollama: 3 halted `budget_rejections` |
+| Ministral-3-3B-Instruct-2512 | 2.1 GB | Apache-2.0 | 4 of 6 | llama-server: 3 of 3 `waiting_user`; Ollama: 1 `completed` and 2 halted `backend_unavailable` (the engine's chat template refuses two messages of one role in a row: HTTP 500) |
+| Qwen3-4B (thinking) | 2.5 GB | Apache-2.0 | 0 of 6 | halted `backend_unavailable` after 12 to 14 minutes and 2 steps |
+| Phi-4-mini-instruct | 2.5 GB | MIT | 0 of 6 | halted `budget_rejections` |
+| Qwen3-4B-Instruct-2507 | 2.5 GB | Apache-2.0 | 5 of 6 | llama-server: 1 halted `convergence`; Ollama: 3 of 3 `completed`, `verified` |
+| **Qwen3-4B-Instruct-2507 (Q6_K)** | **3.3 GB** | **Apache-2.0** | **6 of 6** | 6 of 6 `completed`, `verified`, 6 steps each |
+| Qwen2.5-7B-Instruct | 4.7 GB | Apache-2.0 | 6 of 6 | 6 of 6 `completed`, `verified` (the 7B of §7) |
+
+Nothing of 3B or less met §22.5 on both engines: the halted runs are runtime stops, not ends, and the `waiting_user` ones ask instead of acting, on one engine only. Qwen3-4B-Instruct-2507 at Q4_K_M met it on 5 of 6 runs; at Q6_K (the next file up, 3.3 GB) on 6 of 6 and again, in the confirmation round below, on every platform where the engine could serve it.
+
+**The model chosen: Qwen3-4B-Instruct-2507 at Q6_K, Apache-2.0** (`scripts/model-job-pins.txt`: 3 306 261 600 bytes, SHA-256 `cd7b21b3…c5ad`). Qwen publishes this model as weights only; the GGUF is unsloth's conversion (the file listing of Qwen's own repositories holds none). The hash pins the bytes, not who made them.
+
+**The confirmation round (that model only, three runs per cell, all platforms, both engines).**
+
+| Platform | Engine | Outcome of the three runs | Wall time of each run (s) |
+|---|---|---|---|
+| ubuntu-latest | llama-server | `completed`, `verified`, 6 steps, 6 steps, 6 steps | 341, 220, 221 |
+| ubuntu-latest | Ollama | `completed`, `verified`, 6 steps (three times) | 352, 258, 257 |
+| windows-latest | llama-server | `completed`, `verified`, 6 steps (three times) | 224, 223, 211 |
+| windows-latest | Ollama | `completed`, `verified`, 6 steps (three times) | 228, 193, 186 |
+| macos-latest | llama-server | `completed`, `verified`, 6 steps (three times) | 352, 239, 204 |
+| macos-latest | Ollama | **halted `backend_unavailable` three times**, 0 steps finished | 744, 701, 718 |
+
+The transport resolved to `tool_calls` in every cell; every decision of the model came by a native tool call. The other times of a job: the build of the tests 0.5 to 7 minutes, the engine's download, unpack, start and load 0.5 to 3 minutes (macOS llama-server 2.9).
+
+**macOS with Ollama is the one cell that did not meet §22.5.** The first request that carried the task's prompt did not answer within the request's bound of 10 minutes: Ollama's own log shows its runner evaluating one token in 46 to 49 seconds on that runner, where llama.cpp with `-ngl 0` on the same runner finishes a whole run in 3 to 6 minutes. That is the engine's choice of compute on a virtual machine without a usable GPU, not the model's. After the round the job's `Modelfile` forces the CPU on every platform (`PARAMETER num_gpu 0`, the counterpart of llama-server's `-ngl 0`; Ubuntu and Windows runners have no GPU, so it changes nothing there). The cell's result with that setting is the first one to be read from the pull request's CI. If it does not meet §22.5, the cut point of RFC 019 is the cell itself (macOS with Ollama is left out of the model job, macOS with llama-server stays), and the verdict is not weakened.

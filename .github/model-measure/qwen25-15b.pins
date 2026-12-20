@@ -1,5 +1,0 @@
-meta model.name          Qwen2.5-1.5B-Instruct, Q4_K_M
-meta model.licence       Apache-2.0
-meta model.repository    https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF
-meta model.revision      91cad51170dc346986eccefdc2dd33a9da36ead9
-file model                 1117320736 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf

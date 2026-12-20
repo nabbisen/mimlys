@@ -18,7 +18,8 @@
 #                 `-ngl 0` (the CPU), the model listed as `small`;
 #   ollama        127.0.0.1:11434, the model made from the GGUF file by a `Modelfile` that names the
 #                 file (`FROM <path>`), never pulled from a registry; its own models folder; listed as
-#                 `model-job-small:latest`.
+#                 `model-job-small:latest`, on the CPU (`num_gpu 0`, as llama-server's `-ngl 0`: on a
+#                 macOS runner Ollama's own choice took 49 s for a token).
 # `start` then waits for the engine to answer (a bound of ten minutes for the load of the model), and
 # fails with the engine's log when it does not. It writes MIMLYS_MODEL_JOB, MIMLYS_M4_BACKEND_URL and
 # MIMLYS_M4_MODEL to $GITHUB_ENV (printed when there is none) for the steps after it.
@@ -168,7 +169,7 @@ start() {
       spawn ollama "$bin" serve
       wait_for ollama http://127.0.0.1:11434/api/version 300
       # The model comes from the file, through a Modelfile: one hash pins it on both engines.
-      printf 'FROM %s\nPARAMETER num_ctx 16384\n' "$(native "$model")" > "$base/Modelfile"
+      printf 'FROM %s\nPARAMETER num_ctx 16384\nPARAMETER num_gpu 0\n' "$(native "$model")" > "$base/Modelfile"
       "$bin" create model-job-small -f "$(native "$base/Modelfile")" || { show_logs; die "ollama could not import the GGUF file through the Modelfile"; }
       curl --silent --fail --max-time 10 http://127.0.0.1:11434/v1/models | grep -q 'model-job-small:latest' \
         || { show_logs; die "ollama does not list model-job-small:latest after the import"; }

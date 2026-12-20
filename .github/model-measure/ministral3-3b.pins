@@ -1,5 +1,0 @@
-meta model.name          Ministral-3-3B-Instruct-2512, Q4_K_M
-meta model.licence       Apache-2.0
-meta model.repository    https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF
-meta model.revision      eb599d408350ea2bb60452cb86be7c7b2fc28227
-file model 2147023008 9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8 https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/eb599d408350ea2bb60452cb86be7c7b2fc28227/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf

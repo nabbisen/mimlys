@@ -1,5 +1,0 @@
-meta model.name          Qwen2.5-7B-Instruct, Q4_K_M (a conversion by bartowski of Qwen's model)
-meta model.licence       Apache-2.0
-meta model.repository    https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF
-meta model.revision      8911e8a47f92bac19d6f5c64a2e2095bd2f7d031
-file model 4683074240 65b8fcd92af6b4fefa935c625d1ac27ea29dcb6ee14589c55a8f115ceaaa1423 https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/8911e8a47f92bac19d6f5c64a2e2095bd2f7d031/Qwen2.5-7B-Instruct-Q4_K_M.gguf
