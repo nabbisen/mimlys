@@ -704,7 +704,10 @@ fn model_job_the_m4_task_ends_end_to_end_with_native_tool_calls() {
     // What the model decided and what became of it, one short line each, for the record.
     for record in records.iter().filter(|r| {
         let name = r["event"].as_str().unwrap_or_default();
-        name.starts_with("decision.") || name.starts_with("action.") || name == "task.halted"
+        name.starts_with("decision.")
+            || name.starts_with("action.")
+            || name == "task.state_changed"
+            || name == "step.finished"
     }) {
         let line = record.to_string();
         eprintln!("RECORD {}", line.chars().take(400).collect::<String>());

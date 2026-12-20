@@ -185,7 +185,17 @@ case "$cmd" in
     case "$name" in
       *.tar.gz | *.tgz) tar -xzf "$archive" -C "$target" ;;
       *.tar.zst) zstd -dc "$archive" | tar -xf - -C "$target" ;;
-      *.zip) unzip -q "$archive" -d "$target" ;;
+      *.zip)
+        if command -v unzip > /dev/null 2>&1; then
+          unzip -q "$archive" -d "$target"
+        elif [ -x "${SYSTEMROOT:-/nonexistent}/System32/tar.exe" ]; then
+          # Windows without `unzip` (Git Bash): the system's bsdtar reads a zip archive.
+          "${SYSTEMROOT}/System32/tar.exe" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$target")"
+        else
+          rm -rf "$target"
+          die "$id: neither unzip nor the system tar is here to read $name" 2
+        fi
+        ;;
       *) rm -rf "$target"; die "$id: $name is neither .tar.gz, .tgz, .tar.zst nor .zip" 2 ;;
     esac
     echo "model-pins: $id unpacked into $target" >&2

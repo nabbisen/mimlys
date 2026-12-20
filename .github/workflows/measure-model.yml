@@ -22,21 +22,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, model: qwen25-05b}
-          - {os: ubuntu-latest, model: granite33-2b}
-          - {os: ubuntu-latest, model: smollm3-3b}
-          - {os: ubuntu-latest, model: qwen25-15b}
-          - {os: ubuntu-latest, model: granite40-micro}
           - {os: ubuntu-latest, model: ministral3-3b}
-          - {os: ubuntu-latest, model: qwen3-4b}
-          - {os: ubuntu-latest, model: qwen3-17b}
-          - {os: windows-latest, model: qwen25-05b}
+          - {os: windows-latest, model: ministral3-3b}
+          - {os: macos-latest, model: ministral3-3b}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
+    timeout-minutes: 200
     permissions:
       contents: read
     env:
-      MIMLYS_TEST_BOUND_SECS: "3000"
+      MIMLYS_TEST_BOUND_SECS: "1800"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
