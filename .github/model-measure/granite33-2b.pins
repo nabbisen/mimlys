@@ -1,0 +1,5 @@
+meta model.name          granite-3.3-2b-instruct, Q4_K_M
+meta model.licence       Apache-2.0
+meta model.repository    https://huggingface.co/ibm-granite/granite-3.3-2b-instruct-GGUF
+meta model.revision      7cdf86ccd1f1bb3491c9b7017b033f2e51367397
+file model                 1545303328 ac71e9e32c0bea919b409c5918f69ca74339854b0319c5065e4e9fb6d95c4852 https://huggingface.co/ibm-granite/granite-3.3-2b-instruct-GGUF/resolve/7cdf86ccd1f1bb3491c9b7017b033f2e51367397/granite-3.3-2b-instruct-Q4_K_M.gguf
