@@ -570,7 +570,7 @@ fn model_job_the_model_blocks_of_every_page_run() {
 fn req_eng_009_a_model_block_runs_only_where_an_engine_serves_it() {
     let page = "scratch/model.md";
     let markdown =
-        "```sh,tested,both-shells\ntrue\n```\n\n```sh,tested=model,both-shells\nexit 3\n```\n";
+        "```sh,tested,both-shells\necho ok\n```\n\n```sh,tested=model,both-shells\nexit 3\n```\n";
     // Not in the model job: it is read as tested, and not run.
     let blocks = command_blocks(page, markdown).unwrap();
     assert!(
