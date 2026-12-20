@@ -18,10 +18,13 @@
 
 meta llama-cpp.release   b13545
 meta ollama.release      v0.40.24
-meta model.name          Qwen2.5-1.5B-Instruct, Q4_K_M
+meta model.name          Qwen3-4B-Instruct-2507, Q6_K
 meta model.licence       Apache-2.0
-meta model.repository    https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF
-meta model.revision      91cad51170dc346986eccefdc2dd33a9da36ead9
+meta model.repository    https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF
+meta model.revision      a06e946bb6b655725eafa393f4a9745d460374c9
+# The source of the model file: Qwen publishes this model as safetensors only (its own repositories
+# hold no GGUF of it, read on 2026-12-20), so the GGUF is unsloth's conversion of Qwen's weights.
+# The hash on the `file model` line pins the bytes, not who made them.
 
 file llama-cpp-linux-x64     24803159 935083c06fa450ea4dde07cc62153e34e41b20610859e56f310135be80f7a9a9 https://github.com/ggml-org/llama.cpp/releases/download/b13545/llama-b13545-bin-ubuntu-x64.tar.gz
 file llama-cpp-macos-arm64   17874326 18cc7cfc542d3acd755ae761fb1fc0f47f9ae529cedc8ea13d921f06005c87c7 https://github.com/ggml-org/llama.cpp/releases/download/b13545/llama-b13545-bin-macos-arm64.tar.gz
@@ -29,4 +32,4 @@ file llama-cpp-windows-x64   27731231 d8a4629f7f099810525252a4e9e4c96a353818c78b
 file ollama-linux-amd64    1727167319 0c19ca9dd31b1c942442ddbe2eb901a9961ee55d127e3d0828f34cb4beef2245 https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-linux-amd64.tar.zst
 file ollama-macos           195073699 c80e7b0e96d5ba001f5c3a46c4d9eab36274c8a108c1523d093f68d0550a8eb1 https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-darwin.tgz
 file ollama-windows-amd64  1784363396 facd06d85ff7375a14e8f32a0b32295357a8325500090b7768ab3d3b05dbda7d https://github.com/ollama/ollama/releases/download/v0.40.24/ollama-windows-amd64.zip
-file model                 1117320736 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf
+file model                 3306261600 cd7b21b38b3e71400587c184b6a9b04d3beb4d13fdae6464d4075dee4f1bc5ad https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q6_K.gguf

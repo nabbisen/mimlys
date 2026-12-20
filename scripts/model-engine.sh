@@ -65,7 +65,10 @@ spawn() { # name, program, args...
     local out err pid
     out="$(native "$base/$name.log")"
     err="$(native "$base/$name.err.log")"
-    pid="$(powershell.exe -NoProfile -NonInteractive -Command "\$p = Start-Process -FilePath '$(native "$prog")' -ArgumentList $args -RedirectStandardOutput '$out' -RedirectStandardError '$err' -WindowStyle Hidden -PassThru; \$p.Id" | tr -d '\r')"
+    # PowerShell's own output goes to a file, never to a pipe: the engine inherits PowerShell's
+    # handles, and a command substitution would wait for the engine to end (the job hung there).
+    powershell.exe -NoProfile -NonInteractive -Command "\$p = Start-Process -FilePath '$(native "$prog")' -ArgumentList $args -RedirectStandardOutput '$out' -RedirectStandardError '$err' -WindowStyle Hidden -PassThru; \$p.Id" > "$base/$name.spawn" 2>&1 < /dev/null
+    pid="$(tr -d '\r' < "$base/$name.spawn" | tail -n 1)"
     printf '%s\n' "$pid" > "$base/$name.pid"
   else
     nohup "$prog" "$@" > "$base/$name.log" 2>&1 < /dev/null &

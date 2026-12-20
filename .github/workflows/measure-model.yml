@@ -22,11 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, model: qwen3-4b-instruct}
           - {os: ubuntu-latest, model: qwen3-4b-instruct-q6}
-          - {os: ubuntu-latest, model: qwen25-7b}
+          - {os: windows-latest, model: qwen3-4b-instruct-q6}
+          - {os: macos-latest, model: qwen3-4b-instruct-q6}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 200
+    timeout-minutes: 150
     permissions:
       contents: read
     env:
