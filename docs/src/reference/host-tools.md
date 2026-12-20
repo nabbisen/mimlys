@@ -177,7 +177,7 @@ write `host_tools = ["cargo_test"]` under `[policy.profiles.<name>]`;
 
 On Linux and macOS:
 
-```sh,untested=model,unix-only
+```sh,untested=illustration,unix-only
 mimlys run "the test in src/lib.rs fails: fix it" --scope . --grant host_tool:cargo_test \
   --completion-check '{"tool": "run_host_tool", "arguments": {"tool": "cargo_test"}}'
 ```

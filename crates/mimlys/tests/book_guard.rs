@@ -8,8 +8,8 @@
 //! take a value, are read from the grammar, not listed here. Each command's row in
 //! `reference/cli.md` must link to a heading of a page that shows it.
 //!
-//! A failure names the command and what is missing. The one command that is not asked for is named
-//! below with its reason.
+//! A failure names the command and what is missing. No command is excepted: `init` is shown by a
+//! block marked `tested=model`, which counts as tested (handoff 019d).
 
 mod book;
 
@@ -19,11 +19,10 @@ use clap::CommandFactory;
 use mimlys::cli::Cli;
 use std::path::PathBuf;
 
-/// The commands not asked for, with the reason. `init` needs a model engine, which the world of
-/// the book's examples does not have; handoff 019d's model job runs its block and takes it off
-/// this list.
-const EXCEPTIONS: [(&str, &str); 1] =
-    [("init", "it needs a model engine: handoff 019d's model job")];
+/// The commands not asked for, with the reason: none. `init` was the one, until the model job (handoff
+/// 019d; external design §22.5) ran its block (`tested=model`, which counts as tested here), so a command
+/// that needs a model engine is shown like every other, and a new command without an example cannot land.
+const EXCEPTIONS: [(&str, &str); 0] = [];
 
 /// The leaf commands and the global options of the command line, read from its grammar.
 fn grammar() -> (Vec<Leaf>, Globals) {
@@ -358,5 +357,30 @@ fn req_eng_009_the_guard_reads_the_ids_of_headings_as_mdbook_does() {
             "own",
             "café-2"
         ]
+    );
+}
+
+/// External design §22.3 (from 0.16, handoff 019d): a block marked `tested=model` counts as `tested` for
+/// the guard, so `init` is shown working like every command; a block marked `untested=model` does not.
+/// (`mutation: init's block marked untested=model again`)
+#[test]
+fn req_eng_009_a_model_block_counts_as_tested_for_the_guard() {
+    let globals = globals();
+    let leaves = [Leaf::new("init")];
+    let pages = |info: &str| {
+        vec![page(
+            "docs/src/a.md",
+            &format!("```sh,{info},both-shells\nmimlys init --engine llama-server --yes\n```\n"),
+        )]
+    };
+    assert_eq!(
+        lacking(&pages("tested=model"), &leaves, &globals, &[]),
+        Vec::<String>::new()
+    );
+    let said = lacking(&pages("untested=model"), &leaves, &globals, &[]);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("`mimlys init`: no `tested` block runs it"),
+        "{said:?}"
     );
 }

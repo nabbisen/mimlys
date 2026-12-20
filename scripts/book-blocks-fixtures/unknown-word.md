@@ -1,4 +1,4 @@
-<!-- refuse: 5: `fast` in the info string is none of tested, untested=<reason>, unix-only, windows-only, both-shells -->
+<!-- refuse: 5: `fast` in the info string is none of tested, tested=model, untested=<reason>, unix-only, windows-only, both-shells -->
 
 On Linux and macOS:
 

@@ -57,7 +57,11 @@ pub const HERE: Platform = if cfg!(windows) {
 #[derive(Debug, Clone)]
 pub struct Block {
     pub lang: Lang,
+    /// A block CI runs: `tested`, or `tested=model` (which counts as tested for the guard).
     pub tested: bool,
+    /// `tested=model`: only the model job runs it, with an engine serving the job's small model
+    /// at the engine's usual address (external design §22.5). Always also `tested`.
+    pub model: bool,
     pub unix_only: bool,
     pub windows_only: bool,
     /// One block for the two shells (written as `sh`).
@@ -330,6 +334,7 @@ struct Judged {
     ok: bool,
     marks: u32,
     tested: bool,
+    model: bool,
     body: String,
     /// The one line paragraph right before it, exactly (its label, if it is one).
     label: String,
@@ -476,16 +481,29 @@ impl Reader {
         let mut at = 0;
         let n = parts.len();
         if !extra.is_empty() {
-            self.refuse(line0, format!("`{extra}` in the info string is none of tested, untested=<reason>, unix-only, windows-only, both-shells"));
+            self.refuse(line0, format!("`{extra}` in the info string is none of tested, tested=model, untested=<reason>, unix-only, windows-only, both-shells"));
             ok = false;
         }
         let mut tested = false;
+        let mut model = false;
         for k in 2..=n {
             let w = trim(parts[k - 1]);
-            if w == "tested" {
+            if w == "tested" || w == "tested=model" {
                 marks += 1;
                 reason = "tested".into();
                 tested = true;
+                model = w == "tested=model";
+            } else if let Some(m) = w.strip_prefix("tested=") {
+                // The one mark with a value is `tested=model`; a malformed one is refused with
+                // what to write, and counts as a mark (so it is not also "no mark").
+                marks += 1;
+                self.refuse(
+                    line0,
+                    format!(
+                        "the mark `tested={m}` is not one: write `tested`, or `tested=model` for a block the model job runs"
+                    ),
+                );
+                ok = false;
             } else if let Some(r) = w.strip_prefix("untested=") {
                 marks += 1;
                 if !REASONS.contains(&r) {
@@ -516,7 +534,7 @@ impl Reader {
                 scope = w.to_owned();
                 at = k;
             } else {
-                self.refuse(line0, format!("`{w}` in the info string is none of tested, untested=<reason>, unix-only, windows-only, both-shells"));
+                self.refuse(line0, format!("`{w}` in the info string is none of tested, tested=model, untested=<reason>, unix-only, windows-only, both-shells"));
                 ok = false;
             }
         }
@@ -534,7 +552,7 @@ impl Reader {
             ok = false;
         }
         if marks == 0 {
-            self.refuse(line0, format!("a `{lang}` block with no mark: write `{lang},tested` or `{lang},untested=<reason>`"));
+            self.refuse(line0, format!("a `{lang}` block with no mark: write `{lang},tested`, `{lang},tested=model` or `{lang},untested=<reason>`"));
             ok = false;
         }
         if marks > 1 {
@@ -566,6 +584,7 @@ impl Reader {
             ok,
             marks,
             tested,
+            model,
             body,
             label: String::new(),
             above: String::new(),
@@ -1363,6 +1382,7 @@ impl Reader {
                     Lang::PowerShell
                 },
                 tested: j.tested && j.marks == 1,
+                model: j.model && j.marks == 1,
                 unix_only: j.scope == "unix-only",
                 windows_only: j.scope == "windows-only",
                 both_shells: j.scope == "both-shells",
@@ -1518,6 +1538,8 @@ pub struct Checked {
     pub total: usize,
     pub tested: usize,
     pub untested: usize,
+    /// Of the tested blocks, those only the model job runs (`tested=model`).
+    pub model: usize,
     pub both: usize,
     pub pairs: usize,
     pub runs_unix: usize,
@@ -1529,8 +1551,18 @@ pub struct Checked {
 impl Checked {
     /// The last line of a check that passes.
     pub fn ok_line(&self) -> String {
+        // The tested blocks that only the model job runs are said last, when there are any: the
+        // counts before are of every tested block, those of the model job among them.
+        let model = if self.model > 0 {
+            format!(
+                ", of the tested blocks {} run in the model job only",
+                self.model
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "ok: {} pages, {} command blocks ({} tested, {} untested), {} both-shells, {} sh/powershell pairs, every block marked; tested blocks run: {} on Linux and macOS, {} on Windows",
+            "ok: {} pages, {} command blocks ({} tested, {} untested), {} both-shells, {} sh/powershell pairs, every block marked; tested blocks run: {} on Linux and macOS, {} on Windows{model}",
             self.pages,
             self.total,
             self.tested,
@@ -1588,6 +1620,7 @@ pub fn check(root: &Path) -> Checked {
             out.total += 1;
             if b.tested {
                 out.tested += 1;
+                out.model += usize::from(b.model);
             } else {
                 out.untested += 1;
             }

@@ -57,8 +57,48 @@ struct World {
     bin: PathBuf,
 }
 
+/// On Windows the configuration folder is the system's known folder, which no variable moves (see
+/// above): a page of the model job that runs `mimlys init` writes the machine's own
+/// `%APPDATA%\mimlys\config.toml`, and the next page's `init` would be refused for finding it. So the
+/// run takes the file for the page's time: it refuses to start when the file is already there (a
+/// configuration of a person is never overwritten, moved or removed), and removes, when the page is
+/// done, the file that the page made.
+struct ConfigOfThisRun(Option<PathBuf>);
+
+impl ConfigOfThisRun {
+    fn take(model_job: bool) -> Result<Self, String> {
+        if !model_job || !cfg!(windows) {
+            return Ok(Self(None));
+        }
+        let Some(path) = mimlys::config::Config::default_path() else {
+            return Ok(Self(None));
+        };
+        if path.exists() {
+            return Err(format!(
+                "{} is there already: the model job's pages write a configuration file with `mimlys init`, and a file of a person is never overwritten or removed. Run the model job on a machine without one",
+                path.display()
+            ));
+        }
+        Ok(Self(Some(path)))
+    }
+}
+
+impl Drop for ConfigOfThisRun {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// The project the model job's worlds hold in their working directory (external design §22.5): a
+/// module with an off-by-one and a test that prints `ok` or fails, as the first task's page says
+/// ("in your own project's folder", "the failing test in this project"). Nothing on a page names it.
+const PROJECT_SUM_JS: &str = "// Sums the integers from 1 to n inclusive.\nexport function sum(n) {\n  let total = 0;\n  for (let i = 1; i < n; i++) {\n    total += i;\n  }\n  return total;\n}\n";
+const PROJECT_TEST_JS: &str = "import { sum } from '/workspace/tools/sum.js';\nconst cases = [[1, 1], [4, 10], [10, 55]];\nconst failures = [];\nfor (const [n, want] of cases) {\n  const got = sum(n);\n  if (got !== want) { failures.push(`sum(${n}) = ${got}, want ${want}`); }\n}\nif (failures.length > 0) { throw new Error('FAIL ' + failures.join('; ')); }\nconsole.log('ok');\n";
+
 impl World {
-    fn new() -> Self {
+    fn new(model_job: bool) -> Self {
         // A path to a Unix socket is limited to about 104 bytes (external design §19.5), and the
         // daemon's socket lies under the home: on Unix the world is under `/tmp`, short on every
         // platform, and not under the long per-user temporary directory of macOS.
@@ -85,6 +125,14 @@ impl World {
             .parent()
             .expect("the directory of the built mimlys")
             .to_path_buf();
+        if model_job {
+            // The project the page's first task works on, in the working directory.
+            let work = dir.path().join("work");
+            std::fs::create_dir_all(work.join("tools")).unwrap();
+            std::fs::create_dir_all(work.join("tests")).unwrap();
+            std::fs::write(work.join("tools/sum.js"), PROJECT_SUM_JS).unwrap();
+            std::fs::write(work.join("tests/sum.test.js"), PROJECT_TEST_JS).unwrap();
+        }
         Self { dir, bin }
     }
 
@@ -262,14 +310,29 @@ fn run_page_with(
     markdown: &str,
     interpreter: Option<&Path>,
 ) -> Result<Vec<String>, String> {
+    run_page_in(page, markdown, interpreter, false)
+}
+
+/// [`run_page_with`], as the model job runs it when `model_job` is set (external design §22.5):
+/// the blocks marked `tested=model` run too, in the page's one shell with the others, in a world
+/// that holds a project with a failing test in its working directory. Outside the model job a `tested=model` block is not run: it is not in the
+/// job's reach (no engine serves a model there).
+fn run_page_in(
+    page: &str,
+    markdown: &str,
+    interpreter: Option<&Path>,
+    model_job: bool,
+) -> Result<Vec<String>, String> {
     let blocks: Vec<(Lang, Block)> = command_blocks(page, markdown)?
         .into_iter()
+        .filter(|block| model_job || !block.model)
         .filter_map(|block| block.shell_on(HERE).map(|shell| (shell, block)))
         .collect();
     if blocks.is_empty() {
         return Ok(Vec::new());
     }
-    let world = World::new();
+    let _config = ConfigOfThisRun::take(model_job).map_err(|e| format!("{page}: {e}"))?;
+    let world = World::new(model_job);
     // The one file the world holds beyond `mimlys` (external design 22.3): the interpreter, at the
     // name the page gives it. A run without it fails the page, never passes it.
     let refs: Vec<(Lang, &Block)> = blocks.iter().map(|(l, b)| (*l, b)).collect();
@@ -328,7 +391,18 @@ fn run_page_with(
     let driver_path = world.path("t").join(name);
     std::fs::write(&driver_path, driver).unwrap();
     // One bound for the page: each of its blocks may take what one run may, at most half an hour.
-    let bound = (common::BOUND * m as u32).min(std::time::Duration::from_secs(1800));
+    // A page of the model job runs tasks on a CPU engine, which take minutes: its bound is the
+    // job's (`MIMLYS_TEST_BOUND_SECS`, which the job sets), for the page as a whole.
+    let bound = if model_job {
+        std::time::Duration::from_secs(
+            std::env::var("MIMLYS_TEST_BOUND_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(3600),
+        )
+    } else {
+        (common::BOUND * m as u32).min(std::time::Duration::from_secs(1800))
+    };
     let mut cmd = world.page_command(shell, &driver_path);
     let out = common::run_bounded_for(&mut cmd, world.dir.path(), bound);
     world.stop_daemon();
@@ -371,6 +445,13 @@ fn run_page_with(
                 .join("\n-----\n"),
             out.stderr.trim_end()
         ));
+    }
+    if model_job {
+        // What each block printed, for the record of the job (the book's examples of output are
+        // copied from it): the engine's answers are the job's evidence.
+        for (k, text) in printed.iter().enumerate() {
+            println!("----- {page} block {} printed:\n{}", k + 1, text.trim_end());
+        }
     }
     Ok(blocks
         .iter()
@@ -420,6 +501,101 @@ fn req_eng_009_the_tested_blocks_of_every_page_run() {
         ran > 0,
         "no tested block ran: the pages have none for this platform, or none was read"
     );
+}
+
+/// External design §22.5 (handoff 019d, item 5): the model job's page runner. Every page that holds a block
+/// marked `tested=model` runs in the job, with all its blocks (the `tested` ones and the `tested=model` ones,
+/// in order, in the page's one shell), in a world that holds a project with a failing test, with the
+/// engine at its usual address. The pages' blocks name `llama-server` (`mimlys
+/// init --engine llama-server --yes`), so the engine is llama.cpp's; the job's Ollama rows run the
+/// end-to-end test alone.
+///
+/// **It needs an engine, and its absence fails** (`MIMLYS_MODEL_JOB`, set by `scripts/model-engine.sh`);
+/// every other job skips it by name (`--skip model_job_`, see
+/// `req_eng_009_the_page_runner_runs_in_its_own_job_only`).
+#[test]
+fn model_job_the_model_blocks_of_every_page_run() {
+    let engine = std::env::var("MIMLYS_MODEL_JOB").unwrap_or_default();
+    assert!(
+        !engine.is_empty(),
+        "this test needs an engine: MIMLYS_MODEL_JOB names it (scripts/model-engine.sh start sets it in the model job). Every other run skips it by name: `cargo test -- --skip model_job_`"
+    );
+    assert_eq!(
+        engine, "llama-server",
+        "the pages' blocks name llama-server, so the page runner of the model job runs against it"
+    );
+    let root = repository().expect("the book is in the source tree of the model job");
+    let book = book::pages(&root);
+    assert!(book.fails.is_empty(), "{}", book.fails.join("\n"));
+    let mut pages = 0;
+    let mut model_blocks = 0;
+    for (name, path) in book.pages {
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let blocks = command_blocks(&name, &text).unwrap_or_else(|e| panic!("{e}"));
+        let here = blocks
+            .iter()
+            .filter(|b| b.model && b.shell_on(HERE).is_some())
+            .count();
+        if here == 0 {
+            continue;
+        }
+        let started = std::time::Instant::now();
+        let report = run_page_in(&name, &text, interpreter_of_the_run().as_deref(), true)
+            .unwrap_or_else(|e| panic!("{e}"));
+        for line in &report {
+            println!("{line}");
+        }
+        println!(
+            "{name}: {here} model block(s) among {} ran, in {} s",
+            report.len(),
+            started.elapsed().as_secs()
+        );
+        pages += 1;
+        model_blocks += here;
+    }
+    println!("{model_blocks} model block(s) on {pages} page(s) ran on this platform");
+    // The first hour of `getting-started.md`: `init`, `model probe`, `status` and the first task.
+    assert!(
+        pages >= 1 && model_blocks >= 3,
+        "no model block ran: the pages have none for this platform, or none was read"
+    );
+}
+
+/// External design §22.3 and §22.5: a `tested=model` block is run in the model job only. Anywhere else
+/// the runner reads it, counts it as tested, and does not run it; in the model job's world it runs in the
+/// page's one shell with the others, and the world holds the project with a failing test. A page
+/// with no engine to serve it is not a failure of the runner.
+/// (`mutation: a tested=model block run outside the model job`)
+#[test]
+fn req_eng_009_a_model_block_runs_only_where_an_engine_serves_it() {
+    let page = "scratch/model.md";
+    let markdown =
+        "```sh,tested,both-shells\ntrue\n```\n\n```sh,tested=model,both-shells\nexit 3\n```\n";
+    // Not in the model job: it is read as tested, and not run.
+    let blocks = command_blocks(page, markdown).unwrap();
+    assert!(
+        blocks[1].tested && blocks[1].model && !blocks[0].model,
+        "{blocks:?}"
+    );
+    let ran = run_page(page, markdown).unwrap();
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    // In it: it runs, and a failure names the block.
+    let err = run_page_in(page, markdown, None, true).unwrap_err();
+    assert!(err.contains("tested block 2 of 2"), "{err}");
+    assert!(err.contains("exit code 3"), "{err}");
+    // The world of the model job: the project is in the working directory, and the shell is one
+    // for the blocks.
+    if cfg!(unix) {
+        let world = "```sh,tested=model,both-shells\n\
+                     test -f tools/sum.js && test -f tests/sum.test.js\nx=1\n```\n\n\
+                     ```sh,tested,both-shells\ntest \"$x\" = 1\n```\n";
+        let ran = run_page_in("scratch/world.md", world, None, true).unwrap();
+        assert_eq!(ran.len(), 2, "{ran:?}");
+        // The ordinary world holds none of it.
+        let plain = "```sh,tested\ntest -f tools/sum.js\n```\n";
+        let err = run_page_in("scratch/plain.md", plain, None, false).unwrap_err();
+        assert!(err.contains("exit code 1"), "{err}");
+    }
 }
 
 /// REQ-ENG-009 (handoff 019c-8, item 2): the address the install page gives for the interpreter's file is
@@ -525,11 +701,24 @@ fn req_eng_009_a_grant_in_the_book_adds_what_the_task_lacks() {
 /// The test that runs every page of the book, by its name.
 const EVERY_PAGE: &str = "req_eng_009_the_tested_blocks_of_every_page_run";
 
-/// REQ-ENG-009 (handoff 019c-8, item 3; 019c-9, point b): the test that runs every page runs once for each
-/// platform, in `book-blocks-run`. Every `cargo test` line of `ci.yml` outside that job (the `check` job's two
-/// runs, `rosetta`, `msrv` and the rest) skips it by name (a runtime skip would be counted in the skip
-/// lines), and `book-blocks-run` skips nothing. The name in the workflow is the test's own.
-/// (`mutation: the skip taken out of the msrv job, or put into book-blocks-run`)
+/// What the tests that need a model begin with (external design §22.5): they run in the model job
+/// alone, and every other job skips them by this name, as `libtest`'s `--skip` takes it (a part of
+/// the name).
+const MODEL_TESTS: &str = "model_job_";
+
+/// The job of `ci.yml` that runs the tests that need a model.
+const MODEL_JOB: &str = "model-job";
+
+/// REQ-ENG-009 (handoff 019c-8, item 3; 019c-9, point b; 019d, item 3): the test that runs every page runs
+/// once for each platform, in `book-blocks-run`, and the tests that need a model (`model_job_…`) run in the
+/// model job alone. Every `cargo test` line of `ci.yml` outside those two jobs (the `check` job's two runs,
+/// `rosetta`, `msrv` and the rest) skips the page runner by name and the model tests by name (a runtime skip
+/// would be counted in the skip lines), and `book-blocks-run` skips nothing but the model tests. The model
+/// job skips nothing, and holds one `cargo test` line for each `model_job_…` test of the crate's tests, so
+/// that no job reports a model test passed without an engine and no model test goes unrun. The names in the
+/// workflow are the tests' own.
+/// (`mutation: the skip taken out of the msrv job, or put into book-blocks-run; the model job's line without
+/// the end-to-end test; the model skip taken out of one other job`)
 #[test]
 fn req_eng_009_the_page_runner_runs_in_its_own_job_only() {
     let Some(root) = repository() else {
@@ -551,6 +740,26 @@ fn req_eng_009_the_page_runner_runs_in_its_own_job_only() {
         "the test that runs every page is not called {EVERY_PAGE}"
     );
     let skip = format!("--skip {EVERY_PAGE}");
+    let skip_model = format!("--skip {MODEL_TESTS}");
+    // The tests that need a model: every `fn model_job_…` of the tests of this crate.
+    let mut model_tests: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix(&format!("fn {MODEL_TESTS}")) {
+                let name = rest.split('(').next().unwrap_or_default();
+                model_tests.push(format!("{MODEL_TESTS}{name}"));
+            }
+        }
+    }
+    assert!(
+        model_tests.len() >= 2,
+        "the tests that need a model are not found by their name ({MODEL_TESTS}…): {model_tests:?}"
+    );
     // The jobs, each from its two-space-indented key to the next one.
     let mut jobs: Vec<(String, Vec<&str>)> = Vec::new();
     for line in ci.lines() {
@@ -577,17 +786,22 @@ fn req_eng_009_the_page_runner_runs_in_its_own_job_only() {
             .map(|l| l.trim().to_owned())
             .collect::<Vec<_>>()
     };
-    // The rule: every `cargo test` line of the workflow outside `book-blocks-run` carries the skip, so that a
-    // job added later cannot run the pages without this test saying so.
+    // The rule: every `cargo test` line of the workflow outside `book-blocks-run` and the model job
+    // carries both skips, so that a job added later cannot run the pages, or a test that needs a model,
+    // without this test saying so.
     let mut held = 0;
     for (key, lines) in &jobs {
-        if key == "book-blocks-run" {
+        if key == "book-blocks-run" || key == MODEL_JOB {
             continue;
         }
         for line in runs(lines) {
             assert!(
                 line.contains(&skip),
                 "the job {key} runs `cargo test` without `{skip}` (the pages run in book-blocks-run alone): {line}"
+            );
+            assert!(
+                line.contains(&skip_model),
+                "the job {key} runs `cargo test` without `{skip_model}` (the tests that need a model run in the job {MODEL_JOB} alone): {line}"
             );
             held += 1;
         }
@@ -610,14 +824,31 @@ fn req_eng_009_the_page_runner_runs_in_its_own_job_only() {
     }
     assert!(
         held >= 4,
-        "only {held} line(s) of `cargo test` read outside book-blocks-run"
+        "only {held} line(s) of `cargo test` read outside book-blocks-run and {MODEL_JOB}"
     );
+    // `book-blocks-run` runs the whole of `book_blocks`, and skips the model tests alone.
     let own = runs(job("book-blocks-run"));
     assert!(
         own.iter().any(|l| l.contains("--test book_blocks"))
-            && own.iter().all(|l| !l.contains("--skip")),
-        "book-blocks-run must run the whole of book_blocks and skip nothing: {own:?}"
+            && own.iter().all(|l| l.contains(&skip_model))
+            && own
+                .iter()
+                .all(|l| l.matches("--skip").count() == 1 && !l.contains(&skip)),
+        "book-blocks-run must run the whole of book_blocks and skip nothing but `{skip_model}`: {own:?}"
     );
+    // The model job runs the tests that need a model, each by a line of its own that names it, and
+    // skips nothing: a model test that no line names would be reported by no job.
+    let model = runs(job(MODEL_JOB));
+    assert!(
+        model.iter().all(|l| !l.contains("--skip")),
+        "the job {MODEL_JOB} skips nothing: {model:?}"
+    );
+    for test in &model_tests {
+        assert!(
+            model.iter().any(|l| l.contains(test.as_str())),
+            "the job {MODEL_JOB} has no `cargo test` line that names the test {test}: {model:?}"
+        );
+    }
 }
 
 /// REQ-ENG-009 (handoff 019c-9, point d): the mdbook version the workflows install is the one the reader's
@@ -907,8 +1138,15 @@ fn req_eng_009_the_runner_reads_the_passing_fixtures_as_the_check_does() {
         };
         let both = blocks.iter().filter(|b| b.both_shells).count();
         let both = format!(" {both} both-shells,");
+        // The tested blocks only the model job runs (`tested=model`) are said last, when there are any.
+        let model = blocks.iter().filter(|b| b.model).count();
+        let model = if model > 0 {
+            format!(", of the tested blocks {model} run in the model job only")
+        } else {
+            String::new()
+        };
         let runs = format!(
-            "tested blocks run: {} on Linux and macOS, {} on Windows -->",
+            "tested blocks run: {} on Linux and macOS, {} on Windows{model} -->",
             on(book::Platform::Unix),
             on(book::Platform::Windows)
         );
@@ -999,6 +1237,7 @@ fn req_eng_009_the_interpreter_file_is_in_the_world_of_the_page_that_needs_it() 
         let block = Block {
             lang: Lang::Sh,
             tested: true,
+            model: false,
             unix_only: false,
             windows_only: false,
             both_shells: true,

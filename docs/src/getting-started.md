@@ -1,6 +1,6 @@
 # Getting started
 
-This page is one path, from "before you start" to a first change that mimlys made and you brought into your project. A command that is the same in a Unix shell (`sh`: Linux, macOS) and in PowerShell (Windows) is written once; where the two differ, one is under `On Linux and macOS:` and the other under `On Windows:`. CI runs this page's commands on Linux, macOS and Windows, except those that need something a test machine lacks (a download, a model, your own machine's folders). The text before such a command says what it needs: here they are the commands of step 5 and the first of step 6, which need your model and the engine that serves it.
+This page is one path, from "before you start" to a first change that mimlys made and you brought into your project. A command that is the same in a Unix shell (`sh`: Linux, macOS) and in PowerShell (Windows) is written once; where the two differ, one is under `On Linux and macOS:` and the other under `On Windows:`. CI runs this page's commands on Linux, macOS and Windows, except those that need something a test machine lacks (a download, the 7B model's files, your own machine's folders). The text before such a command says what it needs: here they are the two lines of step 5 that start `llama-server` with the 7B model's files.
 
 The path has nine steps:
 
@@ -113,15 +113,15 @@ llama-server.exe -m qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf --port 8080 -
 
 Leave the engine running in its own terminal. Then in another, let mimlys write the configuration:
 
-```sh,untested=model,both-shells
-mimlys init
+```sh,tested=model,both-shells
+mimlys init --engine llama-server --yes
 ```
 
-`mimlys init` asks which engine, offers to look for one on this machine (its two usual ports only, never beyond your machine), asks which of the models it lists to use (what it writes as `model` is the name the engine lists, for `llama-server` the file's name above, so you never type it), and offers to install the JavaScript interpreter (a download checked against a pinned hash, named before it starts). It writes `config.toml` in your configuration folder (`~/.config/mimlys`, `~/Library/Application Support/mimlys`, `%APPDATA%\mimlys`), **never overwrites or edits a file that is there**, and then measures the model. It never downloads a model. Without a terminal, `mimlys init --engine llama-server --yes` answers for you.
+`mimlys init` on its own asks which engine, offers to look for one on this machine (its two usual ports only, never beyond your machine), asks which of the models it lists to use (what it writes as `model` is the name the engine lists, for `llama-server` the file's name above, so you never type it), and offers to install the JavaScript interpreter (a download checked against a pinned hash, named before it starts). `--engine llama-server` answers the first question, and `--yes` answers the rest (look at the engine, install the interpreter, measure the model); without `--yes`, `init` asks, and without a terminal it needs the flags. It writes `config.toml` in your configuration folder (`~/.config/mimlys`, `~/Library/Application Support/mimlys`, `%APPDATA%\mimlys`), **never overwrites or edits a file that is there**, and then measures the model. It never downloads a model.
 
 `mimlys model probe` is that measurement on its own: one small scripted task against your model, to learn whether it **acts** on this machine (never whether it will finish a task of yours).
 
-```sh,untested=model,both-shells
+```sh,tested=model,both-shells
 mimlys model probe
 mimlys status
 ```
@@ -132,7 +132,7 @@ When `status` says `ready: yes`, a task can run. If it does not, [When something
 
 With your model, in your own project's folder:
 
-```sh,untested=model,both-shells
+```sh,tested=model,both-shells
 mimlys run "fix the failing test in this project" --scope .
 ```
 

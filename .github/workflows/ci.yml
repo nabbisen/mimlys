@@ -65,7 +65,7 @@ jobs:
       # (handoff 019c-8, item 3). The runner's own tests (the fixtures, one shell per page, the
       # PowerShell script, the world) stay in this job. `--skip` is libtest's own: it adds no line
       # to the skip counts below.
-      - run: cargo test --workspace --all-features --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run
+      - run: cargo test --workspace --all-features --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run --skip model_job_
       # The suite, served (handoff 014c, "Tests"): every integration test of `mimlys` again, its
       # environment's commands going through a daemon that the harness starts for the environment
       # (crates/mimlys/tests/common/served.rs). A test that cannot be served says why, by name,
@@ -84,7 +84,7 @@ jobs:
           rm -f target/tmp/skips-served.log target/tmp/skips-embedded.log
           if [ -f target/tmp/skips.log ]; then mv target/tmp/skips.log target/tmp/skips-embedded.log; fi
           status=0
-          MIMLYS_TEST_SERVED=1 cargo test -p mimlys --all-features --tests --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run || status=$?
+          MIMLYS_TEST_SERVED=1 cargo test -p mimlys --all-features --tests --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run --skip model_job_ || status=$?
           if [ -f target/tmp/skips.log ]; then mv target/tmp/skips.log target/tmp/skips-served.log; fi
           if [ -f target/tmp/skips-embedded.log ]; then mv target/tmp/skips-embedded.log target/tmp/skips.log; fi
           exit "$status"
@@ -109,8 +109,8 @@ jobs:
             --setenv=RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
             --setenv=MIMLYS_QJS_WASM="$MIMLYS_QJS_WASM" \
             sh scripts/with-delegated-cgroup.sh sh -ec '
-              cargo test --workspace --all-features --test m7b_cpu_part --test m6a_host_tools -- --skip req_eng_009_the_tested_blocks_of_every_page_run
-              cargo test --workspace --all-features --test m6a_host_tools m6a_clauses_hold_inside_a_host_tool -- --nocapture --skip req_eng_009_the_tested_blocks_of_every_page_run'
+              cargo test --workspace --all-features --test m7b_cpu_part --test m6a_host_tools -- --skip req_eng_009_the_tested_blocks_of_every_page_run --skip model_job_
+              cargo test --workspace --all-features --test m6a_host_tools m6a_clauses_hold_inside_a_host_tool -- --nocapture --skip req_eng_009_the_tested_blocks_of_every_page_run --skip model_job_'
       - name: skipped tests, counted per platform
         if: always()
         shell: bash
@@ -158,7 +158,7 @@ jobs:
       - name: the first hour, as this runner shows it
         if: always()
         shell: bash
-        run: MIMLYS_TEST_TRANSCRIPT=1 cargo test -p mimlys --all-features --test first_hour a_transcript_of_the_first_hour -- --nocapture --skip req_eng_009_the_tested_blocks_of_every_page_run
+        run: MIMLYS_TEST_TRANSCRIPT=1 cargo test -p mimlys --all-features --test first_hour a_transcript_of_the_first_hour -- --nocapture --skip req_eng_009_the_tested_blocks_of_every_page_run --skip model_job_
 
   # REQ-PLAT-002 (macOS x86_64): the Intel build and tests under Rosetta on the
   # arm runner. A job of its own, so a Rosetta problem never hides the native
@@ -202,7 +202,7 @@ jobs:
       # The pages run once for each platform, in `book-blocks-run`; see the `check` job's comment above its
       # `cargo test`, and the test `req_eng_009_the_page_runner_runs_in_its_own_job_only`, which holds every
       # `cargo test` line outside that job to the skip (handoff 019c-9, point b).
-      - run: cargo test --workspace --all-features --target x86_64-apple-darwin --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run
+      - run: cargo test --workspace --all-features --target x86_64-apple-darwin --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run --skip model_job_
       - name: skipped tests, counted per platform
         if: always()
         shell: bash
@@ -254,7 +254,7 @@ jobs:
         shell: bash
       # The pages run once for each platform, in `book-blocks-run`; see the `check` job's comment above its
       # `cargo test`, and the test `req_eng_009_the_page_runner_runs_in_its_own_job_only` (handoff 019c-9, point b).
-      - run: cargo test --workspace --all-features --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run
+      - run: cargo test --workspace --all-features --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run --skip model_job_
       - name: skipped tests, counted per platform
         if: always()
         shell: bash
@@ -461,4 +461,116 @@ jobs:
         run: scripts/fetch-interpreter.sh "$RUNNER_TEMP/qjs/qjs-wasi.wasm"
       - shell: bash
         run: echo "MIMLYS_QJS_WASM=$RUNNER_TEMP/qjs/qjs-wasi.wasm" >> "$GITHUB_ENV"
-      - run: cargo test -p mimlys --all-features --test book_blocks -- --nocapture --test-threads=1
+      - run: cargo test -p mimlys --all-features --test book_blocks -- --nocapture --test-threads=1 --skip model_job_
+
+  # RFC 019 decision 6, 1.0 condition 1 (handoff 019d; external design 22.5): the pins script is held
+  # by its own test (a file that does not match is refused and nothing is left in place; an archive
+  # that does not match is not unpacked; a pins file that cannot be read is refused), and the
+  # repository's pins file is read and judged (a permissive licence named, the revision a commit).
+  # A job of its own that changes nothing `check` runs; the model job below runs the same test on
+  # every platform before it downloads anything.
+  model-pins:
+    name: the pins of the model jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: scripts/test-model-pins.sh
+
+  # RFC 019 decision 6, 1.0 condition 1 (handoff 019d; external design 22.5): a real engine serves a
+  # small pinned model on the runner's CPU, and mimlys drives it with native tool calls, on Linux,
+  # macOS and Windows, with llama.cpp (`llama-server`) and with Ollama. One row for each platform and
+  # engine, so that each engine's result stands alone, the rows run side by side, and a platform that
+  # cannot finish in its time is one row to cut (RFC 019's cut point), not a job that hides the other
+  # engine's result. What runs in a row:
+  #   - the end-to-end test of the M4 task (`m4_demo.rs`), in every row: a terminal state or the user's
+  #     wait, no runtime error, every decision a native tool call (`decision.received{transport}`);
+  #   - the book's `tested=model` blocks (`getting-started.md`'s first hour, the README's), in the
+  #     `llama-server` rows only: the pages' blocks name `llama-server` (`mimlys init --engine
+  #     llama-server --yes`), so Ollama's rows hold the end-to-end test alone.
+  # Every other job skips these tests by name (`--skip model_job_`), and the rule test
+  # `req_eng_009_the_page_runner_runs_in_its_own_job_only` holds that, and that this job names every
+  # `model_job_…` test and skips nothing.
+  #
+  # The job holds no secret: `permissions: contents: read`, no `secrets.*`, the checkout keeps no
+  # token, and nothing sends one with a download (scripts/model-pins.sh sends the request alone). What
+  # is downloaded is listed, with its SHA-256, in scripts/model-job-pins.txt: the model's GGUF file and
+  # each engine's release archive for the platform. The cache is keyed by the hash of that file, and
+  # every cached file is checked again before it is used. Ollama is given the GGUF file through a
+  # Modelfile (scripts/model-engine.sh), never a model of its registry.
+  model-job:
+    name: the model job (${{ matrix.os }}, ${{ matrix.engine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        engine: [llama-server, ollama]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      # One task on a CPU engine takes minutes: the bound of one command of the tests, in seconds
+      # (the suites never set it).
+      MIMLYS_TEST_BOUND_SECS: "3000"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: model-job
+      # The interpreter's file, as `book-blocks-run` has it (handoff 019c, item 3): the end-to-end test
+      # runs scripts with it.
+      - id: qjs
+        shell: bash
+        run: echo "sha256=$(scripts/pinned-interpreter.sh sha256)" >> "$GITHUB_OUTPUT"
+      - id: qjs-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/qjs/qjs-wasi.wasm
+          key: qjs-wasi-${{ steps.qjs.outputs.sha256 }}
+      - if: steps.qjs-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/fetch-interpreter.sh "$RUNNER_TEMP/qjs/qjs-wasi.wasm"
+      - shell: bash
+        run: echo "MIMLYS_QJS_WASM=$RUNNER_TEMP/qjs/qjs-wasi.wasm" >> "$GITHUB_ENV"
+      # The pins script is tested on this platform before it is trusted to download.
+      - name: the pins script refuses what it says
+        shell: bash
+        run: scripts/test-model-pins.sh
+      # The downloads, by the hash of the pins file. An entry is used only after the script reads its
+      # size and SHA-256 again (scripts/model-pins.sh get).
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/model-job/downloads
+          key: model-pins-${{ runner.os }}-${{ matrix.engine }}-${{ hashFiles('scripts/model-job-pins.txt') }}
+      - name: build the tests
+        shell: bash
+        run: cargo test -p mimlys --all-features --test m4_demo --test book_blocks --no-run
+      # Downloads (checked), unpacks, starts the engine in the background at its usual address, waits
+      # for it to answer (a bound), and fails with the engine's log if it does not.
+      - name: the engine, started with the pinned model
+        shell: bash
+        run: scripts/model-engine.sh start ${{ matrix.engine }}
+      - name: the M4 task, end to end, with native tool calls
+        shell: bash
+        run: cargo test -p mimlys --all-features --test m4_demo model_job_the_m4_task_ends_end_to_end_with_native_tool_calls -- --nocapture --test-threads=1
+      - name: the book's model blocks
+        if: matrix.engine == 'llama-server'
+        shell: bash
+        run: cargo test -p mimlys --all-features --test book_blocks model_job_the_model_blocks_of_every_page_run -- --nocapture --test-threads=1
+      - name: what the engine said
+        if: always()
+        shell: bash
+        run: scripts/model-engine.sh log
+      # Stopped at the end, whatever happened.
+      - name: the engine, stopped
+        if: always()
+        shell: bash
+        run: scripts/model-engine.sh stop

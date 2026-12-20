@@ -37,13 +37,15 @@ mimlys demo --yes
 
 **3. Connect your model.** With your engine running on this machine, `mimlys init` writes a configuration for it, never overwriting a file, and measures whether the model acts:
 
-```sh,untested=model,both-shells
-mimlys init
+```sh,tested=model,both-shells
+mimlys init --engine llama-server --yes
 ```
+
+(`--yes` answers the questions for you: look at the engine, install the interpreter, measure the model. Without it, `mimlys init` asks them, and which engine you run: `llama-server` or `ollama`.)
 
 **4. A first task.** In your project's folder:
 
-```sh,untested=model,both-shells
+```sh,tested=model,both-shells
 mimlys run "fix the failing test in this project" --scope .
 ```
 

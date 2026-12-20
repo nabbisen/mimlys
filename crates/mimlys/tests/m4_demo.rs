@@ -565,3 +565,202 @@ fn m4_real_engine_repairs_the_defect() {
     assert_eq!(value["task"]["state"], "completed", "{value}");
     assert_eq!(value["task"]["completion"], "verified", "{value}");
 }
+
+/// What one run of the M4 task against an engine of the model job came to, as the run records it.
+struct ModelJobRun {
+    state: String,
+    failure_reason: Option<String>,
+    completion: Option<String>,
+    /// The steps that finished (`step.finished` events).
+    steps: usize,
+    /// The transport of each decision the model's engine answered (`decision.received`).
+    transports: Vec<String>,
+    /// Whether the run's own document is an error.
+    error: Option<Value>,
+}
+
+/// The model job's verdict on one run (external design §22.5, "End to end"): the task reached a
+/// terminal state, or waits for the user (an approval, a question, a plan); the run is no
+/// runtime error; and every decision was a native tool call (`decision.received{transport}` is
+/// `tool_calls`, and there is at least one). Whether the completion is `verified` is reported,
+/// never required: a 0.5B to 3B model's repair is not asked for (M4 report §7 is the 7B's).
+///
+/// A terminal state is `completed`, `cancelled`, or `failed` by the model's own `give_up`
+/// (`model_gave_up`); a `failed` the runtime caused (`unrecoverable`, `workspace_lost`) and a
+/// `halted` task (a budget, a rejection, the backend or a tool gone) are a runtime stopping where
+/// the task is neither done nor waiting, and are not "end to end".
+fn verdict_of_a_model_run(run: &ModelJobRun) -> Result<(), String> {
+    if let Some(error) = &run.error {
+        return Err(format!("the run ended with an error: {error}"));
+    }
+    let ended = match run.state.as_str() {
+        "completed" | "cancelled" | "waiting_user" => true,
+        "failed" => run.failure_reason.as_deref() == Some("model_gave_up"),
+        _ => false,
+    };
+    if !ended {
+        return Err(format!(
+            "the task is `{}`{}: not a terminal state, and not waiting for the user",
+            run.state,
+            run.failure_reason
+                .as_ref()
+                .map(|r| format!(" ({r})"))
+                .unwrap_or_default()
+        ));
+    }
+    if run.transports.is_empty() {
+        return Err("no decision was received: the transport cannot be read".into());
+    }
+    if let Some(other) = run.transports.iter().find(|t| *t != "tool_calls") {
+        return Err(format!(
+            "a decision came by `{other}`, not by a native tool call (`tool_calls`)"
+        ));
+    }
+    Ok(())
+}
+
+/// The model job's end-to-end test (handoff 019d, item 3; external design §22.5): the M4 task
+/// (`GOAL`, the project, `completion_check()`) against the real engine the job started at its usual
+/// address, with the pinned small model, through native tool calls.
+///
+/// **It needs an engine, and its absence fails**: `MIMLYS_MODEL_JOB` (the engine: `llama-server` or
+/// `ollama`), `MIMLYS_M4_BACKEND_URL` and `MIMLYS_M4_MODEL`, which `scripts/model-engine.sh start`
+/// sets. Every job of `ci.yml` but the model job skips this test by name (`--skip model_job_`), so a
+/// run of the suite without an engine does not report it passed. The test also does not pass for an
+/// engine that is not answering: `status` must find the backend reachable, with the model listed.
+///
+/// **The verdict** is [`verdict_of_a_model_run`]: a terminal state or the user's wait, no runtime error,
+/// and the transport resolved to `tool_calls`, read from the `decision.received` events the run
+/// recorded, not assumed from the configuration. `verified` is printed and never required.
+#[test]
+fn model_job_the_m4_task_ends_end_to_end_with_native_tool_calls() {
+    let (Some(engine), Some(url), Some(model)) = (
+        env_text("MIMLYS_MODEL_JOB"),
+        env_text("MIMLYS_M4_BACKEND_URL"),
+        env_text("MIMLYS_M4_MODEL"),
+    ) else {
+        panic!(
+            "this test needs an engine: MIMLYS_MODEL_JOB, MIMLYS_M4_BACKEND_URL and MIMLYS_M4_MODEL \
+             name one (scripts/model-engine.sh start sets them in the model job). Every other run \
+             skips it by name: `cargo test -- --skip model_job_`"
+        );
+    };
+    let started = std::time::Instant::now();
+    let backends = format!(
+        "[backends.default]\nkind = \"openai_compatible\"\nurl = {url:?}\nmodel = {model:?}\nstructured_output = \"auto\"\ndecision_transport = \"auto\"\ntimeout_ms = 600000\n"
+    );
+    let env = Env::with_backends(&backends);
+    let scope = scope();
+    let (_, status) = env.json(&["status"]);
+    eprintln!(
+        "status: {}",
+        serde_json::to_string_pretty(&status["backend"]).unwrap()
+    );
+    assert_eq!(
+        status["backend"]["reachable"], true,
+        "the engine does not answer: {status}"
+    );
+    assert_eq!(
+        status["backend"]["model_listed"], true,
+        "the engine does not list the model: {status}"
+    );
+    let check = completion_check();
+    let (code, value) = env.json(&[
+        "run",
+        GOAL,
+        "--scope",
+        scope.path().to_str().unwrap(),
+        "--completion-check",
+        &check,
+    ]);
+    let id = value["task"]["task_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let (_, events) = env.json(&["events", &id]);
+    let records: Vec<&Value> = events
+        .as_array()
+        .map(|all| all.iter().map(|e| &e["record"]).collect())
+        .unwrap_or_default();
+    let steps = records
+        .iter()
+        .filter(|r| r["event"] == "step.finished")
+        .count();
+    let transports: Vec<String> = records
+        .iter()
+        .filter(|r| r["event"] == "decision.received")
+        .map(|r| r["transport"].as_str().unwrap_or("none").to_owned())
+        .collect();
+    let (_, metrics) = env.json(&["metrics", "--task", &id]);
+    eprintln!(
+        "metrics: {}",
+        serde_json::to_string_pretty(&metrics["context"]).unwrap()
+    );
+    if let Ok(sum) = std::fs::read_to_string(env.tree(&id).join("tools/sum.js")) {
+        eprintln!("tools/sum.js in the task's workspace:\n{sum}");
+    }
+    let run = ModelJobRun {
+        state: value["task"]["state"].as_str().unwrap_or("none").to_owned(),
+        failure_reason: value["task"]["failure_reason"].as_str().map(str::to_owned),
+        completion: value["task"]["completion"].as_str().map(str::to_owned),
+        steps,
+        transports,
+        error: value.get("error").cloned(),
+    };
+    // The record of the run, one line, for the measurement table of the M4 report (§8).
+    eprintln!(
+        "MODEL_JOB_RESULT {}",
+        json!({
+            "engine": engine,
+            "model": model,
+            "exit_code": code,
+            "state": run.state,
+            "failure_reason": run.failure_reason,
+            "completion": run.completion,
+            "verified": run.completion.as_deref() == Some("verified"),
+            "steps": run.steps,
+            "transports": run.transports,
+            "wall_seconds": started.elapsed().as_secs(),
+        })
+    );
+    if let Err(why) = verdict_of_a_model_run(&run) {
+        panic!("not end to end: {why}\nthe run: {value}");
+    }
+}
+
+/// The verdict itself, on runs made for the purpose (no engine): what ends a run end to end, and
+/// what does not. It is a test of this file's own rule, so it carries no `model_job_` prefix and
+/// runs in every job.
+#[test]
+fn the_model_jobs_verdict_names_what_it_refuses() {
+    let run = |state: &str, transports: &[&str]| ModelJobRun {
+        state: state.to_owned(),
+        failure_reason: None,
+        completion: None,
+        steps: transports.len(),
+        transports: transports.iter().map(|t| (*t).to_owned()).collect(),
+        error: None,
+    };
+    // Terminal, and the user's wait.
+    assert!(verdict_of_a_model_run(&run("completed", &["tool_calls", "tool_calls"])).is_ok());
+    assert!(verdict_of_a_model_run(&run("waiting_user", &["tool_calls"])).is_ok());
+    // A halted task is neither.
+    let halted = verdict_of_a_model_run(&run("halted", &["tool_calls"])).unwrap_err();
+    assert!(halted.contains("`halted`"), "{halted}");
+    // The model's own give-up ends the task; a failure the runtime caused is not an end to end.
+    let mut gave_up = run("failed", &["tool_calls"]);
+    gave_up.failure_reason = Some("model_gave_up".into());
+    assert!(verdict_of_a_model_run(&gave_up).is_ok());
+    gave_up.failure_reason = Some("unrecoverable".into());
+    assert!(verdict_of_a_model_run(&gave_up).is_err());
+    // The transport is read from the record: none recorded, or one by the envelope, fails.
+    let none = verdict_of_a_model_run(&run("completed", &[])).unwrap_err();
+    assert!(none.contains("no decision was received"), "{none}");
+    let json_transport =
+        verdict_of_a_model_run(&run("completed", &["tool_calls", "envelope"])).unwrap_err();
+    assert!(json_transport.contains("`envelope`"), "{json_transport}");
+    // A run that is an error document is a runtime error.
+    let mut error = run("completed", &["tool_calls"]);
+    error.error = Some(json!({"kind": "unavailable"}));
+    assert!(verdict_of_a_model_run(&error).is_err());
+}
