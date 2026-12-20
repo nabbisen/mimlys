@@ -21,8 +21,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        model: [qwen25-05b, qwen25-15b, granite33-2b, smollm3-3b]
+        include:
+          - {os: ubuntu-latest, model: qwen25-05b}
+          - {os: ubuntu-latest, model: granite33-2b}
+          - {os: ubuntu-latest, model: smollm3-3b}
+          - {os: ubuntu-latest, model: qwen25-15b}
+          - {os: ubuntu-latest, model: granite40-micro}
+          - {os: ubuntu-latest, model: ministral3-3b}
+          - {os: ubuntu-latest, model: qwen3-4b}
+          - {os: ubuntu-latest, model: qwen3-17b}
+          - {os: windows-latest, model: qwen25-05b}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     permissions:
@@ -52,7 +60,10 @@ jobs:
         run: scripts/fetch-interpreter.sh "$RUNNER_TEMP/qjs/qjs-wasi.wasm"
       - shell: bash
         run: echo "MIMLYS_QJS_WASM=$RUNNER_TEMP/qjs/qjs-wasi.wasm" >> "$GITHUB_ENV"
+      # (Not on Windows: its `curl` reads `file://` addresses another way than the test writes them;
+      # the test is the Linux job's `model-pins` and this job's on the two Unix platforms.)
       - name: the pins script refuses what it says
+        if: runner.os != 'Windows'
         shell: bash
         run: scripts/test-model-pins.sh
       # The candidate's model line replaces the pins file's own; the engines stay the pinned ones.

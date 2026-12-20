@@ -12,7 +12,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 script="$root/scripts/model-pins.sh"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-export MIMLYS_PINS_ALLOW_FILE=1
+export MIMLYS_PINS_ALLOW_FILE=1 MIMLYS_PINS_RETRIES=0
 
 fails=0
 ok() { echo "ok:   $*"; }

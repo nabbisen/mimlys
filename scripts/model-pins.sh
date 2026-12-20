@@ -18,7 +18,8 @@
 #
 # The download is retried on a transient failure (`--retry-all-errors`) and sends nothing but the
 # request: no token, no cookie, no header of ours. Only `https` addresses are followed; a test
-# may set MIMLYS_PINS_ALLOW_FILE=1 to read `file://` addresses (scripts/test-model-pins.sh).
+# may set MIMLYS_PINS_ALLOW_FILE=1 to read `file://` addresses and MIMLYS_PINS_RETRIES=0 to fail at once
+# (scripts/test-model-pins.sh).
 #
 # Exit status: 0 ok; 1 a file that does not match its pin, or a download that failed; 2 usage, or a
 # pins file that cannot be read.
@@ -154,7 +155,7 @@ case "$cmd" in
     # Nothing of ours goes with the request: `--netrc` is not given, and no header is added.
     if ! curl --fail --silent --show-error --location \
       --proto "$protos" --proto-redir '=https' \
-      --retry 8 --retry-all-errors --retry-max-time 1200 --max-time 1800 \
+      --retry "${MIMLYS_PINS_RETRIES:-8}" --retry-all-errors --retry-max-time 1200 --max-time 1800 \
       --output "$part" "$url"; then
       rm -f "$part"
       die "$id: the download of $url failed"

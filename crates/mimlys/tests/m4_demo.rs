@@ -570,7 +570,11 @@ fn m4_real_engine_repairs_the_defect() {
 struct ModelJobRun {
     state: String,
     failure_reason: Option<String>,
+    /// Why a `halted` task stopped (`halt_reason`), for the record.
+    halt_reason: Option<String>,
     completion: Option<String>,
+    /// The decisions the runtime rejected (`decision.rejected`), for the record.
+    rejected: usize,
     /// The steps that finished (`step.finished` events).
     steps: usize,
     /// The transport of each decision the model's engine answered (`decision.received`).
@@ -604,6 +608,7 @@ fn verdict_of_a_model_run(run: &ModelJobRun) -> Result<(), String> {
             run.state,
             run.failure_reason
                 .as_ref()
+                .or(run.halt_reason.as_ref())
                 .map(|r| format!(" ({r})"))
                 .unwrap_or_default()
         ));
@@ -696,12 +701,25 @@ fn model_job_the_m4_task_ends_end_to_end_with_native_tool_calls() {
         "metrics: {}",
         serde_json::to_string_pretty(&metrics["context"]).unwrap()
     );
+    // What the model decided and what became of it, one short line each, for the record.
+    for record in records.iter().filter(|r| {
+        let name = r["event"].as_str().unwrap_or_default();
+        name.starts_with("decision.") || name.starts_with("action.") || name == "task.halted"
+    }) {
+        let line = record.to_string();
+        eprintln!("RECORD {}", line.chars().take(400).collect::<String>());
+    }
     if let Ok(sum) = std::fs::read_to_string(env.tree(&id).join("tools/sum.js")) {
         eprintln!("tools/sum.js in the task's workspace:\n{sum}");
     }
     let run = ModelJobRun {
         state: value["task"]["state"].as_str().unwrap_or("none").to_owned(),
         failure_reason: value["task"]["failure_reason"].as_str().map(str::to_owned),
+        halt_reason: value["task"]["halt_reason"].as_str().map(str::to_owned),
+        rejected: records
+            .iter()
+            .filter(|r| r["event"] == "decision.rejected")
+            .count(),
         completion: value["task"]["completion"].as_str().map(str::to_owned),
         steps,
         transports,
@@ -716,6 +734,8 @@ fn model_job_the_m4_task_ends_end_to_end_with_native_tool_calls() {
             "exit_code": code,
             "state": run.state,
             "failure_reason": run.failure_reason,
+            "halt_reason": run.halt_reason,
+            "rejected_decisions": run.rejected,
             "completion": run.completion,
             "verified": run.completion.as_deref() == Some("verified"),
             "steps": run.steps,
@@ -736,7 +756,9 @@ fn the_model_jobs_verdict_names_what_it_refuses() {
     let run = |state: &str, transports: &[&str]| ModelJobRun {
         state: state.to_owned(),
         failure_reason: None,
+        halt_reason: None,
         completion: None,
+        rejected: 0,
         steps: transports.len(),
         transports: transports.iter().map(|t| (*t).to_owned()).collect(),
         error: None,
