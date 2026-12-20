@@ -585,8 +585,8 @@ struct ModelJobRun {
 
 /// The model job's verdict on one run (external design §22.5, "End to end"): the task reached a
 /// terminal state, or waits for the user (an approval, a question, a plan); the run is no
-/// runtime error; and every decision was a native tool call (`decision.received{transport}` is
-/// `tool_calls`, and there is at least one). Whether the completion is `verified` is reported,
+/// runtime error; and every decision the model made was a native tool call (`decision.received{transport}` of the
+/// model's own, `actor` `model`, is `tool_calls`, and there is at least one). Whether the completion is `verified` is reported,
 /// never required: a 0.5B to 3B model's repair is not asked for (M4 report §7 is the 7B's).
 ///
 /// A terminal state is `completed`, `cancelled`, or `failed` by the model's own `give_up`
@@ -693,7 +693,9 @@ fn model_job_the_m4_task_ends_end_to_end_with_native_tool_calls() {
         .count();
     let transports: Vec<String> = records
         .iter()
-        .filter(|r| r["event"] == "decision.received")
+        // The model's decisions; the runtime records its own check of the goal in the envelope's
+        // form too (`actor` `runtime`), and that is not what the model's engine answered.
+        .filter(|r| r["event"] == "decision.received" && r["actor"] == "model")
         .map(|r| r["transport"].as_str().unwrap_or("none").to_owned())
         .collect();
     let (_, metrics) = env.json(&["metrics", "--task", &id]);

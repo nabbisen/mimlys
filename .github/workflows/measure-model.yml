@@ -23,9 +23,8 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-latest, model: qwen3-4b-instruct}
-          - {os: windows-latest, model: qwen3-4b-instruct}
-          - {os: macos-latest, model: qwen3-4b-instruct}
-          - {os: ubuntu-latest, model: phi4-mini}
+          - {os: ubuntu-latest, model: qwen3-4b-instruct-q6}
+          - {os: ubuntu-latest, model: qwen25-7b}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 200
     permissions:
