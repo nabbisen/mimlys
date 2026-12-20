@@ -1,6 +1,6 @@
 # Handoff 019h — A decision names what it answers (release 0.16)
 
-**Status (2026-12-20):** landed at `eb5ffc6` (#331; review `.git-exclude/reviewed/handoff-019h/README.md`). Open: 019h-2, below.
+**Status (2026-12-20):** landed at `eb5ffc6` (#331; review `.git-exclude/reviewed/handoff-019h/README.md`); 019h-2 landed at `520b7d4` (#332; review `.git-exclude/reviewed/handoff-019h-2/README.md`). 019h is complete.
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), Amendment 1, decision 10. **From.** A partner's letter of 2026-12-19, confirmed against the code at `986ac42`. The owner sent our reply, which commits this to 0.16. It does not depend on 019c-9, and the two can go side by side: they touch different files, except `CHANGELOG.md`.
 
@@ -68,7 +68,7 @@ Run each alone, and report it with its diff and its output:
 
 ## After review: 019h-2 (a key that decided nothing says so; a name of the other kind is `state`)
 
-**Status (2026-12-20):** open. **From.** The review of 019h (`.git-exclude/reviewed/handoff-019h/README.md`). External design §10.4 is amended first: its first two bullets. For the agent; one PR, on `main`.
+**Status (2026-12-20):** landed at `520b7d4`. **From.** The review of 019h (`.git-exclude/reviewed/handoff-019h/README.md`). External design §10.4 is amended first: its first two bullets. For the agent; one PR, on `main`.
 
 1. **A name of the other kind is `state`, not `invalid_request`** (`control.rs`, `answering_fits`).
    - **The case.** A person reads plan card v1. Another terminal approves the plan, and the task runs and proposes an action that waits for approval. The person's key then sends `plan_version` 1 while the task waits for an approval. Today that is `invalid_request`, which `refusal()` does not read again, so the command ends with an error where it should go on. The fault is the spec's (§10.4 said "the one that fits what the task waits for"); it is amended.
