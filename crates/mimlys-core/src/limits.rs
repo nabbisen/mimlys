@@ -236,8 +236,9 @@ pub const LIM_H5_CREDENTIAL_NAMES: [&str; 6] = [
     ".docker/",
 ];
 /// LIM-H6: interval of the macOS tree tracker's watchdogs (clauses M and C
-/// over the sandbox's members), in milliseconds. Provisional (RFC 011
-/// Amendment 2, settled): the shorter, the fewer short excursions are missed.
+/// over the sandbox's members), in milliseconds. Fixed by measurement (011c-5,
+/// 2026-11-07; RFC 011 Amendment 2): the shorter, the fewer short excursions
+/// are missed.
 pub const LIM_H6_TRACK_INTERVAL_MS: u64 = 100;
 /// LIM-H7: the CPU share of a host tool tree, in percent of the machine's
 /// cores (half the cores; at least one core is taken whatever the percent).
@@ -314,12 +315,12 @@ pub const LIM_C5_FORK_HISTORY_STEPS: usize = 20;
 pub const LIM_M3_BACKEND_RETRIES: u32 = 2;
 /// LIM-M4: backend health probe timeout, in milliseconds.
 pub const LIM_M4_PROBE_MS: i64 = 5000;
-/// LIM-E2: steps of the fitness probe's mini-task (REQ-MDL-011). Provisional (RFC 015): the
-/// measurement report (015-0) sets it.
+/// LIM-E2: steps of the fitness probe's mini-task (REQ-MDL-011). Fixed by measurement (the M8
+/// report, 2026-11-25; RFC 015).
 pub const LIM_E2_PROBE_STEPS: u32 = 8;
 /// LIM-E3: wall time of the fitness probe's mini-task, in milliseconds (REQ-MDL-011). It is the
-/// task's deadline, so it is within LIM-T5's range. Provisional (RFC 015): the measurement report
-/// (015-0) sets it.
+/// task's deadline, so it is within LIM-T5's range. Fixed by measurement (the M8 report,
+/// 2026-11-25; RFC 015).
 pub const LIM_E3_PROBE_MS: i64 = 120_000;
 /// Shortest secret value the redactor scans for (REQ-CTX-007): shorter
 /// values would redact noise, so the configuration refuses them.

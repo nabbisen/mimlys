@@ -10,7 +10,7 @@ Milestones are the unit of planning, release and acceptance. Every requirement i
 - A milestone is accepted when every requirement mapped to it passes its verification method and its demonstration (external design §23) succeeds.
 - The model enters only after the executor is proven with the fake backend; no GPU is on the critical path before M4.
 - The platform tier (`core` or `full`) is detected at startup and shown with reasons, never assumed.
-- Numbers in the limits register are provisional until the measurement reports of M2 and M4.
+- Numbers in the limits register were provisional until their measurement reports (M2, M4, M7b, M8); the register's status line says which are fixed by measurement, which is provisional (LIM-O11) and which are design choices.
 
 ## Milestones
 
