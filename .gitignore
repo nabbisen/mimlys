@@ -22,3 +22,6 @@ target
 
 # mdbook output
 docs/book
+
+# The model job's downloads (CI caches them; scripts/model-engine.sh)
+/model-job-cache/

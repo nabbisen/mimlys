@@ -509,13 +509,19 @@ jobs:
         engine: [llama-server, ollama]
     runs-on: ${{ matrix.os }}
     # Measured (M4 report 8): one task takes 2 to 6 minutes on a CPU engine, the build 1 to 7, the
-    # engine's start under 3; the bounds are about four times the slowest of those.
-    timeout-minutes: 75
+    # engine's start under 3, and the model's download up to 30 (it resumes, so a slow one ends in 55).
+    timeout-minutes: 90
     permissions:
       contents: read
     env:
       # One command of the tests may run this long, in seconds (the suites never set it).
       MIMLYS_TEST_BOUND_SECS: "1500"
+      # Where the downloads go, relative to the workspace and the same on every platform: the model
+      # (one cache entry for every platform and both engines) and llama.cpp's archive (a small entry
+      # of its own). Ollama's archive is not cached: its job leaves the second one empty, and the
+      # script downloads that archive from its release on each run, checked as every download is.
+      MODEL_JOB_MODEL_DIR: model-job-cache/model
+      MODEL_JOB_ARCHIVE_DIR: ${{ matrix.engine == 'llama-server' && 'model-job-cache/llama-cpp' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -523,9 +529,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
         with:
           toolchain: stable
+      # The Rust cache of the `check` job of this platform (the same key), read and never written: the
+      # job's own entry would be another 0.6 GB of the repository's 10 GB, and the build here is a part
+      # of the one `check` makes.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: model-job
+          shared-key: check
+          save-if: false
       # The interpreter's file, as `book-blocks-run` has it (handoff 019c, item 3): the end-to-end test
       # runs scripts with it.
       - id: qjs
@@ -548,12 +558,29 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: scripts/test-model-pins.sh
-      # The downloads, by the hash of the pins file. An entry is used only after the script reads its
-      # size and SHA-256 again (scripts/model-pins.sh get).
+      # The downloads, by their hash (the repository has one cache of 10 GB for every job, so the model
+      # is one entry for all six rows). An entry is used only after the script reads its size and SHA-256
+      # again (scripts/model-pins.sh get).
+      - id: pins
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) llama=llama-cpp-linux-x64 ;;
+            macOS) llama=llama-cpp-macos-arm64 ;;
+            Windows) llama=llama-cpp-windows-x64 ;;
+          esac
+          echo "model=$(scripts/model-pins.sh field scripts/model-job-pins.txt model sha256)" >> "$GITHUB_OUTPUT"
+          echo "llama=$(scripts/model-pins.sh field scripts/model-job-pins.txt "$llama" sha256)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ${{ runner.temp }}/model-job/downloads
-          key: model-pins-${{ runner.os }}-${{ matrix.engine }}-${{ hashFiles('scripts/model-job-pins.txt') }}
+          path: model-job-cache/model
+          key: model-${{ steps.pins.outputs.model }}
+          enableCrossOsArchive: true
+      - if: matrix.engine == 'llama-server'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: model-job-cache/llama-cpp
+          key: llama-cpp-${{ runner.os }}-${{ steps.pins.outputs.llama }}
       - name: build the tests
         shell: bash
         run: cargo test -p mimlys --all-features --test m4_demo --test book_blocks --no-run

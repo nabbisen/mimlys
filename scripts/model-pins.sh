@@ -16,8 +16,10 @@
 # no `.part`, and no file in place. `unpack` checks the archive once more and extracts it into a
 # fresh TARGET only then (`.tar.gz` and `.tgz`, `.tar.zst`, `.zip`).
 #
-# The download is retried on a transient failure (`--retry-all-errors`) and sends nothing but the
-# request: no token, no cookie, no header of ours. Only `https` addresses are followed; a test
+# The download resumes: a failed attempt is followed by another that continues the `.part` already
+# received (`curl -C -`, up to MIMLYS_PINS_RETRIES more attempts within MIMLYS_PINS_TOTAL_SECS), a
+# transfer slower than 100 KB/s for a minute is ended as failed, and the whole file is checked when it
+# is complete. It sends nothing but the request: no token, no cookie, no header of ours. Only `https` addresses are followed; a test
 # may set MIMLYS_PINS_ALLOW_FILE=1 to read `file://` addresses and MIMLYS_PINS_RETRIES=0 to fail at once
 # (scripts/test-model-pins.sh).
 #
@@ -139,7 +141,6 @@ case "$cmd" in
     mkdir -p "$dir"
     final="$dir/$name"
     part="$final.part"
-    rm -f "$part"
     # A file in place is read again, never trusted: a cache entry, or a file of an earlier run.
     if [ -f "$final" ]; then
       if [ "$(size_of "$final")" = "$size" ] && [ "$(sha256_of "$final")" = "$sha" ]; then
@@ -152,14 +153,40 @@ case "$cmd" in
     fi
     protos='=https'
     [ -z "${MIMLYS_PINS_ALLOW_FILE:-}" ] || protos='=https,file'
-    # Nothing of ours goes with the request: `--netrc` is not given, and no header is added.
-    if ! curl --fail --silent --show-error --location \
-      --proto "$protos" --proto-redir '=https' \
-      --retry "${MIMLYS_PINS_RETRIES:-8}" --retry-all-errors --retry-max-time 1200 --max-time 1800 \
-      --output "$part" "$url"; then
+    # A `.part` is what an interrupted transfer left: it is continued, never started again (`-C -`),
+    # and the whole file is checked below, so a part that is not the start of the pinned file ends
+    # in a mismatch and is removed. One longer than the pin cannot be a part of it.
+    if [ -f "$part" ] && [ "$(size_of "$part")" -gt "$size" ]; then
+      echo "model-pins: $part is longer than the pin of $id; it is removed" >&2
       rm -f "$part"
-      die "$id: the download of $url failed"
     fi
+    # Nothing of ours goes with the request: `--netrc` is not given, and no header is added. An
+    # attempt ends when the transfer is slower than 100 KB/s for a minute (a stalled one) or after
+    # MIMLYS_PINS_ATTEMPT_SECS; the next attempt continues the part. The attempts are bounded in
+    # number (MIMLYS_PINS_RETRIES + 1) and in time (MIMLYS_PINS_TOTAL_SECS: no attempt starts after).
+    attempts=$(( ${MIMLYS_PINS_RETRIES:-8} + 1 ))
+    begun="$(date +%s)"
+    attempt=1
+    while :; do
+      have=0
+      [ ! -f "$part" ] || have="$(size_of "$part")"
+      [ "$have" = "$size" ] && break
+      if curl --fail --silent --show-error --location \
+        --proto "$protos" --proto-redir '=https' \
+        -C - --speed-limit 100000 --speed-time 60 --max-time "${MIMLYS_PINS_ATTEMPT_SECS:-1500}" \
+        --output "$part" "$url"; then
+        break
+      fi
+      if [ "$attempt" -ge "$attempts" ] || [ $(( $(date +%s) - begun )) -ge "${MIMLYS_PINS_TOTAL_SECS:-3300}" ]; then
+        rm -f "$part"
+        die "$id: the download of $url failed after $attempt attempt(s)"
+      fi
+      have=0
+      [ ! -f "$part" ] || have="$(size_of "$part")"
+      echo "model-pins: $id: attempt $attempt did not finish ($have of $size bytes); the next one continues it" >&2
+      attempt=$((attempt + 1))
+      sleep "${MIMLYS_PINS_PAUSE_SECS:-5}"
+    done
     got_size="$(size_of "$part")"
     got_sha="$(sha256_of "$part")"
     if [ "$got_size" != "$size" ] || [ "$got_sha" != "$sha" ]; then

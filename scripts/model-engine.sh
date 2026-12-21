@@ -24,7 +24,7 @@
 # fails with the engine's log when it does not. It writes MIMLYS_MODEL_JOB, MIMLYS_M4_BACKEND_URL and
 # MIMLYS_M4_MODEL to $GITHUB_ENV (printed when there is none) for the steps after it.
 #
-# The folder is $MODEL_JOB_DIR (default: $RUNNER_TEMP/model-job): `downloads/` (what the job caches),
+# The folder is $MODEL_JOB_DIR (default: $RUNNER_TEMP/model-job): `downloads/` (the default of both download folders below),
 # `engine/`, `data/`, the logs and the engine's process id. The pins are $MODEL_JOB_PINS (default:
 # scripts/model-job-pins.txt) and the model's pin id is $MODEL_JOB_MODEL_ID (default: `model`).
 set -euo pipefail
@@ -134,11 +134,17 @@ find_one() { # dir, name
 start() {
   local engine="$1"
   platform_ids
-  local downloads="$base/downloads"
-  mkdir -p "$downloads"
+  # Two folders, because the job caches them apart: the model once for every platform and both engines
+  # (MODEL_JOB_MODEL_DIR), and llama.cpp's archive, which is small (MODEL_JOB_ARCHIVE_DIR; Ollama's is
+  # not cached, so its job leaves it unset and the archive is downloaded on each run). Both default to
+  # one folder of this job.
+  local downloads="${MODEL_JOB_ARCHIVE_DIR:-$base/downloads}" model_dir="${MODEL_JOB_MODEL_DIR:-$base/downloads}"
+  mkdir -p "$downloads" "$model_dir"
+  downloads="$(cd "$downloads" && pwd)"
+  model_dir="$(cd "$model_dir" && pwd)"
   # The model, then the engine's archive: each checked before it is used.
   local model
-  model="$(scripts/model-pins.sh get "$pins" "$model_id" "$downloads")"
+  model="$(scripts/model-pins.sh get "$pins" "$model_id" "$model_dir")"
   local started
   started="$(date +%s)"
   case "$engine" in

@@ -110,6 +110,44 @@ refuse "a line of another kind" "pin a 5 $model_sha https://example.org/a\n"
 if "$script" ids "$work/missing.pins" > /dev/null 2>&1; then bad "a missing pins file was accepted"; else ok "a missing pins file is refused"; fi
 if MIMLYS_PINS_ALLOW_FILE= "$script" ids "$pins" > /dev/null 2>&1; then bad "a file:// address was accepted without the test's switch"; else ok "without the test's switch only https addresses are read"; fi
 
+# 6b. A download that resumes (019d-2): the part an interrupted transfer left is continued, not fetched
+# again, and the whole file is checked either way. A file of 1 MB stands for the model.
+seq 1 150000 > "$src/big.gguf"
+big_size="$(size_of "$src/big.gguf")"
+big_sha="$(sha256_of "$src/big.gguf")"
+bigpins="$work/big.pins"
+printf 'file model %s %s file://%s/big.gguf\n' "$big_size" "$big_sha" "$src" > "$bigpins"
+cut_at=$((big_size / 3))
+# (a) the start of the file: continued, and the result is the whole file, verified.
+d="$work/resume-a"; mkdir -p "$d"
+head -c "$cut_at" "$src/big.gguf" > "$d/big.gguf.part"
+if out="$("$script" get "$bigpins" model "$d" 2> "$work/err")" && [ "$(sha256_of "$d/big.gguf")" = "$big_sha" ] && [ ! -e "$d/big.gguf.part" ]; then
+  ok "a part that is the start of the file is continued, and the whole file is verified"
+else
+  bad "a part that is the start of the file was not completed: $out $(cat "$work/err")"
+fi
+# (b) a part that is not the start of the file: if it is continued (and not fetched again) the whole
+# file does not match, is refused with both hashes, and nothing is left.
+d="$work/resume-b"; mkdir -p "$d"
+{ printf 'X'; head -c "$cut_at" "$src/big.gguf" | tail -c +2; } > "$d/big.gguf.part"
+if "$script" get "$bigpins" model "$d" > /dev/null 2> "$work/err"; then
+  bad "a wrong part was accepted (it was fetched again, not continued)"
+elif grep -q "has SHA-256" "$work/err" && [ ! -e "$d/big.gguf" ] && [ ! -e "$d/big.gguf.part" ]; then
+  ok "a part that is not the start of the file is continued, refused as a whole, and removed"
+else
+  bad "a wrong part was not refused cleanly: $(cat "$work/err")"
+fi
+# ... and the next run, with nothing left, downloads whole and verified.
+if "$script" get "$bigpins" model "$d" > /dev/null 2>&1 && [ "$(sha256_of "$d/big.gguf")" = "$big_sha" ]; then ok "after a refused part the next run downloads the whole file"; else bad "the run after a refused part failed"; fi
+# (c) a part longer than the pin cannot be the start of it: removed, and the file is fetched whole.
+d="$work/resume-c"; mkdir -p "$d"
+head -c $((big_size + 10)) /dev/zero > "$d/big.gguf.part"
+if "$script" get "$bigpins" model "$d" > /dev/null 2> "$work/err" && [ "$(sha256_of "$d/big.gguf")" = "$big_sha" ] && grep -q "longer than the pin" "$work/err"; then
+  ok "a part longer than the pin is removed and the file is fetched whole"
+else
+  bad "a part longer than the pin was not removed: $(cat "$work/err")"
+fi
+
 # 7. The repository's own pins file reads, and is what the jobs need.
 real="$root/scripts/model-job-pins.txt"
 ids="$(MIMLYS_PINS_ALLOW_FILE= "$script" ids "$real" 2> /dev/null | tr '\n' ' ')"
