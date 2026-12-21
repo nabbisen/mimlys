@@ -757,7 +757,7 @@ Configuration changes apply at restart.
 All user-facing messages live in one catalog so that other languages can be added without redesign. (D-17)
 
 ### REQ-CFG-007 Effort and backends configuration — M8 · T
-`[effort.<level>]` and `[backends.<name>]` shall be configuration sections, `config_version` 2. Each backend passes REQ-SEC-010 on its own; every level's backend is local, or every level's backend has one remote endpoint (URL); entries on one URL agree on `max_in_flight`; a level that names no backend runs on `default`, and without one `check` refuses it. A version-1 file is read with `[backend]` as `backends.default` and a deprecation line in `check` through 0.14; a version-2 file with `[backend]`, or a version-1 file with `[backends]`, is refused naming the version that form needs. (RFC 015, Amendment 1)
+`[effort.<level>]` and `[backends.<name>]` shall be configuration sections, `config_version` 2. Each backend passes REQ-SEC-010 on its own; every level's backend is local, or every level's backend has one remote endpoint (URL); entries on one URL agree on `max_in_flight`; a level that names no backend runs on `default`, and without one `check` refuses it. A version-1 file was read with `[backend]` as `backends.default` through 0.15; from 0.16 it is refused, naming the two edits that convert it (`config_version = 2`, `[backend]` renamed `[backends.default]`). A version-2 file with `[backend]` is refused naming the form it needs. (RFC 015, Amendment 1; RFC 019 decision 7)
 
 ### REQ-CLI-001 Commands — M1 · T
 The `mimlys` binary shall offer the commands of external design §19.2 with exit codes 0 (success), 1 (runtime or configuration error), 2 (usage error).
@@ -907,7 +907,7 @@ A Verus proof shall be written only for a pure function whose property is a stat
 Crates follow semantic versioning. A change to a task state, decision field, tool name or schema, effect value, rejection code, event name, CLI command or JSON output field is a breaking change of the external contract: announced in `CHANGELOG.md` before 1.0.0 and carried by a major version after it.
 
 ### REQ-MAIN-002 Independent schema versions — M1 · T
-The decision schema, the action and observation schemas, the event schema, the configuration schema and the persistence schema shall carry independent versions, recorded per REQ-PERS-012.
+The decision schema, the action and observation schemas, the event schema, the configuration schema and the persistence schema shall carry independent versions, recorded per REQ-PERS-012. Every versioned part, with its version, is listed on the contract's page (external design §22; from 0.16).
 
 ### REQ-MAIN-003 Adding a built-in tool — All · I
 A new built-in tool requires its schema, effect, tests, documentation and a changelog entry, and nothing else changes.
