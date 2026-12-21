@@ -664,10 +664,25 @@ pub fn fixed_read_paths(data_dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-/// The worker binary: `MIMLYS_WORKER_BIN`, else `mimlys-worker` beside this executable.
+/// The environment variable that names the worker binary: a test seam, read **only with
+/// `debug_assertions` on** (as `MIMLYS_RUN_DIR` is; [`worker_binary_seam`]). It is not part of the
+/// contract (external design §22).
+pub const WORKER_BIN_ENV: &str = "MIMLYS_WORKER_BIN";
+
+/// What the seam's value counts for: itself (if not empty) in a debug build, nothing in a release.
+fn worker_binary_seam(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    if cfg!(debug_assertions) {
+        value.filter(|v| !v.is_empty()).map(PathBuf::from)
+    } else {
+        None
+    }
+}
+
+/// The worker binary: `mimlys-worker` beside this executable. A build with `debug_assertions` on
+/// (a test's) takes `MIMLYS_WORKER_BIN` in its place ([`WORKER_BIN_ENV`]); a release never does.
 pub fn worker_binary() -> PathBuf {
-    if let Some(p) = std::env::var_os("MIMLYS_WORKER_BIN").filter(|v| !v.is_empty()) {
-        return PathBuf::from(p);
+    if let Some(p) = worker_binary_seam(std::env::var_os(WORKER_BIN_ENV)) {
+        return p;
     }
     let name = if cfg!(windows) {
         "mimlys-worker.exe"

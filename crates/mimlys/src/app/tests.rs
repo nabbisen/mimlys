@@ -697,3 +697,26 @@ fn req_sec_016_a_refusal_made_on_purpose_is_denied_with_its_reason_and_the_other
         );
     }
 }
+
+/// External design §22 (019e-2): `MIMLYS_WORKER_BIN` is a test seam. A debug build takes the file
+/// it names (when it names one), and a release build never does: it runs the worker beside its own
+/// executable (`cargo test --release` runs this test with the other expectation). The source's
+/// gate is held by `tests/contract_page.rs`.
+#[test]
+fn req_main_002_the_worker_bin_variable_is_a_debug_build_seam() {
+    let named = Some(std::ffi::OsString::from("/somewhere/else/mimlys-worker"));
+    assert_eq!(worker_binary_seam(None), None);
+    assert_eq!(worker_binary_seam(Some(std::ffi::OsString::new())), None);
+    if cfg!(debug_assertions) {
+        assert_eq!(
+            worker_binary_seam(named),
+            Some(PathBuf::from("/somewhere/else/mimlys-worker"))
+        );
+    } else {
+        assert_eq!(
+            worker_binary_seam(named),
+            None,
+            "a release build ignores {WORKER_BIN_ENV}"
+        );
+    }
+}

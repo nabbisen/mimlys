@@ -169,3 +169,63 @@ fn req_main_002_the_worker_protocol_and_the_frames_after_the_hello_are_not_cover
         "the hello is how two versions recognise each other: {hello}"
     );
 }
+
+/// The text of the function `name` in `source`: from its `fn` line to the first line that is a
+/// lone closing brace at the same indentation.
+fn function_text<'a>(source: &'a str, name: &str) -> &'a str {
+    let start = source
+        .find(&format!("fn {name}("))
+        .unwrap_or_else(|| panic!("no `fn {name}`"));
+    let end = source[start..]
+        .find("\n}\n")
+        .unwrap_or_else(|| panic!("`fn {name}` does not end"));
+    &source[start..start + end + 2]
+}
+
+/// External design §22 (019e-2): `MIMLYS_WORKER_BIN` is a test seam, read only when
+/// `debug_assertions` are on, so that a release always runs the worker beside its own executable
+/// (which is why the worker protocol is not covered). The one read of the variable passes through
+/// the function that gates it, and no other source of the six crates names the variable.
+/// (`mutation: the gate is removed`)
+#[test]
+fn req_main_002_a_release_build_does_not_read_the_worker_bin_variable() {
+    let crates = root().join("crates");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&crates).unwrap().flatten() {
+        rust_files(&entry.path().join("src"), &mut files);
+    }
+    let mut naming = Vec::new();
+    for file in &files {
+        if file.file_name().is_some_and(|n| n == "tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file).unwrap();
+        if text.contains("MIMLYS_WORKER_BIN") || text.contains("WORKER_BIN_ENV") {
+            naming.push(file.clone());
+        }
+    }
+    assert_eq!(
+        naming.len(),
+        1,
+        "only `app.rs` names MIMLYS_WORKER_BIN: {naming:?}"
+    );
+    assert!(
+        naming[0].ends_with("crates/mimlys/src/app.rs"),
+        "{naming:?}"
+    );
+    let app = std::fs::read_to_string(&naming[0]).unwrap();
+    assert_eq!(
+        app.matches("env::var_os(WORKER_BIN_ENV)").count(),
+        1,
+        "the variable is read once"
+    );
+    assert!(
+        app.contains("worker_binary_seam(std::env::var_os(WORKER_BIN_ENV))"),
+        "the read goes through the gate"
+    );
+    let gate = function_text(&app, "worker_binary_seam");
+    assert!(
+        gate.contains("if cfg!(debug_assertions)"),
+        "the variable is gated by debug_assertions: {gate}"
+    );
+}
