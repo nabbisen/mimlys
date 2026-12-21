@@ -1,6 +1,6 @@
 # Handoff 019d — A real model on CI, three platforms (release 0.16, phase 2)
 
-**Status (2026-12-21):** complete. #333 landed at `3aa4bff` with 019d-2 (reviews `.git-exclude/reviewed/handoff-019d/README.md` and `.git-exclude/reviewed/handoff-019d-2/README.md`). The model is Qwen3-4B-Instruct-2507 at Q6_K (M4 report §8).
+**Status (2026-12-21):** landed; 019d-3 (below) open. #333 landed at `3aa4bff` with 019d-2 (reviews `.git-exclude/reviewed/handoff-019d/README.md` and `.git-exclude/reviewed/handoff-019d-2/README.md`). The model is Qwen3-4B-Instruct-2507 at Q6_K (M4 report §8).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decision 6; 1.0 condition 1 (`ROADMAP.md`). **From.** The scope of 0.16 (`.git-exclude/reviewed/scope-0.16/README.md`, "019d"), authorized by the owner on 2026-12-14. 019c is complete, and this builds on its runner and guard.
 
@@ -126,3 +126,37 @@
 - the entries removed;
 - the test of a resumed download;
 - CI on the head, every job green, with the skip lines against the baselines.
+
+## After landing: 019d-3 (main's caches within the limit)
+
+**Status (2026-12-21):** open. **From.** The review of 019d-2 (`.git-exclude/reviewed/handoff-019d-2/README.md`). §22.5 asks that the model jobs leave room for the other jobs' caches. On `main` they do not yet. For the agent; open a new pull request from `main`.
+
+**The fault, read on 2026-12-21 after `main`'s first run with the model jobs** (run 50726918969, green):
+- `main` alone holds **11.03 GB in 22 entries**, all of scope `refs/heads/main`, against the limit of 10 GB. So GitHub evicts the least recently used entries on every run, and the jobs build cold in turn.
+- The model entry is 3.14 GB. The rest is Rust caches:
+  - `check` on four platforms, 2.7 GB;
+  - `rosetta`, 0.68 GB;
+  - `msrv`, 0.60 GB;
+  - `package`, **0.88 GB**;
+  - `book-blocks`, 0.57 GB;
+  - `book-blocks-run` on three platforms, **1.73 GB**;
+  - `rules`, 0.09 GB.
+- The estimate of 7.6 GB in the 019d-2 request (and my 9 GB) missed `package` and the book jobs, which had been evicted when it was measured.
+
+**The change.**
+1. **`package`, `book-blocks` and `book-blocks-run`: read the `check` job's Rust cache of the same platform, and write none.**
+   - Use `shared-key: check` and `save-if: false`, as the model job already does.
+   - This removes five entries, about 3.2 GB, and leaves about 7.9 GB.
+   - **Keep `rosetta` and `msrv` as they are:** their toolchain or target differs from `check`'s, so `check`'s cache would not serve them.
+2. **Measure it.**
+   - After one push of the change to the PR, and after it lands, give `gh api repos/nabbisen/mimlys/actions/cache/usage` and `gh cache list` (key, size, ref).
+   - Give each changed job's time before (run 50726918969) and after. A job that gets much slower is named, with what it costs.
+   - `book-blocks-run` on macOS has no `check` job of its own platform (`macos-latest` runs `check`; confirm the keys match).
+3. **Old entries.** Once the new keys are in use, delete `main`'s stale entries of these jobs (`gh cache delete`, naming each one). Delete nothing else.
+4. **CHANGELOG:** none (CI only).
+
+**Return.** `.git-exclude/review-requests/019d-3-mains-caches-within-the-limit/README.md`. Include:
+- the diff;
+- the cache use before and after;
+- the jobs' times;
+- CI on the head, with the skip lines against the baselines.
