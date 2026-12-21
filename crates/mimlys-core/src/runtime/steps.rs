@@ -155,7 +155,7 @@ impl Steps {
             if *slot == Slot::default() {
                 slots.remove(&task_id);
             }
-            return Err(RuntimeError::Conflict { detail });
+            return Err(RuntimeError::Conflict { detail, with: None });
         }
         slot.step = true;
         Ok(StepGuard {
@@ -178,6 +178,7 @@ impl Steps {
             if slot.cancel {
                 return Err(RuntimeError::Conflict {
                     detail: format!("a cancel of task {task_id} is already in progress"),
+                    with: None,
                 });
             }
             if !slot.writer {
@@ -216,6 +217,7 @@ impl Steps {
                     detail: format!(
                         "task {task_id} is being cancelled: nothing else is applied to it meanwhile"
                     ),
+                    with: None,
                 });
             }
             if slot.writer {

@@ -1125,9 +1125,20 @@ fn req_sched_001_the_conflict_of_lim_x1_names_the_task_that_holds_the_place() {
             extend: None,
         },
     ));
-    let Err(RuntimeError::Conflict { detail }) = refused.into_result() else {
+    let Err(RuntimeError::Conflict { detail, with }) = refused.into_result() else {
         panic!("not a conflict")
     };
+    // The other task is the field `with` (RFC 019 decision 7), as the id the `--json` detail gives.
+    assert_eq!(with, Some(holder));
+    let error = RuntimeError::Conflict {
+        detail: detail.clone(),
+        with,
+    };
+    assert_eq!(
+        error.detail(),
+        Some(serde_json::json!({ "with": holder.to_string() })),
+        "{error}"
+    );
     assert_eq!(
         detail,
         format!(

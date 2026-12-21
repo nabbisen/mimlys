@@ -964,6 +964,7 @@ impl Served {
                         detail: crate::messages::daemon_probe_refused_for_task(
                             &running.to_string(),
                         ),
+                        with: Some(running),
                     },
                 },
             });

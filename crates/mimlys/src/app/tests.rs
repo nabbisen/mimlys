@@ -253,7 +253,10 @@ fn other_errors() -> Vec<AppError> {
         AppError::Runtime(RuntimeError::InvalidRequest { detail: "x".into() }),
         AppError::Runtime(RuntimeError::NotFound { what: "x".into() }),
         AppError::Runtime(RuntimeError::Denied { detail: "x".into() }),
-        AppError::Runtime(RuntimeError::Conflict { detail: "x".into() }),
+        AppError::Runtime(RuntimeError::Conflict {
+            detail: "x".into(),
+            with: None,
+        }),
         AppError::Runtime(RuntimeError::Persistence(PersistenceError::Storage {
             detail: "x".into(),
         })),

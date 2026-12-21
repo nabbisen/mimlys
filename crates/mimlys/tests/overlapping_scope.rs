@@ -179,7 +179,7 @@ fn req_task_012_a_run_on_the_folder_of_a_cut_off_run_says_whose_it_is_and_the_wa
         "nothing was created"
     );
 
-    // `--json`: the kind and the detail as they were, the message the new sentence.
+    // `--json`: the kind, the message the new sentence, and the detail naming the holder.
     let json = run_bounded(
         &mut env.command(&[
             "--json",
@@ -200,7 +200,12 @@ fn req_task_012_a_run_on_the_folder_of_a_cut_off_run_says_whose_it_is_and_the_wa
         ),
         "{error}"
     );
-    assert_eq!(error["error"]["detail"], serde_json::json!({}), "{error}");
+    // The detail is the other task (RFC 019 decision 7), as a string, and nothing else.
+    assert_eq!(
+        error["error"]["detail"],
+        serde_json::json!({ "with": id }),
+        "{error}"
+    );
 
     // The way on works: after `task cancel` the folder is free.
     let cancel = run_bounded(&mut env.command(&["task", "cancel", &id]), env.data.path());

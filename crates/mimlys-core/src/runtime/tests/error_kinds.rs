@@ -40,7 +40,10 @@ fn req_cli_005_no_error_of_the_runtime_is_interrupted() {
             what: "task".into(),
         },
         RuntimeError::Denied { detail: "d".into() },
-        RuntimeError::Conflict { detail: "d".into() },
+        RuntimeError::Conflict {
+            detail: "d".into(),
+            with: None,
+        },
         RuntimeError::Unavailable {
             component: "model_backend".into(),
         },

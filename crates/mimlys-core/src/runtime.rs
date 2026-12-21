@@ -161,6 +161,13 @@ pub enum RuntimeError {
     Conflict {
         /// With what.
         detail: String,
+        /// The **other task** that holds what was asked, when this runtime can tell it: the task
+        /// that holds an overlapping scope (a halted fork source included), the task that holds
+        /// the one place to run (LIM-X1), the running task a fitness probe waits behind.
+        /// `detail.with` (external design §18; RFC 019 decision 7). `None` for a conflict of a
+        /// task with its own step, cancel or request.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        with: Option<TaskId>,
     },
     /// Backend, worker or workspace not available.
     #[error("{component} is unavailable")]
@@ -447,6 +454,10 @@ impl RuntimeError {
             | RuntimeError::DaemonLost { reason, .. } => {
                 Some(serde_json::json!({ "reason": reason }))
             }
+            // The other task, as a string, when there is one (external design §18).
+            RuntimeError::Conflict {
+                with: Some(other), ..
+            } => Some(serde_json::json!({ "with": other.to_string() })),
             _ => None,
         };
         if let Some(component) = self.component() {

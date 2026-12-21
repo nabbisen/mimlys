@@ -101,6 +101,7 @@ impl Runtime {
             // Only a request that is noted is noted.
             Held::Noted => Err(RuntimeError::Conflict {
                 detail: format!("task {task_id} was not claimed"),
+                with: None,
             }),
         }
     }

@@ -472,7 +472,10 @@ impl Runtime {
                 } else {
                     holder_refusal(other.task_id, other.state)
                 };
-                return Err(RuntimeError::Conflict { detail });
+                return Err(RuntimeError::Conflict {
+                    detail,
+                    with: Some(other.task_id),
+                });
             }
         }
         let now = self.deps.clock.now();
@@ -1230,6 +1233,7 @@ impl Runtime {
                 detail: format!(
                     "task {holder} is running, and mimlys runs {LIM_X1_RUNNING_TASKS} at a time (LIM-X1): pause or cancel the running one (mimlys task pause {holder}), then resume this one",
                 ),
+                with: Some(*holder),
             });
         }
         let now = self.deps.clock.now();
@@ -1324,6 +1328,7 @@ impl Runtime {
                 detail: format!(
                     "the step of task {task_id} did not end within {wait_ms} ms of the request to stop it: the task was not cancelled; the request stays, and the step ends when it can: cancel again",
                 ),
+                with: None,
             });
         }
         let cancelled = self.cancel_idle_task(session, task_id);

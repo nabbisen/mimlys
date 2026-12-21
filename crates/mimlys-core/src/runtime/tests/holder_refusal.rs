@@ -35,6 +35,12 @@ fn common(h: &Harness, id: TaskId, text: &str, error: &RuntimeError) {
         "any holder can be ended: {text}"
     );
     assert!(!text.contains('<'), "no placeholder: {text}");
+    // The holder is `detail.with`, as a string, whatever its state (RFC 019 decision 7).
+    assert_eq!(
+        error.detail(),
+        Some(serde_json::json!({ "with": id.to_string() })),
+        "{text}"
+    );
     assert_eq!(
         h.runtime.list_tasks().unwrap().len(),
         1,
@@ -184,6 +190,11 @@ fn req_task_004_a_halted_source_keeps_its_own_words() {
         )
         .unwrap_err();
     assert_eq!(error.kind(), "conflict");
+    // The halted source is the task `with` names.
+    assert_eq!(
+        error.detail(),
+        Some(serde_json::json!({ "with": id.to_string() }))
+    );
     assert_eq!(
         error.to_string(),
         format!(

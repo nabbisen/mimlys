@@ -1624,6 +1624,13 @@ fn req_mdl_011_a_probe_while_a_task_runs_in_the_daemon_is_refused_naming_it() {
     let (code, probed) = env.json(&["model", "probe"]);
     assert_eq!(code, 1, "{probed}");
     assert_eq!(probed["error"]["kind"], "conflict", "{probed}");
+    // The task the probe waits behind is `detail.with`, carried across the daemon (RFC 019
+    // decision 7).
+    assert_eq!(
+        probed["error"]["detail"],
+        json!({ "with": first }),
+        "{probed}"
+    );
     assert!(
         probed["error"]["message"]
             .as_str()
@@ -1641,6 +1648,42 @@ fn req_mdl_011_a_probe_while_a_task_runs_in_the_daemon_is_refused_naming_it() {
     assert_eq!(scopes, 0, "nothing of the probe is left");
     assert_eq!(env.state(first), "running", "the task goes on");
     assert_eq!(env.run(&["task", "cancel", first]).code(), 0);
+}
+
+/// REQ-TASK-012, external design §18 (RFC 019 decision 7): **a daemon that refuses a task on a scope
+/// another task holds names that task in `detail.with`,** as the process that holds the store
+/// does: the key crosses the daemon in the error's own detail. (`mutation: the served path drops
+/// with`)
+#[test]
+fn req_task_012_served_a_refusal_on_a_held_scope_names_the_holder_in_with() {
+    let env = Env::new(&[]);
+    env.start_daemon_only();
+    let scope = env.scope();
+    let (code, held) = env.json(&[
+        "task",
+        "new",
+        "goal",
+        "--scope",
+        scope.to_str().unwrap(),
+        "--hold",
+    ]);
+    assert_eq!(code, 0, "{held}\n{}", env.daemon_log());
+    let holder = held["task"]["task_id"].as_str().unwrap().to_owned();
+    let (code, refused) = env.json(&["run", "again", "--scope", scope.to_str().unwrap()]);
+    assert_eq!(code, 1, "{refused}\n{}", env.daemon_log());
+    assert_eq!(refused["error"]["kind"], "conflict", "{refused}");
+    assert_eq!(
+        refused["error"]["detail"],
+        json!({ "with": holder }),
+        "{refused}"
+    );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&holder),
+        "{refused}"
+    );
 }
 
 /// REQ-SEC-016, THR-39, external design §19.5 (Windows): **a tool in the AppContainer cannot open

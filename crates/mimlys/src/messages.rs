@@ -3041,6 +3041,7 @@ mod tests {
             },
             E::Conflict {
                 detail: "task t is paused and holds an overlapping scope".into(),
+                with: None,
             },
             E::Unavailable {
                 component: "model_backend".into(),

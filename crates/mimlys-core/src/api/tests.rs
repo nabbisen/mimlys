@@ -247,6 +247,7 @@ fn req_arch_004_every_error_means_the_same_after_a_round_trip() {
         },
         RuntimeError::Conflict {
             detail: "task is active on an overlapping scope".into(),
+            with: None,
         },
         RuntimeError::Unavailable {
             component: "tool_provider".into(),

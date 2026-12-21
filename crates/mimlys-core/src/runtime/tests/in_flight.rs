@@ -526,7 +526,17 @@ fn req_task_006_a_cancel_in_progress_refuses_the_other_requests() {
     ] {
         let refused = send(&r.h, request).unwrap_err();
         assert_eq!(refused.kind(), "conflict", "{refused}");
+        // A conflict of a task with its own cancel names no other task (RFC 019 decision 7).
+        assert!(
+            matches!(refused, RuntimeError::Conflict { with: None, .. }),
+            "{refused}"
+        );
+        assert_eq!(refused.detail(), None, "{refused}");
     }
+    // The cancel in progress is refused the same way, with no other task named.
+    let again = r.h.runtime.steps.begin_cancel(id).map(|_| ()).unwrap_err();
+    assert_eq!(again.kind(), "conflict", "{again}");
+    assert_eq!(again.detail(), None, "{again}");
     drop(cancelling);
     assert_eq!(r.h.runtime.steps.held(), 0);
 }
