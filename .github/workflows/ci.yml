@@ -277,7 +277,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
         with:
           toolchain: stable
+      # The Rust cache of the `check` job of this platform (the same key), read and never written: the
+      # job's own entry was another 0.9 GB of the repository's 10 GB (handoff 019d-3). The dependencies
+      # come from it; the few whose features differ in a crate's own build are compiled here.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: check
+          save-if: false
       - run: cargo publish --workspace --dry-run
 
   deny:
@@ -371,7 +377,7 @@ jobs:
   # REQ-ENG-009 (handoffs 018d and 019c, external design 22.3): every command block of the book
   # carries its mark and has its twin. A job of its own that changes nothing `check` runs: the
   # check is a Rust test target (crates/mimlys/tests/book_check.rs, a Markdown parser as a
-  # dev-dependency), so the job has the toolchain and the cache of `book-blocks-run`; it reads
+  # dev-dependency), so the job has the toolchain and the Rust cache of `check` (read, never written), as `book-blocks-run` has; it reads
   # README.md, docs/src/introduction.md and every page SUMMARY.md links, in every part. It then
   # runs the check's own test (scripts/test-check-book-blocks.sh).
   book-blocks:
@@ -383,9 +389,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
         with:
           toolchain: stable
+      # The Rust cache of the `check` job (Linux), read and never written: the job's own entry was
+      # another 0.6 GB of the repository's 10 GB (handoff 019d-3); the dependencies of this test target
+      # are the same ones, with the same features.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: book-blocks
+          shared-key: check
+          save-if: false
       - run: scripts/check-book-blocks.sh
       # The check's own test: a fixture page for each refusal (no mark, two marks, a reason outside
       # the set, a twin missing either way, each refused language, raw HTML, the retired marker) and
@@ -442,9 +452,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
         with:
           toolchain: stable
+      # The Rust cache of the `check` job of this platform (the same key), read and never written: the
+      # job's own entry was another 0.6 GB of the repository's 10 GB for each platform (handoff 019d-3).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: book-blocks
+          shared-key: check
+          save-if: false
       # The interpreter's file (handoff 019c, item 3): the page that shows `interpreters install
       # --from` has the pinned module in its world, as the tests of the `check` job have it.
       # Fetched with retries and verified against the pinned SHA-256, cached by that hash.
