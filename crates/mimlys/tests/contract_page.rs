@@ -229,3 +229,140 @@ fn req_main_002_a_release_build_does_not_read_the_worker_bin_variable() {
         "the variable is gated by debug_assertions: {gate}"
     );
 }
+
+/// The variables the page lists that the sources of the six crates do not name, because a library
+/// reads them for us: the proxy variables (`reqwest`, for `interpreters install`) and
+/// `XDG_DATA_HOME` (`directories`, for the data directory's place).
+const READ_BY_A_LIBRARY: [&str; 5] = [
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "XDG_DATA_HOME",
+];
+
+/// The words of the row `part` that are in backticks and look like the name of an environment
+/// variable: they start with a capital and hold letters, digits and `_`.
+fn variables_of_the_row(page: &str, part: &str) -> Vec<String> {
+    let row = page
+        .lines()
+        .find(|l| l.starts_with(&format!("| {part} |")))
+        .unwrap_or_else(|| panic!("no row for `{part}`"));
+    row.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|w| {
+            w.starts_with(|c: char| c.is_ascii_uppercase())
+                && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// External design §22 (019e-2): every variable that the page's row "The environment variables"
+/// names is found in the sources of the six crates (as a string), or is one that a library reads;
+/// and the row says that the test seams are not covered.
+#[test]
+fn req_main_002_every_environment_variable_the_page_lists_is_found_in_the_sources() {
+    let page = page();
+    let names = variables_of_the_row(&page, "The environment variables");
+    assert!(
+        names.len() >= 10 && names.iter().any(|n| n == "MIMLYS_CONFIG"),
+        "the row names the variables: {names:?}"
+    );
+    let crates = root().join("crates");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&crates).unwrap().flatten() {
+        rust_files(&entry.path().join("src"), &mut files);
+    }
+    let sources: String = files
+        .iter()
+        .map(|f| std::fs::read_to_string(f).unwrap())
+        .collect();
+    let missing: Vec<&String> = names
+        .iter()
+        .filter(|n| {
+            !READ_BY_A_LIBRARY.contains(&n.as_str()) && !sources.contains(&format!("\"{n}\""))
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "named on the page and not in the sources: {missing:?}"
+    );
+    let row = page
+        .lines()
+        .find(|l| l.starts_with("| The environment variables |"))
+        .unwrap();
+    assert!(
+        row.contains("test seams") && row.contains("are not covered"),
+        "the row says that the test seams are not covered: {row}"
+    );
+}
+
+/// The commands that the first cell of a row of `cli.md`'s "JSON output" table names: each
+/// backtick span, with `a b\|c\|d` read as `a b`, `a c`, `a d`.
+fn commands_of_a_row(first_cell: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for span in first_cell.split('`').skip(1).step_by(2) {
+        let parts: Vec<&str> = span.split("\\|").collect();
+        if parts.len() == 1 {
+            out.push(span.trim().to_owned());
+            continue;
+        }
+        let (prefix, first) = parts[0].rsplit_once(' ').unwrap_or(("", parts[0]));
+        out.push(format!("{prefix} {first}").trim().to_owned());
+        for alternative in &parts[1..] {
+            out.push(format!("{prefix} {alternative}").trim().to_owned());
+        }
+    }
+    out
+}
+
+/// External design §22 (019e-2): the table "JSON output" of `reference/cli.md` gives each command
+/// one row. A command named in two rows is a fault, except in a row that only adds to another (its
+/// first cell says "also carry").
+/// (`mutation: a second row of task list`)
+#[test]
+fn req_main_002_the_json_table_gives_each_command_one_row() {
+    let cli = std::fs::read_to_string(root().join("docs/src/reference/cli.md")).unwrap();
+    let start = cli
+        .find("\n## JSON output\n")
+        .expect("the JSON output section");
+    let section = &cli[start + 1..];
+    let end = section[3..].find("\n#").map_or(section.len(), |e| e + 3);
+    let mut seen: Vec<(String, usize)> = Vec::new();
+    let mut rows = 0;
+    for (n, line) in section[..end].lines().enumerate() {
+        let Some(rest) = line.strip_prefix("| ") else {
+            continue;
+        };
+        let Some((first_cell, _)) = rest.split_once(" | ") else {
+            continue;
+        };
+        if first_cell == "Command" || first_cell.starts_with("---") {
+            continue;
+        }
+        rows += 1;
+        if first_cell.contains("also carry") {
+            continue;
+        }
+        for command in commands_of_a_row(first_cell) {
+            seen.push((command, n));
+        }
+    }
+    assert!(rows >= 20, "the table was read: {rows} rows");
+    assert!(
+        seen.iter().any(|(c, _)| c == "task list") && seen.iter().any(|(c, _)| c == "task show"),
+        "the commands of the rows were read: {seen:?}"
+    );
+    let mut twice = Vec::new();
+    for (i, (command, row)) in seen.iter().enumerate() {
+        if seen[..i].iter().any(|(c, r)| c == command && r != row) {
+            twice.push(command.clone());
+        }
+    }
+    assert!(
+        twice.is_empty(),
+        "commands with more than one row in the table \"JSON output\" of cli.md: {twice:?}"
+    );
+}
