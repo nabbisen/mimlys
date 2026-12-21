@@ -98,6 +98,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 13 | [019d-2 After review: the model job's cache within the repository's limit; a download that resumes (before #333 lands)](./019d-a-real-model-on-ci/implementation-handoff.md#after-review-019d-2-the-cache-within-its-limit-a-download-that-resumes-before-333-lands) | RFC 019 | 019d |
 | 14 | [019d-3 After landing: main's caches within the limit (package and the book jobs read check's Rust cache)](./019d-a-real-model-on-ci/implementation-handoff.md#after-landing-019d-3-mains-caches-within-the-limit) | RFC 019 | 019d |
 | 15 | [019e The contract written down: its page, `conflict`'s `with`, the vocabulary fields, the stale marks, the removals](./019e-the-contract-written-down/implementation-handoff.md) | RFC 019 decision 7 | 019d |
+| 16 | [019e-2 After review: the environment the contract names; one `--json` row per command](./019e-the-contract-written-down/implementation-handoff.md#after-review-019e-2-the-environment-the-contract-names-one-row-per-command) | RFC 019 decision 7 | 019e |
 
 ## Release 0.15
 

@@ -1,6 +1,6 @@
 # Handoff 019e: the contract written down, its gaps closed, the removals
 
-**Status (2026-12-21):** open.
+**Status (2026-12-22):** landed at `ec694f6` (#335); 019e-2, below, is open (review `.git-exclude/reviewed/handoff-019e/README.md`).
 **RFC.** 019, decision 7 (1.0 condition 3).
 **Spec.** External design §22 (the versions and the contract's page; a field that carries a vocabulary word), §18 (`conflict`'s `with`), §19.1. REQ-CFG-007 and REQ-MAIN-002 are amended.
 **For.** The agent. Open one PR from `main`. Five items, one commit each where they are independent.
@@ -125,3 +125,40 @@ Write the request to `.git-exclude/review-requests/019e-the-contract-written-dow
 - the mutations;
 - CI on the head: every job green, with the skip lines against the baselines (not served 28, 28, 21, 25; skipped tests 0, 0, 0, 2; Rosetta and minimum Rust version 0);
 - your questions, for anything item 1 found undefined or contradictory.
+
+## After review: 019e-2 (the environment the contract names; one row per command)
+
+**Status (2026-12-22):** open.
+**From.** The review of 019e (`.git-exclude/reviewed/handoff-019e/README.md`), the request's questions 1 and 2. External design §22 is amended first: the paragraph after the list of versions.
+**For.** The agent. Open a new PR from `main`.
+
+1. **`MIMLYS_WORKER_BIN` becomes a test seam** (question 1).
+   - It is read only when `debug_assertions` are on, as `MIMLYS_RUN_DIR` and `MIMLYS_PRETEND_VERSION` are. A release build always runs the `mimlys-worker` that stands beside its own executable.
+   - **Why:** the contract page says the worker protocol is not covered *because* the runtime starts the worker beside it. A variable that swaps the worker in a release would make that untrue, and a variable that replaces the sandbox's own process should not be a promise kept after 1.0. Adding one later is a minor change; removing one after 1.0 is a major one.
+   - **CHANGELOG, under Changed:** `MIMLYS_WORKER_BIN` is read only by debug builds (a test seam): a release runs the worker beside `mimlys`. It was named only in 0.12's changelog.
+   - Remove the contract page's "see Question 1".
+2. **Every environment variable, audited.** Give the table in the request:
+   - **Scope:** every variable that the six crates' `src` read (`env::var`, `var_os`, a `*_ENV` constant), and every variable that mimlys **sets** for a process it starts (`MIMLYS_WORKER=1` in `mimlys-exec/src/worker.rs`, and any other).
+   - **Each row:** the name; who reads or sets it; the line that gates it (`cfg!(debug_assertions)`, `#[cfg(test)]`, a feature such as `test-bins` that no release builds, or none); and its section of the book or the external design.
+   - **The rule** (§22, as amended):
+     - a variable that a release build reads or sets is part of the contract, and is named in the book;
+     - a variable read only by a debug build, a test or an unshipped binary is a test seam, and not part of it.
+   - **A variable a release build reads or sets that no page names** is a finding: name it in the request, propose whether to document it or gate it, and **do not decide it alone.**
+   - The contract page's row "The environment variables" then lists the covered ones, and says in one sentence that the test seams are not covered.
+3. **One `--json` row per command** (question 2).
+   - The code gives `task list` rows `{task_id, goal, state, created_at, updated_at, footprint, stalled?}` (`commands/task.rs`, `list`), plus `unknown_to_this_release` as §22 says. Write that as **one** row, say where `footprint`'s keys are given, and remove the other row.
+   - Remove the contract page's "see Question 2".
+   - **A test** reads `cli.md`'s "JSON output" table and fails when a command is given two rows. Rows that only add to another, such as "`task show` (and `run`, …) also carry", are the exception: let the test know them by name.
+   - **Mutation:** add a second `task list` row, and the test fails.
+4. **CHANGELOG:** item 1's line only. Item 3 corrects a page, and changes no output.
+
+**Answers to the other questions.**
+- **(3)** `workspace.promotion_failed.error_kind` stays free text, as the branch has it. §17.1 names it an error kind (§18), and §4 already gives the rule for a kind this release does not know: it is answered `internal`, naming the word. Typing it would contradict §4, so that rule stands.
+- **(4)** `external-tools.md`'s `config_version = 1` is rypsok's own file: right to leave it.
+- **(5)** The section "Upgrading from 0.15.0" is written with the release (019g): right.
+
+**Return.** `.git-exclude/review-requests/019e-2-the-environment-and-one-row/README.md`. Include:
+- the diff;
+- item 2's table;
+- the mutation;
+- CI on the head, with the skip lines against the baselines.
