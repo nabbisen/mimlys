@@ -1,6 +1,6 @@
 # Handoff 019d — A real model on CI, three platforms (release 0.16, phase 2)
 
-**Status (2026-12-20):** open.
+**Status (2026-12-21):** reviewed (#333): lands after 019d-2, below (review `.git-exclude/reviewed/handoff-019d/README.md`).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decision 6; 1.0 condition 1 (`ROADMAP.md`). **From.** The scope of 0.16 (`.git-exclude/reviewed/scope-0.16/README.md`, "019d"), authorized by the owner on 2026-12-14. 019c is complete, and this builds on its runner and guard.
 
@@ -85,3 +85,44 @@
 - each model block with its decision (item 5);
 - the five mutations and their output;
 - CI on the head, every job, with the skip lines against the baselines (not served 28, 28, 21, 25; skipped tests 0, 0, 0, 2, Rosetta 0, minimum Rust version 0; other skips 0, 0, 0, 2). Name any new skip line the model job adds, and its baseline.
+
+## After review: 019d-2 (the cache within its limit, a download that resumes; before #333 lands)
+
+**Status (2026-12-21):** open. **From.** The review of 019d (`.git-exclude/reviewed/handoff-019d/README.md`). #333 is sound, and the model chosen stands. It lands, as one fast-forward, once these are done and every job of its head is green. External design §22.5 is amended first: its bullet "The downloads are cached by hash". For the agent; push to the same branch.
+
+1. **The cache fits.**
+   - **The fault.** The model job's cache key is the platform, the engine and the pins file's hash, and each entry holds the 3.3 GB model; the Ollama entries also hold that engine's archive. The six entries come to about 23 GB, against the repository's 10 GB. On 2026-12-21 the repository held 11 GB in **seven** entries: two model entries (4.8 GB and 3.3 GB) and five others. Every other Rust cache had been evicted (`gh api repos/nabbisen/mimlys/actions/cache/usage`, `gh cache list`).
+   - So each run downloads the model again, and the other jobs build from cold. That is the likely cause of the Windows download that timed out, and of Windows `check` at 51 minutes, against 42 to 46 before.
+   - **The model:** one cache entry, keyed by the model's SHA-256 alone, shared by the three platforms and both engines (`enableCrossOsArchive`, at a path relative to the workspace, the same on every platform). Checked again after restore, as now.
+   - **The engines:** cache llama.cpp's archives (tens of MB). **Do not cache Ollama's**: download them from their release on each run, checked as every download is.
+   - **The Rust cache of the model job:** share the key the `check` job of the same platform uses, if its build fits; otherwise keep it, and say the size.
+   - **Measure it.** After a run of every job, give `gh api repos/nabbisen/mimlys/actions/cache/usage` and `gh cache list` (key, size), and show that the model jobs' entries leave room for the others, the Rust caches of every job.
+   - **The cache entries you made** on the branch (`model-pins-*`) are removed once the new keys are in use (`gh cache delete <key>`), so that they stop evicting the others. Name each one you remove.
+2. **A download that resumes** (your question 1, accepted).
+   - `curl -C -` on the `.part` file, so that a retry continues;
+   - `--speed-limit 100000 --speed-time 60`;
+   - a `--max-time` per attempt;
+   - a bounded number of retries.
+   - The size and the SHA-256 are checked on the whole file, as now.
+   - `timeout-minutes: 90` is accepted, if the times call for it.
+   - **Test:** `test-model-pins.sh` shows that a `.part` left by an interrupted transfer is continued, and that a wrong whole file is still refused.
+3. **CHANGELOG:** none beyond 019d's line.
+
+**Answers to the questions of the request.**
+- **(1)** As item 2. The dev team pushes the change; that is one more CI round, and it is needed anyway for item 1.
+- **(2)** The third party's conversion stays, with its source and the reason in the pins file, as written.
+- **(3)** Qwen2.5-3B-Instruct not measured: right.
+- **(4) Ollama forced to the CPU** (`PARAMETER num_gpu 0`): accepted. §22.5 already says "on the CI runner's CPU", and it is the counterpart of llama-server's `-ngl 0`.
+- **(5)** `host-tools.md:180` as `untested=illustration`: accepted. It shows a run in the reader's own Rust project, with a host tool they declare.
+- **(6)** The model blocks run in the llama-server rows only, as the pages name `--engine llama-server`: right.
+- **(7)** The Windows configuration file, refused if present and removed only when the page made it: accepted.
+- **(8)** `init --yes` downloads the pinned interpreter: product behaviour, checked by its hash. Fine.
+- **(9)** The pins test not run on Windows: accepted. The script itself runs there in every model job, on the real files.
+- **(10) The history:** no squash. `main` keeps each signed-off commit as it is; the measurement is part of the record.
+
+**Return.** `.git-exclude/review-requests/019d-2-the-cache-within-its-limit/README.md`. Include:
+- the diff;
+- the cache use before and after, with keys and sizes;
+- the entries removed;
+- the test of a resumed download;
+- CI on the head, every job green, with the skip lines against the baselines.

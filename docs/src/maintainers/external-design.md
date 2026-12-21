@@ -1451,7 +1451,11 @@ Anything else is refused, naming the line and the language, and so is a block wi
 **What they download, and how.**
 - **Pinned by SHA-256:** each engine's release archive for each platform, and the model file. One GGUF file serves both engines: Ollama is given that file (a `Modelfile` that names it), never a model from its registry, so that one hash pins the model on both.
 - **The pins live in one file of the repository**, with each item's address, size and SHA-256, and the model's licence. A script reads it, downloads, and **checks the hash before anything is extracted or run**; a mismatch fails the job and runs nothing.
-- **The downloads are cached by hash.** A cache entry is used only after its hash is checked again.
+- **The downloads are cached by hash, within the repository's cache** (review of 019d). A cache entry is used only after its hash is checked again. The repository has one cache of 10 GB for every job, and an entry that pushes it over evicts the others, the Rust caches of every job first. So:
+  - **the model is cached once,** one entry shared by every platform and engine, keyed by its hash;
+  - **an engine's archive is cached only when it is small** (llama.cpp's). Ollama's archives (up to 1.8 GB, mostly GPU libraries) are downloaded from their release on each run, and checked as every download is;
+  - **a download resumes, and a stalled one ends:** a retry continues the part already received, a transfer slower than a floor for a minute is ended and retried, and the whole file is checked when it is complete, as before;
+  - the request that brings the jobs records the repository's cache use after a run of every job, and it leaves room for the other jobs' caches.
 - **The job holds no secret:** `permissions: contents: read`, no `secrets.*`, no token sent with a download. The owner's decision of 2026-11-18 covers that CI downloads and runs these engines.
 
 **What fails, and what never skips.**

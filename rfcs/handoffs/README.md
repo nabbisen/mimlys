@@ -95,6 +95,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 10 | [019h A decision names what it answers (an approve or a reject bound to the card or the plan it answers)](./019h-a-decision-names-what-it-answers/implementation-handoff.md) | RFC 019 (Amendment 1) | — |
 | 11 | [019h-2 After review: a key that decided nothing says so; a name of the other kind is `state`; `revoke`'s short prefix](./019h-a-decision-names-what-it-answers/implementation-handoff.md#after-review-019h-2-a-key-that-decided-nothing-says-so-a-name-of-the-other-kind-is-state) | RFC 019 (Amendment 1) | 019h |
 | 12 | [019d A real model on CI, three platforms (llama.cpp and Ollama, a small model pinned by hash; the book's model blocks run)](./019d-a-real-model-on-ci/implementation-handoff.md) | RFC 019 | 019c |
+| 13 | [019d-2 After review: the model job's cache within the repository's limit; a download that resumes (before #333 lands)](./019d-a-real-model-on-ci/implementation-handoff.md#after-review-019d-2-the-cache-within-its-limit-a-download-that-resumes-before-333-lands) | RFC 019 | 019d |
 
 ## Release 0.15
 
