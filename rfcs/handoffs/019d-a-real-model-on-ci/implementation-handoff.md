@@ -1,6 +1,6 @@
 # Handoff 019d — A real model on CI, three platforms (release 0.16, phase 2)
 
-**Status (2026-12-21):** reviewed (#333): lands after 019d-2, below (review `.git-exclude/reviewed/handoff-019d/README.md`).
+**Status (2026-12-21):** complete. #333 landed at `3aa4bff` with 019d-2 (reviews `.git-exclude/reviewed/handoff-019d/README.md` and `.git-exclude/reviewed/handoff-019d-2/README.md`). The model is Qwen3-4B-Instruct-2507 at Q6_K (M4 report §8).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decision 6; 1.0 condition 1 (`ROADMAP.md`). **From.** The scope of 0.16 (`.git-exclude/reviewed/scope-0.16/README.md`, "019d"), authorized by the owner on 2026-12-14. 019c is complete, and this builds on its runner and guard.
 
@@ -88,7 +88,7 @@
 
 ## After review: 019d-2 (the cache within its limit, a download that resumes; before #333 lands)
 
-**Status (2026-12-21):** open. **From.** The review of 019d (`.git-exclude/reviewed/handoff-019d/README.md`). #333 is sound, and the model chosen stands. It lands, as one fast-forward, once these are done and every job of its head is green. External design §22.5 is amended first: its bullet "The downloads are cached by hash". For the agent; push to the same branch.
+**Status (2026-12-21):** landed at `3aa4bff`. **From.** The review of 019d (`.git-exclude/reviewed/handoff-019d/README.md`). #333 is sound, and the model chosen stands. It lands, as one fast-forward, once these are done and every job of its head is green. External design §22.5 is amended first: its bullet "The downloads are cached by hash". For the agent; push to the same branch.
 
 1. **The cache fits.**
    - **The fault.** The model job's cache key is the platform, the engine and the pins file's hash, and each entry holds the 3.3 GB model; the Ollama entries also hold that engine's archive. The six entries come to about 23 GB, against the repository's 10 GB. On 2026-12-21 the repository held 11 GB in **seven** entries: two model entries (4.8 GB and 3.3 GB) and five others. Every other Rust cache had been evicted (`gh api repos/nabbisen/mimlys/actions/cache/usage`, `gh cache list`).
