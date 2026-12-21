@@ -42,7 +42,7 @@ impl Env {
         std::fs::write(
             &self.config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"openai_compatible\"\nurl = {:?}\nmodel = {model:?}\ndecision_transport = \"envelope\"\n",
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\nkind = \"openai_compatible\"\nurl = {:?}\nmodel = {model:?}\ndecision_transport = \"envelope\"\n",
                 self.data.path().join("data").to_string_lossy(),
                 self.url,
             ),

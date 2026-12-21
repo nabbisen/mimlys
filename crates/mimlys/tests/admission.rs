@@ -45,11 +45,11 @@ impl Runtime {
         std::fs::write(&script_path, serde_json::to_string(&script).unwrap()).unwrap();
         let config = dir.path().join("config.toml");
         let text = format!(
-            r#"config_version = 1
+            r#"config_version = 2
 [runtime]
 data_dir = {data:?}
 admission_slots = {slots}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [policy.profiles.workspace]

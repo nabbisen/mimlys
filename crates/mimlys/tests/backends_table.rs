@@ -1,6 +1,6 @@
 //! `[backends.<name>]` and `config_version` 2 through the binary (REQ-CFG-007, REQ-SEC-010;
-//! RFC 015 decision 3 and Amendment 1; handoff 015a, items 1 and 2): the deprecation line of a
-//! version-1 file, the refused forms, the locality that is checked against the URL, the backend
+//! RFC 015 decision 3 and Amendment 1; handoff 015a, items 1 and 2; RFC 019 decision 7): the
+//! refused forms (a version-1 file among them), the locality that is checked against the URL, the backend
 //! that no command picks when none is named `default`.
 
 use serde_json::Value;
@@ -67,41 +67,13 @@ fn scope() -> tempfile::TempDir {
     dir
 }
 
-const DEPRECATED: &str = "deprecated: config_version = 1";
+/// The one message a version-1 file is refused with (REQ-CFG-007, from 0.16).
+const VERSION_1_REFUSED: &str = "config_version = 1 is no longer read: set config_version = 2 and rename [backend] to [backends.default]";
 
-/// REQ-CFG-007: `check` of a version-1 file prints one deprecation line, which shows the
-/// version-2 form, then the configuration in that form; `check` of a version-2 file prints none.
-/// The 0.12 file runs as it did (the demonstration script, through `run`).
+/// REQ-CFG-007: `check` of a version-2 file prints the configuration in the version-2 form and
+/// says nothing is deprecated: no line, and `deprecations` is an empty list.
 #[test]
-fn req_cfg_007_check_says_once_that_version_1_is_deprecated() {
-    let one = Env::new(
-        1,
-        &format!("[backend]\nkind = \"fake\"\nscript = {:?}\n", demo_script()),
-    );
-    let (code, stdout, stderr) = one.run(&["check"]);
-    assert_eq!(code, 0, "{stderr}");
-    assert_eq!(stdout.matches(DEPRECATED).count(), 1, "{stdout}");
-    let line = stdout.lines().find(|l| l.contains(DEPRECATED)).unwrap();
-    assert!(line.contains("[backends.default]"), "{line}");
-    assert!(line.contains("config_version = 2"), "{line}");
-    assert!(line.contains("0.14"), "{line}");
-    // What follows the lines is the configuration, in the version-2 form.
-    let printed = stdout
-        .split_once("\n\n")
-        .expect("a blank line before the configuration")
-        .1;
-    assert!(printed.starts_with("config_version = 2\n"), "{printed}");
-    assert!(printed.contains("[backends.default]"), "{printed}");
-    assert!(!printed.contains("[backend]"), "{printed}");
-    let (code, value) = one.json(&["check"]);
-    assert_eq!(code, 0);
-    assert_eq!(
-        value["deprecations"],
-        serde_json::json!(["config_version_1"])
-    );
-    assert_eq!(value["config"]["config_version"], 2);
-    assert_eq!(value["config"]["backends"]["default"]["kind"], "fake");
-
+fn req_cfg_007_check_of_a_version_2_file_says_nothing_is_deprecated() {
     let two = Env::new(
         2,
         &format!(
@@ -112,21 +84,28 @@ fn req_cfg_007_check_says_once_that_version_1_is_deprecated() {
     let (code, stdout, stderr) = two.run(&["check"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(!stdout.contains("deprecated"), "{stdout}");
-    let (_, value) = two.json(&["check"]);
+    let printed = stdout
+        .split_once("\n\n")
+        .expect("a blank line before the configuration")
+        .1;
+    assert!(printed.starts_with("config_version = 2\n"), "{printed}");
+    assert!(printed.contains("[backends.default]"), "{printed}");
+    assert!(!printed.contains("[backend]"), "{printed}");
+    let (code, value) = two.json(&["check"]);
+    assert_eq!(code, 0);
     assert_eq!(value["deprecations"], serde_json::json!([]));
-    // The two spellings are one configuration.
-    let (_, v1) = one.json(&["check"]);
-    assert_eq!(v1["config"]["backends"], value["config"]["backends"]);
+    assert_eq!(value["config"]["config_version"], 2);
+    assert_eq!(value["config"]["backends"]["default"]["kind"], "fake");
 }
 
-/// REQ-CFG-007: a version-1 file loads and runs as it did: the demonstration script, `run`
-/// through the backend that is now named `default`.
+/// REQ-CFG-007: a file runs on the backend named `default`: the demonstration script, `run`; and
+/// `status --json` lists it in `backends` and has no `backend` key (removed in 0.16).
 #[test]
-fn req_cfg_007_a_version_1_file_runs_on_the_backend_named_default() {
+fn req_cfg_007_a_file_runs_on_the_backend_named_default() {
     let env = Env::new(
-        1,
+        2,
         &format!(
-            "[backend]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n",
+            "[backends.default]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n",
             demo_script()
         ),
     );
@@ -135,16 +114,17 @@ fn req_cfg_007_a_version_1_file_runs_on_the_backend_named_default() {
         env.run(&["run", "fix it", "--scope", scope.path().to_str().unwrap()]);
     assert_eq!(code, 0, "{stderr}");
     assert!(stdout.contains("waiting for your approval"), "{stdout}");
-    assert!(
-        !stdout.contains(DEPRECATED),
-        "only `check` says it: {stdout}"
-    );
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["kind"], "fake");
+    assert_eq!(status["backends"][0]["name"], "default");
+    assert_eq!(status["backends"][0]["kind"], "fake");
+    assert!(
+        status.get("backend").is_none(),
+        "`backend` is removed: {status}"
+    );
 }
 
-/// REQ-CFG-007: each refused mix is refused by every command that loads the configuration,
-/// naming the version that form needs.
+/// REQ-CFG-007: a version-2 file with `[backend]` is refused by every command that loads the
+/// configuration, naming the form it needs.
 #[test]
 fn req_cfg_007_a_form_of_the_other_version_is_refused_naming_the_version() {
     let v2_with_backend = Env::new(2, "[backend]\nkind = \"fake\"\n");
@@ -154,26 +134,65 @@ fn req_cfg_007_a_form_of_the_other_version_is_refused_naming_the_version() {
         assert!(stderr.contains("config_version 1"), "{stderr}");
         assert!(stderr.contains("[backends.default]"), "{stderr}");
     }
-    let v1_with_backends = Env::new(1, "[backends.default]\nkind = \"fake\"\n");
-    for args in [&["check"][..], &["status"], &["task", "list"]] {
-        let (code, _, stderr) = v1_with_backends.run(args);
-        assert_eq!(code, 1, "{args:?}: {stderr}");
-        assert!(stderr.contains("config_version 2"), "{stderr}");
-    }
     let (code, value) = v2_with_backend.json(&["check"]);
     assert_eq!(code, 1);
     assert_eq!(value["error"]["kind"], "invalid_request");
     assert_eq!(value["error"]["detail"]["parameter"], "backend");
-    // An empty `[backends]` header is the mix too (handoff 015a-5, item 5): by every command.
-    let v1_with_empty_backends = Env::new(1, "[backends]\n");
-    for args in [&["check"][..], &["status"], &["task", "list"]] {
-        let (code, _, stderr) = v1_with_empty_backends.run(args);
-        assert_eq!(code, 1, "{args:?}: {stderr}");
-        assert!(stderr.contains("config_version 2"), "{stderr}");
+}
+
+/// REQ-CFG-007, REQ-MAIN-001: the one test that writes a version-1 file. It is refused (from 0.16)
+/// `invalid_request`, exit code 1, with one message that names the two edits that convert it,
+/// whatever else the file holds (an unknown key, a `[backend]` or none), by every command that
+/// loads the configuration, embedded; and `status` of it is `configuration_invalid` with the same
+/// error.
+#[test]
+fn req_cfg_007_a_version_1_file_is_refused_with_the_two_edits_that_convert_it() {
+    for body in [
+        "[backend]\nkind = \"fake\"\n",
+        "",
+        "[backends.default]\nkind = \"fake\"\n",
+        "no_such_key = 1\n",
+    ] {
+        let env = Env::new(1, body);
+        for args in [&["check"][..], &["task", "list"], &["run", "x"]] {
+            let (code, stdout, stderr) = env.run(args);
+            assert_eq!(code, 1, "{body:?} {args:?}: {stdout}\n{stderr}");
+            assert!(
+                common::error_line(&stderr).starts_with("error (invalid_request): "),
+                "{stderr}"
+            );
+            assert!(stderr.contains(VERSION_1_REFUSED), "{body:?}: {stderr}");
+            assert!(!stdout.contains("deprecated"), "{stdout}");
+        }
+        let (code, value) = env.json(&["check"]);
+        assert_eq!(code, 1, "{value}");
+        assert_eq!(value["error"]["kind"], "invalid_request", "{value}");
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(VERSION_1_REFUSED),
+            "{value}"
+        );
+
+        // `status` of it: the headline `configuration_invalid`, with the same error beside it.
+        let (code, stdout, stderr) = env.run(&["status"]);
+        assert_eq!(code, 1, "{stdout}\n{stderr}");
+        assert!(stdout.starts_with("ready: no ("), "{stdout}");
+        assert!(stderr.contains(VERSION_1_REFUSED), "{stderr}");
+        let (code, value) = env.json(&["status"]);
+        assert_eq!(code, 1, "{value}");
+        assert_eq!(value["ready"], false, "{value}");
+        assert_eq!(value["reason"], "configuration_invalid", "{value}");
+        assert_eq!(value["error"]["kind"], "invalid_request", "{value}");
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(VERSION_1_REFUSED),
+            "{value}"
+        );
     }
-    let (code, value) = v1_with_empty_backends.json(&["check"]);
-    assert_eq!(code, 1);
-    assert_eq!(value["error"]["detail"]["parameter"], "backends");
 }
 
 /// REQ-SEC-010: a backend declared `local` whose URL's host is not loopback is refused at the
@@ -195,16 +214,6 @@ fn req_sec_010_a_lan_url_declared_local_is_refused_by_every_command() {
         assert!(stderr.contains("192.168.1.20"), "{stderr}");
         assert!(stderr.contains("not loopback"), "{stderr}");
     }
-    // A 0.12 file of the same meaning stops loading and says why.
-    let old = Env::new(
-        1,
-        "[backend]\nkind = \"openai_compatible\"\nurl = \"http://192.168.1.20:8080/v1\"\nmodel = \"m\"\n",
-    );
-    let (code, _, stderr) = old.run(&["status"]);
-    assert_eq!(code, 1);
-    assert!(stderr.contains("backends.default.locality"), "{stderr}");
-    assert!(stderr.contains("192.168.1.20"), "{stderr}");
-
     // Declared remote: needs the permission, then loads.
     let remote = lan.replace("model = \"m\"", "model = \"m\"\nlocality = \"remote\"");
     let (code, _, stderr) = Env::new(2, &remote).run(&["check"]);

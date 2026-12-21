@@ -69,7 +69,7 @@ impl Env {
     /// The configuration's first part: the data directory and the fake backend.
     fn config_head(data: &std::path::Path) -> String {
         format!(
-            "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"fake\"\nscript = {:?}\n",
+            "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
             data.join("data").to_string_lossy(),
             data.join("script.json").to_string_lossy(),
         )

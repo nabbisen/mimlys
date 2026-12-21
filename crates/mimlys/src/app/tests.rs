@@ -212,7 +212,7 @@ fn other_errors() -> Vec<AppError> {
     use mimlys_core::spi::{PersistenceError, WorkspaceError};
     vec![
         AppError::Config(
-            crate::config::Config::parse("config_version = 1\n[runtime]\nno_such_key = 1\n")
+            crate::config::Config::parse("config_version = 2\n[runtime]\nno_such_key = 1\n")
                 .expect_err("an unknown key is refused"),
         ),
         AppError::Persistence(PersistenceError::Storage { detail: "x".into() }),

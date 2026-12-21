@@ -35,7 +35,7 @@ fn qjs() -> PathBuf {
                 std::fs::write(
                     &config,
                     format!(
-                        "config_version = 1\n[runtime]\ndata_dir = {:?}\n",
+                        "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\n",
                         data.to_string_lossy()
                     ),
                 )
@@ -104,7 +104,7 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\n{backend}\n[interpreters.javascript]\nmodule = {:?}\n",
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\n{backend}\n[interpreters.javascript]\nmodule = {:?}\n",
                 data.path().join("data").to_string_lossy(),
                 qjs().to_string_lossy(),
             ),
@@ -232,19 +232,19 @@ fn repairs_the_defect(native: bool) {
     let scope = scope();
 
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["kind"], "openai_compatible");
-    assert_eq!(status["backend"]["model"], "test-model");
-    assert_eq!(status["backend"]["locality"], "local");
-    assert_eq!(status["backend"]["reachable"], true);
-    assert_eq!(status["backend"]["model_listed"], true);
+    assert_eq!(status["backends"][0]["kind"], "openai_compatible");
+    assert_eq!(status["backends"][0]["model"], "test-model");
+    assert_eq!(status["backends"][0]["locality"], "local");
+    assert_eq!(status["backends"][0]["reachable"], true);
+    assert_eq!(status["backends"][0]["model_listed"], true);
     if native {
-        assert_eq!(status["backend"]["decision_transport"], "tool_calls");
-        assert_eq!(status["backend"]["structured_output"], Value::Null);
-        assert_eq!(status["backend"]["fell_back"], false);
+        assert_eq!(status["backends"][0]["decision_transport"], "tool_calls");
+        assert_eq!(status["backends"][0]["structured_output"], Value::Null);
+        assert_eq!(status["backends"][0]["fell_back"], false);
     } else {
-        assert_eq!(status["backend"]["decision_transport"], "envelope");
-        assert_eq!(status["backend"]["structured_output"], "json_object");
-        assert_eq!(status["backend"]["fell_back"], true);
+        assert_eq!(status["backends"][0]["decision_transport"], "envelope");
+        assert_eq!(status["backends"][0]["structured_output"], "json_object");
+        assert_eq!(status["backends"][0]["fell_back"], true);
     }
 
     let (code, value) = env.json(&[
@@ -414,8 +414,8 @@ fn m4_structured_output_is_visible() {
     assert_eq!(code, 0, "{stdout}");
     assert!(stdout.contains("structured output: none"), "{stdout}");
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["structured_output"], "none");
-    assert_eq!(status["backend"]["fell_back"], true);
+    assert_eq!(status["backends"][0]["structured_output"], "none");
+    assert_eq!(status["backends"][0]["fell_back"], true);
 
     let env = Env::new(&format!(
         "kind = \"openai_compatible\"\nurl = {:?}\nmodel = \"test-model\"\nstructured_output = \"schema\"",
@@ -435,7 +435,7 @@ fn m4_structured_output_is_visible() {
     assert!(line.contains("structured_output"), "{line}");
     let (_, status) = env.json(&["status"]);
     assert!(
-        status["backend"]["error"]
+        status["backends"][0]["error"]
             .as_str()
             .unwrap()
             .contains("refuses json_schema"),
@@ -450,8 +450,8 @@ fn m4_structured_output_is_visible() {
         Env::new("kind = \"openai_compatible\"\nurl = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"");
     let (code, status) = env.json(&["status"]);
     assert_eq!(code, 0);
-    assert_eq!(status["backend"]["reachable"], false);
-    assert_eq!(status["backend"]["detail"], "transport");
+    assert_eq!(status["backends"][0]["reachable"], false);
+    assert_eq!(status["backends"][0]["detail"], "transport");
     // A creation that starts the task is refused, and nothing is created (external design 20).
     let (code, _, stderr) = env.run(&["run", GOAL, "--scope", scope.path().to_str().unwrap()]);
     assert_eq!(code, 1, "{stderr}");
@@ -527,9 +527,9 @@ fn m4_real_engine_repairs_the_defect() {
     let (_, status) = env.json(&["status"]);
     eprintln!(
         "status: {}",
-        serde_json::to_string_pretty(&status["backend"]).unwrap()
+        serde_json::to_string_pretty(&status["backends"][0]).unwrap()
     );
-    assert_eq!(status["backend"]["reachable"], true, "{status}");
+    assert_eq!(status["backends"][0]["reachable"], true, "{status}");
     let mut args = vec![
         "run",
         GOAL,
@@ -659,14 +659,14 @@ fn model_job_the_m4_task_ends_end_to_end_with_native_tool_calls() {
     let (_, status) = env.json(&["status"]);
     eprintln!(
         "status: {}",
-        serde_json::to_string_pretty(&status["backend"]).unwrap()
+        serde_json::to_string_pretty(&status["backends"][0]).unwrap()
     );
     assert_eq!(
-        status["backend"]["reachable"], true,
+        status["backends"][0]["reachable"], true,
         "the engine does not answer: {status}"
     );
     assert_eq!(
-        status["backend"]["model_listed"], true,
+        status["backends"][0]["model_listed"], true,
         "the engine does not list the model: {status}"
     );
     let check = completion_check();

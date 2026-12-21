@@ -64,7 +64,16 @@ impl World {
         let data = self.data().to_string_lossy().replace('\\', "\\\\");
         std::fs::write(
             &path,
-            format!("config_version = 2\n[runtime]\ndata_dir = \"{data}\"\n{extra}"),
+            format!(
+                "config_version = 2\n[runtime]\ndata_dir = \"{data}\"\n{extra}{}",
+                // The backend a task runs on is the one named `default` (a version-1 file had
+                // it unwritten): one, the fake backend, unless the file names its own.
+                if extra.contains("[backends") {
+                    ""
+                } else {
+                    "[backends.default]\n"
+                }
+            ),
         )
         .unwrap();
         path

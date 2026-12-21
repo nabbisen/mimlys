@@ -40,7 +40,7 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"fake\"\nscript = {:?}\n[logging]\nlevel = \"debug\"\n",
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\nkind = \"fake\"\nscript = {:?}\n[logging]\nlevel = \"debug\"\n",
                 dir.path().join("data").to_string_lossy(),
                 script.to_string_lossy()
             ),

@@ -36,7 +36,7 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n",
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\n",
                 data.to_string_lossy()
             ),
         )

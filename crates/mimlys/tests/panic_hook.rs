@@ -54,7 +54,7 @@ fn req_sec_011_the_hook_redacts_and_bounds_a_panic_after_the_configuration_loade
     std::fs::write(
         &config,
         format!(
-            "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\napi_key = \"env:MIMLYS_TEST_KEY\"\n",
+            "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\napi_key = \"env:MIMLYS_TEST_KEY\"\n",
             dir.path().join("data").to_string_lossy()
         ),
     )

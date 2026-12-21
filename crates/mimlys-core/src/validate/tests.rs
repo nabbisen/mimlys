@@ -217,7 +217,7 @@ fn ed_6_3_hooks() {
         fn check(&self, _t: &ToolDefinition, _a: &Map<String, Value>) -> Result<(), Denial> {
             Err(Denial::grant(
                 DeniedReason::GrantMissing,
-                crate::grant::GrantKindWord::Tool
+                crate::grant::GrantKindWord::Tool,
             ))
         }
     }

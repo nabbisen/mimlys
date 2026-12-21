@@ -57,10 +57,10 @@ impl Env {
             .map(|t| format!("{t:?}"))
             .collect();
         let text = format!(
-            r#"config_version = 1
+            r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [policy.ceiling]
@@ -2050,7 +2050,7 @@ fn m5_configuration_and_check() {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n{bad}",
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n{bad}",
                 data.path().join("d").to_string_lossy()
             ),
         )
@@ -2101,10 +2101,10 @@ fn m5_real_rypsok() {
     std::fs::write(
         &config,
         format!(
-            r#"config_version = 1
+            r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [policy.profiles.workspace]

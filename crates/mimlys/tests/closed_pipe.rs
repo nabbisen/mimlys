@@ -62,8 +62,13 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n{extra}",
-                data.to_string_lossy()
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n{extra}{}",
+                data.to_string_lossy(),
+                if extra.contains("[backends") {
+                    ""
+                } else {
+                    "[backends.default]\n"
+                }
             ),
         )
         .unwrap();

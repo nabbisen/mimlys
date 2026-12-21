@@ -21,28 +21,21 @@ fn load(text: &str) -> Result<Config, ConfigError> {
     Ok(config)
 }
 
-// ---- REQ-CFG-007: version 1 and version 2 ----
+// ---- REQ-CFG-007: the version-2 form ----
 
-/// REQ-CFG-007: a version-1 file is read with its `[backend]` as `backends.default`, and the
-/// configuration it makes is the version-2 form: the same value as the file written in
-/// version 2, and what `check` prints reads back as itself.
+/// REQ-CFG-007: one `[backends.default]` is the backend a task runs on, and what `check` prints
+/// reads back as the same value. (A version-1 file is refused, tested once through the program:
+/// `tests/backends_table.rs`.)
 #[test]
-fn req_cfg_007_a_version_1_file_is_the_backend_named_default() {
-    let one = "config_version = 1\n[backend]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\nmax_tokens = 2048\ncontext_chars = 12000\ntemperature = 0.2\n";
-    let (config, deprecations) = Config::parse_noting(one).unwrap();
-    assert_eq!(deprecations, [crate::config::Deprecation::ConfigVersion1]);
+fn req_cfg_007_one_backend_named_default_reads_back_as_printed() {
+    let two = "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\nmax_tokens = 2048\ncontext_chars = 12000\ntemperature = 0.2\n";
+    let config = Config::parse(two).unwrap();
     assert_eq!(config.config_version, 2);
     assert_eq!(config.backend_names(), ["default"]);
     let default = config.default_backend().unwrap();
     assert_eq!(default.model.as_deref(), Some("m"));
     assert_eq!(default.max_tokens, 2048);
     config.validate().unwrap();
-
-    let two = "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\nmax_tokens = 2048\ncontext_chars = 12000\ntemperature = 0.2\n";
-    let (same, none) = Config::parse_noting(two).unwrap();
-    assert!(none.is_empty(), "version 2 has nothing deprecated");
-    assert_eq!(same, config, "the two spellings are one configuration");
-    // What `check` prints is the version-2 form, and reads back as the same value.
     let printed = config.to_toml();
     assert!(printed.contains("config_version = 2"), "{printed}");
     assert!(printed.contains("[backends.default]"), "{printed}");
@@ -50,61 +43,19 @@ fn req_cfg_007_a_version_1_file_is_the_backend_named_default() {
     assert_eq!(Config::parse(&printed).unwrap(), config);
 }
 
-/// REQ-CFG-007: a version-1 file with no `[backend]` had the default section, the fake backend:
-/// it is `backends.default` too, so a 0.12 configuration of any shape loads as it did.
+/// REQ-CFG-007: an empty `[backends]` table of a version-2 file is not a refusal (it names no
+/// backend, and no command that runs a step runs); `[backend]` is the form of version 1 and is
+/// refused naming the form it needs.
 #[test]
-fn req_cfg_007_a_version_1_file_without_a_backend_has_the_default_one() {
-    let config = Config::parse("config_version = 1\n[runtime]\nadmission_slots = 3\n").unwrap();
-    assert_eq!(config.backend_names(), ["default"]);
-    assert_eq!(
-        config.default_backend().unwrap(),
-        &BackendSection::default()
-    );
-    config.validate().unwrap();
-}
-
-/// REQ-CFG-007: the mix is the header, not the entries: a version-1 file with an empty
-/// `[backends]` table is refused as one with an entry is, however the empty table is written, and
-/// it is found from the parsed table, not from the typed section (an empty table reads as no
-/// entry there). A version-2 file with an empty `[backends]` is not a mix (it names no backend,
-/// and no command that runs a step runs), and a version-1 file without the key is read as ever.
-#[test]
-fn req_cfg_007_an_empty_backends_header_in_a_version_1_file_is_the_mix() {
-    for text in [
-        "config_version = 1\n[backends]\n",
-        "config_version = 1\n[backend]\nkind = \"fake\"\n[backends]\n",
-        "config_version = 1\nbackends = {}\n",
-        "config_version = 1\n[runtime]\nadmission_slots = 2\n[backends]\n[policy]\n",
-    ] {
-        let err = Config::parse(text).unwrap_err();
-        assert_eq!(err.key, "backends", "{text:?}: {err}");
-        assert!(err.reason.contains("config_version 2"), "{text:?}: {err}");
-        assert!(err.reason.contains("config_version = 2"), "{text:?}: {err}");
-    }
-    // Not the mix: version 2 with the empty table (no `default`, said by the commands that need
-    // one), version 1 without the key.
+fn req_cfg_007_a_version_2_file_with_backend_is_refused_naming_the_form_it_needs() {
     let none = Config::parse("config_version = 2\n[backends]\n").unwrap();
     assert!(none.backend_names().is_empty());
     assert!(none.default_backend().is_err());
-    assert!(Config::parse("config_version = 1\n[backend]\nkind = \"fake\"\n").is_ok());
-    // The reverse is already refused by the same rule, in the same words.
-    assert!(Config::parse("config_version = 2\n[backend]\n").is_err());
-}
 
-/// REQ-CFG-007: a version-2 file with `[backend]`, and a version-1 file with `[backends]`, are
-/// refused, each naming the version that form needs.
-#[test]
-fn req_cfg_007_each_refused_mix_names_the_version() {
     let err = Config::parse("config_version = 2\n[backend]\nkind = \"fake\"\n").unwrap_err();
     assert_eq!(err.key, "backend");
     assert!(err.reason.contains("config_version 1"), "{err}");
     assert!(err.reason.contains("[backends.default]"), "{err}");
-
-    let err =
-        Config::parse("config_version = 1\n[backends.default]\nkind = \"fake\"\n").unwrap_err();
-    assert_eq!(err.key, "backends");
-    assert!(err.reason.contains("config_version 2"), "{err}");
-    assert!(err.reason.contains("config_version = 2"), "{err}");
 }
 
 /// REQ-CFG-007: the name of a backend is lowercase ASCII, digits, `_` and `-`, at most 32
@@ -348,11 +299,11 @@ fn req_sec_010_every_entry_is_checked() {
     assert_eq!(err.key, "backends.lan.locality");
 }
 
-/// REQ-SEC-010 (the same rule, from a version-1 file): a 0.12 configuration that declared a LAN
-/// URL `local` stops loading and says why; naming the entry as the version-2 form.
+/// REQ-SEC-010 (the same rule, for the entry named `default`): a LAN URL declared `local` stops
+/// loading and says why, naming the entry.
 #[test]
-fn req_sec_010_a_version_1_file_with_a_lan_url_declared_local_stops_loading() {
-    let text = "config_version = 1\n[backend]\nkind = \"openai_compatible\"\nurl = \"http://192.168.1.20:8080/v1\"\nmodel = \"m\"\n";
+fn req_sec_010_a_default_entry_with_a_lan_url_declared_local_stops_loading() {
+    let text = "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://192.168.1.20:8080/v1\"\nmodel = \"m\"\n";
     let err = load(text).unwrap_err();
     assert_eq!(err.key, "backends.default.locality");
     assert!(err.reason.contains("192.168.1.20"), "{err}");
@@ -428,13 +379,12 @@ fn req_cfg_007_entries_on_one_endpoint_agreeing_are_one_gate() {
         with_limit("small", "http://127.0.0.1:11434/v1", 2),
         with_limit("other", "http://127.0.0.1:8080/v1", 2),
     ));
-    let (config, _) = Config::parse_noting(&text).unwrap();
+    let config = Config::parse(&text).unwrap();
     config.validate().unwrap();
     let loaded = Loaded {
         config,
         path: None,
         secrets: vec![],
-        deprecations: vec![],
     };
     let endpoint = |name: &str| Backend::make(&loaded, name, None).unwrap().endpoint();
     assert!(endpoint("big").is_some());
@@ -445,7 +395,6 @@ fn req_cfg_007_entries_on_one_endpoint_agreeing_are_one_gate() {
         config: Config::default(),
         path: None,
         secrets: vec![],
-        deprecations: vec![],
     };
     assert_eq!(Backend::make_default(&fake, None).unwrap().endpoint(), None);
 }
@@ -462,7 +411,6 @@ fn req_cfg_007_make_default_is_default_or_absent() {
         config: load(&text).unwrap(),
         path: None,
         secrets: vec![],
-        deprecations: vec![],
     };
     let made = Backend::make_default(&loaded, None).unwrap();
     assert_eq!(made.name, "default");
@@ -485,7 +433,6 @@ fn req_cfg_007_make_default_is_default_or_absent() {
         config: load(&v2("")).unwrap(),
         path: None,
         secrets: vec![],
-        deprecations: vec![],
     };
     let absent = Backend::make_default(&none, None).unwrap();
     assert_eq!(absent.adapter.describe().kind, "none");
@@ -503,7 +450,6 @@ fn req_cli_010_a_backend_without_a_usable_script_is_invalid_request() {
         config: Config::default(),
         path: None,
         secrets: vec![],
-        deprecations: vec![],
     };
     let error = Backend::make_default(&defaults, None)
         .unwrap()
@@ -519,7 +465,6 @@ fn req_cli_010_a_backend_without_a_usable_script_is_invalid_request() {
         config: load(&v2("[backends.default]\nkind = \"fake\"\n")).unwrap(),
         path: Some(std::path::PathBuf::from("/x/mimlys.toml")),
         secrets: vec![],
-        deprecations: vec![],
     };
     let error = Backend::make_default(&file, None)
         .unwrap()
@@ -535,7 +480,6 @@ fn req_cli_010_a_backend_without_a_usable_script_is_invalid_request() {
         .unwrap(),
         path: None,
         secrets: vec![],
-        deprecations: vec![],
     };
     let error = Backend::make(&missing, "default", None).err().unwrap();
     assert_eq!(error.kind(), "invalid_request");

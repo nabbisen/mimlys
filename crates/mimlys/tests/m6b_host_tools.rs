@@ -83,10 +83,10 @@ impl Env {
         let script_path = data.path().join("script.json");
         std::fs::write(&script_path, serde_json::to_string(script).unwrap()).unwrap();
         let text = format!(
-            r#"config_version = 1
+            r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [logging]
@@ -872,10 +872,10 @@ fn m6b_demonstration_cargo_test_offline() {
     std::fs::write(
         &config,
         format!(
-            r#"config_version = 1
+            r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [logging]

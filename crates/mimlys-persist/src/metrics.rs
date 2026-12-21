@@ -91,10 +91,14 @@ pub fn metrics(
                     // REQ-OBS-008: denials by reason and by grant kind.
                     if *code == RejectionCode::Denied {
                         if let Some(reason) = reason {
-                            *m.denials_by_reason.entry(reason.as_str().to_owned()).or_default() += 1;
+                            *m.denials_by_reason
+                                .entry(reason.as_str().to_owned())
+                                .or_default() += 1;
                         }
                         if let Some(kind) = grant_kind {
-                            *m.denials_by_grant_kind.entry(kind.as_str().to_owned()).or_default() += 1;
+                            *m.denials_by_grant_kind
+                                .entry(kind.as_str().to_owned())
+                                .or_default() += 1;
                         }
                     }
                 }
@@ -124,7 +128,9 @@ pub fn metrics(
                     *m.plan_approvals_by_decision.entry(name).or_default() += 1;
                 }
                 Event::ActionFinished { status, .. } => {
-                    *m.actions_by_status.entry(status.as_str().to_owned()).or_default() += 1
+                    *m.actions_by_status
+                        .entry(status.as_str().to_owned())
+                        .or_default() += 1
                 }
                 // REQ-OBS-009: the waits for a slot that ended in an admission.
                 Event::TaskAdmissionChanged {

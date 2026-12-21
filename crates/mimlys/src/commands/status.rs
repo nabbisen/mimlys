@@ -15,10 +15,6 @@ struct Status<'a> {
     headline: serde_json::Value,
     #[serde(flatten)]
     runtime: &'a mimlys_core::runtime::RuntimeStatus,
-    /// The backend a task runs on, the entry named `default`: what `backends` holds for it, as
-    /// it was before several backends; `null` when no backend is named `default`. **Deprecated**
-    /// (RFC 015, Amendment 1): kept until the release that prepares 1.0; read `backends`.
-    backend: Option<BackendView>,
     /// Which mode is in force: `embedded`, or `served` by a daemon (REQ-ARCH-009, from 0.14).
     mode: &'static str,
     /// The daemon, when served: its process, version, socket and uptime.
@@ -321,8 +317,9 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     let activity = app.reader.activity()?;
     let mut status = mimlys_core::runtime::RuntimeStatus {
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        // Shown through `backend` and `backends`; this field of the runtime's own status is
-        // emptied (the object is flattened into this one).
+        // Shown through `backends`; this field of the runtime's own status is emptied, and an
+        // emptied one is not serialized (the object is flattened into this one, and has no
+        // `backend` key from 0.16).
         backend: mimlys_core::spi::BackendDescriptor {
             kind: String::new(),
             model: None,
@@ -555,7 +552,6 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     out.value(&Status {
         headline: headline.fields(),
         runtime: &status,
-        backend: backend_view,
         backends: views,
         effort,
         mode: mode_word(daemon.is_some(), daemon_silent),

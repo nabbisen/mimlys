@@ -247,11 +247,11 @@ fn shipped_keys_and_what_a_file_replaces() {
     assert_eq!(levels.deep.steps, None);
 }
 
-/// REQ-CFG-007: a valid configuration of 0.12 (version 1, one `[backend]`) loads unchanged: no
-/// effort section, no `effort_max`, the shipped levels, and the policy it always had.
+/// REQ-CFG-007: a valid configuration with one `[backends.default]` and no effort section loads
+/// unchanged: no `effort_max`, the shipped levels, and the policy it always had.
 #[test]
 fn a_configuration_of_0_12_loads_unchanged() {
-    let text = "config_version = 1\n[backend]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\n[policy.profiles.workspace]\nsteps = 30\n";
+    let text = "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\n[policy.profiles.workspace]\nsteps = 30\n";
     let loaded = Config::parse(text).unwrap();
     loaded.validate().unwrap();
     assert!(loaded.effort.is_empty());

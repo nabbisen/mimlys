@@ -32,7 +32,7 @@ impl Env {
         std::fs::create_dir_all(scope.join("src")).unwrap();
         std::fs::write(scope.join("src/lib.rs"), "fn a() {}\n").unwrap();
         let config = format!(
-            "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"fake\"\nscript = {:?}\n",
+            "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
             dir.path().join("data").to_string_lossy(),
             script(script_name).to_string_lossy()
         );

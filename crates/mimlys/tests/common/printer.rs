@@ -151,7 +151,7 @@ pub fn mimlys_command(data: &Path, args: &[&str]) -> Command {
     std::fs::write(
         &config,
         format!(
-            "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"fake\"\n",
+            "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\nkind = \"fake\"\n",
             data.to_string_lossy()
         ),
     )

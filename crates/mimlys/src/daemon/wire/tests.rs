@@ -223,8 +223,8 @@ fn req_sec_016_a_secret_is_compared_by_a_keyed_hash_and_never_sent() {
 fn ed_19_5_the_configuration_hash_is_of_the_files_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (dir.path().join("a.toml"), dir.path().join("b.toml"));
-    std::fs::write(&a, "config_version = 1\n").unwrap();
-    std::fs::write(&b, "config_version = 1\n# a comment\n").unwrap();
+    std::fs::write(&a, "config_version = 2\n").unwrap();
+    std::fs::write(&b, "config_version = 2\n# a comment\n").unwrap();
     let hash = |p: Option<&std::path::Path>| config_hash(p);
     assert_eq!(hash(Some(&a)), hash(Some(&a)));
     assert_ne!(hash(Some(&a)), hash(Some(&b)));

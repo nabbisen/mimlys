@@ -107,7 +107,7 @@ fn req_conf_011_a_command_beside_the_worker_is_refused_until_its_directory_is_de
         "the probe tool is beside the worker"
     );
     let base = format!(
-        "config_version = 1\n[runtime]\ndata_dir = {:?}\n[host_tools.beside]\ncommand = {:?}\neffect = \"workspace_write\"\ntimeout_ms = 10000\n",
+        "config_version = 2\n[runtime]\ndata_dir = {:?}\n[host_tools.beside]\ncommand = {:?}\neffect = \"workspace_write\"\ntimeout_ms = 10000\n",
         data.to_string_lossy(),
         tool.to_string_lossy(),
     );

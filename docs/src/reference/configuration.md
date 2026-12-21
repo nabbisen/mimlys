@@ -11,8 +11,9 @@ needs a model names it too, with the step that gives it one.
 
 Rules (REQ-CFG-001 … 005):
 
-- `config_version = 2` is required. A file with `config_version = 1` is still read, through 0.14
-  (see [Several backends](#several-backends)); the release that prepares 1.0 stops reading it.
+- `config_version = 2` is required. A file with `config_version = 1` is no longer read (from
+  0.16): it is refused with one message that names the two edits that convert it (see
+  [Several backends](#several-backends)).
 - An unknown key anywhere stops the process at startup with exit code 1 and
   names the key.
 - Secrets are references, `env:NAME` or `file:PATH`; an inline value is refused.
@@ -208,15 +209,13 @@ model = "qwen2.5:3b-instruct"
   host and a user name do not make another. `localhost` and `127.0.0.1` are two
   URLs to mimlys, which does not resolve names.
 - **`status` shows each of them**: whether it answers, whether its model is listed and in memory, the transport in force, the engine's context against what a request needs, and the last fitness probe with its date. The backends are probed at once, so `status` takes no longer with three than with one (the limit is five seconds for all of them). One that cannot be used as configured (`structured_output = "schema"` against a server that refuses a schema, a `fake` script that cannot be read) is said on its own line, `cannot be used: <the reason>`, and the others are shown all the same; `status` still ends with exit code 0. See [`status`](./cli.md).
-- **Version 1.** A file with `config_version = 1` has one `[backend]`, which is
-  read as `[backends.default]`. It loads and runs as before; `check` says once
-  that the form is deprecated and prints the configuration in version 2. It is
-  read through 0.14. Mixing the forms is refused, naming the version each needs:
-  `[backend]` under `config_version = 2`, or `[backends]` under
-  `config_version = 1` (an empty `[backends]` header too: the header is the mix).
-  To move a file, set `config_version = 2` and write
-  `[backends.default]` where `[backend]` was. Messages name keys in the version-2
-  form (`backends.default.timeout_ms`).
+- **Version 1.** A file with `config_version = 1` (one `[backend]`) was read through 0.15, as
+  `[backends.default]`. From 0.16 it is refused, whatever else it holds, with one message
+  (`invalid_request`, exit code 1; `status` says `configuration_invalid` with the same error):
+  `config_version = 1 is no longer read: set config_version = 2 and rename [backend] to
+  [backends.default]`. To move a file, make those two edits. `[backend]` under
+  `config_version = 2` is refused too, naming the form it needs. Messages name keys in the
+  version-2 form (`backends.default.timeout_ms`).
 
 ## Effort levels
 

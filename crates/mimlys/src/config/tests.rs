@@ -44,24 +44,27 @@ fn req_ws_001_default_data_dir_is_not_temporary() {
 /// REQ-CFG-001: an unknown key is refused by name, at every level.
 #[test]
 fn req_cfg_001_unknown_keys_named() {
-    let err = Config::parse("config_version = 1\nspeed = 3\n").unwrap_err();
+    let err = Config::parse("config_version = 2\nspeed = 3\n").unwrap_err();
     assert!(err.reason.contains("speed"), "{err}");
     let err =
-        Config::parse("config_version = 1\n[backend]\nkind = \"fake\"\ncolour = 1\n").unwrap_err();
+        Config::parse("config_version = 2\n[backends.default]\nkind = \"fake\"\ncolour = 1\n")
+            .unwrap_err();
     assert!(err.reason.contains("colour"), "{err}");
     let err =
-        Config::parse("config_version = 1\n[policy.profiles.workspace]\nstep = 3\n").unwrap_err();
+        Config::parse("config_version = 2\n[policy.profiles.workspace]\nstep = 3\n").unwrap_err();
     assert!(err.reason.contains("step"), "{err}");
 }
 
-/// REQ-CFG-001, REQ-CFG-007: the version must be 2, or 1 (read through 0.14); another is refused
-/// naming both; `config_version` is required.
+/// REQ-CFG-001, REQ-CFG-007: the version must be 2; another is refused naming the one this release
+/// reads; `config_version` is required. (1 is refused with its own message, tested once, through
+/// the program: `backends_table`.)
 #[test]
 fn req_cfg_001_version() {
     for text in ["config_version = 0\n", "config_version = 3\n"] {
         let err = Config::parse(text).unwrap_err();
         assert_eq!(err.key, "config_version", "{text}");
-        assert!(err.reason.contains("reads 2, and 1 through 0.14"), "{err}");
+        assert!(err.reason.contains("this version reads 2"), "{err}");
+        assert!(!err.reason.contains("through"), "{err}");
     }
     assert!(
         Config::parse("[backends.default]\nkind = \"fake\"\n").is_err(),
@@ -82,7 +85,7 @@ fn req_cfg_001_version() {
 /// REQ-CFG-003: secrets by reference only; the key is named.
 #[test]
 fn req_cfg_003_secrets_by_reference() {
-    let inline = "config_version = 1\n[backend]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\napi_key = \"sk-abc\"\n";
+    let inline = "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\napi_key = \"sk-abc\"\n";
     let err = Config::parse(inline).unwrap_err();
     assert!(err.reason.contains("env:NAME"), "{err}");
     assert!(
@@ -107,17 +110,17 @@ fn req_cfg_003_secrets_by_reference() {
 /// REQ-CFG-001 / CLR-3: a value outside its range names the key and the range.
 #[test]
 fn req_cfg_001_ranges_stated() {
-    let c = Config::parse("config_version = 1\n[backend]\ntimeout_ms = 5\n").unwrap();
+    let c = Config::parse("config_version = 2\n[backends.default]\ntimeout_ms = 5\n").unwrap();
     let err = c.validate().unwrap_err();
     assert_eq!(err.key, "backends.default.timeout_ms");
     assert!(err.reason.contains("10000..=3600000"), "{err}");
     let c =
-        Config::parse("config_version = 1\n[policy.profiles.workspace]\nsteps = 5000\n").unwrap();
+        Config::parse("config_version = 2\n[policy.profiles.workspace]\nsteps = 5000\n").unwrap();
     let err = c.validate().unwrap_err();
     assert!(err.key.starts_with("policy.profiles.workspace"), "{err}");
-    let c = Config::parse("config_version = 1\n[workspace]\nmax_bytes = 1\n").unwrap();
+    let c = Config::parse("config_version = 2\n[workspace]\nmax_bytes = 1\n").unwrap();
     assert_eq!(c.validate().unwrap_err().key, "workspace.max_bytes");
-    let c = Config::parse("config_version = 1\n[logging]\nlevel = \"loud\"\n").unwrap();
+    let c = Config::parse("config_version = 2\n[logging]\nlevel = \"loud\"\n").unwrap();
     assert_eq!(c.validate().unwrap_err().key, "logging.level");
 }
 
@@ -139,25 +142,29 @@ fn req_sched_006_admission_slots_and_max_in_flight_are_checked_at_load() {
             "runtime.admission_slots",
         ),
         (
-            "[backend]\nmax_in_flight = 0\n",
+            "[backends.default]\nmax_in_flight = 0\n",
             "backends.default.max_in_flight",
         ),
         (
-            "[backend]\nmax_in_flight = 17\n",
+            "[backends.default]\nmax_in_flight = 17\n",
             "backends.default.max_in_flight",
         ),
     ] {
-        let c = Config::parse(&format!("config_version = 1\n{text}")).unwrap();
+        let c = Config::parse(&format!("config_version = 2\n{text}")).unwrap();
         let err = c.validate().unwrap_err();
         assert_eq!(err.key, key, "{text}");
         assert!(err.reason.contains("1..=16"), "{err}");
     }
     for (text, slots, width) in [
-        ("[runtime]\nadmission_slots = 1\n", 1, 1),
-        ("[runtime]\nadmission_slots = 16\n", 16, 1),
-        ("[backend]\nmax_in_flight = 16\n", 2, 16),
+        ("[runtime]\nadmission_slots = 1\n[backends.default]\n", 1, 1),
+        (
+            "[runtime]\nadmission_slots = 16\n[backends.default]\n",
+            16,
+            1,
+        ),
+        ("[backends.default]\nmax_in_flight = 16\n", 2, 16),
     ] {
-        let c = Config::parse(&format!("config_version = 1\n{text}")).unwrap();
+        let c = Config::parse(&format!("config_version = 2\n{text}")).unwrap();
         c.validate().unwrap();
         assert_eq!(
             (
@@ -174,7 +181,7 @@ fn req_sched_006_admission_slots_and_max_in_flight_are_checked_at_load() {
 /// unless `policy.remote_backend_allowed` is set.
 #[test]
 fn req_sec_010_remote_needs_permission() {
-    let text = "config_version = 1\n[backend]\nkind = \"openai_compatible\"\nurl = \"https://api\"\nmodel = \"m\"\nlocality = \"remote\"\n";
+    let text = "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"https://api\"\nmodel = \"m\"\nlocality = \"remote\"\n";
     let err = Config::parse(text).unwrap().validate().unwrap_err();
     assert_eq!(err.key, "backends.default.locality");
     let allowed = format!("{text}[policy]\nremote_backend_allowed = true\n");
@@ -185,7 +192,7 @@ fn req_sec_010_remote_needs_permission() {
 /// a new profile must list its tools; tools outside the ceiling are refused.
 #[test]
 fn req_cfg_004_policy_overlay() {
-    let text = "config_version = 1\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\nsteps = 10\n[policy.profiles.audit]\ntools = [\"read_file\"]\non_reject = \"halt\"\n";
+    let text = "config_version = 2\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\nsteps = 10\n[policy.profiles.audit]\ntools = [\"read_file\"]\non_reject = \"halt\"\n";
     let policy = Config::parse(text).unwrap().policy.resolve().unwrap();
     let ws = policy.profile("workspace").unwrap();
     assert_eq!(ws.approval_tools, ["write_file"]);
@@ -197,13 +204,13 @@ fn req_cfg_004_policy_overlay() {
     let audit = policy.profile("audit").unwrap();
     assert_eq!(audit.tools, ["read_file"]);
     assert_eq!(audit.on_reject, OnReject::Halt);
-    let err = Config::parse("config_version = 1\n[policy.profiles.audit]\nsteps = 3\n")
+    let err = Config::parse("config_version = 2\n[policy.profiles.audit]\nsteps = 3\n")
         .unwrap()
         .validate()
         .unwrap_err();
     assert_eq!(err.key, "policy.profiles.audit.tools");
     let err =
-        Config::parse("config_version = 1\n[policy.profiles.workspace]\ntools = [\"rm_rf\"]\n")
+        Config::parse("config_version = 2\n[policy.profiles.workspace]\ntools = [\"rm_rf\"]\n")
             .unwrap()
             .validate()
             .unwrap_err();
@@ -216,7 +223,7 @@ fn req_cfg_004_policy_overlay() {
 /// `mimlys check`: the printed configuration parses back to the same value.
 #[test]
 fn check_output_round_trips() {
-    let c = Config::parse("config_version = 1\n[runtime]\ndata_dir = \"/tmp/m\"\n[policy.profiles.workspace]\nsteps = 7\n").unwrap();
+    let c = Config::parse("config_version = 2\n[runtime]\ndata_dir = \"/tmp/m\"\n[policy.profiles.workspace]\nsteps = 7\n").unwrap();
     let again = Config::parse(&c.to_toml()).unwrap();
     assert_eq!(again, c);
 }
@@ -238,7 +245,7 @@ fn rfc_007_context_chars_and_short_secret() {
         mimlys_core::limits::LIM_C1_CONTEXT_CHARS
     );
     let err = Config::parse(
-        "config_version = 1\n[backend]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\ncontext_chars = 10\n",
+        "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\ncontext_chars = 10\n",
     )
     .unwrap()
     .validate()
@@ -251,7 +258,7 @@ fn rfc_007_context_chars_and_short_secret() {
     std::fs::write(&key, "short\n").unwrap();
     // A literal string: on Windows the path holds backslashes.
     let text = format!(
-        "config_version = 1\n[backend]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\napi_key = 'file:{}'\n",
+        "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\napi_key = 'file:{}'\n",
         key.display()
     );
     let err = Config::parse(&text).unwrap().resolve_secrets().unwrap_err();
@@ -277,7 +284,7 @@ fn rfc_008_temperature_and_external() {
     let policy = c.policy.resolve().unwrap();
     assert!(policy.profiles.values().all(|p| !p.external));
     let err = Config::parse(
-        "config_version = 1\n[backend]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\ntemperature = 2.5\n",
+        "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\ntemperature = 2.5\n",
     )
     .unwrap()
     .validate()
@@ -285,7 +292,7 @@ fn rfc_008_temperature_and_external() {
     assert_eq!(err.key, "backends.default.temperature");
     assert!(err.reason.contains("0.0–2.0"), "{err}");
     let c = Config::parse(
-        "config_version = 1\n[policy]\nremote_backend_allowed = true\n[policy.profiles.workspace]\nexternal = true\n[policy.profiles.open]\ntools = [\"read_file\"]\nexternal = true\n",
+        "config_version = 2\n[policy]\nremote_backend_allowed = true\n[policy.profiles.workspace]\nexternal = true\n[policy.profiles.open]\ntools = [\"read_file\"]\nexternal = true\n",
     )
     .unwrap();
     c.validate().unwrap();
@@ -297,7 +304,7 @@ fn rfc_008_temperature_and_external() {
 
 fn with_host_tool(body: &str) -> Config {
     Config::parse(&format!(
-        "config_version = 1\n[host_tools.tool]\ncommand = \"/bin/true\"\n{body}"
+        "config_version = 2\n[host_tools.tool]\ncommand = \"/bin/true\"\n{body}"
     ))
     .unwrap()
 }
@@ -339,7 +346,7 @@ fn req_conf_006_effect_and_network_must_agree() {
     // The effect vocabulary stays closed.
     assert!(
         Config::parse(
-            "config_version = 1\n[host_tools.t]\ncommand = \"x\"\neffect = \"host_write\"\n"
+            "config_version = 2\n[host_tools.t]\ncommand = \"x\"\neffect = \"host_write\"\n"
         )
         .is_err()
     );
@@ -432,7 +439,7 @@ fn req_conf_006_a_read_path_over_the_data_directory_is_refused_at_load() {
     std::fs::create_dir_all(root.path().join("toolchain/bin")).unwrap();
     let declare = |path: &Path| {
         Config::parse(&format!(
-            "config_version = 1\n[runtime]\ndata_dir = {data:?}\n[host_tools.tool]\ncommand = \"/bin/true\"\neffect = \"workspace_write\"\nread_paths = [{path:?}]\n",
+            "config_version = 2\n[runtime]\ndata_dir = {data:?}\n[host_tools.tool]\ncommand = \"/bin/true\"\neffect = \"workspace_write\"\nread_paths = [{path:?}]\n",
             data = data.to_string_lossy(),
             path = path.to_string_lossy(),
         ))
@@ -518,7 +525,7 @@ fn req_conf_006_a_link_to_a_directory_over_the_data_directory_is_refused() {
 fn req_ws_001_data_dir_in_temp_dir() {
     let with = |dir: &std::path::Path| {
         Config::parse(&format!(
-            "config_version = 1\n[runtime]\ndata_dir = {:?}\n",
+            "config_version = 2\n[runtime]\ndata_dir = {:?}\n",
             dir.to_string_lossy()
         ))
         .unwrap()
@@ -585,7 +592,7 @@ fn req_conf_011_command_that_links_out_of_the_read_paths_is_refused() {
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         Config::parse(&format!(
-            "config_version = 1\n[host_tools.tool]\ncommand = {command:?}\neffect = \"workspace_write\"\nread_paths = {paths:?}\n"
+            "config_version = 2\n[host_tools.tool]\ncommand = {command:?}\neffect = \"workspace_write\"\nread_paths = {paths:?}\n"
         ))
         .unwrap()
         .validate()
@@ -632,7 +639,7 @@ fn req_conf_006_command_that_resolves_to_a_batch_script_is_refused() {
     std::os::unix::fs::symlink(bin.join("real"), bin.join("plain")).unwrap();
     let declare = |command: &str| {
         Config::parse(&format!(
-            "config_version = 1\n[host_tools.tool]\ncommand = {command:?}\neffect = \"workspace_write\"\nread_paths = [{:?}]\n",
+            "config_version = 2\n[host_tools.tool]\ncommand = {command:?}\neffect = \"workspace_write\"\nread_paths = [{:?}]\n",
             bin.to_string_lossy()
         ))
         .unwrap()
@@ -690,7 +697,7 @@ fn req_cfg_001_lim_s4_the_maximum_is_16_mib() {
     assert_eq!(LIM_S4_OUTPUT_BYTES_RANGE, (64 * 1024, 16 * MIB));
     let with = |bytes: u64| {
         Config::parse(&format!(
-            "config_version = 1\n[sandbox]\noutput_bytes = {bytes}\n"
+            "config_version = 2\n[sandbox]\noutput_bytes = {bytes}\n"
         ))
         .unwrap()
         .validate()
@@ -715,14 +722,14 @@ fn req_cfg_001_lim_s4_the_maximum_is_16_mib() {
 /// and a value outside its range is refused with the key and the range.
 #[test]
 fn req_conf_013_cpu_share_is_read_and_checked() {
-    let shipped = Config::parse("config_version = 1\n").unwrap();
+    let shipped = Config::parse("config_version = 2\n").unwrap();
     assert_eq!(shipped.resolve_policy().unwrap().ceiling.cpu_share, 50);
-    let c = Config::parse("config_version = 1\n[policy.ceiling]\ncpu_share = 100\n").unwrap();
+    let c = Config::parse("config_version = 2\n[policy.ceiling]\ncpu_share = 100\n").unwrap();
     c.validate().unwrap();
     assert_eq!(c.resolve_policy().unwrap().ceiling.cpu_share, 100);
     for bad in ["0", "101"] {
         let c = Config::parse(&format!(
-            "config_version = 1\n[policy.ceiling]\ncpu_share = {bad}\n"
+            "config_version = 2\n[policy.ceiling]\ncpu_share = {bad}\n"
         ))
         .unwrap();
         let err = c.validate().unwrap_err();

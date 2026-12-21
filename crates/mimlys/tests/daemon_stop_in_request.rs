@@ -67,10 +67,10 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                r#"config_version = 1
+                r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [policy.profiles.workspace]

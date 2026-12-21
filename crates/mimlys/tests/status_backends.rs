@@ -219,8 +219,8 @@ fn req_mdl_010_status_probes_every_backend_at_once_and_says_each() {
         "{warnings:?}"
     );
 
-    // `backend` is the `default` entry's view, as it was before several backends; deprecated.
-    assert_eq!(status["backend"], *entry(&status, "default"));
+    // The `backend` key (the `default` entry's view, deprecated through 0.15) is gone.
+    assert!(status.get("backend").is_none(), "{status}");
 }
 
 /// REQ-MDL-010, LIM-M4: one backend that accepts the connection and never answers does not hold
@@ -342,16 +342,16 @@ fn req_mdl_010_status_shows_the_last_probe_of_each_backend() {
     assert!(line_of(&text, "default").contains("version 2, which this release does not read"));
 }
 
-/// REQ-MDL-010 (RFC 015 Amendment 1): `backend` is the `default` entry's view and `backends` has
-/// every entry; with no backend named `default`, `backend` is null, the line says so, and the
+/// REQ-MDL-010 (RFC 015 Amendment 1; from 0.16): `backends` has every entry and the status has no
+/// `backend` key, with or without a backend named `default`; with none, the line says so and the
 /// others are listed.
 #[test]
-fn req_mdl_010_backend_is_the_default_entry_and_null_without_one() {
+fn req_mdl_010_status_has_no_backend_key_with_or_without_a_default_entry() {
     let a = MockServer::start(silent(), vec![]);
     let b = MockServer::start(silent(), vec![]);
     let rig = Rig::new(&[("alpha", a.url(), ""), ("beta", b.url(), "")]);
     let (status, text) = rig.status();
-    assert_eq!(status["backend"], Value::Null);
+    assert!(status.get("backend").is_none(), "{status}");
     assert_eq!(status["backends"].as_array().unwrap().len(), 2);
     assert!(text.contains("no backend is named `default`"), "{text}");
     assert!(text.contains("`alpha`, `beta`"), "{text}");
@@ -427,7 +427,7 @@ fn req_mdl_010_one_backend_that_cannot_be_used_does_not_hide_the_others() {
         assert!(b.get("reachable").is_none(), "no findings for it: {b}");
         assert_eq!(b["last_probe"], Value::Null);
     }
-    assert_eq!(status["backend"], *entry(&status, "default"));
+    assert!(status.get("backend").is_none(), "{status}");
     // The rest of the status is there.
     assert!(
         text.contains("store:") || text.contains("data directory"),

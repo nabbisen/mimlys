@@ -269,9 +269,7 @@ fn req_sched_007_the_deadline_ends_the_wait_and_halts_as_a_deadline() {
         .into_iter()
         .filter(|e| e.task_id == Some(rig.task))
         .filter_map(|e| match e.event {
-            Event::TaskStateChanged { to, reason, .. } => {
-                Some((to.as_str().to_owned(), reason))
-            }
+            Event::TaskStateChanged { to, reason, .. } => Some((to.as_str().to_owned(), reason)),
             _ => None,
         })
         .next_back();

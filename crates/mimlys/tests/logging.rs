@@ -35,7 +35,7 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"openai_compatible\"\nurl = {:?}\nmodel = \"test-model\"\ndecision_transport = \"envelope\"\napi_key = \"env:MIMLYS_LOGGING_TEST_KEY\"\n[logging]\n{logging}\n",
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\nkind = \"openai_compatible\"\nurl = {:?}\nmodel = \"test-model\"\ndecision_transport = \"envelope\"\napi_key = \"env:MIMLYS_LOGGING_TEST_KEY\"\n[logging]\n{logging}\n",
                 dir.path().join("data").to_string_lossy(),
                 server.url()
             ),
@@ -374,7 +374,7 @@ impl Fake {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\nkind = \"fake\"\nscript = {:?}\n[logging]\nlevel = \"debug\"\n[policy.profiles.workspace]\ntools = [{BUILTIN}{profile_tools}]\n{extra}",
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\nkind = \"fake\"\nscript = {:?}\n[logging]\nlevel = \"debug\"\n[policy.profiles.workspace]\ntools = [{BUILTIN}{profile_tools}]\n{extra}",
                 dir.path().join("data").to_string_lossy(),
                 script_path.to_string_lossy(),
             ),

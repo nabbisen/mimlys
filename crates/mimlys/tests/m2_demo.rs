@@ -38,7 +38,7 @@ fn qjs() -> PathBuf {
                 std::fs::write(
                     &config,
                     format!(
-                        "config_version = 1\n[runtime]\ndata_dir = {:?}\n",
+                        "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\n",
                         data.to_string_lossy()
                     ),
                 )
@@ -424,7 +424,7 @@ fn m2_status_shows_tier_and_clauses() {
     std::fs::write(
         &config,
         format!(
-            "config_version = 1\n[runtime]\ndata_dir = {:?}\n",
+            "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\n",
             data.path().join("d").to_string_lossy()
         ),
     )

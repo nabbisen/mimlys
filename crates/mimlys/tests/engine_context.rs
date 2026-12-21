@@ -31,7 +31,7 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\n{backend}\n",
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\n{backend}\n",
                 data.path().join("data").to_string_lossy(),
             ),
         )
@@ -158,10 +158,13 @@ fn req_mdl_003_llama_cpp_props_context_is_shown() {
     let env = Env::new(&backend(&server, "auto"));
     let (code, status) = env.json(&["status"]);
     assert_eq!(code, 0, "{status}");
-    assert_eq!(status["backend"]["context_tokens"], 16_384);
-    assert_eq!(status["backend"]["context_engine"], "llama_cpp");
-    assert_eq!(status["backend"]["context_slots"], 1);
-    assert_eq!(status["backend"]["context_needed_tokens"], NEED_TOOL_CALLS);
+    assert_eq!(status["backends"][0]["context_tokens"], 16_384);
+    assert_eq!(status["backends"][0]["context_engine"], "llama_cpp");
+    assert_eq!(status["backends"][0]["context_slots"], 1);
+    assert_eq!(
+        status["backends"][0]["context_needed_tokens"],
+        NEED_TOOL_CALLS
+    );
     let (code, text, _) = env.run(&["status"]);
     assert_eq!(code, 0, "{text}");
     assert!(
@@ -190,9 +193,12 @@ fn req_mdl_003_ollama_reads_ps_before_show() {
     );
     let env = Env::new(&backend(&server, "auto"));
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["context_tokens"], 4096);
-    assert_eq!(status["backend"]["context_engine"], "ollama");
-    assert!(status["backend"].get("context_slots").is_none(), "{status}");
+    assert_eq!(status["backends"][0]["context_tokens"], 4096);
+    assert_eq!(status["backends"][0]["context_engine"], "ollama");
+    assert!(
+        status["backends"][0].get("context_slots").is_none(),
+        "{status}"
+    );
     let shown: Vec<_> = server
         .requests()
         .into_iter()
@@ -215,8 +221,8 @@ fn req_mdl_003_ollama_reads_ps_before_show() {
     );
     let env = Env::new(&backend(&server, "auto"));
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["context_tokens"], 16_384);
-    assert_eq!(status["backend"]["context_engine"], "ollama");
+    assert_eq!(status["backends"][0]["context_tokens"], 16_384);
+    assert_eq!(status["backends"][0]["context_engine"], "ollama");
     let (_, text, _) = env.run(&["status"]);
     assert!(
         text.contains(&format!(
@@ -244,9 +250,12 @@ fn req_mdl_003_ollama_without_num_ctx_and_not_loaded_is_unknown() {
     let env = Env::new(&backend(&server, "auto"));
     let (code, status) = env.json(&["status"]);
     assert_eq!(code, 0, "{status}");
-    assert_eq!(status["backend"]["context_tokens"], Value::Null);
-    assert_eq!(status["backend"]["context_engine"], "ollama");
-    assert_eq!(status["backend"]["context_needed_tokens"], NEED_TOOL_CALLS);
+    assert_eq!(status["backends"][0]["context_tokens"], Value::Null);
+    assert_eq!(status["backends"][0]["context_engine"], "ollama");
+    assert_eq!(
+        status["backends"][0]["context_needed_tokens"],
+        NEED_TOOL_CALLS
+    );
     let (_, text, _) = env.run(&["status"]);
     assert!(
         text.contains(&format!(
@@ -266,9 +275,12 @@ fn req_mdl_003_unreported_context_is_unknown() {
     let env = Env::new(&backend(&server, "auto"));
     let (code, status) = env.json(&["status"]);
     assert_eq!(code, 0, "{status}");
-    assert_eq!(status["backend"]["context_tokens"], Value::Null);
-    assert!(status["backend"].get("context_engine").is_none());
-    assert_eq!(status["backend"]["context_needed_tokens"], NEED_TOOL_CALLS);
+    assert_eq!(status["backends"][0]["context_tokens"], Value::Null);
+    assert!(status["backends"][0].get("context_engine").is_none());
+    assert_eq!(
+        status["backends"][0]["context_needed_tokens"],
+        NEED_TOOL_CALLS
+    );
     let (_, text, _) = env.run(&["status"]);
     assert!(
         text.contains(&format!("context: unknown (needs about {NEED_TOOL_CALLS})")),
@@ -287,8 +299,8 @@ fn req_mdl_003_unreported_context_is_unknown() {
     );
     let env = Env::new(&backend(&server, "auto"));
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["context_tokens"], Value::Null);
-    assert!(status["backend"].get("context_engine").is_none());
+    assert_eq!(status["backends"][0]["context_tokens"], Value::Null);
+    assert!(status["backends"][0].get("context_engine").is_none());
 }
 
 /// REQ-MDL-003: llama.cpp with a context below the need warns with one line
@@ -328,8 +340,8 @@ fn req_mdl_003_llama_cpp_slots_are_in_the_remedy() {
     let server = MockServer::start(llama_cpp(4096, 2), vec![]);
     let env = Env::new(&backend(&server, "auto"));
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["context_tokens"], 4096);
-    assert_eq!(status["backend"]["context_slots"], 2);
+    assert_eq!(status["backends"][0]["context_tokens"], 4096);
+    assert_eq!(status["backends"][0]["context_slots"], 2);
     let (code, text, _) = env.run(&["status"]);
     assert_eq!(code, 0, "{text}");
     let found = warnings(&text);
@@ -376,15 +388,21 @@ fn req_mdl_003_the_need_follows_the_transport() {
     let server = MockServer::start(llama_cpp(12_000, 1), vec![]);
     let env = Env::new(&backend(&server, "envelope"));
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["decision_transport"], "envelope");
-    assert_eq!(status["backend"]["context_needed_tokens"], NEED_ENVELOPE);
+    assert_eq!(status["backends"][0]["decision_transport"], "envelope");
+    assert_eq!(
+        status["backends"][0]["context_needed_tokens"],
+        NEED_ENVELOPE
+    );
     let (_, text, _) = env.run(&["status"]);
     assert!(!warned(&text), "{text}");
 
     let env = Env::new(&backend(&server, "tool_calls"));
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["decision_transport"], "tool_calls");
-    assert_eq!(status["backend"]["context_needed_tokens"], NEED_TOOL_CALLS);
+    assert_eq!(status["backends"][0]["decision_transport"], "tool_calls");
+    assert_eq!(
+        status["backends"][0]["context_needed_tokens"],
+        NEED_TOOL_CALLS
+    );
     let (code, text, _) = env.run(&["status"]);
     assert_eq!(code, 0, "{text}");
     assert!(warned(&text), "{text}");

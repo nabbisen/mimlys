@@ -51,10 +51,10 @@ impl Runtime {
         std::fs::write(
             &config,
             format!(
-                r#"config_version = 1
+                r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "openai_compatible"
 url = {url:?}
 model = "test-model"
@@ -399,7 +399,7 @@ fn req_sched_007_the_probe_of_status_takes_no_gate() {
     let (first, mut holding) = holder(registry.path(), &server, 1);
     let (code, status) = first.json(&["status"]);
     assert_eq!(code, 0);
-    assert_eq!(status["backend"]["reachable"], true, "{status}");
+    assert_eq!(status["backends"][0]["reachable"], true, "{status}");
     assert_eq!(
         gate_entries(registry.path(), mimlys::registry::State::Waiting),
         0

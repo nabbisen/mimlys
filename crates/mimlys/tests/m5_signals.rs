@@ -77,10 +77,10 @@ impl Env {
         let script_path = data.path().join("script.json");
         std::fs::write(&script_path, serde_json::to_string(&script).unwrap()).unwrap();
         let text = format!(
-            r#"config_version = 1
+            r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [policy.profiles.workspace]
@@ -605,10 +605,10 @@ impl Env {
         let script_path = data.path().join("script.json");
         std::fs::write(&script_path, serde_json::to_string(&script).unwrap()).unwrap();
         let text = format!(
-            r#"config_version = 1
+            r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [policy.profiles.workspace]
@@ -724,10 +724,10 @@ impl Env {
         let script_path = data.path().join("script.json");
         std::fs::write(&script_path, serde_json::to_string(&script).unwrap()).unwrap();
         let text = format!(
-            r#"config_version = 1
+            r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [policy.profiles.workspace]
@@ -1370,10 +1370,10 @@ fn revoking_env() -> Env {
     let script_path = data.path().join("script.json");
     std::fs::write(&script_path, serde_json::to_string(&script).unwrap()).unwrap();
     let text = format!(
-        r#"config_version = 1
+        r#"config_version = 2
 [runtime]
 data_dir = {data:?}
-[backend]
+[backends.default]
 kind = "fake"
 script = {script:?}
 [policy.profiles.workspace]

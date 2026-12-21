@@ -24,7 +24,7 @@ impl Env {
         std::fs::write(
             &config,
             format!(
-                "config_version = 1\n[runtime]\ndata_dir = {:?}\n[backend]\n{backend}\n",
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\n{backend}\n",
                 data.path().join("data").to_string_lossy(),
             ),
         )
@@ -89,9 +89,9 @@ fn req_mdl_009_status_shows_the_transport_in_force() {
     let env = Env::new(&backend(&accepting, "auto"));
     let (code, status) = env.json(&["status"]);
     assert_eq!(code, 0, "{status}");
-    assert_eq!(status["backend"]["decision_transport"], "tool_calls");
-    assert_eq!(status["backend"]["parallel_tool_calls"], true);
-    assert_eq!(status["backend"]["structured_output"], Value::Null);
+    assert_eq!(status["backends"][0]["decision_transport"], "tool_calls");
+    assert_eq!(status["backends"][0]["parallel_tool_calls"], true);
+    assert_eq!(status["backends"][0]["structured_output"], Value::Null);
     let (_, text, _) = env.run(&["status"]);
     assert!(text.contains("decision transport tool_calls"), "{text}");
     assert!(!text.contains("structured output"), "{text}");
@@ -100,12 +100,12 @@ fn req_mdl_009_status_shows_the_transport_in_force() {
     let refusing = MockServer::start(MockConfig::default(), vec![]);
     let env = Env::new(&backend(&refusing, "auto"));
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["decision_transport"], "envelope");
+    assert_eq!(status["backends"][0]["decision_transport"], "envelope");
     assert_eq!(
-        status["backend"]["transport_reason"],
+        status["backends"][0]["transport_reason"],
         "HTTP 500: tools param requires --jinja flag"
     );
-    assert!(status["backend"]["structured_output"].is_string());
+    assert!(status["backends"][0]["structured_output"].is_string());
     let (_, text, _) = env.run(&["status"]);
     assert!(
         text.contains("decision transport envelope (HTTP 500: tools param requires --jinja flag)"),
@@ -116,16 +116,16 @@ fn req_mdl_009_status_shows_the_transport_in_force() {
     // `envelope` configured: never asked.
     let env = Env::new(&backend(&accepting, "envelope"));
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["decision_transport"], "envelope");
+    assert_eq!(status["backends"][0]["decision_transport"], "envelope");
 
     // `tool_calls` configured and refused: unresolved, with the reason, no fallback.
     let env = Env::new(&backend(&refusing, "tool_calls"));
     let (code, status) = env.json(&["status"]);
     assert_eq!(code, 0, "{status}");
-    assert_eq!(status["backend"]["decision_transport"], Value::Null);
-    assert_eq!(status["backend"]["detail"], "tool_calls_refused");
+    assert_eq!(status["backends"][0]["decision_transport"], Value::Null);
+    assert_eq!(status["backends"][0]["detail"], "tool_calls_refused");
     assert_eq!(
-        status["backend"]["transport_reason"],
+        status["backends"][0]["transport_reason"],
         "HTTP 500: tools param requires --jinja flag"
     );
     let (_, text, _) = env.run(&["status"]);
@@ -290,7 +290,7 @@ fn req_mdl_009_status_names_the_tools_the_model_cannot_see() {
     std::fs::create_dir_all(env.data.path().join("data")).unwrap();
     let (code, status) = env.json(&["status"]);
     assert_eq!(code, 0, "{status}");
-    assert_eq!(status["backend"]["decision_transport"], "tool_calls");
+    assert_eq!(status["backends"][0]["decision_transport"], "tool_calls");
     assert_eq!(status["servers"][0]["state"], "running", "{status}");
     let unavailable = status["servers"][0]["unavailable"].as_array().unwrap();
     let entry = unavailable
@@ -313,7 +313,7 @@ fn req_mdl_009_status_names_the_tools_the_model_cannot_see() {
     // `status` starts the servers only once the data directory exists (REQ-PERS-013).
     std::fs::create_dir_all(env.data.path().join("data")).unwrap();
     let (_, status) = env.json(&["status"]);
-    assert_eq!(status["backend"]["decision_transport"], "envelope");
+    assert_eq!(status["backends"][0]["decision_transport"], "envelope");
     assert!(
         !names(&status, "unavailable").contains(&search),
         "no function names in the envelope transport: {status}"

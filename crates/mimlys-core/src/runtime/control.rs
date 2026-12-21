@@ -151,8 +151,8 @@ pub struct UnknownAction {
     pub effect: EffectKind,
 }
 
-/// A status whose backend descriptor was moved into a richer view (the
-/// CLI's `backend` object) serializes without it.
+/// A status whose backend descriptor was moved into a richer view (the CLI's `backends` list)
+/// serializes without it.
 fn backend_is_taken(backend: &crate::spi::BackendDescriptor) -> bool {
     backend.kind.is_empty()
 }

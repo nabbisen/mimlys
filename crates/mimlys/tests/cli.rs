@@ -21,8 +21,13 @@ impl Env {
         let data = tempfile::tempdir().unwrap();
         let config = data.path().join("config.toml");
         let text = format!(
-            "config_version = 1\n[runtime]\ndata_dir = {:?}\n{extra}",
-            data.path().join("data").to_string_lossy()
+            "config_version = 2\n[runtime]\ndata_dir = {:?}\n{extra}{}",
+            data.path().join("data").to_string_lossy(),
+            if extra.contains("[backends") {
+                ""
+            } else {
+                "[backends.default]\n"
+            }
         );
         std::fs::write(&config, text).unwrap();
         Self {
@@ -109,17 +114,13 @@ fn req_cfg_001_check_and_exit_codes() {
         stdout.contains("config_version = 2"),
         "check prints the version-2 form: {stdout}"
     );
-    assert_eq!(
-        stdout.matches("deprecated: config_version = 1").count(),
-        1,
-        "{stdout}"
-    );
+    assert!(!stdout.contains("deprecated"), "{stdout}");
     let (code, value) = env.json(&["check"]);
     assert_eq!(code, 0);
     assert_eq!(value["ok"], true);
     assert_eq!(value["config"]["backends"]["default"]["kind"], "fake");
 
-    let bad = Env::new("[backend]\nkind = \"fake\"\ncolour = \"blue\"\n");
+    let bad = Env::new("[backends.default]\nkind = \"fake\"\ncolour = \"blue\"\n");
     let (code, _, stderr) = bad.run(&["check"], "");
     assert_eq!(code, 1);
     assert!(stderr.contains("colour"), "{stderr}");
@@ -175,7 +176,7 @@ fn req_cli_004_json_and_task_control() {
     let empty = scope.path().join("empty.json");
     std::fs::write(&empty, "[]").unwrap();
     let env = Env::new(&format!(
-        "[backend]\nkind = \"fake\"\nscript = {:?}\n",
+        "[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
         empty.to_string_lossy()
     ));
     let (code, value) = env.json(&[
@@ -227,10 +228,10 @@ fn req_cli_004_json_and_task_control() {
     let tier = status["tier"].as_str().unwrap();
     assert!(tier == "core" || tier == "full", "{tier}");
     assert!(status["clauses"]["filesystem"]["state"].is_string());
-    assert_eq!(status["backend"]["kind"], "fake");
-    assert_eq!(status["backend"]["locality"], "local");
-    assert_eq!(status["backend"]["reachable"], true);
-    assert_eq!(status["backend"]["structured_output"], "none");
+    assert_eq!(status["backends"][0]["kind"], "fake");
+    assert_eq!(status["backends"][0]["locality"], "local");
+    assert_eq!(status["backends"][0]["reachable"], true);
+    assert_eq!(status["backends"][0]["structured_output"], "none");
     assert!(status.get("backend_kind").is_none());
     assert!(status.get("backend_locality").is_none());
     assert!(status["data_dir"].as_str().unwrap().ends_with("data"));
@@ -256,7 +257,7 @@ fn req_cli_004_json_and_task_control() {
 #[test]
 fn req_cli_003_run_waits_without_a_terminal() {
     let env = Env::new(&format!(
-        "[backend]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n",
+        "[backends.default]\nkind = \"fake\"\nscript = {:?}\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n",
         demo_script()
     ));
     let scope = scope();
@@ -589,7 +590,7 @@ fn req_sec_003_a_persistence_error_runs_nothing() {
     )
     .unwrap();
     let config = format!(
-        "[backend]\nkind = \"fake\"\nscript = {:?}\n",
+        "[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
         script.to_string_lossy()
     );
     let scope = scope();
@@ -733,7 +734,7 @@ fn req_ws_001_a_data_directory_in_the_temporary_directory_is_warned_about_not_re
     std::fs::write(
         &config,
         format!(
-            "config_version = 1\n[runtime]\ndata_dir = {:?}\n",
+            "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\n",
             outside.to_string_lossy()
         ),
     )

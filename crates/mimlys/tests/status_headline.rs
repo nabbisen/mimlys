@@ -123,12 +123,12 @@ fn req_cli_010_a_fake_backend_with_its_script_is_ready() {
     assert_eq!(status["ready"], true, "{status}");
     assert!(status.get("reason").is_none(), "{status}");
     assert!(status["next"].as_str().unwrap().contains("mimlys run"));
-    // The fields the 0.14 status had are still there.
-    for key in [
-        "backend", "backends", "mode", "store", "version", "data_dir",
-    ] {
+    // The fields the 0.14 status had are still there, but `backend`, removed in 0.16 (read
+    // `backends`, `default` first).
+    for key in ["backends", "mode", "store", "version", "data_dir"] {
         assert!(status.get(key).is_some(), "{key} in {status}");
     }
+    assert!(status.get("backend").is_none(), "{status}");
 }
 
 /// REQ-CLI-010: a backend on a closed loopback port is `backend_unavailable`, and the headline

@@ -491,14 +491,14 @@ fn req_sec_010_a_task_whose_level_backend_turned_remote_halts_policy() {
     assert_eq!(decisions(&default_engine), 0);
 }
 
-/// REQ-TASK-013: a valid configuration of 0.12 (version 1, one `[backend]`, no level) runs at
+/// REQ-TASK-013: a valid configuration with one `[backends.default]` and no level runs at
 /// `standard` exactly as before: the same requests, byte for byte, with the flag and without it.
 #[test]
 fn req_task_013_a_configuration_of_0_12_runs_at_standard_as_before() {
     let requests = |flag: &[&str]| {
         let server = engine();
         let env = Env::new(&format!(
-            "config_version = 1\n[runtime]\ndata_dir = \"@DATA@\"\n[backend]\nkind = \"openai_compatible\"\nurl = {:?}\nmodel = \"small\"\n",
+            "config_version = 2\n[runtime]\ndata_dir = \"@DATA@\"\n[backends.default]\nkind = \"openai_compatible\"\nurl = {:?}\nmodel = \"small\"\n",
             server.url()
         ));
         let scope = scope();

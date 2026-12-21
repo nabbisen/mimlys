@@ -1375,10 +1375,9 @@ pub fn start_refused(backend: &str, profile: &str) -> String {
 pub fn completion_check_refused() -> String {
     "the completion check was refused, so the task was halted `policy`: the policy does not allow the check's tool with its arguments (or it would need your approval, which a check never gets); change the check or the policy, then resume the task".to_owned()
 }
-/// `check`: the file is `config_version = 1` (REQ-CFG-007, REQ-MAIN-001): read now, through 0.14.
-pub fn config_version_1_deprecated() -> &'static str {
-    "deprecated: config_version = 1 is read through 0.14: its [backend] is read as [backends.default]; write it as config_version = 2 with [backends.default] in place of [backend] (the configuration below is that form; keys in messages are named by it)"
-}
+/// A file that says `config_version = 1` is refused (REQ-CFG-007; from 0.16): the one message, which
+/// names the two edits that convert it. `invalid_request`, exit code 1, whatever else the file holds.
+pub const CONFIG_VERSION_1_REFUSED: &str = "config_version = 1 is no longer read: set config_version = 2 and rename [backend] to [backends.default]";
 /// `check`: an external tool admitted without a declaration.
 pub fn ceiling_undeclared_warning(tool: &str) -> String {
     format!(

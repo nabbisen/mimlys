@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The backend a task runs on until a level names another (RFC 015, Amendment 1): the entry named
-/// `default`, which a version-1 file's `[backend]` is.
+/// `default`.
 pub const DEFAULT: &str = "default";
 
 /// The longest backend name, in characters.
@@ -260,8 +260,8 @@ impl Config {
         })
     }
 
-    /// The backend a task runs on: the one named [`DEFAULT`], which a version-1 file's `[backend]`
-    /// is. A configuration without it has none: the error says so and lists the configured ones.
+    /// The backend a task runs on: the one named [`DEFAULT`]. A configuration without it has
+    /// none: the error says so and lists the configured ones.
     pub fn default_backend(&self) -> Result<&BackendSection, ConfigError> {
         self.backend(DEFAULT)
     }

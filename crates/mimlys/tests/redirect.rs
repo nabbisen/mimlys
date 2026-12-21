@@ -158,7 +158,6 @@ fn req_sec_010_status_names_the_host_of_a_redirect() {
     assert_eq!(entry["name"], "default");
     assert_eq!(entry["reachable"], false);
     assert_eq!(entry["detail"], "redirect:localhost");
-    assert_eq!(value["backend"]["detail"], "redirect:localhost");
     assert!(
         second.requests().is_empty(),
         "the redirect was followed: {:?}",

@@ -1,7 +1,7 @@
 //! Configuration (external design §19.1; REQ-CFG-001 … REQ-CFG-005).
 //!
-//! One TOML file with `config_version = 2` (1 is read through 0.14: its
-//! `[backend]` is `backends.default`, REQ-CFG-007). Every section refuses unknown
+//! One TOML file with `config_version = 2` (1 is no longer read, from 0.16: the file is refused,
+//! naming the two edits that convert it, REQ-CFG-007). Every section refuses unknown
 //! keys; secrets are references (`env:NAME`, `file:PATH`); every default is
 //! a value of the limits register; every range error states the range.
 
@@ -26,9 +26,6 @@ pub use effort::EffortSection;
 
 /// The configuration schema version this binary writes and understands (REQ-CFG-007, from 0.13).
 pub const CONFIG_VERSION: u32 = 2;
-/// The oldest version still read: one `[backend]`, read as `backends.default`, through 0.14. The
-/// release that prepares 1.0 removes it, before the freeze (RFC 015, Amendment 1).
-pub const CONFIG_VERSION_OLDEST: u32 = 1;
 /// The environment variable naming the configuration file.
 pub const CONFIG_ENV: &str = "MIMLYS_CONFIG";
 /// The file name under the platform configuration directory.
@@ -173,12 +170,11 @@ pub struct Config {
     #[serde(default)]
     pub runtime: RuntimeSection,
     /// `[backends.<name>]` (REQ-CFG-007): one entry per backend, named by a short identifier
-    /// ([`crate::backends::name_problem`]). A version-1 file's `[backend]` is the entry
-    /// [`crate::backends::DEFAULT`].
+    /// ([`crate::backends::name_problem`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub backends: BTreeMap<String, BackendSection>,
-    /// `[backend]` of a version-1 file, as parsed: [`Config::parse`] moves it into `backends`, so
-    /// this is `None` in every configuration it returns.
+    /// `[backend]`, the form of version 1, as parsed: [`Config::parse`] refuses it, so this is
+    /// `None` in every configuration it returns.
     #[serde(default, skip_serializing)]
     backend: Option<BackendSection>,
     /// `[effort.<level>]` (REQ-TASK-013, REQ-CFG-007; from 0.13): the keys a level sets, by level
@@ -209,11 +205,16 @@ pub struct Config {
     pub interpreters: BTreeMap<String, InterpreterSection>,
 }
 
-/// Whether the TOML text has the top-level key `key`, however it is written (`[key]`, `key = {}`,
-/// `[key.x]`), read from the parsed table and not from a typed section. A text that does not parse
-/// has none here: the typed parse reports it.
-fn has_table_key(text: &str, key: &str) -> bool {
-    toml::from_str::<toml::Table>(text).is_ok_and(|table| table.contains_key(key))
+/// Whether the TOML text says `config_version = 1`, read from the parsed table and not from a
+/// typed section, so that a file of version 1 is refused whatever else it holds (an unknown key
+/// of its own included). A text that does not parse says none here: the typed parse reports it.
+fn says_version_one(text: &str) -> bool {
+    toml::from_str::<toml::Table>(text).is_ok_and(|table| {
+        table
+            .get("config_version")
+            .and_then(toml::Value::as_integer)
+            == Some(1)
+    })
 }
 
 impl Default for Config {
@@ -691,7 +692,7 @@ pub enum DecisionTransport {
     Envelope,
 }
 
-/// `[backends.<name>]` (`[backend]` of a version-1 file).
+/// `[backends.<name>]`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackendSection {
@@ -1169,8 +1170,6 @@ pub struct Loaded {
     /// (REQ-CFG-003): each backend's key under `backends.<name>.api_key`. They feed
     /// the redactor (REQ-CTX-007) and never appear in a log.
     pub secrets: Vec<(String, String)>,
-    /// What the file uses that a later release stops reading: `check` says each once.
-    pub deprecations: Vec<Deprecation>,
 }
 
 impl Loaded {
@@ -1192,14 +1191,6 @@ pub enum ConfigPlace {
     /// No file: the built-in defaults, and the path that was looked at (`None` where the system
     /// names no configuration directory).
     NoFile(Option<PathBuf>),
-}
-
-/// Something the file uses that is read now and will not be (REQ-MAIN-001).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Deprecation {
-    /// `config_version = 1`: one `[backend]`, read as `backends.default`; read through 0.14
-    /// (REQ-CFG-007).
-    ConfigVersion1,
 }
 
 impl Config {
@@ -1293,14 +1284,14 @@ impl Config {
     /// Reads and validates the file at `path`, or the defaults when there
     /// is none (REQ-CFG-002).
     pub fn load(path: Option<&Path>) -> Result<Loaded, ConfigError> {
-        let (config, deprecations) = match path {
+        let config = match path {
             Some(p) => {
                 let text = std::fs::read_to_string(p).map_err(|e| {
                     ConfigError::new("", format!("cannot read {}: {}", p.display(), e.kind()))
                 })?;
-                Self::parse_noting(&text)?
+                Self::parse(&text)?
             }
-            None => (Config::default(), Vec::new()),
+            None => Config::default(),
         };
         config.validate()?;
         let secrets = config.resolve_secrets()?;
@@ -1308,7 +1299,6 @@ impl Config {
             config,
             path: path.map(Path::to_path_buf),
             secrets,
-            deprecations,
         })
     }
 
@@ -1355,16 +1345,18 @@ impl Config {
     }
 
     /// Parses TOML; an unknown key or an inline secret is an error naming the key.
+    ///
+    /// A file that says `config_version = 1` is refused first, whatever else it holds, with one
+    /// message that names the two edits that convert it (REQ-CFG-007; from 0.16). A form that
+    /// belongs to the other version is refused, naming the version it needs; a version that is
+    /// neither is refused, naming the one this release reads.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        Self::parse_noting(text).map(|(config, _)| config)
-    }
-
-    /// As [`Config::parse`], with what the file uses that a later release stops reading
-    /// (REQ-CFG-007). A version-1 file's `[backend]` is returned as `backends.default` and the
-    /// configuration says `config_version = 2`: what `check` prints is the version-2 form, which
-    /// reads back as the same value. A form that belongs to the other version is refused, naming
-    /// the version it needs; a version that is neither is refused, naming both.
-    pub fn parse_noting(text: &str) -> Result<(Self, Vec<Deprecation>), ConfigError> {
+        if says_version_one(text) {
+            return Err(ConfigError::new(
+                "",
+                crate::messages::CONFIG_VERSION_1_REFUSED,
+            ));
+        }
         let mut config = toml::from_str::<Config>(text).map_err(|e| {
             let message = e.message().to_owned();
             if message.contains("retention_days") {
@@ -1376,49 +1368,24 @@ impl Config {
                 ConfigError::new("", message)
             }
         })?;
-        let version_one_backend = config.backend.take();
-        let mut deprecations = Vec::new();
-        match config.config_version {
-            CONFIG_VERSION => {
-                if version_one_backend.is_some() {
-                    return Err(ConfigError::new(
-                        "backend",
-                        format!(
-                            "`[backend]` is the form of config_version {CONFIG_VERSION_OLDEST}; with config_version = {CONFIG_VERSION} write `[backends.default]` (or another name) instead"
-                        ),
-                    ));
-                }
-            }
-            CONFIG_VERSION_OLDEST => {
-                // The mix is the header, not the entries: an empty `[backends]` reads as no entry
-                // in the typed section, and the file still says the form of the other version.
-                // So it is read from the parsed table (`backends` is a key of the file).
-                if !config.backends.is_empty() || has_table_key(text, "backends") {
-                    return Err(ConfigError::new(
-                        "backends",
-                        format!(
-                            "`[backends]` is the form of config_version {CONFIG_VERSION}; set config_version = {CONFIG_VERSION}, or write the one backend as `[backend]`"
-                        ),
-                    ));
-                }
-                // A version-1 file without `[backend]` had the default section (the fake backend).
-                config.backends.insert(
-                    crate::backends::DEFAULT.to_owned(),
-                    version_one_backend.unwrap_or_default(),
-                );
-                config.config_version = CONFIG_VERSION;
-                deprecations.push(Deprecation::ConfigVersion1);
-            }
-            other => {
-                return Err(ConfigError::new(
-                    "config_version",
-                    format!(
-                        "{other} is not supported; this version reads {CONFIG_VERSION}, and {CONFIG_VERSION_OLDEST} through 0.14"
-                    ),
-                ));
-            }
+        if config.config_version != CONFIG_VERSION {
+            return Err(ConfigError::new(
+                "config_version",
+                format!(
+                    "{} is not supported; this version reads {CONFIG_VERSION}",
+                    config.config_version
+                ),
+            ));
         }
-        Ok((config, deprecations))
+        if config.backend.take().is_some() {
+            return Err(ConfigError::new(
+                "backend",
+                format!(
+                    "`[backend]` is the form of config_version 1; with config_version = {CONFIG_VERSION} write `[backends.default]` (or another name) instead"
+                ),
+            ));
+        }
+        Ok(config)
     }
 
     /// Checks versions, ranges and cross-field rules (REQ-CFG-001, CLR-3).
@@ -1427,7 +1394,7 @@ impl Config {
             return Err(ConfigError::new(
                 "config_version",
                 format!(
-                    "{} is not supported; this version reads {CONFIG_VERSION}, and {CONFIG_VERSION_OLDEST} through 0.14",
+                    "{} is not supported; this version reads {CONFIG_VERSION}",
                     self.config_version
                 ),
             ));

@@ -472,7 +472,12 @@ fn typed_fields() -> Vec<TypedField> {
     use crate::rejection::{RejectionCode, RejectionReason};
     use crate::snapshot::SnapshotReason;
     use crate::task::TaskStateWord;
-    let states = || TaskStateWord::ALL.iter().map(|w| w.as_str()).collect::<Vec<_>>();
+    let states = || {
+        TaskStateWord::ALL
+            .iter()
+            .map(|w| w.as_str())
+            .collect::<Vec<_>>()
+    };
     let change = |from, to| Event::TaskStateChanged {
         from,
         to,
@@ -567,7 +572,10 @@ fn typed_fields() -> Vec<TypedField> {
                 peer_pid: None,
             },
             field: "reason",
-            words: DaemonRefusalReason::ALL.iter().map(|w| w.as_str()).collect(),
+            words: DaemonRefusalReason::ALL
+                .iter()
+                .map(|w| w.as_str())
+                .collect(),
         },
     ]
 }

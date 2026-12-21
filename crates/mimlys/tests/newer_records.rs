@@ -410,7 +410,11 @@ fn req_main_006_an_unknown_word_in_a_typed_event_field_is_marked_and_no_reader_f
             json!({"attempt": 1, "termination": "needs_review"}),
             "termination",
         ),
-        ("action.finished", json!({"status": "needs_review"}), "status"),
+        (
+            "action.finished",
+            json!({"status": "needs_review"}),
+            "status",
+        ),
         (
             "action.finished",
             json!({"status": "failed", "cause": "needs_review"}),
@@ -426,7 +430,11 @@ fn req_main_006_an_unknown_word_in_a_typed_event_field_is_marked_and_no_reader_f
             json!({"server": "rypsok", "reason": "needs_review"}),
             "reason",
         ),
-        ("daemon.refused", json!({"reason": "needs_review"}), "reason"),
+        (
+            "daemon.refused",
+            json!({"reason": "needs_review"}),
+            "reason",
+        ),
     ];
     for (n, (name, patch, _)) in cases.iter().enumerate() {
         env.write_event(&id, 10 + u32::try_from(n).unwrap(), name, patch.clone());
