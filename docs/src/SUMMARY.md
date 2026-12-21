@@ -29,6 +29,7 @@
 - [Architecture overview](./maintainers/architecture.md)
 - [Requirements](./maintainers/requirements.md)
 - [External design](./maintainers/external-design.md)
+- [The contract](./maintainers/contract.md)
 - [Limits and defaults](./maintainers/limits-and-defaults.md)
 - [Threat register](./maintainers/threat-register.md)
 - [M4 report](./maintainers/m4-report.md)
