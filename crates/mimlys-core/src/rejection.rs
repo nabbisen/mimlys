@@ -235,6 +235,104 @@ impl BudgetKind {
     }
 }
 
+/// A `reason` of `decision.rejected` (external design §6.4, §17.1; RFC 019 decision 7): the
+/// reason of a `denied` rejection, of a `state` rejection or the budget of a `budget` rejection.
+/// **The one list of those words**, the three lists in one: no other word can be written. The
+/// strings are those the events have always held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectionReason {
+    /// `denied`: [`DeniedReason::PathOutsideWorkspace`].
+    PathOutsideWorkspace,
+    /// `denied`: [`DeniedReason::PathExcluded`].
+    PathExcluded,
+    /// `denied`: [`DeniedReason::GrantMissing`].
+    GrantMissing,
+    /// `denied`: [`DeniedReason::DestinationNotGranted`].
+    DestinationNotGranted,
+    /// `denied`: [`DeniedReason::SchemeNotHttps`].
+    SchemeNotHttps,
+    /// `denied`: [`DeniedReason::DestinationNotCanonical`].
+    DestinationNotCanonical,
+    /// `denied`: [`DeniedReason::PromoteNotAllowed`].
+    PromoteNotAllowed,
+    /// `denied`: [`DeniedReason::ArgumentNotAllowed`].
+    ArgumentNotAllowed,
+    /// `denied`: [`DeniedReason::ArgumentsDoNotFit`].
+    ArgumentsDoNotFit,
+    /// `state`: [`StateReason::PendingUserItem`].
+    PendingUserItem,
+    /// `state`: [`StateReason::CompletionCheckRunning`].
+    CompletionCheckRunning,
+    /// `state`: [`StateReason::NotRunning`].
+    NotRunning,
+    /// `state`: [`StateReason::PlanRequired`].
+    PlanRequired,
+    /// `budget`: [`BudgetKind::Deadline`].
+    Deadline,
+    /// `budget`: [`BudgetKind::Workspace`].
+    Workspace,
+}
+
+impl RejectionReason {
+    /// The snake_case word, as it is written: the word of the reason it stands for.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RejectionReason::PathOutsideWorkspace => "path_outside_workspace",
+            RejectionReason::PathExcluded => "path_excluded",
+            RejectionReason::GrantMissing => "grant_missing",
+            RejectionReason::DestinationNotGranted => "destination_not_granted",
+            RejectionReason::SchemeNotHttps => "scheme_not_https",
+            RejectionReason::DestinationNotCanonical => "destination_not_canonical",
+            RejectionReason::PromoteNotAllowed => "promote_not_allowed",
+            RejectionReason::ArgumentNotAllowed => "argument_not_allowed",
+            RejectionReason::ArgumentsDoNotFit => "arguments_do_not_fit",
+            RejectionReason::PendingUserItem => "pending_user_item",
+            RejectionReason::CompletionCheckRunning => "completion_check_running",
+            RejectionReason::NotRunning => "not_running",
+            RejectionReason::PlanRequired => "plan_required",
+            RejectionReason::Deadline => "deadline",
+            RejectionReason::Workspace => "workspace",
+        }
+    }
+}
+
+impl From<DeniedReason> for RejectionReason {
+    fn from(reason: DeniedReason) -> Self {
+        match reason {
+            DeniedReason::PathOutsideWorkspace => RejectionReason::PathOutsideWorkspace,
+            DeniedReason::PathExcluded => RejectionReason::PathExcluded,
+            DeniedReason::GrantMissing => RejectionReason::GrantMissing,
+            DeniedReason::DestinationNotGranted => RejectionReason::DestinationNotGranted,
+            DeniedReason::SchemeNotHttps => RejectionReason::SchemeNotHttps,
+            DeniedReason::DestinationNotCanonical => RejectionReason::DestinationNotCanonical,
+            DeniedReason::PromoteNotAllowed => RejectionReason::PromoteNotAllowed,
+            DeniedReason::ArgumentNotAllowed => RejectionReason::ArgumentNotAllowed,
+            DeniedReason::ArgumentsDoNotFit => RejectionReason::ArgumentsDoNotFit,
+        }
+    }
+}
+
+impl From<StateReason> for RejectionReason {
+    fn from(reason: StateReason) -> Self {
+        match reason {
+            StateReason::PendingUserItem => RejectionReason::PendingUserItem,
+            StateReason::CompletionCheckRunning => RejectionReason::CompletionCheckRunning,
+            StateReason::NotRunning => RejectionReason::NotRunning,
+            StateReason::PlanRequired => RejectionReason::PlanRequired,
+        }
+    }
+}
+
+impl From<BudgetKind> for RejectionReason {
+    fn from(budget: BudgetKind) -> Self {
+        match budget {
+            BudgetKind::Deadline => RejectionReason::Deadline,
+            BudgetKind::Workspace => RejectionReason::Workspace,
+        }
+    }
+}
+
 impl DeniedReason {
     /// The snake_case name used on the wire.
     pub fn as_str(self) -> &'static str {
@@ -333,7 +431,7 @@ pub enum Detail {
         reason: DeniedReason,
         /// The grant kind that would allow it, when any.
         #[serde(skip_serializing_if = "Option::is_none")]
-        grant_kind: Option<String>,
+        grant_kind: Option<crate::grant::GrantKindWord>,
         /// `argument_not_allowed`: the position of the refused argument.
         #[serde(skip_serializing_if = "Option::is_none")]
         argument: Option<usize>,
@@ -446,7 +544,7 @@ impl Detail {
                 max,
             } => Detail::Denied {
                 reason,
-                grant_kind: grant_kind.map(cut),
+                grant_kind,
                 argument,
                 value: value.map(cut),
                 max,
@@ -485,7 +583,7 @@ impl Detail {
             },
             RejectionCode::Denied => Detail::Denied {
                 reason: named(value, "reason")?,
-                grant_kind: text_of(value, "grant_kind"),
+                grant_kind: named(value, "grant_kind"),
                 argument: count_of(value, "argument"),
                 value: text_of(value, "value"),
                 max: count_of(value, "max"),
@@ -505,19 +603,19 @@ impl Detail {
 
     /// The `reason` the event records (`denied`: the denial's; `state`: the
     /// state's; `budget`: the budget's), when the detail has one.
-    pub fn reason_name(&self) -> Option<&'static str> {
+    pub fn reason_word(&self) -> Option<RejectionReason> {
         match self {
-            Detail::Denied { reason, .. } => Some(reason.as_str()),
-            Detail::State { reason } => Some(reason.as_str()),
-            Detail::Budget { budget } => Some(budget.as_str()),
+            Detail::Denied { reason, .. } => Some((*reason).into()),
+            Detail::State { reason } => Some((*reason).into()),
+            Detail::Budget { budget } => Some((*budget).into()),
             _ => None,
         }
     }
 
     /// The grant kind that would allow a denied decision, when any.
-    pub fn grant_kind(&self) -> Option<&str> {
+    pub fn grant_kind(&self) -> Option<crate::grant::GrantKindWord> {
         match self {
-            Detail::Denied { grant_kind, .. } => grant_kind.as_deref(),
+            Detail::Denied { grant_kind, .. } => *grant_kind,
             _ => None,
         }
     }
@@ -560,7 +658,7 @@ pub struct Denial {
     /// Why.
     pub reason: DeniedReason,
     /// The grant kind that would allow it, when any.
-    pub grant_kind: Option<String>,
+    pub grant_kind: Option<crate::grant::GrantKindWord>,
     /// The position of a refused host-tool argument.
     pub argument: Option<usize>,
     /// The refused argument, bounded; for `destination_not_canonical`, the canonical form.
@@ -582,9 +680,9 @@ impl Denial {
     }
 
     /// A denial a grant of `grant_kind` would lift.
-    pub fn grant(reason: DeniedReason, grant_kind: &str) -> Self {
+    pub fn grant(reason: DeniedReason, grant_kind: crate::grant::GrantKindWord) -> Self {
         Self {
-            grant_kind: Some(grant_kind.to_owned()),
+            grant_kind: Some(grant_kind),
             ..Self::new(reason)
         }
     }

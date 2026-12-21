@@ -78,7 +78,7 @@ impl GrantCheck for PolicyHooks<'_> {
                     if !self.grants.permits_destination(url, self.task.now) {
                         return Err(Denial::grant(
                             DeniedReason::DestinationNotGranted,
-                            "network",
+                            crate::grant::GrantKindWord::Network,
                         ));
                     }
                 }
@@ -87,7 +87,7 @@ impl GrantCheck for PolicyHooks<'_> {
                 Some(_) => {
                     return Err(Denial::grant(
                         DeniedReason::DestinationNotGranted,
-                        "network",
+                        crate::grant::GrantKindWord::Network,
                     ));
                 }
             }
@@ -96,10 +96,16 @@ impl GrantCheck for PolicyHooks<'_> {
             && let Some(Value::String(host_tool)) = args.get("tool")
         {
             if !self.grants.permits_host_tool(host_tool, self.task.now) {
-                return Err(Denial::grant(DeniedReason::GrantMissing, "host_tool"));
+                return Err(Denial::grant(
+                    DeniedReason::GrantMissing,
+                    crate::grant::GrantKindWord::HostTool,
+                ));
             }
             let Some(declaration) = self.host_tools.get(host_tool) else {
-                return Err(Denial::grant(DeniedReason::GrantMissing, "host_tool"));
+                return Err(Denial::grant(
+                    DeniedReason::GrantMissing,
+                    crate::grant::GrantKindWord::HostTool,
+                ));
             };
             let extra: Vec<String> = args
                 .get("args")

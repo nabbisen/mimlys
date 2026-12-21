@@ -96,8 +96,8 @@ impl RecoveryContext<'_> {
 
 fn state_changed(from: &Task, to: &Task) -> Event {
     Event::TaskStateChanged {
-        from: from.state.name().to_owned(),
-        to: to.state.name().to_owned(),
+        from: from.state.word(),
+        to: to.state.word(),
         reason: match &to.state {
             TaskState::Halted { halt_reason, .. } => Some(*halt_reason),
             _ => None,
@@ -223,7 +223,7 @@ pub fn recover_all_reporting(
             let mut event = ctx.event(
                 &recovering,
                 Event::ActionFinished {
-                    status: "unknown".into(),
+                    status: mimlys_core::action::ActionStatusWord::Unknown,
                     cause: None,
                 },
             );

@@ -49,7 +49,7 @@ fn promoted(
                 &task,
                 Event::WorkspaceSnapshot {
                     snapshot_id: backup.snapshot_id,
-                    reason: "backup".into(),
+                    reason: mimlys_core::snapshot::SnapshotReason::Backup,
                 },
             ),
         )

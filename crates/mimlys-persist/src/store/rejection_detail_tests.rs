@@ -48,8 +48,8 @@ fn reject(
                 task,
                 Event::DecisionRejected {
                     code: rejection.code,
-                    reason: rejection.detail.reason_name().map(str::to_owned),
-                    grant_kind: rejection.detail.grant_kind().map(str::to_owned),
+                    reason: rejection.detail.reason_word(),
+                    grant_kind: rejection.detail.grant_kind(),
                 },
             ),
         )
@@ -417,9 +417,12 @@ fn req_obs_008_denials_are_counted_by_reason_and_grant_kind() {
     let task = create(&store, &fx);
     let network = Rejection::denied(Denial::grant(
         DeniedReason::DestinationNotGranted,
-        "network",
+        mimlys_core::grant::GrantKindWord::Network,
     ));
-    let host_tool = Rejection::denied(Denial::grant(DeniedReason::GrantMissing, "host_tool"));
+    let host_tool = Rejection::denied(Denial::grant(
+        DeniedReason::GrantMissing,
+        mimlys_core::grant::GrantKindWord::HostTool,
+    ));
     for (i, rejection) in [
         denial(DeniedReason::SchemeNotHttps),
         denial(DeniedReason::SchemeNotHttps),

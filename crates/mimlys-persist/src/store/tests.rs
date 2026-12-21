@@ -236,8 +236,8 @@ pub(crate) fn sequence_with(
             &[fx.event(
                 &task,
                 Event::TaskStateChanged {
-                    from: "created".into(),
-                    to: "running".into(),
+                    from: mimlys_core::task::TaskStateWord::Created,
+                    to: mimlys_core::task::TaskStateWord::Running,
                     reason: None,
                     rollback_failed: false,
                     halt_detail: None,
@@ -426,7 +426,7 @@ pub(crate) fn sequence_with(
                 &task,
                 Event::ExecutionFinished {
                     attempt: 1,
-                    termination: "exited".into(),
+                    termination: mimlys_core::action::TerminationWord::Exited,
                 },
             ),
         )
@@ -441,7 +441,7 @@ pub(crate) fn sequence_with(
             &fx.event(
                 &task,
                 Event::ActionFinished {
-                    status: "succeeded".into(),
+                    status: mimlys_core::action::ActionStatusWord::Succeeded,
                     cause: None,
                 },
             ),
@@ -1368,7 +1368,7 @@ fn crash_child_sequence() {
                     &task,
                     Event::WorkspaceSnapshot {
                         snapshot_id: id,
-                        reason: "base".into(),
+                        reason: mimlys_core::snapshot::SnapshotReason::Base,
                     },
                 ),
             )
@@ -1411,8 +1411,8 @@ fn crash_child_sequence() {
             &[fx.event(
                 &paused,
                 Event::TaskStateChanged {
-                    from: "running".into(),
-                    to: "running".into(),
+                    from: mimlys_core::task::TaskStateWord::Running,
+                    to: mimlys_core::task::TaskStateWord::Running,
                     reason: None,
                     rollback_failed: false,
                     halt_detail: None,
@@ -1468,7 +1468,7 @@ mod snapshots_m3 {
                     task,
                     Event::WorkspaceSnapshot {
                         snapshot_id: id,
-                        reason: reason.name().to_owned(),
+                        reason,
                     },
                 ),
             )
@@ -2081,7 +2081,7 @@ fn req_pers_003_a_write_with_several_events_is_one_transaction() {
                     &task,
                     Event::WorkspaceSnapshot {
                         snapshot_id: base.snapshot_id,
-                        reason: "base".into(),
+                        reason: mimlys_core::snapshot::SnapshotReason::Base,
                     },
                 ),
             ],

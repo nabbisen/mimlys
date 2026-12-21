@@ -215,7 +215,10 @@ fn ed_6_3_hooks() {
     struct Deny;
     impl GrantCheck for Deny {
         fn check(&self, _t: &ToolDefinition, _a: &Map<String, Value>) -> Result<(), Denial> {
-            Err(Denial::grant(DeniedReason::GrantMissing, "tool"))
+            Err(Denial::grant(
+                DeniedReason::GrantMissing,
+                crate::grant::GrantKindWord::Tool
+            ))
         }
     }
     struct NoBudget;
@@ -237,7 +240,7 @@ fn ed_6_3_hooks() {
         br#"{"decision":"act","tool":"read_file","arguments":{"path":"a"}}"#,
     );
     assert!(
-        matches!(out, Outcome::Rejected { rejection: Rejection { detail: Detail::Denied { reason: DeniedReason::GrantMissing, grant_kind: Some(ref k), .. }, .. }, .. } if k == "tool")
+        matches!(out, Outcome::Rejected { rejection: Rejection { detail: Detail::Denied { reason: DeniedReason::GrantMissing, grant_kind: Some(ref k), .. }, .. }, .. } if *k == crate::grant::GrantKindWord::Tool)
     );
     let mut ctx = c.ctx();
     ctx.budgets = &NoBudget;

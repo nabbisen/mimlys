@@ -156,7 +156,7 @@ pub(super) fn state_changes(h: &Harness, id: TaskId) -> Vec<String> {
         .into_iter()
         .filter(|e| e.task_id == Some(id))
         .filter_map(|e| match e.event {
-            Event::TaskStateChanged { to, .. } => Some(to),
+            Event::TaskStateChanged { to, .. } => Some(to.as_str().to_owned()),
             _ => None,
         })
         .collect()

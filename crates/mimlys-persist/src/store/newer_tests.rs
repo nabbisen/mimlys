@@ -80,7 +80,7 @@ fn store_of_every_kind(dir: &std::path::Path) -> (Store, Task) {
                 &task,
                 Event::WorkspaceSnapshot {
                     snapshot_id: backup.snapshot_id,
-                    reason: "backup".into(),
+                    reason: mimlys_core::snapshot::SnapshotReason::Backup,
                 },
             ),
         )
@@ -641,12 +641,12 @@ fn req_main_006_a_free_string_that_sorts_before_the_vocabulary_is_not_the_field_
         ),
         (
             RecordKind::Event,
-            "the `from` of a state change before its halt reason",
+            "a field of a newer state change before its halt reason",
             event(
                 "task.state_changed",
-                json!({"from": w, "to": "halted", "reason": w}),
+                json!({"client": w, "from": "running", "to": "halted", "reason": w}),
             ),
-            "from",
+            "client",
             "reason",
         ),
         (

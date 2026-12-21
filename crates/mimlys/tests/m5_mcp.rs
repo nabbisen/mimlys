@@ -3222,7 +3222,7 @@ fn req_mcp_001_a_message_past_lim_i22_ends_the_server_and_is_never_held_whole() 
             assert!(
                 events
                     .iter()
-                    .any(|e| matches!(e, Event::ServerStopped { reason, .. } if reason == "died")),
+                    .any(|e| matches!(e, Event::ServerStopped { reason, .. } if *reason == mimlys_core::event::ServerStopReason::Died)),
                 "{events:?}"
             );
             assert_eq!(

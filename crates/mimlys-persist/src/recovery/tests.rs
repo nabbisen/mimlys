@@ -89,7 +89,7 @@ impl World {
                         &self.task,
                         Event::WorkspaceSnapshot {
                             snapshot_id: id,
-                            reason: "after".into(),
+                            reason: mimlys_core::snapshot::SnapshotReason::After,
                         },
                     ),
                 )

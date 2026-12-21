@@ -146,7 +146,11 @@ fn req_apr_002_arguments_that_cannot_all_be_named_are_refused() {
     let step = &h.persistence.load_steps(id).unwrap()[0];
     assert_eq!(step.rejection, Some(RejectionCode::Denied));
     assert_eq!(
-        step.rejection_detail.as_ref().unwrap().reason_name(),
+        step.rejection_detail
+            .as_ref()
+            .unwrap()
+            .reason_word()
+            .map(crate::rejection::RejectionReason::as_str),
         Some("arguments_do_not_fit")
     );
     assert!(

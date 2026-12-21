@@ -115,16 +115,77 @@ impl ActionStatus {
 
     /// The snake_case name without payload.
     pub fn name(&self) -> &'static str {
+        self.word().as_str()
+    }
+
+    /// The status without its payload, as the typed word that `action.finished` records.
+    pub fn word(&self) -> ActionStatusWord {
         match self {
-            ActionStatus::Proposed => "proposed",
-            ActionStatus::Rejected { .. } => "rejected",
-            ActionStatus::WaitingApproval => "waiting_approval",
-            ActionStatus::Authorized => "authorized",
-            ActionStatus::Running => "running",
-            ActionStatus::Succeeded => "succeeded",
-            ActionStatus::Failed { .. } => "failed",
-            ActionStatus::Cancelled => "cancelled",
-            ActionStatus::Unknown => "unknown",
+            ActionStatus::Proposed => ActionStatusWord::Proposed,
+            ActionStatus::Rejected { .. } => ActionStatusWord::Rejected,
+            ActionStatus::WaitingApproval => ActionStatusWord::WaitingApproval,
+            ActionStatus::Authorized => ActionStatusWord::Authorized,
+            ActionStatus::Running => ActionStatusWord::Running,
+            ActionStatus::Succeeded => ActionStatusWord::Succeeded,
+            ActionStatus::Failed { .. } => ActionStatusWord::Failed,
+            ActionStatus::Cancelled => ActionStatusWord::Cancelled,
+            ActionStatus::Unknown => ActionStatusWord::Unknown,
+        }
+    }
+}
+
+/// The name of an action's status, without its payload: the words of `action.finished`'s
+/// `status` (external design §7.1, §17.1; RFC 019 decision 7). The one list of the statuses'
+/// names, the terminal ones and the others; the strings are those the events have always held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionStatusWord {
+    /// `proposed`.
+    Proposed,
+    /// `rejected`.
+    Rejected,
+    /// `waiting_approval`.
+    WaitingApproval,
+    /// `authorized`.
+    Authorized,
+    /// `running`.
+    Running,
+    /// `succeeded`.
+    Succeeded,
+    /// `failed`.
+    Failed,
+    /// `cancelled`.
+    Cancelled,
+    /// `unknown`.
+    Unknown,
+}
+
+impl ActionStatusWord {
+    /// Every word, in the order of external design §7.1.
+    pub const ALL: [ActionStatusWord; 9] = [
+        ActionStatusWord::Proposed,
+        ActionStatusWord::Rejected,
+        ActionStatusWord::WaitingApproval,
+        ActionStatusWord::Authorized,
+        ActionStatusWord::Running,
+        ActionStatusWord::Succeeded,
+        ActionStatusWord::Failed,
+        ActionStatusWord::Cancelled,
+        ActionStatusWord::Unknown,
+    ];
+
+    /// The snake_case word, as it is written.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ActionStatusWord::Proposed => "proposed",
+            ActionStatusWord::Rejected => "rejected",
+            ActionStatusWord::WaitingApproval => "waiting_approval",
+            ActionStatusWord::Authorized => "authorized",
+            ActionStatusWord::Running => "running",
+            ActionStatusWord::Succeeded => "succeeded",
+            ActionStatusWord::Failed => "failed",
+            ActionStatusWord::Cancelled => "cancelled",
+            ActionStatusWord::Unknown => "unknown",
         }
     }
 }
@@ -436,7 +497,122 @@ pub enum Termination {
     },
 }
 
+/// The name of a failure cause, without its payload: the words of `action.finished`'s `cause`
+/// (external design §7.5, §17.1; RFC 019 decision 7). The one list of the causes' names; the
+/// strings are those the events have always held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureCauseWord {
+    /// `tool_error`.
+    ToolError,
+    /// `timeout`.
+    Timeout,
+    /// `resource_exhausted`.
+    ResourceExhausted,
+    /// `sandbox_fault`.
+    SandboxFault,
+    /// `tool_unavailable`.
+    ToolUnavailable,
+    /// `output_invalid`.
+    OutputInvalid,
+}
+
+impl FailureCauseWord {
+    /// Every word, in the order of external design §7.5.
+    pub const ALL: [FailureCauseWord; 6] = [
+        FailureCauseWord::ToolError,
+        FailureCauseWord::Timeout,
+        FailureCauseWord::ResourceExhausted,
+        FailureCauseWord::SandboxFault,
+        FailureCauseWord::ToolUnavailable,
+        FailureCauseWord::OutputInvalid,
+    ];
+
+    /// The snake_case word, as it is written.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FailureCauseWord::ToolError => "tool_error",
+            FailureCauseWord::Timeout => "timeout",
+            FailureCauseWord::ResourceExhausted => "resource_exhausted",
+            FailureCauseWord::SandboxFault => "sandbox_fault",
+            FailureCauseWord::ToolUnavailable => "tool_unavailable",
+            FailureCauseWord::OutputInvalid => "output_invalid",
+        }
+    }
+}
+
+/// The name of a termination, without its payload: the words of `execution.finished`'s
+/// `termination` (external design §7.4, §17.1; RFC 019 decision 7). The one list of the
+/// terminations' names; the strings are those the events have always held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminationWord {
+    /// `exited`.
+    Exited,
+    /// `trapped`.
+    Trapped,
+    /// `fuel_exhausted`.
+    FuelExhausted,
+    /// `deadline`.
+    Deadline,
+    /// `memory_limit`.
+    MemoryLimit,
+    /// `output_limit`.
+    OutputLimit,
+    /// `process_limit`.
+    ProcessLimit,
+    /// `cancelled`.
+    Cancelled,
+    /// `host_fault`.
+    HostFault,
+}
+
+impl TerminationWord {
+    /// Every word, in the order of external design §7.4.
+    pub const ALL: [TerminationWord; 9] = [
+        TerminationWord::Exited,
+        TerminationWord::Trapped,
+        TerminationWord::FuelExhausted,
+        TerminationWord::Deadline,
+        TerminationWord::MemoryLimit,
+        TerminationWord::OutputLimit,
+        TerminationWord::ProcessLimit,
+        TerminationWord::Cancelled,
+        TerminationWord::HostFault,
+    ];
+
+    /// The snake_case word, as it is written.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TerminationWord::Exited => "exited",
+            TerminationWord::Trapped => "trapped",
+            TerminationWord::FuelExhausted => "fuel_exhausted",
+            TerminationWord::Deadline => "deadline",
+            TerminationWord::MemoryLimit => "memory_limit",
+            TerminationWord::OutputLimit => "output_limit",
+            TerminationWord::ProcessLimit => "process_limit",
+            TerminationWord::Cancelled => "cancelled",
+            TerminationWord::HostFault => "host_fault",
+        }
+    }
+}
+
 impl Termination {
+    /// The termination without its payload, as the typed word that `execution.finished` records.
+    pub fn word(&self) -> TerminationWord {
+        match self {
+            Termination::Exited { .. } => TerminationWord::Exited,
+            Termination::Trapped { .. } => TerminationWord::Trapped,
+            Termination::FuelExhausted => TerminationWord::FuelExhausted,
+            Termination::Deadline => TerminationWord::Deadline,
+            Termination::MemoryLimit => TerminationWord::MemoryLimit,
+            Termination::OutputLimit => TerminationWord::OutputLimit,
+            Termination::ProcessLimit => TerminationWord::ProcessLimit,
+            Termination::Cancelled => TerminationWord::Cancelled,
+            Termination::HostFault { .. } => TerminationWord::HostFault,
+        }
+    }
+
     /// The exit code, present only for `exited`.
     pub fn exit_code(&self) -> Option<i32> {
         match self {
@@ -476,13 +652,18 @@ pub enum FailureCause {
 impl FailureCause {
     /// The snake_case name without payload.
     pub fn name(&self) -> &'static str {
+        self.word().as_str()
+    }
+
+    /// The cause without its payload, as the typed word that `action.finished` records.
+    pub fn word(&self) -> FailureCauseWord {
         match self {
-            FailureCause::ToolError { .. } => "tool_error",
-            FailureCause::Timeout => "timeout",
-            FailureCause::ResourceExhausted { .. } => "resource_exhausted",
-            FailureCause::SandboxFault { .. } => "sandbox_fault",
-            FailureCause::ToolUnavailable => "tool_unavailable",
-            FailureCause::OutputInvalid => "output_invalid",
+            FailureCause::ToolError { .. } => FailureCauseWord::ToolError,
+            FailureCause::Timeout => FailureCauseWord::Timeout,
+            FailureCause::ResourceExhausted { .. } => FailureCauseWord::ResourceExhausted,
+            FailureCause::SandboxFault { .. } => FailureCauseWord::SandboxFault,
+            FailureCause::ToolUnavailable => FailureCauseWord::ToolUnavailable,
+            FailureCause::OutputInvalid => FailureCauseWord::OutputInvalid,
         }
     }
 

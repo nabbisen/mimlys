@@ -63,7 +63,7 @@ fn task_with_a_snapshot(
                     &task,
                     Event::WorkspaceSnapshot {
                         snapshot_id: id,
-                        reason: "base".into(),
+                        reason: mimlys_core::snapshot::SnapshotReason::Base,
                     },
                 ),
             ],

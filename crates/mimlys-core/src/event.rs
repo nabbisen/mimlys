@@ -105,6 +105,64 @@ pub enum Tier {
 /// changelog (REQ-MAIN-001; external design §22).
 pub const EVENT_SCHEMA_VERSION: u32 = 2;
 
+/// Why an MCP server's process stopped: the words of `server.stopped`'s `reason` (external design
+/// §17.1, §11.1; RFC 019 decision 7). The one list; the strings are those the events have always
+/// held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerStopReason {
+    /// It ended after its standard input was closed.
+    Shutdown,
+    /// It ended on its own, or its pipe broke.
+    Died,
+    /// It was killed after its grace ended.
+    Killed,
+}
+
+impl ServerStopReason {
+    /// Every word, in the order of external design §17.1.
+    pub const ALL: [ServerStopReason; 3] = [
+        ServerStopReason::Shutdown,
+        ServerStopReason::Died,
+        ServerStopReason::Killed,
+    ];
+
+    /// The snake_case word, as it is written.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ServerStopReason::Shutdown => "shutdown",
+            ServerStopReason::Died => "died",
+            ServerStopReason::Killed => "killed",
+        }
+    }
+}
+
+/// Why the daemon refused a client: the words of `daemon.refused`'s `reason` (external design
+/// §17.1, §19.5; RFC 019 decision 7). The one list; the strings are those the events have always
+/// held, and the words of `detail.reason` of the error the client is answered with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DaemonRefusalReason {
+    /// The peer is of the daemon's own tree.
+    OwnTree,
+    /// The system did not give the peer's process id.
+    NoPeerPid,
+}
+
+impl DaemonRefusalReason {
+    /// Every word, in the order of external design §19.5.
+    pub const ALL: [DaemonRefusalReason; 2] =
+        [DaemonRefusalReason::OwnTree, DaemonRefusalReason::NoPeerPid];
+
+    /// The snake_case word, as it is written.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DaemonRefusalReason::OwnTree => "own_tree",
+            DaemonRefusalReason::NoPeerPid => "no_peer_pid",
+        }
+    }
+}
+
 /// An event (external design §17.1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event")]
@@ -124,10 +182,10 @@ pub enum Event {
     /// A task changed state.
     #[serde(rename = "task.state_changed")]
     TaskStateChanged {
-        /// Previous state name.
-        from: String,
-        /// New state name.
-        to: String,
+        /// Previous state name: a word of the task states (external design §5).
+        from: crate::task::TaskStateWord,
+        /// New state name: a word of the task states.
+        to: crate::task::TaskStateWord,
         /// Halt reason when the new state is `halted`.
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<HaltReason>,
@@ -208,12 +266,14 @@ pub enum Event {
     DecisionRejected {
         /// The code.
         code: RejectionCode,
-        /// For `denied`, `state` and `budget`: the reason (from 0.10).
+        /// For `denied`, `state` and `budget`: the reason (from 0.10), a word of external design
+        /// §6.4's lists of the three.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        reason: Option<String>,
-        /// For `denied`: the grant kind that would allow it, when any (from 0.10).
+        reason: Option<crate::rejection::RejectionReason>,
+        /// For `denied`: the grant kind that would allow it, when any (from 0.10), a word of the
+        /// grant kinds (external design §9.1).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        grant_kind: Option<String>,
+        grant_kind: Option<crate::grant::GrantKindWord>,
     },
     /// An action was proposed.
     #[serde(rename = "action.proposed")]
@@ -230,17 +290,17 @@ pub enum Event {
     ExecutionFinished {
         /// The attempt, from 1.
         attempt: u32,
-        /// The termination's name.
-        termination: String,
+        /// The termination's name: a word of external design §7.4's terminations.
+        termination: crate::action::TerminationWord,
     },
     /// An action reached a terminal status (line 7).
     #[serde(rename = "action.finished")]
     ActionFinished {
-        /// The status name.
-        status: String,
-        /// The failure cause name, when failed.
+        /// The status name: a word of external design §7.1's statuses.
+        status: crate::action::ActionStatusWord,
+        /// The failure cause name, when failed: a word of external design §7.5's causes.
         #[serde(skip_serializing_if = "Option::is_none")]
-        cause: Option<String>,
+        cause: Option<crate::action::FailureCauseWord>,
     },
     /// An approval was requested.
     #[serde(rename = "approval.requested")]
@@ -330,8 +390,8 @@ pub enum Event {
     WorkspaceSnapshot {
         /// The snapshot.
         snapshot_id: SnapshotId,
-        /// Why.
-        reason: String,
+        /// Why: a word of external design §14.3's reasons.
+        reason: crate::snapshot::SnapshotReason,
     },
     /// A snapshot was restored.
     #[serde(rename = "workspace.rollback")]
@@ -416,8 +476,8 @@ pub enum Event {
     ServerStopped {
         /// The configured server name.
         server: String,
-        /// `shutdown`, `died`, `killed`.
-        reason: String,
+        /// Why: a word of [`ServerStopReason`].
+        reason: ServerStopReason,
     },
     /// The runtime started.
     #[serde(rename = "runtime.started")]
@@ -441,8 +501,8 @@ pub enum Event {
     /// refused before anything is read and is named in the daemon's log only.
     #[serde(rename = "daemon.refused")]
     DaemonRefused {
-        /// Why: `own_tree`.
-        reason: String,
+        /// Why: a word of [`DaemonRefusalReason`].
+        reason: DaemonRefusalReason,
         /// The peer's process, as the system reports it, when it gives one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         peer_pid: Option<u32>,

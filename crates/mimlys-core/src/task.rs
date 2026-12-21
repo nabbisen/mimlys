@@ -213,16 +213,77 @@ impl TaskState {
 
     /// The snake_case name of the state without its payload.
     pub fn name(&self) -> &'static str {
+        self.word().as_str()
+    }
+
+    /// The state without its payload, as the typed word that `task.state_changed` records.
+    pub fn word(&self) -> TaskStateWord {
         match self {
-            TaskState::Created => "created",
-            TaskState::Running => "running",
-            TaskState::WaitingUser { .. } => "waiting_user",
-            TaskState::Paused => "paused",
-            TaskState::Halted { .. } => "halted",
-            TaskState::Recovering => "recovering",
-            TaskState::Completed { .. } => "completed",
-            TaskState::Failed { .. } => "failed",
-            TaskState::Cancelled => "cancelled",
+            TaskState::Created => TaskStateWord::Created,
+            TaskState::Running => TaskStateWord::Running,
+            TaskState::WaitingUser { .. } => TaskStateWord::WaitingUser,
+            TaskState::Paused => TaskStateWord::Paused,
+            TaskState::Halted { .. } => TaskStateWord::Halted,
+            TaskState::Recovering => TaskStateWord::Recovering,
+            TaskState::Completed { .. } => TaskStateWord::Completed,
+            TaskState::Failed { .. } => TaskStateWord::Failed,
+            TaskState::Cancelled => TaskStateWord::Cancelled,
+        }
+    }
+}
+
+/// The name of a task state, without its payload: the words of `task.state_changed`'s `from`
+/// and `to` (external design §5, §17.1; RFC 019 decision 7). The one list of the states' names;
+/// the strings are those the events have always held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStateWord {
+    /// `created`.
+    Created,
+    /// `running`.
+    Running,
+    /// `waiting_user`.
+    WaitingUser,
+    /// `paused`.
+    Paused,
+    /// `halted`.
+    Halted,
+    /// `recovering`.
+    Recovering,
+    /// `completed`.
+    Completed,
+    /// `failed`.
+    Failed,
+    /// `cancelled`.
+    Cancelled,
+}
+
+impl TaskStateWord {
+    /// Every word, in the order of external design §5.
+    pub const ALL: [TaskStateWord; 9] = [
+        TaskStateWord::Created,
+        TaskStateWord::Running,
+        TaskStateWord::WaitingUser,
+        TaskStateWord::Paused,
+        TaskStateWord::Halted,
+        TaskStateWord::Recovering,
+        TaskStateWord::Completed,
+        TaskStateWord::Failed,
+        TaskStateWord::Cancelled,
+    ];
+
+    /// The snake_case word, as it is written.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskStateWord::Created => "created",
+            TaskStateWord::Running => "running",
+            TaskStateWord::WaitingUser => "waiting_user",
+            TaskStateWord::Paused => "paused",
+            TaskStateWord::Halted => "halted",
+            TaskStateWord::Recovering => "recovering",
+            TaskStateWord::Completed => "completed",
+            TaskStateWord::Failed => "failed",
+            TaskStateWord::Cancelled => "cancelled",
         }
     }
 }

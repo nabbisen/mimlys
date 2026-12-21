@@ -246,7 +246,7 @@ pub fn run_an_action(data: &std::path::Path, task: &str, index: u32) -> ActionId
             &observation,
             &event(Event::ExecutionFinished {
                 attempt: 1,
-                termination: "exited".into(),
+                termination: mimlys_core::action::TerminationWord::Exited,
             }),
         )
         .unwrap();
@@ -255,7 +255,7 @@ pub fn run_an_action(data: &std::path::Path, task: &str, index: u32) -> ActionId
         .record_action_terminal(
             &action,
             &event(Event::ActionFinished {
-                status: "succeeded".into(),
+                status: mimlys_core::action::ActionStatusWord::Succeeded,
                 cause: None,
             }),
         )

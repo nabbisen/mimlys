@@ -151,7 +151,10 @@ fn req_task_015_an_act_first_is_rejected_plan_required_and_three_halt() {
         .collect::<Vec<_>>();
     assert_eq!(
         rejected[0],
-        (RejectionCode::State, Some("plan_required".to_owned()))
+        (
+            RejectionCode::State,
+            Some(crate::rejection::RejectionReason::PlanRequired)
+        )
     );
 }
 

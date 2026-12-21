@@ -26,7 +26,9 @@ fn changes(h: &Harness, id: TaskId) -> Vec<(String, Option<HaltReason>)> {
         .into_iter()
         .filter(|e| e.task_id == Some(id))
         .filter_map(|e| match e.event {
-            crate::event::Event::TaskStateChanged { to, reason, .. } => Some((to, reason)),
+            crate::event::Event::TaskStateChanged { to, reason, .. } => {
+                Some((to.as_str().to_owned(), reason))
+            }
             _ => None,
         })
         .collect()

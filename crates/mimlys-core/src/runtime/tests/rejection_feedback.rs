@@ -275,8 +275,8 @@ fn req_dec_008_an_ungranted_destination_names_its_grant_kind() {
         rejected,
         [(
             RejectionCode::Denied,
-            Some("destination_not_granted".to_owned()),
-            Some("network".to_owned())
+            Some(crate::rejection::RejectionReason::DestinationNotGranted),
+            Some(crate::grant::GrantKindWord::Network)
         )]
     );
 }

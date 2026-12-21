@@ -1,4 +1,5 @@
 use super::*;
+use crate::grant::GrantKindWord;
 
 /// REQ-DEC-008: exactly eight codes with snake_case names, round-tripping through serde.
 #[test]
@@ -137,8 +138,8 @@ fn req_dec_008_every_hint_names_only_keys_the_segment_carries() {
         Denial::new(DeniedReason::PathOutsideWorkspace),
         Denial::new(DeniedReason::PathExcluded),
         Denial::new(DeniedReason::GrantMissing),
-        Denial::grant(DeniedReason::GrantMissing, "host_tool"),
-        Denial::grant(DeniedReason::DestinationNotGranted, "network"),
+        Denial::grant(DeniedReason::GrantMissing, GrantKindWord::HostTool),
+        Denial::grant(DeniedReason::DestinationNotGranted, GrantKindWord::Network),
         Denial::new(DeniedReason::SchemeNotHttps),
         Denial::not_canonical("https://example.org/x"),
         Denial::new(DeniedReason::PromoteNotAllowed),
@@ -226,7 +227,7 @@ fn req_dec_008_a_stored_detail_reads_back_bounded() {
         Rejection::invalid_argument("$.n", Some(1), Some(9), None),
         Rejection::denied(Denial::grant(
             DeniedReason::DestinationNotGranted,
-            "network",
+            GrantKindWord::Network,
         )),
         Rejection::denied(Denial::argument(1, "--x")),
         Rejection::denied(Denial::too_many(3)),

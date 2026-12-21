@@ -11,8 +11,8 @@ fn every_event() -> Vec<Event> {
             effort: None,
         },
         Event::TaskStateChanged {
-            from: "running".into(),
-            to: "halted".into(),
+            from: crate::task::TaskStateWord::Running,
+            to: crate::task::TaskStateWord::Halted,
             reason: Some(HaltReason::Convergence),
             rollback_failed: false,
             halt_detail: None,
@@ -71,11 +71,11 @@ fn every_event() -> Vec<Event> {
         Event::ActionStarted,
         Event::ExecutionFinished {
             attempt: 1,
-            termination: "exited".into(),
+            termination: crate::action::TerminationWord::Exited,
         },
         Event::ActionFinished {
-            status: "failed".into(),
-            cause: Some("timeout".into()),
+            status: crate::action::ActionStatusWord::Failed,
+            cause: Some(crate::action::FailureCauseWord::Timeout),
         },
         Event::ApprovalRequested {
             approval_id: ApprovalId::new(&ids),
@@ -110,7 +110,7 @@ fn every_event() -> Vec<Event> {
         Event::WorkspaceMaterialized,
         Event::WorkspaceSnapshot {
             snapshot_id: SnapshotId::new(&ids),
-            reason: "before_action".into(),
+            reason: crate::snapshot::SnapshotReason::Before,
         },
         Event::WorkspaceRollback {
             snapshot_id: SnapshotId::new(&ids),
@@ -146,7 +146,7 @@ fn every_event() -> Vec<Event> {
         },
         Event::ServerStopped {
             server: "rypsok".into(),
-            reason: "shutdown".into(),
+            reason: super::ServerStopReason::Shutdown,
         },
         Event::RuntimeStarted {
             tier: Tier::Core,
@@ -159,7 +159,7 @@ fn every_event() -> Vec<Event> {
         Event::RuntimeStopped,
         Event::RuntimeOrphansKilled { count: 2 },
         Event::DaemonRefused {
-            reason: "own_tree".into(),
+            reason: super::DaemonRefusalReason::OwnTree,
             peer_pid: Some(4242),
         },
         Event::SnapshotJournalsRecovered {
@@ -252,8 +252,8 @@ fn req_obs_001_event_record_envelope_is_flat() {
         policy_hash: hash_bytes(b"policy"),
         request_id: None,
         event: Event::TaskStateChanged {
-            from: "created".into(),
-            to: "running".into(),
+            from: crate::task::TaskStateWord::Created,
+            to: crate::task::TaskStateWord::Running,
             reason: None,
             rollback_failed: false,
             halt_detail: None,
@@ -277,8 +277,8 @@ fn req_obs_001_event_record_envelope_is_flat() {
 #[test]
 fn req_sec_010_the_halt_event_carries_its_rule() {
     let event = Event::TaskStateChanged {
-        from: "running".into(),
-        to: "halted".into(),
+        from: crate::task::TaskStateWord::Running,
+        to: crate::task::TaskStateWord::Halted,
         reason: Some(HaltReason::Policy),
         rollback_failed: false,
         halt_detail: Some(crate::task::HaltDetail::RemoteBackendForbidden {
@@ -305,8 +305,8 @@ fn req_sec_010_the_halt_event_carries_its_rule() {
     assert_eq!(
         read,
         Event::TaskStateChanged {
-            from: "running".into(),
-            to: "halted".into(),
+            from: crate::task::TaskStateWord::Running,
+            to: crate::task::TaskStateWord::Halted,
             reason: Some(HaltReason::Policy),
             rollback_failed: false,
             halt_detail: None,

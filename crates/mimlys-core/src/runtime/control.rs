@@ -688,7 +688,7 @@ impl Runtime {
             None,
             Event::WorkspaceSnapshot {
                 snapshot_id: prepared_base.record.snapshot_id,
-                reason: prepared_base.record.reason.name().to_owned(),
+                reason: prepared_base.record.reason,
             },
         ));
         // One write: the task, its grants, `task.created`, `workspace.materialized`,
@@ -819,7 +819,7 @@ impl Runtime {
                 None,
                 Event::WorkspaceSnapshot {
                     snapshot_id: backup.record.snapshot_id,
-                    reason: backup.record.reason.name().to_owned(),
+                    reason: backup.record.reason,
                 },
             ),
         )?;
@@ -2022,7 +2022,7 @@ impl Runtime {
             Some(action.step_id),
             Some(action.action_id),
             Event::ActionFinished {
-                status: closed.status.name().to_owned(),
+                status: closed.status.word(),
                 cause: None,
             },
         )];

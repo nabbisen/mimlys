@@ -216,9 +216,10 @@ fn req_main_006_an_unknown_event_is_held_by_its_name_and_fields() {
 fn req_main_006_the_place_named_is_the_vocabularys_not_a_free_string() {
     let mut rejected = json_of(&event(Event::DecisionRejected {
         code: crate::rejection::RejectionCode::Malformed,
-        reason: Some("needs_review".into()),
+        reason: None,
         grant_kind: None,
     }));
+    rejected["client"] = json!("needs_review");
     rejected["code"] = json!("needs_review");
     let newer = newer_of::<EventRecord>(&rejected);
     assert_eq!(words(&newer), vec![("code", "needs_review")]);
@@ -298,16 +299,17 @@ fn req_main_006_a_free_string_before_the_state_of_an_admission_is_not_the_place_
 #[test]
 fn req_main_006_a_free_string_before_the_halt_reason_of_a_change_is_not_the_place_named() {
     let mut changed = json_of(&event(Event::TaskStateChanged {
-        from: "needs_review".into(),
-        to: "halted".into(),
+        from: crate::task::TaskStateWord::Running,
+        to: crate::task::TaskStateWord::Halted,
         reason: Some(crate::task::HaltReason::Policy),
         rollback_failed: false,
         halt_detail: None,
     }));
+    changed["client"] = json!("needs_review");
     changed["reason"] = json!("needs_review");
     names_the_vocabulary_not_the_free_string::<EventRecord>(
         &changed,
-        "from",
+        "client",
         "reason",
         "needs_review",
     );
@@ -445,4 +447,257 @@ fn req_main_006_the_envelope_fields_are_the_event_records() {
     let mut envelope = crate::event::ENVELOPE_FIELDS.to_vec();
     envelope.sort_unstable();
     assert_eq!(keys, envelope);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The fields of an event that carry a word of a vocabulary (RFC 019 decision 7; external design
+// §17.1, §22): each is read as every vocabulary is.
+// ---------------------------------------------------------------------------------------------
+
+/// One typed field of an event: the event written with a known word in it, the field's name and
+/// every word the field has.
+struct TypedField {
+    /// The event, with a word of the field in it (the field is present in its JSON).
+    event: Event,
+    /// The JSON key of the field.
+    field: &'static str,
+    /// Every word of the field, as written.
+    words: Vec<&'static str>,
+}
+
+fn typed_fields() -> Vec<TypedField> {
+    use crate::action::{ActionStatusWord, FailureCauseWord, TerminationWord};
+    use crate::event::{DaemonRefusalReason, ServerStopReason};
+    use crate::grant::GrantKindWord;
+    use crate::rejection::{RejectionCode, RejectionReason};
+    use crate::snapshot::SnapshotReason;
+    use crate::task::TaskStateWord;
+    let states = || TaskStateWord::ALL.iter().map(|w| w.as_str()).collect::<Vec<_>>();
+    let change = |from, to| Event::TaskStateChanged {
+        from,
+        to,
+        reason: None,
+        rollback_failed: false,
+        halt_detail: None,
+    };
+    let rejected = |reason, grant_kind| Event::DecisionRejected {
+        code: RejectionCode::Denied,
+        reason: Some(reason),
+        grant_kind: Some(grant_kind),
+    };
+    let finished = |status, cause| Event::ActionFinished {
+        status,
+        cause: Some(cause),
+    };
+    let ids = ScriptedIds::default();
+    vec![
+        TypedField {
+            event: change(TaskStateWord::Running, TaskStateWord::Paused),
+            field: "from",
+            words: states(),
+        },
+        TypedField {
+            event: change(TaskStateWord::Running, TaskStateWord::Paused),
+            field: "to",
+            words: states(),
+        },
+        TypedField {
+            event: rejected(RejectionReason::GrantMissing, GrantKindWord::Network),
+            field: "reason",
+            words: vec![
+                "path_outside_workspace",
+                "path_excluded",
+                "grant_missing",
+                "destination_not_granted",
+                "scheme_not_https",
+                "destination_not_canonical",
+                "promote_not_allowed",
+                "argument_not_allowed",
+                "arguments_do_not_fit",
+                "pending_user_item",
+                "completion_check_running",
+                "not_running",
+                "plan_required",
+                "deadline",
+                "workspace",
+            ],
+        },
+        TypedField {
+            event: rejected(RejectionReason::GrantMissing, GrantKindWord::Network),
+            field: "grant_kind",
+            words: GrantKindWord::ALL.iter().map(|w| w.as_str()).collect(),
+        },
+        TypedField {
+            event: Event::ExecutionFinished {
+                attempt: 1,
+                termination: TerminationWord::Exited,
+            },
+            field: "termination",
+            words: TerminationWord::ALL.iter().map(|w| w.as_str()).collect(),
+        },
+        TypedField {
+            event: finished(ActionStatusWord::Failed, FailureCauseWord::Timeout),
+            field: "status",
+            words: ActionStatusWord::ALL.iter().map(|w| w.as_str()).collect(),
+        },
+        TypedField {
+            event: finished(ActionStatusWord::Failed, FailureCauseWord::Timeout),
+            field: "cause",
+            words: FailureCauseWord::ALL.iter().map(|w| w.as_str()).collect(),
+        },
+        TypedField {
+            event: Event::WorkspaceSnapshot {
+                snapshot_id: crate::ids::SnapshotId::new(&ids),
+                reason: SnapshotReason::Base,
+            },
+            field: "reason",
+            words: vec!["base", "before", "after", "backup", "fork"],
+        },
+        TypedField {
+            event: Event::ServerStopped {
+                server: "rypsok".into(),
+                reason: ServerStopReason::Died,
+            },
+            field: "reason",
+            words: ServerStopReason::ALL.iter().map(|w| w.as_str()).collect(),
+        },
+        TypedField {
+            event: Event::DaemonRefused {
+                reason: DaemonRefusalReason::OwnTree,
+                peer_pid: None,
+            },
+            field: "reason",
+            words: DaemonRefusalReason::ALL.iter().map(|w| w.as_str()).collect(),
+        },
+    ]
+}
+
+/// RFC 019 decision 7: every word of every typed field reads with no mark, and it is the string
+/// the event has always held: the event reads whole, and written again it is the same bytes.
+#[test]
+fn req_main_006_every_known_word_of_a_typed_event_field_reads_with_no_mark() {
+    for TypedField {
+        event: base,
+        field,
+        words,
+    } in typed_fields()
+    {
+        let record = json_of(&event(base));
+        for word in words {
+            let mut value = record.clone();
+            value[field] = json!(word);
+            match read::<EventRecord>(&value).unwrap() {
+                Read::Known(read) => {
+                    assert_eq!(json_of(&read), value, "{field} `{word}`: the same bytes");
+                }
+                Read::Newer(newer) => panic!("{field} `{word}` is marked: {:?}", newer.words),
+            }
+        }
+    }
+}
+
+/// RFC 019 decision 7: a word that is in no list of a typed field reads marked, naming the field,
+/// and the record is held as written.
+#[test]
+fn req_main_006_an_unknown_word_in_each_typed_event_field_reads_marked() {
+    for TypedField {
+        event: base, field, ..
+    } in typed_fields()
+    {
+        let mut value = json_of(&event(base));
+        value[field] = json!("needs_review");
+        let newer = newer_of::<EventRecord>(&value);
+        assert_eq!(words(&newer), vec![(field, "needs_review")], "{field}");
+        assert_eq!(newer.raw, value, "{field}: as written");
+    }
+}
+
+/// RFC 019 decision 7: the lists are pinned: a word that is added to a list, or taken out of it,
+/// is a change of the event's contract and says so here (`mutation: a word is added to a list`).
+#[test]
+fn req_main_006_the_lists_of_the_typed_event_fields_are_pinned() {
+    use crate::action::{
+        ActionStatusWord, FailureCause, FailureCauseWord, ResourceLimit, Termination,
+        TerminationWord,
+    };
+    use crate::event::{DaemonRefusalReason, ServerStopReason};
+    use crate::grant::GrantKindWord;
+    let of = |all: Vec<&str>| all.join(" ");
+    assert_eq!(
+        of(crate::task::TaskStateWord::ALL
+            .iter()
+            .map(|w| w.as_str())
+            .collect()),
+        "created running waiting_user paused halted recovering completed failed cancelled"
+    );
+    assert_eq!(
+        of(ActionStatusWord::ALL.iter().map(|w| w.as_str()).collect()),
+        "proposed rejected waiting_approval authorized running succeeded failed cancelled unknown"
+    );
+    assert_eq!(
+        of(FailureCauseWord::ALL.iter().map(|w| w.as_str()).collect()),
+        "tool_error timeout resource_exhausted sandbox_fault tool_unavailable output_invalid"
+    );
+    assert_eq!(
+        of(TerminationWord::ALL.iter().map(|w| w.as_str()).collect()),
+        "exited trapped fuel_exhausted deadline memory_limit output_limit process_limit cancelled host_fault"
+    );
+    assert_eq!(
+        of(GrantKindWord::ALL.iter().map(|w| w.as_str()).collect()),
+        "tool host_read host_write network host_tool"
+    );
+    assert_eq!(
+        of(ServerStopReason::ALL.iter().map(|w| w.as_str()).collect()),
+        "shutdown died killed"
+    );
+    assert_eq!(
+        of(DaemonRefusalReason::ALL
+            .iter()
+            .map(|w| w.as_str())
+            .collect()),
+        "own_tree no_peer_pid"
+    );
+    // The words are the strings the typed values serialize to, and the names the states, the
+    // statuses, the causes, the terminations and the kinds of grants have always had.
+    for word in ActionStatusWord::ALL {
+        assert_eq!(json_of(&word), json!(word.as_str()));
+    }
+    for word in FailureCauseWord::ALL {
+        assert_eq!(json_of(&word), json!(word.as_str()));
+    }
+    for word in TerminationWord::ALL {
+        assert_eq!(json_of(&word), json!(word.as_str()));
+    }
+    for word in crate::task::TaskStateWord::ALL {
+        assert_eq!(json_of(&word), json!(word.as_str()));
+    }
+    for termination in [
+        Termination::Exited { exit_code: 3 },
+        Termination::Trapped { trap: "t".into() },
+        Termination::FuelExhausted,
+        Termination::Deadline,
+        Termination::MemoryLimit,
+        Termination::OutputLimit,
+        Termination::ProcessLimit,
+        Termination::Cancelled,
+        Termination::HostFault {
+            detail: crate::action::HostFaultDetail::WorkerDied,
+        },
+    ] {
+        assert_eq!(
+            json_of(&termination)["termination"],
+            json!(termination.word().as_str())
+        );
+    }
+    for cause in [
+        FailureCause::ToolError { detail: "d".into() },
+        FailureCause::Timeout,
+        FailureCause::ResourceExhausted {
+            limit: ResourceLimit::Fuel,
+        },
+        FailureCause::ToolUnavailable,
+        FailureCause::OutputInvalid,
+    ] {
+        assert_eq!(json_of(&cause)["cause"], json!(cause.word().as_str()));
+    }
 }

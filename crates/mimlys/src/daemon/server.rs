@@ -28,7 +28,7 @@ use crate::probe::run::probe_backend;
 use crate::registry::{Bounds, DaemonEntry, Handle, Registry};
 use mimlys_core::api::{Envelope, Outcome, Response};
 use mimlys_core::clock::{Clock, SystemClock};
-use mimlys_core::event::Event;
+use mimlys_core::event::{DaemonRefusalReason, Event};
 use mimlys_core::ids::{RequestId, SystemIds, TaskId};
 use mimlys_core::limits::{LIM_O1_STOP_MS, LIM_O14_DAEMON_CONNECT_MS, LIM_O24_DAEMON_STOP_MS};
 use mimlys_core::runtime::{RuntimeError, Session};
@@ -43,9 +43,9 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The reason `daemon.refused` records for a peer of the daemon's own tree (§17.1).
-const REFUSED_OWN_TREE: &str = "own_tree";
+const REFUSED_OWN_TREE: DaemonRefusalReason = DaemonRefusalReason::OwnTree;
 /// The reason it records for a peer whose process id the system did not give (REQ-SEC-016).
-const REFUSED_NO_PEER_PID: &str = "no_peer_pid";
+const REFUSED_NO_PEER_PID: DaemonRefusalReason = DaemonRefusalReason::NoPeerPid;
 
 /// How often an idle subscription writes to its client anyway, so that a client that has gone is
 /// found by the failed write and its connection does not keep the daemon alive.
@@ -363,7 +363,7 @@ impl Served {
     /// The refusal of a peer that is the daemon's own tree, or that the daemon cannot tell from
     /// it, and the reason the audit records. A peer with no pid is refused (REQ-SEC-016): the
     /// check below needs the pid, and serving a peer it cannot check would fail open.
-    fn refuse_peer(&self, peer: Peer) -> Option<(Refusal, &'static str)> {
+    fn refuse_peer(&self, peer: Peer) -> Option<(Refusal, DaemonRefusalReason)> {
         let tree = plat::judge_tree(peer, &self.session_leaders());
         let pid = peer.pid.unwrap_or_default();
         match tree {
@@ -472,9 +472,9 @@ impl Served {
         // recorded; so is a daemon that is stopping.
         let (mut refusal, writes_refused) = match self.refuse_peer(peer) {
             Some((refused, reason)) => {
-                tracing::warn!(pid = ?peer.pid, reason, "a client was refused");
+                tracing::warn!(pid = ?peer.pid, reason = reason.as_str(), "a client was refused");
                 if let Err(e) = self.runtime.record_server_events(&[Event::DaemonRefused {
-                    reason: reason.into(),
+                    reason,
                     peer_pid: peer.pid,
                 }]) {
                     tracing::warn!("the refusal could not be recorded: {e}");

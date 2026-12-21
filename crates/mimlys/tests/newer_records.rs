@@ -373,3 +373,113 @@ fn req_main_006_a_snapshot_of_a_newer_release_is_left_out_and_named() {
     assert_eq!(code, 0, "{view}");
     assert_eq!(view["unknown_records"], 1, "{view}");
 }
+
+/// REQ-MAIN-006, RFC 019 decision 7 (external design §17.1, §22): **a field of an event that
+/// carries a word of a vocabulary is read as every vocabulary is.** A word a newer release wrote
+/// in any of those fields is shown marked by `events`, in text and in `--json`, naming the field;
+/// `task show`, `task list`, `metrics` and `status` do not fail for it; and a writer refuses the
+/// task, as for every other word.
+#[test]
+fn req_main_006_an_unknown_word_in_a_typed_event_field_is_marked_and_no_reader_fails() {
+    let env = Env::new();
+    let id = env.new_task("typed");
+    let snapshot = "00000000-00ff-7000-8000-000000000001";
+    let cases: Vec<(&str, Value, &str)> = vec![
+        (
+            "task.state_changed",
+            json!({"from": "needs_review", "to": "halted"}),
+            "from",
+        ),
+        (
+            "task.state_changed",
+            json!({"from": "running", "to": "needs_review"}),
+            "to",
+        ),
+        (
+            "decision.rejected",
+            json!({"code": "denied", "reason": "needs_review"}),
+            "reason",
+        ),
+        (
+            "decision.rejected",
+            json!({"code": "denied", "grant_kind": "needs_review"}),
+            "grant_kind",
+        ),
+        (
+            "execution.finished",
+            json!({"attempt": 1, "termination": "needs_review"}),
+            "termination",
+        ),
+        ("action.finished", json!({"status": "needs_review"}), "status"),
+        (
+            "action.finished",
+            json!({"status": "failed", "cause": "needs_review"}),
+            "cause",
+        ),
+        (
+            "workspace.snapshot",
+            json!({"snapshot_id": snapshot, "reason": "needs_review"}),
+            "reason",
+        ),
+        (
+            "server.stopped",
+            json!({"server": "rypsok", "reason": "needs_review"}),
+            "reason",
+        ),
+        ("daemon.refused", json!({"reason": "needs_review"}), "reason"),
+    ];
+    for (n, (name, patch, _)) in cases.iter().enumerate() {
+        env.write_event(&id, 10 + u32::try_from(n).unwrap(), name, patch.clone());
+    }
+    let (code, events) = env.json(&["events"]);
+    assert_eq!(code, 0, "{events}");
+    let marked: Vec<(String, String, String)> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["record"].get(MARKER_KEY).is_some())
+        .flat_map(|e| {
+            e["record"][MARKER_KEY]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| {
+                    (
+                        e["record"]["event"].as_str().unwrap().to_owned(),
+                        w["field"].as_str().unwrap().to_owned(),
+                        w["word"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let wanted: Vec<(String, String, String)> = cases
+        .iter()
+        .map(|(name, _, field)| ((*name).into(), (*field).into(), "needs_review".into()))
+        .collect();
+    assert_eq!(marked, wanted, "{events}");
+    // In text, each is marked beside its word.
+    let (code, text, err) = env.run(&["events"]);
+    assert_eq!(code, 0, "{text}\n{err}");
+    assert!(text.contains(MARKER), "{text}");
+    // Nothing fails for it, and a writer refuses the task, naming the field and the word.
+    for args in [
+        vec!["task", "show", id.as_str()],
+        vec!["task", "list"],
+        vec!["metrics"],
+        vec!["status"],
+    ] {
+        let (code, out, err) = env.run(&args);
+        assert_eq!(code, 0, "{args:?}: {out}\n{err}");
+    }
+    let (code, refused) = env.json(&["task", "cancel", &id]);
+    assert_eq!(code, 1, "{refused}");
+    assert_eq!(refused["error"]["kind"], "state", "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("needs_review"),
+        "{refused}"
+    );
+}

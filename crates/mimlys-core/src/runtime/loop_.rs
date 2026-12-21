@@ -946,8 +946,8 @@ impl Runtime {
                         None,
                         Event::DecisionRejected {
                             code: rejection.code,
-                            reason: rejection.detail.reason_name().map(str::to_owned),
-                            grant_kind: rejection.detail.grant_kind().map(str::to_owned),
+                            reason: rejection.detail.reason_word(),
+                            grant_kind: rejection.detail.grant_kind(),
                         },
                     ),
                 )?;
@@ -1367,7 +1367,7 @@ impl Runtime {
                 Some(step.step_id),
                 Some(action.action_id),
                 Event::ActionFinished {
-                    status: rejected.status.name().to_owned(),
+                    status: rejected.status.word(),
                     cause: None,
                 },
             ),
@@ -1602,7 +1602,7 @@ impl Runtime {
                 Some(step.step_id),
                 Some(action.action_id),
                 Event::ActionFinished {
-                    status: cancelled.status.name().to_owned(),
+                    status: cancelled.status.word(),
                     cause: None,
                 },
             ),
@@ -2090,7 +2090,7 @@ impl Runtime {
                 metrics: outcome.metrics.clone(),
             };
             step.observation_id = Some(observation.observation_id);
-            let cause_name = cause.as_ref().map(FailureCause::name).map(str::to_owned);
+            let cause_name = cause.as_ref().map(FailureCause::word);
             persistence.record_execution(
                 &execution,
                 &observation,
@@ -2101,7 +2101,7 @@ impl Runtime {
                     Some(action.action_id),
                     Event::ExecutionFinished {
                         attempt: execution.attempt,
-                        termination: termination_name(&execution.termination),
+                        termination: execution.termination.word(),
                     },
                 ),
             )?; // 6
@@ -2123,7 +2123,7 @@ impl Runtime {
                     Some(step.step_id),
                     Some(action.action_id),
                     Event::ActionFinished {
-                        status: terminal.status.name().to_owned(),
+                        status: terminal.status.word(),
                         cause: cause_name,
                     },
                 ),
@@ -2420,7 +2420,7 @@ impl Runtime {
                 Some(step.step_id),
                 Some(action.action_id),
                 Event::ActionFinished {
-                    status: cancelled.status.name().to_owned(),
+                    status: cancelled.status.word(),
                     cause: None,
                 },
             ),
@@ -2468,7 +2468,7 @@ impl Runtime {
                 action_id,
                 Event::WorkspaceSnapshot {
                     snapshot_id: prepared.record.snapshot_id,
-                    reason: reason.name().to_owned(),
+                    reason,
                 },
             ),
         )?;
@@ -2790,18 +2790,6 @@ fn continued_or_cancelled(outcome: Option<ActionOutcome>) -> StepOutcome {
     }
 }
 
-/// The termination's name for the `execution.finished` event.
-fn termination_name(termination: &Termination) -> String {
-    serde_json::to_value(termination)
-        .ok()
-        .and_then(|v| {
-            v.get("termination")
-                .and_then(|t| t.as_str())
-                .map(str::to_owned)
-        })
-        .unwrap_or_default()
-}
-
 /// The `task.state_changed` event between two task values.
 pub(crate) fn state_changed(before: &Task, after: &Task) -> Event {
     state_changed_after(before, after, false)
@@ -2818,8 +2806,8 @@ pub(crate) fn state_changed_after(before: &Task, after: &Task, rollback_failed: 
         _ => (None, None),
     };
     Event::TaskStateChanged {
-        from: before.state.name().to_owned(),
-        to: after.state.name().to_owned(),
+        from: before.state.word(),
+        to: after.state.word(),
         reason,
         rollback_failed: rollback_failed && reason.is_some(),
         halt_detail,

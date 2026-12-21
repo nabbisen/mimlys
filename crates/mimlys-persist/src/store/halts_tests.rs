@@ -206,7 +206,7 @@ impl Run {
                 if let mimlys_core::event::Event::TaskStateChanged { to, reason, .. } =
                     e.record.event
                 {
-                    out.push((to, reason));
+                    out.push((to.as_str().to_owned(), reason));
                 }
             }
         }
@@ -311,7 +311,7 @@ fn req_cli_005_an_action_closed_before_it_began_is_one_consistent_write() {
             policy_hash: mimlys_core::hash::hash_bytes(b"p"),
             request_id: None,
             event: mimlys_core::event::Event::ActionFinished {
-                status: "cancelled".into(),
+                status: mimlys_core::action::ActionStatusWord::Cancelled,
                 cause: None,
             },
         },

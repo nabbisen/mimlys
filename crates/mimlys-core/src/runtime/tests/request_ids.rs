@@ -454,7 +454,7 @@ fn req_arch_004_a_repeat_of_a_promotion_that_stopped_before_it_was_recorded_is_n
         None,
         Event::WorkspaceSnapshot {
             snapshot_id: backup,
-            reason: "backup".into(),
+            reason: crate::snapshot::SnapshotReason::Backup,
         },
     );
     written.request_id = Some(request);
@@ -608,7 +608,7 @@ fn req_arch_004_a_failure_recorded_without_a_kind_is_answered_as_internal() {
     for event in [
         Event::WorkspaceSnapshot {
             snapshot_id: backup,
-            reason: "backup".into(),
+            reason: crate::snapshot::SnapshotReason::Backup,
         },
         Event::WorkspacePromotionFailed {
             reason: "the promotion failed (older)".into(),
@@ -779,7 +779,7 @@ fn req_arch_004_an_unknown_kind_is_answered_internal_naming_the_word() {
     for event in [
         Event::WorkspaceSnapshot {
             snapshot_id: backup,
-            reason: "backup".into(),
+            reason: crate::snapshot::SnapshotReason::Backup,
         },
         // As a newer release wrote it: the field holds a word of its own.
         serde_json::from_value(serde_json::json!({

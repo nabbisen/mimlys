@@ -457,7 +457,7 @@ impl Server {
             // Died: record it; the restart below is counted.
             self.push_event(Event::ServerStopped {
                 server: self.config.name.clone(),
-                reason: "died".into(),
+                reason: mimlys_core::event::ServerStopReason::Died,
             });
         }
         if let Some(task) = task
@@ -675,7 +675,7 @@ impl Server {
             drop(slot);
             self.push_event(Event::ServerStopped {
                 server: self.config.name.clone(),
-                reason: "killed".into(),
+                reason: mimlys_core::event::ServerStopReason::Killed,
             });
             self.dirty.store(true, Ordering::SeqCst);
         }
@@ -692,7 +692,7 @@ impl Server {
             l.connection.shutdown(self.shutdown_grace()).await;
             self.push_event(Event::ServerStopped {
                 server: self.config.name.clone(),
-                reason: "shutdown".into(),
+                reason: mimlys_core::event::ServerStopReason::Shutdown,
             });
         }
     }

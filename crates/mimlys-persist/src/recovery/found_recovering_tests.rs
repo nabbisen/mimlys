@@ -58,7 +58,7 @@ fn in_flight(store: &Store, data: &std::path::Path, kind: EffectKind) -> InFligh
                 &task,
                 Event::WorkspaceSnapshot {
                     snapshot_id: snapshot,
-                    reason: "before".into(),
+                    reason: mimlys_core::snapshot::SnapshotReason::Before,
                 },
             ),
         )
@@ -135,7 +135,7 @@ fn left_by_a_recovery(store: &Store, flight: &InFlight, reached: Reached) {
     let mut event = fx.event(
         &recovering,
         Event::ActionFinished {
-            status: "unknown".into(),
+            status: mimlys_core::action::ActionStatusWord::Unknown,
             cause: None,
         },
     );
@@ -377,7 +377,7 @@ fn req_pers_007_an_unknown_action_from_before_is_not_the_one_in_flight() {
     let mut event = fx.event(
         &flight.task,
         Event::ActionFinished {
-            status: "unknown".into(),
+            status: mimlys_core::action::ActionStatusWord::Unknown,
             cause: None,
         },
     );

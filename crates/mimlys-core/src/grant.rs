@@ -53,12 +53,57 @@ pub enum GrantKind {
 impl GrantKind {
     /// The kind's name, used in denials and the ceiling.
     pub fn name(&self) -> &'static str {
+        self.word().as_str()
+    }
+
+    /// The kind without its payload, as the typed word a denial and `decision.rejected` carry.
+    pub fn word(&self) -> GrantKindWord {
         match self {
-            GrantKind::Tool { .. } => "tool",
-            GrantKind::HostRead { .. } => "host_read",
-            GrantKind::HostWrite { .. } => "host_write",
-            GrantKind::Network { .. } => "network",
-            GrantKind::HostTool { .. } => "host_tool",
+            GrantKind::Tool { .. } => GrantKindWord::Tool,
+            GrantKind::HostRead { .. } => GrantKindWord::HostRead,
+            GrantKind::HostWrite { .. } => GrantKindWord::HostWrite,
+            GrantKind::Network { .. } => GrantKindWord::Network,
+            GrantKind::HostTool { .. } => GrantKindWord::HostTool,
+        }
+    }
+}
+
+/// The name of a grant's kind: the words of `decision.rejected`'s `grant_kind` (external design
+/// §9.1, §17.1; RFC 019 decision 7). The one list of the kinds' names; the strings are those the
+/// events have always held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantKindWord {
+    /// `tool`.
+    Tool,
+    /// `host_read`.
+    HostRead,
+    /// `host_write`.
+    HostWrite,
+    /// `network`.
+    Network,
+    /// `host_tool`.
+    HostTool,
+}
+
+impl GrantKindWord {
+    /// Every word, in the order of external design §9.1.
+    pub const ALL: [GrantKindWord; 5] = [
+        GrantKindWord::Tool,
+        GrantKindWord::HostRead,
+        GrantKindWord::HostWrite,
+        GrantKindWord::Network,
+        GrantKindWord::HostTool,
+    ];
+
+    /// The snake_case word, as it is written.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GrantKindWord::Tool => "tool",
+            GrantKindWord::HostRead => "host_read",
+            GrantKindWord::HostWrite => "host_write",
+            GrantKindWord::Network => "network",
+            GrantKindWord::HostTool => "host_tool",
         }
     }
 }

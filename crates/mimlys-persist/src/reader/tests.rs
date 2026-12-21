@@ -257,8 +257,8 @@ fn req_pers_013_a_task_found_recovering_is_recovery_pending() {
                 &[fx.event(
                     &recovering,
                     Event::TaskStateChanged {
-                        from: "running".into(),
-                        to: "recovering".into(),
+                        from: mimlys_core::task::TaskStateWord::Running,
+                        to: mimlys_core::task::TaskStateWord::Recovering,
                         reason: None,
                         rollback_failed: false,
                         halt_detail: None,

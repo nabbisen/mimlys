@@ -439,7 +439,9 @@ impl Rig {
             .into_iter()
             .filter(|e| e.task_id == Some(self.task))
             .filter_map(|e| match e.event {
-                crate::event::Event::TaskStateChanged { to, reason, .. } => Some((to, reason)),
+                crate::event::Event::TaskStateChanged { to, reason, .. } => {
+                    Some((to.as_str().to_owned(), reason))
+                }
                 _ => None,
             })
             .next_back()
@@ -1091,7 +1093,9 @@ fn req_obs_001_every_halt_decided_inside_execute_is_a_state_change_in_the_events
             .into_iter()
             .filter(|e| e.task_id == Some(rig.task))
             .filter_map(|e| match e.event {
-                crate::event::Event::TaskStateChanged { to, reason, .. } => Some((to, reason)),
+                crate::event::Event::TaskStateChanged { to, reason, .. } => {
+                    Some((to.as_str().to_owned(), reason))
+                }
                 _ => None,
             })
             .collect()

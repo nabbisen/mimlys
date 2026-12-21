@@ -468,7 +468,7 @@ fn story(store: &Store, id: TaskId) -> Story {
     let told = events
         .iter()
         .filter_map(|e| match &e.record.event {
-            Event::TaskStateChanged { to, .. } => Some(to.clone()),
+            Event::TaskStateChanged { to, .. } => Some(to.as_str().to_owned()),
             _ => None,
         })
         .next_back()

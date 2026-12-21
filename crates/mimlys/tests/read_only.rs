@@ -119,8 +119,8 @@ fn apply(store: &dyn Persistence, task: &Task, input: TaskInput) -> Task {
                 policy_hash: task.versions.policy_hash.clone(),
                 request_id: None,
                 event: Event::TaskStateChanged {
-                    from: task.state.name().to_owned(),
-                    to: next.state.name().to_owned(),
+                    from: task.state.word(),
+                    to: next.state.word(),
                     reason: None,
                     rollback_failed: false,
                     halt_detail: None,
