@@ -1,6 +1,6 @@
 # Handoff 019d — A real model on CI, three platforms (release 0.16, phase 2)
 
-**Status (2026-12-21):** landed; 019d-3 (below) open. #333 landed at `3aa4bff` with 019d-2 (reviews `.git-exclude/reviewed/handoff-019d/README.md` and `.git-exclude/reviewed/handoff-019d-2/README.md`). The model is Qwen3-4B-Instruct-2507 at Q6_K (M4 report §8).
+**Status (2026-12-21):** complete. #333 landed at `3aa4bff` with 019d-2, #334 (019d-3) at `b1a705a`; (reviews `.git-exclude/reviewed/handoff-019d/README.md` and `.git-exclude/reviewed/handoff-019d-2/README.md`). The model is Qwen3-4B-Instruct-2507 at Q6_K (M4 report §8).
 
 **RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decision 6; 1.0 condition 1 (`ROADMAP.md`). **From.** The scope of 0.16 (`.git-exclude/reviewed/scope-0.16/README.md`, "019d"), authorized by the owner on 2026-12-14. 019c is complete, and this builds on its runner and guard.
 
@@ -129,7 +129,7 @@
 
 ## After landing: 019d-3 (main's caches within the limit)
 
-**Status (2026-12-21):** open. **From.** The review of 019d-2 (`.git-exclude/reviewed/handoff-019d-2/README.md`). §22.5 asks that the model jobs leave room for the other jobs' caches. On `main` they do not yet. For the agent; open a new pull request from `main`.
+**Status (2026-12-21):** landed at `b1a705a`; `main`'s cache 7.69 GB in 17 entries after the five stale entries were deleted (review `.git-exclude/reviewed/handoff-019d-3/README.md`). **From.** The review of 019d-2 (`.git-exclude/reviewed/handoff-019d-2/README.md`). §22.5 asks that the model jobs leave room for the other jobs' caches. On `main` they do not yet. For the agent; open a new pull request from `main`.
 
 **The fault, read on 2026-12-21 after `main`'s first run with the model jobs** (run 50726918969, green):
 - `main` alone holds **11.03 GB in 22 entries**, all of scope `refs/heads/main`, against the limit of 10 GB. So GitHub evicts the least recently used entries on every run, and the jobs build cold in turn.
