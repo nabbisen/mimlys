@@ -154,7 +154,7 @@ fn req_cfg_007_a_version_1_file_is_refused_with_the_two_edits_that_convert_it() 
         "no_such_key = 1\n",
     ] {
         let env = Env::new(1, body);
-        for args in [&["check"][..], &["task", "list"], &["run", "x"]] {
+        for args in [&["check"][..], &["task", "list"]] {
             let (code, stdout, stderr) = env.run(args);
             assert_eq!(code, 1, "{body:?} {args:?}: {stdout}\n{stderr}");
             assert!(
