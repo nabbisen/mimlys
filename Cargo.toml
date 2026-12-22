@@ -52,6 +52,15 @@ opt-level = 3
 opt-level = 3
 
 [workspace.dependencies]
+# The crates of the workspace, one line each (external design 22.6; handoff 019f). Each names exactly
+# the workspace's version (`=`), so that no release can pair crates of two versions: a version
+# moved in `[workspace.package]` without these lines fails every build. A release moves the two
+# together. Each crate says `mimlys-core = { workspace = true }`, with `features` where it has them.
+mimlys-core = { path = "crates/mimlys-core", version = "=0.15.0" }
+mimlys-persist = { path = "crates/mimlys-persist", version = "=0.15.0" }
+mimlys-exec = { path = "crates/mimlys-exec", version = "=0.15.0" }
+mimlys-model = { path = "crates/mimlys-model", version = "=0.15.0" }
+mimlys-mcp = { path = "crates/mimlys-mcp", version = "=0.15.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
