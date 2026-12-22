@@ -1,6 +1,6 @@
 # The contract
 
-This page lists every part of mimlys that is a contract: what the part is, where it is defined, its version where it has one, and whether semantic versioning covers it. It is the page that REQ-MAIN-001 and REQ-MAIN-002 and [external design §22](./external-design.md) name (RFC 019, decision 7). It lists the program's contract only: the Rust crates' items are not on it.
+This page lists every part of mimlys that is a contract: what the part is, where it is defined, its version where it has one, and whether semantic versioning covers it. It is the page that REQ-MAIN-001 and REQ-MAIN-002 and [external design §22](./external-design.md) name (RFC 019, decision 7). It lists the program's contract: the Rust items of the six crates are on it in one row, as not covered.
 
 A part is **covered** when a change to it that a user or a script can see is announced in the changelog and raises its version, as §22 says. A part is **not covered** when only two processes of one release ever exchange it; the reason is in its row.
 
@@ -28,8 +28,37 @@ A test (`crates/mimlys/tests/contract_page.rs`) reads this page. It fails when a
 | A daemon's entry | The file that records a running daemon in the registry | [External design §19.5](./external-design.md) | `DAEMON_ENTRY_VERSION` = 1 | covered: as the registry's entries |
 | The fitness probe's record | `probe-results.json` in the data directory: one entry per backend, the latest | [Configuration](../reference/configuration.md) ("Is this model appropriate?"), [External design §19.2](./external-design.md) (`model probe`), [§19.4](./external-design.md) | `VERSION` = 1 (`probe_results::VERSION`) | covered |
 | The worker protocol | The frames between the runtime and its worker process, on the worker's standard input and output | [External design §13.1](./external-design.md) | `PROTOCOL_VERSION` = 2 | not covered: the runtime starts the worker that stands beside its own executable, so only two processes of one release exchange these frames; so is the marker `MIMLYS_WORKER` (set to `1`) that the runtime puts in the worker's environment |
+| The Rust items of the six crates | The public items of `mimlys`, `mimlys-core`, `mimlys-exec`, `mimlys-mcp`, `mimlys-model` and `mimlys-persist`, and their Cargo features. Every item at a crate's root is hidden from its documentation (`#[doc(hidden)]`), and each crate says that it is part of the program and not a library. The crates carry the program's version and depend on each other at exactly it | [External design §22.6](./external-design.md), [§3](./external-design.md) | the program's own (`=` between the crates) | not covered: the crates are the program's parts and not a library to depend on; a later minor release may cover a tier once someone asks for it and its shape has settled |
 
-## What is not on this page
+## The compatibility policy
 
-- The Rust items of the six crates are not part of this page. Which of them are covered is the compatibility policy's (RFC 019, decision 8).
-- The policy itself (what is a minor change, what is not covered, how long a version stays readable) is added to this page with the policy.
+This section is [external design §22.6](./external-design.md) in a reader's words. Where the two could disagree, §22.6 decides.
+
+**What is covered.** The parts that the table above marks covered, and nothing else.
+
+**What a change is, from 1.0.0.** Before 1.0.0, a change of the kinds below is announced in the changelog, under "Changed" when it is not an addition.
+
+- **Major:**
+  - a change to a covered part that is not an addition: a command, flag, field, key, event, state, code or value removed or renamed, or its meaning changed;
+  - a version of a covered part raised (§22 of the external design);
+  - a configuration or store version that is no longer read.
+- **Minor:**
+  - a new command, flag, `--json` field, error kind, `detail` key, event, or value that readers may ignore;
+  - a new covered part;
+  - a raise of the minimum Rust version (`rust-version`);
+  - a Rust tier covered, its items no longer hidden.
+- **Patch:** a fix that makes the program do what its pages say, and changes no covered part otherwise.
+
+**What is not covered.**
+
+- A message's wording. Its kind and the keys of its `detail` are covered.
+- A limit's default, within the limit's range ([Limits and defaults](./limits-and-defaults.md)).
+- A part that the table marks not covered, with its reason in its row (the worker protocol; the daemon's frames after the hello), and the test seams (the variables that only a debug build, a test or an unshipped binary reads).
+- **Every Rust item of the six crates**, and their Cargo features, each of which is for tests and is never in a release.
+
+**How long a version stays readable.** A configuration or store version stays readable for at least one minor release after the release that brings its successor. A release that no longer reads it is announced in the changelog before 1.0.0, and is a major release from 1.0.0.
+
+**The crates.**
+
+- The six crates carry the program's version and depend on each other at exactly that version, so that Cargo never pairs a crate with a sibling it was not tested with, `cargo install` without `--locked` included. Their version says which program they belong to. It says nothing about the compatibility of their Rust items.
+- Every public item is hidden from the documentation, and each crate's documentation and crates.io description say that it is part of the program and not a library. A check keeps this whole ([Repository guards](./repository-guards.md)): it refuses a public item at a crate's root that is not hidden, an exported macro, and a crate without the statement.

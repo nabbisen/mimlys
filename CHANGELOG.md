@@ -1,11 +1,16 @@
 # Changelog
 
 All notable changes to mimlys are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
-semantic versioning; tags carry no `v` prefix. Before 1.0.0, a change to the
-external contract (task states, decision fields, tool names and schemas,
-effects, rejection codes, event names, CLI commands, JSON output fields) is
-announced here under "Changed".
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); tags carry no `v`
+prefix. Versions follow semantic versioning over the program's contract: its
+parts, and the compatibility policy that says what a major, a minor and a patch
+release is, are on [the contract's
+page](https://github.com/nabbisen/mimlys/blob/main/docs/src/maintainers/contract.md)
+(the book's copy appears at the release). **The Rust items of the crates are
+not covered**: the crates are parts of the program, not a library. Before
+1.0.0, a change to the contract that is not an addition (task states, decision
+fields, tool names and schemas, effects, rejection codes, event names, CLI
+commands, JSON output fields) is announced here under "Changed".
 
 ## [Unreleased]
 
@@ -44,6 +49,7 @@ announced here under "Changed".
 - `mimlys-core`, `mimlys-persist` (handoff 019b; REQ-MDL-010; **for integrators who implement or call `Persistence`**, the adapter SPI that 1.0 freezes): **one new write, `record_step_model(step, event)`,** commits the step that decided under another model together with the `task.model_changed` event, and one new crash point, `step_model`. A `Persistence` that is implemented outside this repository must add it.
 - `mimlys-core`, `mimlys-persist`, `mimlys-mcp`, `mimlys` (handoff 019e-3; external design §17.1; REQ-MAIN-006): **a field of an event that carries a vocabulary word is documented and typed; no byte changes.** The words of `task.state_changed`'s `from` and `to`, `decision.rejected`'s `reason` and `grant_kind`, `execution.finished`'s `termination`, `action.finished`'s `status` and `cause`, `workspace.snapshot`'s `reason`, `server.stopped`'s `reason` and `daemon.refused`'s `reason` are each one list, in the code and in §17.1. What is written and what is read is as it was; a word of a later release in one of these fields is shown by its name and marked, as for every other vocabulary (REQ-MAIN-006). Free text stays free text (`task.admission_changed`'s `reason`, `workspace.promotion_failed`'s `reason`, `workspace.unreadable`'s `kind`).
 - `mimlys` (handoff 019e-2; external design §22): **`MIMLYS_WORKER_BIN` is read only by debug builds (a test seam): a release runs the `mimlys-worker` that stands beside `mimlys`.** It was named only in 0.12's changelog, and is not part of the contract; a script that set it to run another worker in a release build is told nothing and runs the one beside `mimlys`.
+- `mimlys`, `mimlys-core`, `mimlys-exec`, `mimlys-mcp`, `mimlys-model`, `mimlys-persist` (handoff 019f; RFC 019 Amendment 2; external design §22.6; **for anyone who depends on a crate**): **every public item of the six crates is hidden from their documentation and is not covered by semantic versioning, and the crates depend on each other at exactly their own version.** Each crate's documentation and description say that it is part of the mimlys program and not a library; nothing in Rust is promised, and a later minor release may cover a tier once someone asks for it. The crates' versions are the program's, and a crate no longer builds with a sibling of another version. No behaviour changes.
 
 ### Added
 
