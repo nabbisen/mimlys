@@ -1,6 +1,6 @@
 # Handoff 019e: the contract written down, its gaps closed, the removals
 
-**Status (2026-12-22):** landed at `ec694f6` (#335); 019e-2, below, is open (review `.git-exclude/reviewed/handoff-019e/README.md`).
+**Status (2026-12-22):** complete. #335 landed at `ec694f6`, #336 (019e-2 and 019e-3) at `38d0147` (review `.git-exclude/reviewed/handoff-019e/README.md`).
 **RFC.** 019, decision 7 (1.0 condition 3).
 **Spec.** External design §22 (the versions and the contract's page; a field that carries a vocabulary word), §18 (`conflict`'s `with`), §19.1. REQ-CFG-007 and REQ-MAIN-002 are amended.
 **For.** The agent. Open one PR from `main`. Five items, one commit each where they are independent.
@@ -128,7 +128,7 @@ Write the request to `.git-exclude/review-requests/019e-the-contract-written-dow
 
 ## After review: 019e-2 (the environment the contract names; one row per command)
 
-**Status (2026-12-22):** reviewed (#336): sound; lands with 019e-3, below (review `.git-exclude/reviewed/handoff-019e-2/README.md`).
+**Status (2026-12-22):** landed at `38d0147` (#336) with 019e-3, below (review `.git-exclude/reviewed/handoff-019e-2/README.md`).
 **From.** The review of 019e (`.git-exclude/reviewed/handoff-019e/README.md`), the request's questions 1 and 2. External design §22 is amended first: the paragraph after the list of versions.
 **For.** The agent. Open a new PR from `main`.
 
@@ -165,7 +165,7 @@ Write the request to `.git-exclude/review-requests/019e-the-contract-written-dow
 
 ## After review: 019e-3 (the five variables named; on #336, before it lands)
 
-**Status (2026-12-22):** open.
+**Status (2026-12-22):** landed at `38d0147` (#336) (review `.git-exclude/reviewed/handoff-019e-3/README.md`).
 **From.** The review of 019e-2 (`.git-exclude/reviewed/handoff-019e-2/README.md`): findings F1 to F5 of the audit.
 **For.** The lead, or the agent when it is back. Add the work as a third commit on **#336**: rebase it onto `main` (this commit moved it), then push once. #336 lands as one fast-forward once every job of its head is green.
 
