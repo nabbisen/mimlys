@@ -328,6 +328,12 @@ jobs:
       # Report only (repository-guards.md §3): lists the requirements and
       # invariants no test names; it fails the job only on a malformed map.
       - run: scripts/check-req-tests.sh
+      # External design 22.6 (handoff 019f): every public item at the root of a
+      # crate is hidden, and each crate says it is part of the program; the
+      # test shows each refusal and removes each check in turn.
+      - run: scripts/check-hidden.sh
+      - run: scripts/test-check-hidden.sh
+      - run: scripts/test-check-hidden.sh --mutants
       # mdbook, the pinned version, from crates.io (not a GitHub release
       # download, which failed with HTTP 504 on 2026-11-08) and cached.
       - id: mdbook-cache
