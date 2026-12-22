@@ -77,21 +77,21 @@ The model has no channel to any operation of the control API (REQ-SEC-007).
 | Tier | Consumers | Content |
 |---|---|---|
 | Control API | Clients | The verbs of §4 |
-| Adapter SPI | Implementations | `ModelBackend`, `ToolProvider`, `Executor`, `Persistence`, `WorkspaceProvider` (the snapshot store of REQ-ARCH-004, widened by RFC 006 to materialization, promotion, fork and deletion), `ApprovalChannel` |
-| Loop API | Embedding applications | `run_step`, `run_until_wait`, with the same validation as the CLI path |
+| Adapter SPI | Implementations | `ModelBackend`, `ToolProvider`, `WorkspaceProvider` with `WorkspaceRead` (the snapshot store of REQ-ARCH-004, widened by RFC 006 to materialization, promotion, fork and deletion), `Persistence` with `PersistenceRead` |
+| Loop API | The CLI path, and an embedding | `run_step`, `run_until_wait`, with the same validation as the CLI path |
+
+**The tiers are the architecture's boundaries, not a promise in Rust** (from 0.16; RFC 019 Amendment 2). No Rust item of the six crates is covered by semantic versioning (§22.6); a later minor release may cover a tier once someone asks for it and its shape has settled. **No `Executor` or `ApprovalChannel` trait exists**, though the baseline named both: execution is `ToolProvider::execute`, through which built-in, sandbox, host and MCP tools run, and the approval prompt is the host crate's `Interaction`.
 
 The adapter SPI, informative shape:
 
 ```text
 ModelBackend    generate(request) -> text | error ; cancel() ; usage()
 ToolProvider    definitions() ; execute(authorized_action, context) -> execution_record
-Executor        run(execution_request) -> execution_record ; cancel(execution_id) ; probe()
-Persistence     load(task) ; persist(transition) ; append(event) ; put_blob / get_blob
+Persistence     load(task) ; persist(transition with its events) ; put_blob / get_blob
 WorkspaceProvider materialize ; snapshot(root, reason) -> snapshot_id ; restore(snapshot_id, root) ; diff(a, b) ; promote ; materialize_from ; delete
-ApprovalChannel request(rendered) -> decision        (v1: the CLI prompt)
 ```
 
-`execute` and `run` accept only `AuthorizedAction` values that the validator constructs (REQ-ARCH-005).
+`execute` accepts only `AuthorizedAction` values that the validator constructs (REQ-ARCH-005).
 
 ---
 
@@ -1272,7 +1272,7 @@ Independently versioned (the whole list, with where each is defined and whether 
 
 Every task records the decision, event and action schema versions, the policy hash, the tool-definition hashes and the runtime version in force at creation (`task.versions`). A task written before the event and action versions were recorded reads with the values of its release.
 
-**When a version changes.** An additive field, or a value a reader may ignore, raises nothing. A renamed or removed field, event or code, or a changed meaning, raises the version by one and is announced in the changelog (REQ-MAIN-001). The history before this rule is numbered by release: events 1 up to 0.8.0 and 2 from 0.9.0; actions 1 up to 0.7.1 and 2 from 0.8.0 (handoff 004b). Every name, field, state, effect, code and command in this document is part of the external contract.
+**When a version changes.** An additive field, or a value a reader may ignore, raises nothing. A renamed or removed field, event or code, or a changed meaning, raises the version by one and is announced in the changelog (REQ-MAIN-001). The history before this rule is numbered by release: events 1 up to 0.8.0 and 2 from 0.9.0; actions 1 up to 0.7.1 and 2 from 0.8.0 (handoff 004b). Every name, field, state, effect, code and command in this document is part of the external contract, except a part that the contract's page marks not covered and the Rust names of §3 (§22.6).
 
 **A reader meets a newer release's word (REQ-MAIN-006, from 0.13).** An event, a task state, a wait kind or a reason that a command reading the store does not know was written by a newer release. The command shows it by its name and its raw fields, marked `unknown to this release`, and goes on: a listing never fails for it, and neither does `task show` of the task that holds it. A writer (a command that runs steps) refuses to act on such a task, naming the word and saying which release wrote it is needed. Input from outside the store (the configuration, the model's reply, a tool's result) keeps refusing an unknown value, as every fixed vocabulary does. **The shape (handoff 004e).**
 - **Text:** the word as written, then `(unknown to this release)`.
@@ -1471,6 +1471,38 @@ Anything else is refused, naming the line and the language, and so is a block wi
 - **The tests that need a model run in the model jobs only.** Every other job skips them by name, as the page runner is skipped (§22.3, `req_eng_009_the_page_runner_runs_in_its_own_job_only`). The same rule test holds both: no job runs them by accident, and no job reports them passed without an engine.
 
 **Cut point** (RFC 019): if one platform's job runs long (most likely Ollama on a macOS or Windows runner), 0.16.0 ships without it, condition 1 stays open, and 1.0.0 waits for it.
+
+### 22.6 The compatibility policy (REQ-MAIN-001; RFC 019 decision 8 with Amendment 2, from 0.16)
+
+**What is covered.** The parts that the contract's page (`docs/src/maintainers/contract.md`) marks covered, and nothing else.
+
+**What a change is, from 1.0.0.** Before 1.0.0, every change of these kinds is announced in the changelog, under "Changed" when it is not an addition.
+- **Major:**
+  - a change to a covered part that is not an addition: a command, flag, field, key, event, state, code or value removed or renamed, or its meaning changed;
+  - a version of a covered part raised (§22);
+  - a configuration or store version that is no longer read.
+- **Minor:**
+  - a new command, flag, `--json` field, error kind, `detail` key, event, or value that readers may ignore (REQ-MAIN-006);
+  - a new covered part;
+  - a raise of the minimum Rust version (`rust-version`);
+  - a Rust tier covered (its items no longer hidden).
+- **Patch:** a fix that makes the program do what its pages say, and changes no covered part otherwise.
+
+**Not covered:**
+- a message's wording (its kind and the keys of its `detail` are covered);
+- a limit's default, within the limit's range (`limits-and-defaults.md`);
+- a part the page marks not covered, with its reason (the worker protocol; the daemon's frames after the hello), and the test seams (§22);
+- **every Rust item of the six crates,** and their Cargo features, each of which is for tests and is never in a release.
+
+**A configuration or store version stays readable** for at least one minor release after the release that brings its successor. A release that no longer reads it is announced in the changelog before 1.0.0, and is a major release from 1.0.0.
+
+**The crates.**
+- `mimlys`, `mimlys-core`, `mimlys-exec`, `mimlys-mcp`, `mimlys-model` and `mimlys-persist` carry the program's version, and depend on each other at exactly that version (`=`). Cargo therefore never pairs a crate with a sibling it was not tested with, `cargo install` without `--locked` included.
+- Their version says which program they belong to. It says nothing about the compatibility of their Rust items.
+- **Every public item is `#[doc(hidden)]`.** Each crate's top-level documentation and its crates.io description say that it is part of the mimlys program and not a library, and that its items may change in any release.
+- **A check in the `rules` job keeps this whole.** It refuses an item at a crate's root that is public and not hidden, an exported macro, and a crate without the statement. An item can be reached from outside only through the crate's root, so a root whose items are all hidden hides the crate.
+
+**The changelog's header** points to this policy and to the contract's page.
 
 ## 23. Acceptance demonstrations
 
@@ -1729,7 +1761,7 @@ Every requirement of the baseline and the section of this document that satisfie
 | REQ-TEST-016 | Determinism and replay | M1 | Internal: verified by the test suite named in each requirement |
 | REQ-TEST-017 | Security regression corpus | M1 | Internal: verified by the test suite named in each requirement |
 | REQ-TEST-018 | Formal proofs, kept narrow | All (0.10) | §13.5 (the permission-lock decision); `repository-guards.md` (RFC 016) |
-| REQ-MAIN-001 | Contract versioning | M1 | §22 Versioning |
+| REQ-MAIN-001 | Contract versioning | M1 | §22 Versioning; §22.6 The compatibility policy |
 | REQ-MAIN-002 | Independent schema versions | M1 | §22 Versioning |
 | REQ-MAIN-003 | Adding a built-in tool | All | §22 Versioning |
 | REQ-MAIN-004 | Adding a confinement backend | All | §22 Versioning |

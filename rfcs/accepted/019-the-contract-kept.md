@@ -1,6 +1,6 @@
 # RFC 019 — The contract kept
 
-**Status.** Accepted 2026-12-14, by the owner (the scope of 0.16, `.git-exclude/reviewed/scope-0.16/README.md`, "authorized with the recommendations"; decision 8 is option A of its §6). Amendment 1 (2026-12-19) adds decision 10.
+**Status.** Accepted 2026-12-14, by the owner (the scope of 0.16, `.git-exclude/reviewed/scope-0.16/README.md`, "authorized with the recommendations"; decision 8 was option A of its §6). Amendment 1 (2026-12-19) adds decision 10. Amendment 2 (2026-12-23) replaces decision 8 with option B, after the cost of A was measured.
 **Touches.** `mimlys-persist` and `mimlys-core` (one write per transition, a creation whole or absent, `task.model_changed`); `mimlys` (the stop signal's document and lines, the removals, `conflict`'s `with`); the book and its block check; CI (a real model on three platforms); requirements REQ-PERS-003 and §25; external design §16, §17, §18, §19, §22 and a new contract inventory; the six crates' public items.
 **Release.** 0.16.0, the release that prepares 1.0 (milestone M11). 1.0.0 follows it with no change to the contract.
 
@@ -77,7 +77,7 @@ The scope's review of 0.15.0 (`076d3e2`) found:
    - **Removed:**
      - `config_version = 1`: its refusal names the two edits that convert a file;
      - `status --json`'s `backend`, announced in 0.13.0.
-8. **The compatibility policy (REQ-MAIN-001, amended), with option A of the scope's §6.**
+8. **The compatibility policy (REQ-MAIN-001, amended), with option A of the scope's §6.** *Replaced by Amendment 2 (option B): no Rust item is covered at 1.0. The rest of this decision stands, except the cargo-semver-checks job.*
    - **Covered by semantic versioning from 1.0:**
      - the program's contract (decision 7's page);
      - the two Rust tiers that external design §3 declares (REQ-ARCH-004): the adapter SPI (`ModelBackend`, `ToolProvider`, `Executor`, `Persistence`, `WorkspaceProvider`) and the Loop API (`run_step`, `run_until_wait`).
@@ -107,11 +107,55 @@ The scope's review of 0.15.0 (`076d3e2`) found:
 - `approve` and `reject` take `--approval <id>` and `--plan <version>`. Without them they keep their meaning.
 - **Not taken:** an `Interaction` that sends cards to another application and takes its decisions back. A decision reaches mimlys only from its own user's run of `mimlys`; a client answers through these commands.
 
+## Amendment 2 (2026-12-23, the Rust items: option B)
+
+**From.** The cost of option A, measured before its handoff on `main` at `ad6f1bc` (`.git-exclude/reviewed/decision-8-measured/README.md`). The owner chose B on 2026-12-23 ("Accepted as recommended").
+
+**What was measured.**
+- **A covers about 150 of `mimlys-core`'s 295 types.**
+  - A trait is covered with every type its methods name, in turn.
+  - `Persistence` and `WorkspaceProvider` reach the whole domain model: tasks, steps, actions, approvals, snapshots, events and the policy.
+  - The scope had given the cost as an audit and one CI job.
+- **`Persistence` changed in every release from 0.12 to 0.16.**
+  - Under A, a new method would need a default body. A store's only possible default is a refusal at run time, which would be a store that compiles and then fails.
+  - The alternative under A is a 2.0 each time.
+- **The Loop API alone embeds nothing.**
+  - `run_step` and `run_until_wait` run a task that already exists. Creating, approving and answering one go through `Runtime::handle`, which A did not name.
+  - Covering only `ModelBackend` and `ToolProvider` holds together no better: nothing covered could run them.
+- **No crate depends on any of the six, apart from mimlys's own** (crates.io's reverse dependencies, 2026-12-23).
+- **Two names of REQ-ARCH-004 were never built.**
+  - There is no `Executor` or `ApprovalChannel` trait.
+  - Execution is `ToolProvider::execute`, and the prompt is the `mimlys` crate's `Interaction`.
+
+**Decision 8, as amended (option B).**
+- **The program's contract is covered** (decision 7's page). **No Rust item of the six crates is covered.**
+  - Every public item is `#[doc(hidden)]`.
+  - Each crate says, in its top-level documentation and its crates.io description, that it is part of the mimlys program and not a library, and that its items may change in any release.
+- **The six crates carry the program's version** and depend on each other at exactly that version (`=`).
+- **The three tiers of REQ-ARCH-004 remain the architecture's boundaries,** tested as before, with the trait names as built.
+- **A later minor release may cover a tier** once someone asks for it and its shape has settled: un-hiding is an addition. cargo-semver-checks comes with the first covered tier, and is not added now, since it would have nothing to check.
+- **The rest of decision 8 is unchanged:**
+  - what is minor;
+  - what is not covered;
+  - a configuration or store version readable for at least one minor release after its successor;
+  - the CHANGELOG's pointer to the policy.
+- **The policy is external design §22.6.**
+
+**Why B (the owner's philosophy).**
+- **Clean:** a promise is made only where its shape has settled.
+- **Robust:** no store compiles and then refuses at run time.
+- **No confusion:** the crates say what they are, where their many public items looked like an API that nobody keeps.
+- **It costs nobody anything:** nobody depends on the crates.
+- **It can be widened in a minor release,** where withdrawing a promise needs a major one.
+
+**A guard keeps the hiding whole:** a check in the `rules` job refuses a public item at a crate's root that is not hidden, and a crate without the statement.
+
 ## Compatibility
 
 - **Removed (announced):**
   - `config_version = 1`, refused with the conversion named;
   - `status --json`'s `backend`.
+- **Changed for Rust programs** (Amendment 2): every public item of the six crates is hidden and is not covered, and the crates depend on each other at exactly their own version. No crate outside mimlys depends on them.
 - **Changed for scripts:** a second stop signal under `--json` now writes a document (kind `interrupted`) where it wrote nothing.
   - From the review of 019b: `task prune` sends no deletion after the first stop signal, and ends with exit 1, its report (the tasks not reached `untouched`) and the kind `interrupted` with no `detail.request`, where the signal ended the process at once. A new SPI write, `Persistence::record_step_model`, carries `task.model_changed` with the step's model (one crash point, `step_model`).
 - **Additive:**
@@ -138,7 +182,7 @@ The scope's review of 0.15.0 (`076d3e2`) found:
 | 019h | Decision 10 (Amendment 1): a decision names what it answers |
 | 019d | Decision 6: the model jobs |
 | 019e | Decision 7: the contract's page, its gaps, the removals |
-| 019f | Decision 8: the policy, the hidden items, the exact pins |
+| 019f | Decision 8 (as amended by Amendment 2): the policy, the hidden items and their guard, the exact pins |
 | 019g | Decision 9: the refresh, the candidate, the walk, release 0.16.0 |
 
 ## Not in this RFC

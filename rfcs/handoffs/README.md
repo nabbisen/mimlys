@@ -100,6 +100,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 15 | [019e The contract written down: its page, `conflict`'s `with`, the vocabulary fields, the stale marks, the removals](./019e-the-contract-written-down/implementation-handoff.md) | RFC 019 decision 7 | 019d |
 | 16 | [019e-2 After review: the environment the contract names; one `--json` row per command](./019e-the-contract-written-down/implementation-handoff.md#after-review-019e-2-the-environment-the-contract-names-one-row-per-command) | RFC 019 decision 7 | 019e |
 | 17 | [019e-3 After review: the five variables of the audit named (on #336, before it lands)](./019e-the-contract-written-down/implementation-handoff.md#after-review-019e-3-the-five-variables-named-on-336-before-it-lands) | RFC 019 decision 7 | 019e-2 |
+| 18 | [019f The compatibility policy: every public Rust item hidden, with a guard; the exact internal pins; the policy on the contract's page](./019f-the-policy-and-the-hidden-items/implementation-handoff.md) | RFC 019 decision 8 (Amendment 2) | 019e |
 
 ## Release 0.15
 

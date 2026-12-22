@@ -33,7 +33,7 @@ mimlys sits between an uncertain model and the environment the agent works in. T
 |---|---|---|
 | `mimlys-core` | Every semantic the external design freezes: states, schemas, validation, effects, grants, approvals, context, recovery, events; the adapter SPI traits | serde, Tokio; nothing with I/O (REQ-ARCH-002) |
 | `mimlys-persist` | `Persistence` and `SnapshotStore` on SQLite and the content-addressed store | core |
-| `mimlys-exec` | Built-in tools over capability handles; `Executor`: the worker protocol, the sandbox (Wasmtime), confinement backends per OS, host tools; the `mimlys-worker` binary | core |
+| `mimlys-exec` | Built-in tools over capability handles; the executor (no trait of its own: execution is `ToolProvider::execute`): the worker protocol, the sandbox (Wasmtime), confinement backends per OS, host tools; the `mimlys-worker` binary | core |
 | `mimlys-model` | `ModelBackend` adapters: OpenAI-compatible HTTP, fake | core |
 | `mimlys-mcp` | `ToolProvider` for MCP servers over stdio: discovery, pinning, calls | core |
 | `mimlys` | The CLI: control API in process, approval prompt, configuration loading, logging | all of the above |
