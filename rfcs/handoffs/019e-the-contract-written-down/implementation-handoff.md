@@ -128,7 +128,7 @@ Write the request to `.git-exclude/review-requests/019e-the-contract-written-dow
 
 ## After review: 019e-2 (the environment the contract names; one row per command)
 
-**Status (2026-12-22):** open.
+**Status (2026-12-22):** reviewed (#336): sound; lands with 019e-3, below (review `.git-exclude/reviewed/handoff-019e-2/README.md`).
 **From.** The review of 019e (`.git-exclude/reviewed/handoff-019e/README.md`), the request's questions 1 and 2. External design §22 is amended first: the paragraph after the list of versions.
 **For.** The agent. Open a new PR from `main`.
 
@@ -162,3 +162,28 @@ Write the request to `.git-exclude/review-requests/019e-the-contract-written-dow
 - item 2's table;
 - the mutation;
 - CI on the head, with the skip lines against the baselines.
+
+## After review: 019e-3 (the five variables named; on #336, before it lands)
+
+**Status (2026-12-22):** open.
+**From.** The review of 019e-2 (`.git-exclude/reviewed/handoff-019e-2/README.md`): findings F1 to F5 of the audit.
+**For.** The lead, or the agent when it is back. Add the work as a third commit on **#336**: rebase it onto `main` (this commit moved it), then push once. #336 lands as one fast-forward once every job of its head is green.
+
+**Every one of F1 to F5 is named, and none is gated or removed.** Each is either internal to one release, or a platform default that users already rely on without knowing it. Naming each says what is true, and changes no behaviour just before the freeze.
+
+1. **F1, `MIMLYS_WORKER=1`.** Name it in the worker protocol's row of the contract page: set by the runtime for its worker, and **not covered** with that protocol. Check first that the worker does not pass it on to a guest or a host tool. If it does, say so in the request and stop.
+2. **F2, `USER`, `USERNAME` and `LOGNAME`.** External design §17.1 now says what `os_user` is (this commit). Add the same to the book where the field is shown to users (`reference/storage.md`, or the page that shows `actor`), in one sentence.
+3. **F3, `ProgramFiles` and `ProgramFiles(x86)` (Windows).** Name them where external design §13.3 and the Windows part of the book list what the worker may read.
+4. **F4, `HOME` and `XDG_CONFIG_HOME`** (through `directories`). `configuration.md` names the configuration's default place and `~`. Say which variables decide it, for each platform, as `storage.md` does for `XDG_DATA_HOME`.
+5. **F5, the temporary directory** (`TMPDIR`, or `TMP`, `TEMP` and `USERPROFILE` on Windows, through `std::env::temp_dir`). Name them in the sentence that gives the warning about a data directory under the temporary directory.
+6. **The contract page's row and `contract_page.rs`'s list** take all five.
+   - **Mutation:** take one of them off the page, and the test fails.
+7. **CHANGELOG:** none. These are pages, and no output changes.
+
+**CI.** I re-run nothing on #336's present head: the new commit makes a fresh run. Four macOS jobs of the last run got no runner. If that happens again, say so in the request, and I re-run them.
+
+**Return.** `.git-exclude/review-requests/019e-3-the-five-variables-named/README.md`. Include:
+- the diff;
+- F1's check;
+- the mutation;
+- CI on the head, with the skip lines against the baselines (macOS included).
