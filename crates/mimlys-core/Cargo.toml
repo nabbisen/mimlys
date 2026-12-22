@@ -1,6 +1,6 @@
 [package]
 name = "mimlys-core"
-description = "mimlys core: task state machine, decision schema, validation, grants, effects, approvals, context assembly, recovery logic, and the adapter SPI."
+description = "Part of the mimlys program, not a library: the task state machine, decision schema, validation, grants, effects, approvals, context assembly, recovery logic, and the adapter SPI."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "mimlys-mcp"
-description = "mimlys MCP client adapter: stdio servers, discovery and pinning, effect declarations, destination validation."
+description = "Part of the mimlys program, not a library: the MCP client adapter (stdio servers, discovery and pinning, effect declarations, destination validation)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

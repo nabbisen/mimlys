@@ -1,6 +1,6 @@
 [package]
 name = "mimlys-model"
-description = "mimlys model backends: OpenAI-compatible HTTP adapter and the fake backend used in tests and replay."
+description = "Part of the mimlys program, not a library: the model backends (OpenAI-compatible HTTP adapter and the fake backend used in tests and replay)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

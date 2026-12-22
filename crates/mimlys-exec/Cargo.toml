@@ -1,6 +1,6 @@
 [package]
 name = "mimlys-exec"
-description = "mimlys execution: worker protocol and entry point, Wasmtime sandbox, operating-system confinement backends, host tools."
+description = "Part of the mimlys program, not a library: the worker protocol and entry point, Wasmtime sandbox, operating-system confinement backends, host tools."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

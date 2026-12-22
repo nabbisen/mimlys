@@ -1,6 +1,6 @@
 [package]
 name = "mimlys-persist"
-description = "mimlys persistence: SQLite store and content-addressed snapshot store."
+description = "Part of the mimlys program, not a library: the SQLite store and the content-addressed snapshot store."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

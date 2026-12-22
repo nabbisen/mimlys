@@ -1,3 +1,8 @@
+//! **Part of the mimlys program, not a library.** The Rust items of `mimlys` are not covered
+//! by semantic versioning and may change in any release; only the program's contract is covered
+//! (the compatibility policy, external design §22.6, and the contract's page). Depend on the
+//! `mimlys` program, not on this crate.
+//!
 //! The mimlys command line and runtime host (RFC 010; external design §19).
 //!
 //! The binary embeds the runtime: one process per command, the data
@@ -19,27 +24,49 @@
     allow(clippy::print_stdout, clippy::print_stderr, clippy::disallowed_methods)
 )]
 
+#[doc(hidden)]
 pub mod app;
+#[doc(hidden)]
 pub mod backends;
 #[doc(hidden)]
 pub mod cli;
+#[doc(hidden)]
 pub mod client;
+#[doc(hidden)]
 pub mod commands;
+#[doc(hidden)]
 pub mod config;
+#[doc(hidden)]
 pub mod daemon;
+#[doc(hidden)]
 pub mod download;
+#[doc(hidden)]
 pub mod embedded;
+#[doc(hidden)]
 pub mod follow;
+#[doc(hidden)]
 pub mod logging;
+#[doc(hidden)]
 pub mod machine;
+#[doc(hidden)]
 pub mod messages;
+#[doc(hidden)]
 pub mod output;
+#[doc(hidden)]
 pub mod probe;
+#[doc(hidden)]
 pub mod probe_results;
+#[doc(hidden)]
 pub mod prompt;
+#[doc(hidden)]
 pub mod readiness;
+#[doc(hidden)]
 pub mod registry;
+#[doc(hidden)]
 pub mod storage;
+#[doc(hidden)]
 pub mod target;
+#[doc(hidden)]
 pub mod toolchain;
+#[doc(hidden)]
 pub mod workspace;
