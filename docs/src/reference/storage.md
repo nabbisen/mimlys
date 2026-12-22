@@ -1,7 +1,7 @@
 # Storage
 
 mimlys keeps everything it stores in one directory, the data directory:
-`~/.local/share/mimlys` on Linux (`$XDG_DATA_HOME/mimlys`),
+`~/.local/share/mimlys` on Linux (`$XDG_DATA_HOME/mimlys` when that variable is set, else under `HOME`),
 `~/Library/Application Support/mimlys` on macOS, `%LOCALAPPDATA%\mimlys` on
 Windows, or where `runtime.data_dir` points. Only you can read it. Nothing in
 it expires, and nothing is removed unless you ask: a task keeps its copy of
@@ -27,6 +27,11 @@ directory named `.mimlys-stage-<pid>-<n>` in the root of the tree (or of the pro
 it when it ends. `snapshots/objects` and the other directories are not used for it.
 
 Copying the data directory while mimlys is not running is a complete backup.
+
+An event that a person's session wrote names the operating-system account (`os_user`): the
+name that the environment of the process gives, `USER`, else `USERNAME`, else `LOGNAME`, else
+`unknown`. It records the account and does not authenticate it: only that account can change
+those variables, and the store is its own.
 
 ## Seeing what is stored
 

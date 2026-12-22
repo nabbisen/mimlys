@@ -3,7 +3,10 @@
 One TOML file, found in this order: `--config FILE`, the `MIMLYS_CONFIG`
 environment variable, then `config.toml` in the platform's configuration
 directory (`~/.config/mimlys`, `%APPDATA%\mimlys`, `~/Library/Application
-Support/mimlys`). Without a file, mimlys runs with the built-in defaults:
+Support/mimlys`). The directory is `$XDG_CONFIG_HOME/mimlys` on Linux when
+that variable is set, else under `HOME`; on macOS it is under `HOME`; on
+Windows the system's `%APPDATA%` folder decides, and no variable. `HOME` is also what `~`
+means in a path of the file. Without a file, mimlys runs with the built-in defaults:
 the fake backend and the `workspace` profile. `check` and `status` then say
 `configuration: built-in defaults (no file at <path>)`, naming the path they looked
 at (on Windows the `%APPDATA%` path as the system resolves it), and a command that
@@ -27,7 +30,9 @@ Rules (REQ-CFG-001 … 005):
   On Windows a data directory owned by another account is refused, naming the
   owner: its owner can always change who may reach it. A `runtime.data_dir` inside the
   temporary directory is allowed, but `check` and `status` print a warning
-  line for it: a cleaner of temporary files can delete tasks.
+  line for it: a cleaner of temporary files can delete tasks. The temporary
+  directory is the one that `TMPDIR` names on Unix (`/tmp` without it), and on Windows the
+  first that `TMP`, `TEMP` and `USERPROFILE` name, else the system's.
 
 ## Reference
 

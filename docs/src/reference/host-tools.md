@@ -550,7 +550,9 @@ container. A container reaches only what its SID is allowed to: mimlys
 grants it read on its temporary directory and the interpreters directory, and
 the worker binary and each interpreter module as files at startup (one entry
 on each file, which nothing inherits: the folder that holds the worker is not
-written), and you grant the toolchain. The workspaces are not granted to the
+written), and you grant the toolchain. The worker may also read the system's own
+directories, which it takes from the environment: `SystemRoot`, `ProgramFiles` and
+`ProgramFiles(x86)`. The workspaces are not granted to the
 container at all: [each task has its own](#what-a-tool-may-do-in-the-workspaces):
 
 ```text

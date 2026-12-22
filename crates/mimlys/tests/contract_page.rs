@@ -232,13 +232,33 @@ fn req_main_002_a_release_build_does_not_read_the_worker_bin_variable() {
 
 /// The variables the page lists that the sources of the six crates do not name, because a library
 /// reads them for us: the proxy variables (`reqwest`, for `interpreters install`) and
-/// `XDG_DATA_HOME` (`directories`, for the data directory's place).
-const READ_BY_A_LIBRARY: [&str; 5] = [
+/// `XDG_DATA_HOME` and `XDG_CONFIG_HOME` (`directories`, for the data directory's and the
+/// configuration's place).
+const READ_BY_A_LIBRARY: [&str; 6] = [
     "HTTPS_PROXY",
     "HTTP_PROXY",
     "ALL_PROXY",
     "NO_PROXY",
     "XDG_DATA_HOME",
+    "XDG_CONFIG_HOME",
+];
+
+/// What the audit of 019e-2 found and 019e-3 named: the variables that a release reads, which the
+/// row's first half ("What a release reads") must name; `USER`, `USERNAME` and `LOGNAME` for
+/// `os_user`, `ProgramFiles` and `ProgramFiles(x86)` (Windows), `HOME` and `XDG_CONFIG_HOME`, and
+/// the temporary directory's (`TMPDIR`; `TMP`, `TEMP` and `USERPROFILE` on Windows).
+const NAMED_AS_READ: [&str; 11] = [
+    "USER",
+    "USERNAME",
+    "LOGNAME",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "USERPROFILE",
 ];
 
 /// The words of the row `part` that are in backticks and look like the name of an environment
@@ -296,6 +316,31 @@ fn req_main_002_every_environment_variable_the_page_lists_is_found_in_the_source
     assert!(
         row.contains("test seams") && row.contains("are not covered"),
         "the row says that the test seams are not covered: {row}"
+    );
+    // 019e-3: what the audit found is named, on the side where it belongs.
+    let (reads, sets) = row
+        .split_once("**What a release sets")
+        .expect("the row has a half for what a release sets");
+    let unnamed: Vec<&str> = NAMED_AS_READ
+        .iter()
+        .copied()
+        .filter(|n| !reads.contains(&format!("`{n}`")))
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "read by a release and not named in the row's first half: {unnamed:?}"
+    );
+    assert!(
+        sets.contains("`MIMLYS_WORKER`"),
+        "the row names the marker that the runtime sets for the worker"
+    );
+    let worker_row = page
+        .lines()
+        .find(|l| l.starts_with("| The worker protocol |"))
+        .unwrap();
+    assert!(
+        worker_row.contains("`MIMLYS_WORKER`") && worker_row.contains("not covered"),
+        "the worker protocol's row says that the marker is not covered: {worker_row}"
     );
 }
 
