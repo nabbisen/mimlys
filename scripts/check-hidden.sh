@@ -11,8 +11,10 @@
 #     follows it, and no more;
 #   - the crate's top-level documentation (`//!` lines) lacks the marker "Part of the mimlys
 #     program, not a library.";
-# and when `#[macro_export]` appears anywhere in crates/*/src (a macro exported by a crate is
-# reachable from outside whatever the root says).
+# and when the word `macro_export` appears anywhere in crates/*/src, whether as `#[macro_export]`
+# or inside another attribute such as `#[cfg_attr(…, macro_export)]` (a macro exported by a crate
+# is reachable from outside whatever the root says; a comment that names the word is refused too,
+# and costs a reworded comment).
 #
 # Only the root needs the attribute: an item can be reached from outside only through the crate's
 # root. The root's lines are read by their depth of brackets, so that the lines of a multi-line
@@ -74,7 +76,7 @@ for lib in "${libs[@]}"; do
 done
 
 # No macro is exported, in any file of the crates.
-macros="$(grep -rnE '^[[:space:]]*#\[macro_export' --include='*.rs' "$root"/crates/*/src 2>/dev/null | sed "s|^$root/||; s|\$|: #[macro_export] exports a macro whatever the root hides|" || true)"  # CHECK:macro
+macros="$(grep -rn 'macro_export' --include='*.rs' "$root"/crates/*/src 2>/dev/null | sed "s|^$root/||; s|\$|: macro_export exports a macro whatever the root hides|" || true)"  # CHECK:macro
 problems+="$macros"
 
 problems="$(printf '%s\n' "$problems" | sed '/^$/d')"

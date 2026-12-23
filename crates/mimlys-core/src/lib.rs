@@ -1,7 +1,8 @@
 //! **Part of the mimlys program, not a library.** The Rust items of `mimlys-core` are not covered
 //! by semantic versioning and may change in any release; only the program's contract is covered
-//! (the compatibility policy, external design §22.6, and the contract's page). Depend on the
-//! `mimlys` program, not on this crate.
+//! (the compatibility policy, external design §22.6, and the contract's page). Use the `mimlys`
+//! program (a release archive, or `cargo install mimlys --locked`); do not depend on this
+//! crate's library.
 //!
 //! mimlys core: task state machine, decision schema, validation, grants,
 //! effects, approvals, context assembly, recovery logic, and the adapter SPI.

@@ -17,7 +17,7 @@
 # and a `pub struct` that follow no `#[doc(hidden)]`; an attribute that hides one item and not the
 # next; another item between the attribute and the item; an item under `#[cfg]`, on its own line
 # and on the attribute's; an item after a multi-line item; one crate of two; the statement missing,
-# or only in a comment and in an item's documentation; a `#[macro_export]` in a module.
+# or only in a comment and in an item's documentation; a `#[macro_export]` in a module, or one inside a `cfg_attr`.
 # The passes: an attribute and the item with `#[cfg]`, other attributes, comments, a documentation
 # comment and blank lines between them; a multi-line `pub use`; `pub(crate)`, `pub(super)` and
 # `pub(in ...)`; a `pub fn` inside a private module; an inner attribute that spans lines; an
