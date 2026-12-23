@@ -151,7 +151,7 @@ Milestones are the unit of planning, release and acceptance. Every requirement i
 | Phase 3, the contract | **019e**: `contract.md`, `conflict`'s `with`, vocabulary fields documented, stale marks, the removal of `config_version` 1 and of `status --json`'s `backend`. **019f**: the compatibility policy (the program's contract is covered; no Rust item is, and every public item is hidden, with a guard; exact internal pins; external design §22.6). **019g**: the dependency refresh, the decisions re-read, the candidate walked, release 0.16.0 with the contract frozen |
 | Cut point | If 019d runs long on one platform, 0.16.0 ships without that platform's model job and condition 1 stays open; 1.0.0 waits for it, nothing else moves |
 | Done when | each handoff's acceptance; every leaf command's tested example green on three platforms; the model jobs green; `contract.md` and the policy published; every CI job green with skips counted; the threat register's review for 0.16; the CHANGELOG |
-| Next | 1.0.0, with no change to the contract; a defect found in between is fixed in 0.16.x |
+| Next | 1.0.0, with no change to the contract; a defect found in between is fixed in 0.16.x. Then the first maintenance: reqwest 0.13 (its 0.12 line has no release since 2025-12-22; RFC 019 Amendment 3) |
 
 ## After 0.11 (the themes; their releases set in the scope of 0.12, 2026-11-18)
 

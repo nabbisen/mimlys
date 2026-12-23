@@ -119,7 +119,7 @@ The executor interface shall accept only authorized-action values that the valid
 Given the same persisted inputs, the same backend outputs (fake backend) and the same tool results, with an injected clock and identifier source, the runtime shall produce the same sequence of transitions and events. (REQ-TEST-016)
 
 ### REQ-ARCH-007 Pinned engines — M2, M5 · I
-Wasmtime and the MCP SDK shall be pinned to exact versions and updated only through a reviewed change that names the advisories fixed and the features gained. (M-14)
+Wasmtime and the MCP SDK shall be pinned to exact versions and updated only through a reviewed change that names the advisories fixed and the features gained. Wasmtime is pinned on a long-term-support line, so that every release of mimlys keeps an engine that receives security fixes; the pin moves to the next such line within that line's first year (RFC 019, Amendment 3). (M-14)
 
 ### REQ-ARCH-008 Worker process — M2 · T
 Every sandbox execution and every host-tool execution shall happen in the worker process, never in the runtime process. The worker's death shall be an execution failure, never a runtime failure. (D-10)

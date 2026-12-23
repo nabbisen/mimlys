@@ -1,6 +1,6 @@
 # RFC 019 — The contract kept
 
-**Status.** Accepted 2026-12-14, by the owner (the scope of 0.16, `.git-exclude/reviewed/scope-0.16/README.md`, "authorized with the recommendations"; decision 8 was option A of its §6). Amendment 1 (2026-12-19) adds decision 10. Amendment 2 (2026-12-23) replaces decision 8 with option B, after the cost of A was measured.
+**Status.** Accepted 2026-12-14, by the owner (the scope of 0.16, `.git-exclude/reviewed/scope-0.16/README.md`, "authorized with the recommendations"; decision 8 was option A of its §6). Amendment 1 (2026-12-19) adds decision 10. Amendment 2 (2026-12-23) replaces decision 8 with option B, after the cost of A was measured. Amendment 3 (2026-12-23) says what decision 9's refresh takes, once measured.
 **Touches.** `mimlys-persist` and `mimlys-core` (one write per transition, a creation whole or absent, `task.model_changed`); `mimlys` (the stop signal's document and lines, the removals, `conflict`'s `with`); the book and its block check; CI (a real model on three platforms); requirements REQ-PERS-003 and §25; external design §16, §17, §18, §19, §22 and a new contract inventory; the six crates' public items.
 **Release.** 0.16.0, the release that prepares 1.0 (milestone M11). 1.0.0 follows it with no change to the contract.
 
@@ -88,7 +88,7 @@ The scope's review of 0.15.0 (`076d3e2`) found:
    - **The internal pins are exact (`=`).**
    - The CHANGELOG's header points to the policy.
 9. **The refresh, the walk, the freeze.**
-   - The dependencies are refreshed just before the freeze, and `deny.toml`'s one ignore is re-checked.
+   - The dependencies are refreshed just before the freeze, and `deny.toml`'s one ignore is re-checked. Amendment 3 says what the refresh takes.
    - Before the candidate, the decisions here are re-read one by one against what was delivered, and so are the book's pages.
    - The architect walks the candidate as for 0.15: Linux in full with a real model.
    - 0.16.0 ships with the contract declared frozen. 1.0.0 follows with no change to it. A defect found in between is fixed in 0.16.x. A fix that must change the contract is announced there, and 1.0.0 waits for it.
@@ -150,12 +150,36 @@ The scope's review of 0.15.0 (`076d3e2`) found:
 
 **A guard keeps the hiding whole:** a check in the `rules` job refuses a public item at a crate's root that is not hidden, and a crate without the statement.
 
+## Amendment 3 (2026-12-23, the refresh measured)
+
+**Measured at `53ee42f`** (the architect's record, `.git-exclude/reviewed/scope-019g/README.md`):
+- `cargo update` moves 106 locked packages within their ranges.
+- **Wasmtime 50 left security support on 2026-12-21,** when 52.0.0 was released.
+  - A line that is not long-term support is patched for about two months: 49's last patch came the day before 51.0.0.
+  - 48 is a long-term-support line, supported for 24 months from 2026-08-20. It was patched with 50 on 2026-12-17 (48.0.12 and 50.0.5).
+  - `mimlys-exec` type-checks against 48.0.12, and against 52.0.1, with no change. 48 needs Rust 1.95 and 52 needs 1.98; mimlys's floor is 1.97.
+  - mimlys keeps no compiled module on disk, so a change of engine leaves nothing stale.
+- **rmcp 3.12 and later make chrono optional,** behind its default feature `chrono`, and mimlys turns default features off. With `=3.17.0`, chrono leaves the graph, and `mimlys-mcp` type-checks with no change.
+- **Nine other dependencies have a newer major:** base64, cap-std, generic-array, reqwest, rusqlite, similar, toml and windows-sys, beside the two exact pins. reqwest's 0.12 line has had no release since 2025-12-22.
+
+**Decided** (the architect, under REQ-ARCH-007, amended):
+1. **The engine is pinned on Wasmtime's long-term-support line: 48.0.x from 0.16.**
+   - **Why:** a release of mimlys keeps a supported engine through all its patch releases, without a major move of the sandbox's engine every two months. A security patch of the line is taken as today, in a patch release.
+   - **Then:** the pin moves to the next long-term-support line (60, due 2027-08) within that line's first year, before 48's support ends (2028-08).
+   - `status` shows the engine 48.0.x where 0.15 showed 50.0.x. The changelog says why, so that the lower number does not read as a regression.
+2. **rmcp moves to 3.17.0,** or the newest 3.x at the refresh. `deny.toml`'s one ignore and the threat register's chrono residual are removed.
+3. **The other newer majors are not taken in 0.16.**
+   - **Why:** under Amendment 2 no Rust item is covered, so a dependency's major version is not part of the contract. It can move in any later release, and a change a user can see is announced as the policy says. Taking them just before the freeze would add risk to it and protect nothing.
+   - The handoff records, for each, why it stays and whether its line still receives fixes.
+   - reqwest's move to 0.13 is the first maintenance after 1.0.0 (ROADMAP).
+
 ## Compatibility
 
 - **Removed (announced):**
   - `config_version = 1`, refused with the conversion named;
   - `status --json`'s `backend`.
 - **Changed for Rust programs** (Amendment 2): every public item of the six crates is hidden and is not covered, and the crates depend on each other at exactly their own version. No crate outside mimlys depends on them.
+- **Changed by the refresh** (Amendment 3): the engine is Wasmtime 48.0.x, its long-term-support line, where 0.15 had 50.0.x; `status` reports it. chrono leaves the dependency graph.
 - **Changed for scripts:** a second stop signal under `--json` now writes a document (kind `interrupted`) where it wrote nothing.
   - From the review of 019b: `task prune` sends no deletion after the first stop signal, and ends with exit 1, its report (the tasks not reached `untouched`) and the kind `interrupted` with no `detail.request`, where the signal ended the process at once. A new SPI write, `Persistence::record_step_model`, carries `task.model_changed` with the step's model (one crash point, `step_model`).
 - **Additive:**
@@ -183,7 +207,7 @@ The scope's review of 0.15.0 (`076d3e2`) found:
 | 019d | Decision 6: the model jobs |
 | 019e | Decision 7: the contract's page, its gaps, the removals |
 | 019f | Decision 8 (as amended by Amendment 2): the policy, the hidden items and their guard, the exact pins |
-| 019g | Decision 9: the refresh, the candidate, the walk, release 0.16.0 |
+| 019g | Decision 9 (with Amendment 3): the refresh, the candidate, the walk, release 0.16.0 |
 
 ## Not in this RFC
 

@@ -505,7 +505,7 @@ External tools appear with the name `<server>.<tool>` and the declaration of REQ
 
 | Item | Value |
 |---|---|
-| Engine | Wasmtime, pinned version; wasip1 core modules (D-16) |
+| Engine | Wasmtime, pinned on its long-term-support line (REQ-ARCH-007); wasip1 core modules (D-16) |
 | Guards | fuel LIM-S1; epoch deadline LIM-S2 with tick LIM-S7 (armed past the ticks the ticker owes, which it delivers at once after a stretched sleep, plus one: an execution never ends before its deadline and at most two ticks after it); memory LIM-S3; each independent |
 | Filesystem | preopened `/workspace` (read-write or read-only by `mode`); preopened ephemeral `/tmp` discarded after the execution; nothing else |
 | Network | none; no socket capability |
