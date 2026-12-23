@@ -1,6 +1,6 @@
 # Handoff 019f: the compatibility policy, the hidden items, the exact pins
 
-**Status (2026-12-23):** reviewed (#337): sound; 019f-2, below, is added to #337 before it lands (review `.git-exclude/reviewed/handoff-019f/README.md`).
+**Status (2026-12-23):** complete. #337 landed at `6549581` with 019f-2 (review `.git-exclude/reviewed/handoff-019f/README.md`).
 **RFC.** 019, decision 8 as amended by Amendment 2 (option B, the owner's choice of 2026-12-23); 1.0 condition 3.
 **Spec.** External design §22.6 (the policy, new) and §3 (the tiers are the architecture's boundaries; no `Executor` or `ApprovalChannel` trait). REQ-MAIN-001 and REQ-ARCH-004 are amended.
 **For.** The agent. Open one PR from `main`, with one commit per item.
@@ -93,7 +93,7 @@
 
 ## After review: 019f-2 (four small corrections, on #337 before it lands)
 
-**Status (2026-12-23):** open.
+**Status (2026-12-23):** landed at `6549581` (#337).
 **From.** The review of 019f (`.git-exclude/reviewed/handoff-019f/README.md`).
 **For.** The lead, or the agent when it is back. Add one commit to **#337**, then push once. #337 lands as one fast-forward once every job of its head is green.
 
