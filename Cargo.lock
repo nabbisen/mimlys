@@ -1421,7 +1421,7 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "mimlys"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "cap-std",
  "clap",
@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "mimlys-core"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "globset",
  "jiff 0.2.46",
@@ -1470,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "mimlys-exec"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "mimlys-mcp"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "mimlys-core",
  "process-wrap 10.0.2",
@@ -1512,7 +1512,7 @@ dependencies = [
 
 [[package]]
 name = "mimlys-model"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "mimlys-core",
  "reqwest",
@@ -1525,7 +1525,7 @@ dependencies = [
 
 [[package]]
 name = "mimlys-persist"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "mimlys-core",
  "rusqlite",
