@@ -265,11 +265,20 @@ fn m2_infinite_loop() {
 /// Diagnoses the macOS runner, where the worker's guest ran past its
 /// deadline while a plain wasm loop was interrupted. Each variant runs on
 /// its own thread with a bound, so a guest that never returns fails the
-/// test instead of hanging it.
+/// test instead of hanging it. The thread tells once its `compile` is done:
+/// the compile has a bound of its own (generous: the interpreter's compile at
+/// the speed level takes minutes on a slow runner), and the bound of the run
+/// starts from that signal, so that a slow compile is never taken for a guest
+/// that did not return.
 #[test]
 fn m2_deadline_interrupts_the_interpreter_in_process() {
     use mimlys_core::action::Termination;
     use mimlys_exec::sandbox::{Limits, OptLevel, Request, Sandbox};
+    /// What the thread of one variant tells the test, in this order.
+    enum Progress {
+        Compiled,
+        Ran(Termination, u128),
+    }
     let bytes = std::fs::read(qjs()).unwrap();
     let pinned = mimlys_exec::interpreters::pinned("javascript").unwrap();
     let mut failures = Vec::new();
@@ -301,16 +310,35 @@ fn m2_deadline_interrupts_the_interpreter_in_process() {
         std::thread::spawn(move || {
             let sb = Sandbox::with_opt_level(level).unwrap();
             let module = sb.compile(&bytes).unwrap();
+            let _ = tx.send(Progress::Compiled);
             let interrupt = sb.interrupt(500);
             let started = std::time::Instant::now();
             let out = sb.run(&module, &request, &interrupt);
-            let _ = tx.send((out.termination, started.elapsed().as_millis()));
+            let _ = tx.send(Progress::Ran(
+                out.termination,
+                started.elapsed().as_millis(),
+            ));
         });
+        match rx.recv_timeout(std::time::Duration::from_secs(300)) {
+            Ok(Progress::Compiled) => {}
+            Ok(Progress::Ran(..)) => unreachable!("the thread tells that it compiled first"),
+            Err(e) => {
+                failures.push(format!(
+                    "opt level {name}: the compile did not finish ({e}; its bound is 300 s): the guest has not started"
+                ));
+                continue;
+            }
+        }
         match rx.recv_timeout(std::time::Duration::from_secs(20)) {
-            Ok((Termination::Deadline, ms)) => println!("opt level {name}: deadline after {ms} ms"),
-            Ok((other, ms)) => failures.push(format!("opt level {name}: {other:?} after {ms} ms")),
+            Ok(Progress::Ran(Termination::Deadline, ms)) => {
+                println!("opt level {name}: deadline after {ms} ms")
+            }
+            Ok(Progress::Ran(other, ms)) => {
+                failures.push(format!("opt level {name}: {other:?} after {ms} ms"))
+            }
+            Ok(Progress::Compiled) => unreachable!("the thread tells that it compiled once"),
             Err(_) => failures.push(format!(
-                "opt level {name}: the guest did not return within 20 s (deadline 500 ms)"
+                "opt level {name}: the guest did not return within 20 s of its start (deadline 500 ms)"
             )),
         }
     }
