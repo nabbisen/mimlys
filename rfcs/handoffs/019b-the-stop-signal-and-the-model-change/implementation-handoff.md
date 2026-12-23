@@ -2,7 +2,7 @@
 
 **Status (2026-12-19):** landed at `50b72db` (review: `.git-exclude/reviewed/handoff-019b/README.md`); 019b-2 landed at `691831e` (#321; review: `.git-exclude/reviewed/handoff-019b-2/README.md`). 019b is complete.
 
-**RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decisions 3 and 4. **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14. 019a is done; 019a-4 (two tests) can go beside this.
+**RFC.** [RFC 019](../../done/019-the-contract-kept.md), decisions 3 and 4. **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14. 019a is done; 019a-4 (two tests) can go beside this.
 
 **Specification** (amended before this handoff):
 - **REQ-CLI-005:** the sentence "From 0.16 (RFC 019 decision 3)…".

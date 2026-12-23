@@ -22,7 +22,6 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 | ID | Title | Accepted on |
 |----|-------|-------------|
 | 015 | [Adaptive effort, part one](./accepted/015-adaptive-effort.md) | 2026-11-10 (M8, after 0.10) |
-| 019 | [The contract kept](./accepted/019-the-contract-kept.md) | 2026-12-14 (M11, 0.16: the release that prepares 1.0) |
 
 ## Implemented
 
@@ -46,6 +45,7 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 | 016 | [Formal proofs with Verus, kept narrow](./done/016-formal-proofs-with-verus.md) | 0.10.0 (the permission-lock decision proved; the rules for any other proof) |
 | 017 | [Admit the worker and the interpreter modules by their files, not their directories](./done/017-admit-files-not-their-directories.md) | 0.10.0 |
 | 018 | [The first hour](./done/018-the-first-hour.md) | 0.15.0 (M10) |
+| 019 | [The contract kept](./done/019-the-contract-kept.md) | 0.16.0 (M11) |
 
 ## Archive
 

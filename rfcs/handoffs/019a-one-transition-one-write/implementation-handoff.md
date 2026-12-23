@@ -2,7 +2,7 @@
 
 **Status (2026-12-15): items 1 to 3 landed at `34d4680`** (#316; `.git-exclude/reviewed/handoff-019a/README.md`). **019a-2 landed at `aa26b65`** (#317; `.git-exclude/reviewed/handoff-019a-2/README.md`). **019a-3 landed at `2976797`** (#318; `.git-exclude/reviewed/handoff-019a-3/README.md`). **019a-4 (tests only) landed at `34e35d4`** (#319; `.git-exclude/reviewed/handoff-019a-4/README.md`). 019a is complete.
 
-**RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decisions 1 and 2. **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14.
+**RFC.** [RFC 019](../../done/019-the-contract-kept.md), decisions 1 and 2. **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14.
 
 **Specification** (amended before this handoff):
 - **REQ-PERS-003:** a transition and its events are one transaction; a creation is whole or absent.

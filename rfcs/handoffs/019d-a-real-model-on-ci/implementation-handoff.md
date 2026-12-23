@@ -2,7 +2,7 @@
 
 **Status (2026-12-21):** complete. #333 landed at `3aa4bff` with 019d-2, #334 (019d-3) at `b1a705a`; (reviews `.git-exclude/reviewed/handoff-019d/README.md` and `.git-exclude/reviewed/handoff-019d-2/README.md`). The model is Qwen3-4B-Instruct-2507 at Q6_K (M4 report §8).
 
-**RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decision 6; 1.0 condition 1 (`ROADMAP.md`). **From.** The scope of 0.16 (`.git-exclude/reviewed/scope-0.16/README.md`, "019d"), authorized by the owner on 2026-12-14. 019c is complete, and this builds on its runner and guard.
+**RFC.** [RFC 019](../../done/019-the-contract-kept.md), decision 6; 1.0 condition 1 (`ROADMAP.md`). **From.** The scope of 0.16 (`.git-exclude/reviewed/scope-0.16/README.md`, "019d"), authorized by the owner on 2026-12-14. 019c is complete, and this builds on its runner and guard.
 
 **Specification** (amended before this handoff):
 - **External design §22.5:** new. It is the whole behaviour: read it first.

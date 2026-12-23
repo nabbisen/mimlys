@@ -2,7 +2,7 @@
 
 **Status (2026-12-20):** complete. Items 1 to 8 landed: item 7 at `542b3fc` (#324), item 8 at `1783d8f` (#329), and the stack #323 to #328 with 019c-8's items 1 to 7 at `8f9b8f8`; 019c-9 at `2481af3` (#330).
 
-**RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), decision 5 (1.0 condition 4). **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14. Phase 1 is done: 019a and 019b have landed.
+**RFC.** [RFC 019](../../done/019-the-contract-kept.md), decision 5 (1.0 condition 4). **From.** The scope of 0.16 (`ROADMAP.md`, "Release 0.16"), authorized by the owner on 2026-12-14. Phase 1 is done: 019a and 019b have landed.
 
 **Specification** (amended before this handoff):
 - **REQ-ENG-009:** every page, one way to mark and one runner, every leaf command run on both families but a command named with its reason.

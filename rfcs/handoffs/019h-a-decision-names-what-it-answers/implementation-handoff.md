@@ -2,7 +2,7 @@
 
 **Status (2026-12-20):** landed at `eb5ffc6` (#331; review `.git-exclude/reviewed/handoff-019h/README.md`); 019h-2 landed at `520b7d4` (#332; review `.git-exclude/reviewed/handoff-019h-2/README.md`). 019h is complete.
 
-**RFC.** [RFC 019](../../accepted/019-the-contract-kept.md), Amendment 1, decision 10. **From.** A partner's letter of 2026-12-19, confirmed against the code at `986ac42`. The owner sent our reply, which commits this to 0.16. It does not depend on 019c-9, and the two can go side by side: they touch different files, except `CHANGELOG.md`.
+**RFC.** [RFC 019](../../done/019-the-contract-kept.md), Amendment 1, decision 10. **From.** A partner's letter of 2026-12-19, confirmed against the code at `986ac42`. The owner sent our reply, which commits this to 0.16. It does not depend on 019c-9, and the two can go side by side: they touch different files, except `CHANGELOG.md`.
 
 **Specification** (amended before this handoff):
 - **REQ-APR-007:** the sentence "A decision names what it answers…".

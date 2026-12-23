@@ -1,6 +1,6 @@
 # RFC 019 — The contract kept
 
-**Status.** Accepted 2026-12-14, by the owner (the scope of 0.16, `.git-exclude/reviewed/scope-0.16/README.md`, "authorized with the recommendations"; decision 8 was option A of its §6). Amendment 1 (2026-12-19) adds decision 10. Amendment 2 (2026-12-23) replaces decision 8 with option B, after the cost of A was measured. Amendment 3 (2026-12-23) says what decision 9's refresh takes, once measured.
+**Status.** Implemented in 0.16.0 (milestone M11: decisions 1 to 10 are delivered by handoffs 019a to 019g, with 019h for Amendment 1, on Linux, macOS and Windows, and the contract is frozen at 0.16.0). Accepted 2026-12-14, by the owner (the scope of 0.16, `.git-exclude/reviewed/scope-0.16/README.md`, "authorized with the recommendations"; decision 8 was option A of its §6). Amendment 1 (2026-12-19) adds decision 10. Amendment 2 (2026-12-23) replaces decision 8 with option B, after the cost of A was measured. Amendment 3 (2026-12-23) says what decision 9's refresh takes, once measured.
 **Touches.** `mimlys-persist` and `mimlys-core` (one write per transition, a creation whole or absent, `task.model_changed`); `mimlys` (the stop signal's document and lines, the removals, `conflict`'s `with`); the book and its block check; CI (a real model on three platforms); requirements REQ-PERS-003 and §25; external design §16, §17, §18, §19, §22 and a new contract inventory; the six crates' public items.
 **Release.** 0.16.0, the release that prepares 1.0 (milestone M11). 1.0.0 follows it with no change to the contract.
 
