@@ -22,6 +22,26 @@ mimlys daemon restart
 
 The sections are from the release notes as they stood in this book's README until 0.15; the [changelog](https://github.com/nabbisen/mimlys/blob/main/CHANGELOG.md) has the rest.
 
+### Upgrading from 0.15.0
+
+0.16.0 is the release that prepares 1.0.0: it writes the contract down (its page is in the maintainers' part of this book), removes two things 0.13.0 announced, tells the truth of a stop signal, and puts the engine on a line that is still supported. **Read first:**
+
+- **Upgrade for the engine's sake.** 0.15.0 pins Wasmtime 50.0.4, and the 50 line left security support on 2026-12-21. 0.16.0 pins 48.0.12, Wasmtime's long-term-support line (supported until 2028-08), and `mimlys status` shows that lower number: it is the supported line, not an older engine. The Security section of the [changelog](https://github.com/nabbisen/mimlys/blob/main/CHANGELOG.md) names the advisories; no vulnerability of 0.15.0 is closed by a fix of this release.
+- **A configuration of `config_version = 1` is no longer read.** 0.13.0 to 0.15.0 read it and said it was deprecated; 0.16.0 refuses the file, whatever else it holds, with one message that names the two edits that convert it: set `config_version = 2`, and rename `[backend]` to `[backends.default]`. Run `mimlys check` on 0.15.0 first: it says whether your file is of version 1.
+- **If you script mimlys:** `status --json` no longer has `backend` (read `backends`; the entry named `default` is first). **A second stop signal under `--json` now writes a document** of the error kind `interrupted` where it wrote nothing; `detail.request` is the id the request was sent under, so that `mimlys events` can tell you whether it took effect. `task prune` stops at the first signal: the deletion in flight finishes, no other is sent, and it exits 1 with its report and `interrupted`. New, and additive: `conflict`'s `detail.with` (the other task that holds what was asked), `approve` and `reject` take `--approval ID` and `--plan VERSION` and refuse, as `state`, a decision for a request that is no longer pending, the events `task.model_changed` and `question.withdrawn`, the question status `withdrawn` and the approval reason `task_cancelled`. A reader that matches every value of those vocabularies meets the new words from 0.16.0 on.
+- **If you write Rust against the crates:** every public item of the six crates is hidden from their documentation and is not covered by semantic versioning, and the crates depend on each other at exactly their own version. The crates are the program's parts, not a library; the policy is in the maintainers' contract page.
+- **A task that a release before 0.16 left half written** is told as such, with its way out: a task waiting for a decision that was already made (`task show` prints one line, and `approve` and `reject` say `state`), and a task with no base snapshot (`promote`, `rollback` and a fork say so). `mimlys task cancel <id>`, then `mimlys task delete <id>`, remove either. A task made or ended by 0.16.0 is never left so: a transition and its events are one write, and so is a creation.
+
+The store's schema is unchanged (version 4), `config_version` stays 2 (and 1 is gone), and the worker's protocol and the daemon's frame and hello versions are unchanged; the event schema stays 2 with two events added. A client and a daemon of different releases still refuse each other, so **restart your daemon after you upgrade** (`mimlys daemon restart`).
+
+**Before going back to 0.15.0.** 0.15.0 opens a store that 0.16.0 wrote, reads all of it, and in every case tried did no damage and did not crash; its reads left the store as it was. Four things to know first:
+
+1. **Delete what you no longer need with 0.16.0, before you go back.** Four words are new in a store: the events `task.model_changed` and `question.withdrawn`, the question status `withdrawn`, and the approval's reason `task_cancelled`. 0.15.0 shows each as `(unknown to this release)` and goes on, but it will not delete, prune or cancel a task that holds one: `error (state): … which is unknown to this release: the release of mimlys that wrote it is needed`. A task whose model changed under its backend's name, and a task that you cancelled while it waited for an answer or an approval, hold one.
+2. **A daemon running.** 0.15.0 and a 0.16.0 daemon do not talk to each other: `status` says that the daemon runs 0.16.0 and what to do (`run`, `approve`, `task pause` and `daemon status` fail with "this mimlys is 0.15.0 and the daemon runs 0.16.0; they do not talk to each other: run `mimlys daemon restart` …"), and 0.15.0's own `daemon restart` and `daemon stop` work on the 0.16.0 daemon.
+3. **A configuration that `mimlys init` wrote** loads in 0.15.0 as it is, whatever engine you named.
+4. **A task that a release before 0.16 left half written** is told by 0.15.0 as before (`approval not found`, `base snapshot not found`); the one-line account and the way out in 0.16.0 (cancel, then delete) are 0.16's.
+
+
 ### Upgrading from 0.14.0
 
 0.15.0 is about the first hour: ready-made archives (see [Install](./install.md)), `mimlys demo` (a task shown with no model), `mimlys init` (a first configuration for your model), a `status` that opens with whether a task can run now, and this book. **Read first:**
