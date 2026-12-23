@@ -1,6 +1,6 @@
 # Handoff 019g: the refresh, the candidate, release 0.16.0
 
-**Status (2026-12-23):** open.
+**Status (2026-12-24):** open. Part A (#338) and Part B (#340) reviewed and found sound; 019g-2 is on Part A before it lands; the walk runs from Part A's head.
 **RFC.** 019, decision 9, with Amendment 3 (the refresh, measured); 1.0 condition 3.
 **Spec.** REQ-ARCH-007 (amended: Wasmtime on its long-term-support line); external design §22.1 (the release) and §22.6 (the policy); `docs/src/maintainers/contract.md`.
 **For.** The agent. Open one draft PR from `main` (Part A), with one commit per item. Part B is one commit on a branch of its own above A, its own draft PR.
@@ -173,3 +173,25 @@ No security advisory, as for 0.10.0 to 0.15.0, unless you think the owner's reas
 - anything you could not do.
 
 The commands that push to `main`, sign or push a tag, publish a crate, and create, publish or delete a release are not yours. Close your throwaway PRs and delete their branches when their result is in the request.
+
+## After review: 019g-2 (on Part A, before it lands)
+
+The review of 2026-12-24 (`.git-exclude/reviewed/handoff-019g/README.md`) found Part A (#338, `013c462`) and Part B (#340, `5eec9df`) sound, and answered the request's questions there. The walk of the candidate is the architect's and runs from Part A's head now. Its entries, if any, come as 019g-3. One item first.
+
+1. **The race fix of `013c462` gets a test that fails every time its rule is removed.**
+   - **Why:** today the only test that catches the race, `m5_cancellation_deadline_death_and_restarts`, fails in about one run of three under contention and one of thirty on a quiet machine (your measurement). A regression would pass CI most of the time.
+   - **Tests by state, in `mimlys-mcp`, with no timing in them:**
+     - a live `Connection` (the crate's test server) whose SDK still says open reads `is_closed() == true` once a request has come back as `TransportClosed`;
+     - another `ServiceError` (a timeout, a protocol error) leaves it open;
+     - **each of the three places that call `note_closed`** (a listing page, a call's send, a call's response) marks the connection when its request fails as `TransportClosed`. If one place cannot be driven to that error without timing, use a seam that makes the SDK's request fail so (debug builds only, as the crate's other seams), or say which place you could not reach and why.
+   - **Mutations, each with the test that kills it:**
+     - the first line of `is_closed` removed;
+     - each of the three `note_closed` calls removed, one at a time;
+     - `note_closed` marking on any error.
+   - Keep `m5_cancellation_deadline_death_and_restarts` as it is.
+2. **The request where the owner relays it.** Put the request's files at `.git-exclude/review-requests/019g-release-0.16.0/` of the main checkout too, as for 019f, and fill its two placeholders (`@PARTBCI@`, `@LEADCHECK@`).
+3. **Rebase Part A on `main`'s tip** (this review's commit), **then Part B (#340) on Part A's new head.** CI must be green on both; a re-run of a macOS job that got no runner is the architect's.
+
+**Not yours, and decided in the review:** the date in `## [0.16.0]` (set at the release, by the architect); Q1's two fuel fixes of Wasmtime 50.0.0 (a residual in the threat register's 0.16 row, the architect's; nothing in the release notes); the commit `013c462` stays its own commit.
+
+**Return:** `.git-exclude/review-requests/019g-2-the-race-held/README.md`.
