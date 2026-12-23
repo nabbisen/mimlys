@@ -21,6 +21,7 @@ An error line begins `error (<kind>):`. The kind tells you whose turn it is.
 - **`invalid_request`:** something you can fix: a setting, a path, a flag, a file that is there already.
 - **`unavailable`:** something mimlys needs does not answer: a model engine, a download, the daemon.
 - **`conflict`:** another runtime or task holds what the command needs.
+- **`interrupted`** (from 0.16): a stop signal ended the command before its work was done. Under `--json` it is the one document the command writes, and `detail.request` holds the id the request was sent under, so that you can look whether it took effect (`mimlys task list`, `mimlys events <task>`); see [Signals](./reference/cli.md#signals).
 - **`internal`:** a defect of mimlys, or a failure of the machine that it did not expect. Only this kind asks you to report it; see the last entry.
 
 ## "no model is configured"
