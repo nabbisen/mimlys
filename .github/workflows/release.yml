@@ -44,7 +44,8 @@ env:
   # installs exactly it and the build step fails if `rustc -vV` names another. It is the `rustc` of
   # the green run of ci.yml of the release candidate's pull request (1.100.1: run 47931765911,
   # whose log says `rustc 1.100.1 (20ddd0171 2026-11-25)`), so the release is built by the
-  # compiler that tested it.
+  # compiler that tested it. (019g: this sentence is added on a throwaway branch, to run the dry run of
+  # the release workflow on the candidate's head; it is never merged.)
   RELEASE_RUSTC: 1.100.1
 
 jobs:
