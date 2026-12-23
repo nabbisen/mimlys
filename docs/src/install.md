@@ -27,7 +27,7 @@ Replace the version and the target with yours. The blocks download the archive a
 On Linux and macOS:
 
 ```sh,untested=install
-version=0.15.0
+version=0.16.0
 target=x86_64-unknown-linux-gnu   # or aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin
 base="https://github.com/nabbisen/mimlys/releases/download/$version"
 archive="mimlys-$version-$target.tar.gz"
@@ -43,7 +43,7 @@ tar -xzf "$archive"
 On Windows:
 
 ```powershell,untested=install
-$version = '0.15.0'
+$version = '0.16.0'
 $target = 'x86_64-pc-windows-msvc'
 $base = "https://github.com/nabbisen/mimlys/releases/download/$version"
 $archive = "mimlys-$version-$target.zip"
