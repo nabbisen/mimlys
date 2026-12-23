@@ -80,8 +80,8 @@ directories = "6"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "fmt", "std", "env-filter"] }
 # REQ-ARCH-007: the engine is pinned to an exact version; updates are reviewed changes.
-wasmtime = { version = "=50.0.5", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation", "wat"] }
-wasmtime-wasi = { version = "=50.0.5", default-features = false, features = ["p1"] }
+wasmtime = { version = "=48.0.12", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation", "wat"] }
+wasmtime-wasi = { version = "=48.0.12", default-features = false, features = ["p1"] }
 # The Markdown parser mdbook renders with: a dev-dependency of `crates/mimlys` only (the book's check and
 # runner, RFC 019 decision 5), never a dependency of a published crate.
 pulldown-cmark = { version = "0.13", default-features = false }
