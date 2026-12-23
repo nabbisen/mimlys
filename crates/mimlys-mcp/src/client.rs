@@ -159,6 +159,9 @@ pub struct Connection {
     process_id: Option<u32>,
     info: ServerInfo,
     dirty: Arc<AtomicBool>,
+    /// A request failed because the transport was closed: the server has ended, whatever the
+    /// SDK's own view of its service loop says at this moment (see `note_closed`).
+    ended: AtomicBool,
     /// The calls in flight, for the span of the standard-error reader's lines.
     reader_span: mimlys_core::log_span::ReaderSpan,
     /// What the reader of the server's standard output knows: whether a message went past
@@ -265,6 +268,7 @@ impl Connection {
             process_id,
             info,
             dirty,
+            ended: AtomicBool::new(false),
             reader_span,
             lines,
         })
@@ -299,10 +303,22 @@ impl Connection {
         self.dirty.swap(false, Ordering::SeqCst)
     }
 
+    /// A request of this connection failed with the transport closed. The SDK ends a request
+    /// with that error as its service loop ends, which can be a moment before the loop's
+    /// channel and its service report closed: a call that came back that way must not meet a
+    /// connection that still says it is open, or the next call would be sent to a server that
+    /// is gone, and fail again instead of restarting it.
+    fn note_closed(&self, error: &rmcp::ServiceError) {
+        if matches!(error, rmcp::ServiceError::TransportClosed) {
+            self.ended.store(true, Ordering::SeqCst);
+        }
+    }
+
     /// Whether the transport is gone.
     pub fn is_closed(&self) -> bool {
         self.stop_if_a_message_was_too_large();
-        self.peer.is_transport_closed()
+        self.ended.load(Ordering::SeqCst)
+            || self.peer.is_transport_closed()
             || self
                 .closer
                 .lock()
@@ -339,7 +355,10 @@ impl Connection {
             .await;
             let page = match page {
                 Ok(Ok(page)) => page,
-                Ok(Err(e)) => return Err(format!("list:{}", kind_of(&e))),
+                Ok(Err(e)) => {
+                    self.note_closed(&e);
+                    return Err(format!("list:{}", kind_of(&e)));
+                }
                 Err(Interrupted::Deadline) => return Err("list:timeout".into()),
                 Err(Interrupted::Cancelled) => return Err("list:cancelled".into()),
             };
@@ -382,6 +401,7 @@ impl Connection {
         {
             Ok(h) => h,
             Err(e) => {
+                self.note_closed(&e);
                 return CallOutcome::Failed {
                     reason: format!("send:{}", kind_of(&e)),
                 };
@@ -409,6 +429,7 @@ impl Connection {
                         Err(e) => {
                             // A server whose message went past LIM-I22 is a server that ended.
                             self.stop_if_a_message_was_too_large();
+                            self.note_closed(&e);
                             CallOutcome::Failed { reason: format!("call:{}", kind_of(&e)) }
                         }
                     };
