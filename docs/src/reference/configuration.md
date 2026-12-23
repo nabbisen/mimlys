@@ -329,8 +329,10 @@ configuration and `resume`, or fork the task onto another level with
 without `--hold`, at every level and with or without `--effort`, say the backend's name and the reason
 and create nothing, and tell you to fix `[backends.<name>]` (and `[effort.<level>]` only when that level's
 `backend` key chose the backend); `task new --hold` starts nothing and contacts no backend. If the backend serves
-another model under the same name, the task goes on, the start says both models, and each step records
-the model it was decided with.
+another model under the same name, the task goes on, and the start says both models, in a line that begins `notice: backend` and
+names the backend, the model it serves now and the model the task last ran with. A command that follows the
+task says it too, once, when the first step of the new model is recorded (the event `task.model_changed`: the
+backend, the model before and the model now), and each step records the model it was decided with.
 
 `mimlys status` lists the three levels with their backends and keys, and says `not configured` for a
 level that would be refused. `mimlys task show` says what a task cost: see [`task
