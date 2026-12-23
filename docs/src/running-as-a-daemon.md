@@ -173,7 +173,7 @@ or `revoke` that sets a task running, are recorded at once. If another task hold
 decided task waits in line behind it, and the command says so (`task <id>: queued behind task <id>,
 running since <time>`); its step runs when the one ahead leaves `running`. `daemon status` shows one
 task running and the other queued, never both running. With the place free the task runs at once, as
-before. (Until this release the decided task was set running beside the one that runs, and
+before. (Before 0.15 the decided task was set running beside the one that runs, and
 `daemon status` said so.)
 
 **A command that meets a daemon as it ends** (its idle time, or a `stop`) before it has sent its
