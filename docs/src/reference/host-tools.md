@@ -47,8 +47,8 @@ it never changes the tier (see "The CPU share" below).
 
 ## Unix sockets, the workspace and the end of a tool
 
-Three rules hold for a host tool, with one exception on Windows (the second
-rule). On Linux the tier line says which primitive carries the first.
+Three rules hold for a host tool, on every platform. On Linux the tier line says
+which primitive carries the first.
 
 **A host tool reaches no Unix socket outside its write set.** A pathname Unix
 socket is a way to ask another program of yours, a service of your session for
@@ -80,12 +80,11 @@ after it), and nothing of any other task. `<data>/tmp` is readable, not
 writable, by a tool. On Linux each tool gets a layer of its own; on macOS a
 sandboxed process cannot apply a second profile, so mimlys starts a worker for
 one task, and the first execution of another task replaces it (a restart of the
-worker on a task switch is the price). **On Windows every task's workspace is
-still in the container's write set**, so a host tool of one task can read and
-change the files of another task's tree (not their permissions: a tool holds
-no right to change who may reach a file, see [Windows](#windows)): this is
-recorded in the threat register and scheduled for 0.11. Do not run host tools
-of tasks that you do not trust on Windows beside tasks you do.
+worker on a task switch is the price). **On Windows too:** the worker is made
+for one task, and the container holds a capability of that task alone, on its
+`tree` and its `tmp` (see [What a tool may do in the
+workspaces](#what-a-tool-may-do-in-the-workspaces)); a host tool of one task
+opens no other task's tree.
 
 **A host tool's processes end with it.** When the tool exits by itself, mimlys
 ends the rest of its process tree, as it does on a cancel or a deadline; a
@@ -616,8 +615,9 @@ entries cannot be written is not made: the creation fails with
 `acl_not_applied` and the reason, as the error kind `unavailable` with
 `detail.component` `"permissions"` (see the two reasons below).
 
-**Upgrading from 0.10: read this.** The first start of this release moves the
-installation, once, and records it in `toolchain-acls.json`:
+**Upgrading from 0.10: read this.** The first start of 0.11 or a later release
+on an installation that 0.10 or earlier made moves it, once, and records it in
+`toolchain-acls.json`:
 
 - the container is renamed after the data directory itself, not how it was
   spelled, so every spelling of one directory is one container (the container's
