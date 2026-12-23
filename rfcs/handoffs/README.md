@@ -101,6 +101,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 16 | [019e-2 After review: the environment the contract names; one `--json` row per command](./019e-the-contract-written-down/implementation-handoff.md#after-review-019e-2-the-environment-the-contract-names-one-row-per-command) | RFC 019 decision 7 | 019e |
 | 17 | [019e-3 After review: the five variables of the audit named (on #336, before it lands)](./019e-the-contract-written-down/implementation-handoff.md#after-review-019e-3-the-five-variables-named-on-336-before-it-lands) | RFC 019 decision 7 | 019e-2 |
 | 18 | [019f The compatibility policy: every public Rust item hidden, with a guard; the exact internal pins; the policy on the contract's page](./019f-the-policy-and-the-hidden-items/implementation-handoff.md) | RFC 019 decision 8 (Amendment 2) | 019e |
+| 19 | [019f-2 After review: the crates' last sentence, "not covered" defined for both reasons, a macro exported through `cfg_attr`, the CHANGELOG's three stale words (on #337, before it lands)](./019f-the-policy-and-the-hidden-items/implementation-handoff.md#after-review-019f-2-four-small-corrections-on-337-before-it-lands) | RFC 019 decision 8 (Amendment 2) | 019f |
 
 ## Release 0.15
 

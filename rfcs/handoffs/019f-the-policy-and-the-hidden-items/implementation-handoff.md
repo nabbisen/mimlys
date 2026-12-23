@@ -1,6 +1,6 @@
 # Handoff 019f: the compatibility policy, the hidden items, the exact pins
 
-**Status (2026-12-23):** open.
+**Status (2026-12-23):** reviewed (#337): sound; 019f-2, below, is added to #337 before it lands (review `.git-exclude/reviewed/handoff-019f/README.md`).
 **RFC.** 019, decision 8 as amended by Amendment 2 (option B, the owner's choice of 2026-12-23); 1.0 condition 3.
 **Spec.** External design §22.6 (the policy, new) and §3 (the tiers are the architecture's boundaries; no `Executor` or `ApprovalChannel` trait). REQ-MAIN-001 and REQ-ARCH-004 are amended.
 **For.** The agent. Open one PR from `main`, with one commit per item.
@@ -90,3 +90,29 @@
 
   No code changed, so they must not move.
 - If you meet a public item whose hiding would make something untrue, stop and ask in the request: a doc page that tells a reader to use it, or a test outside the workspace that needs it.
+
+## After review: 019f-2 (four small corrections, on #337 before it lands)
+
+**Status (2026-12-23):** open.
+**From.** The review of 019f (`.git-exclude/reviewed/handoff-019f/README.md`).
+**For.** The lead, or the agent when it is back. Add one commit to **#337**, then push once. #337 lands as one fast-forward once every job of its head is green.
+
+1. **The statement's last sentence, in all six crates.** The handoff's words were mine, and they were wrong for the `mimlys` crate: they told a reader of `mimlys` to depend on the `mimlys` program and not on `mimlys`. Replace "Depend on the `mimlys` program, not on this crate." with:
+
+   > Use the `mimlys` program (a release archive, or `cargo install mimlys --locked`); do not depend on this crate's library.
+
+   The marker sentence is unchanged, so the check needs nothing.
+2. **`contract.md`'s definition of "not covered"** (the paragraph under the introduction) still gives one reason only, "when only two processes of one release ever exchange it". The new row has another reason. Make it: "A part is **not covered** when only two processes of one release ever exchange it, or when it is the program's own parts (the Rust items of its crates); the reason is in its row."
+3. **The guard misses a macro exported through `cfg_attr`.**
+   - The review's mutation was `#[cfg_attr(all(), macro_export)]` over a `macro_rules!` in `mimlys-model`'s `lib.rs`: `check-hidden.sh` exited 0.
+   - Refuse `macro_export` wherever it stands in an attribute, not only at an attribute's start. A word in a comment may be refused too: a false refusal costs a reworded comment, and a missed one costs the guard.
+   - Add one fixture (`refuse-macro-export-cfg-attr`), and record the mutation's exit before and after.
+4. **`CHANGELOG.md`, the three entries of `[Unreleased]`, Changed, that say "the adapter SPI that 1.0 freezes"** (handoffs 019a, 019a-3 and 019b; your question 1). They are no longer true. In each, change "**for integrators who implement or call `Persistence`**, the adapter SPI that 1.0 freezes" to "**for anyone who implements or calls `Persistence`**, which is not covered (external design §22.6)". The rest of each entry stays.
+
+**Not changed (your question 2):** the `classify` link in `probe.rs`. It was a warning before 019f, it is one now, and it is in a module nobody's documentation shows. It changes no reader's view, and a change to a code file is not worth it here.
+
+**Acceptance:**
+- The four corrections.
+- The guard's new fixture and the mutation recorded.
+- `check-hidden.sh`, its test and `--mutants` pass.
+- Every CI job is green, with the skip lines at their baselines.
