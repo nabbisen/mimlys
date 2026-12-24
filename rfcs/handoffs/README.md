@@ -106,6 +106,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 21 | [019g-2 After review: the rmcp race fix held by tests by state at each of its three places, the request where the owner relays it, Part B rebased (on #338, before it lands)](./019g-release-0.16.0/implementation-handoff.md#after-review-019g-2-on-part-a-before-it-lands) | RFC 019 decision 9 (Amendment 3) | 019g |
 | 22 | [019g-3 After the walk: Getting started says that a first task may show no card; the pins test's pipe race (on #338, with 019g-2)](./019g-release-0.16.0/implementation-handoff.md#after-the-walk-019g-3-on-part-a-with-019g-2-before-it-lands) | RFC 019 decision 9 | 019g-2 |
 | 23 | [019g-4 After review of 019g-2 and 019g-3: the `check` job's limit is 90 minutes; one word of Getting started (on #338, before it lands)](./019g-release-0.16.0/implementation-handoff.md#after-review-of-019g-2-and-019g-3-019g-4-on-part-a-before-it-lands) | RFC 019 decision 9 | 019g-3 |
+| 24 | [019g-5 After the landing: the workspace Clippy-clean on Rust 1.101.0 (before the tag)](./019g-release-0.16.0/implementation-handoff.md#after-the-landing-019g-5-before-the-tag) | RFC 019 decision 9 | 019g-4 |
 
 ## Release 0.15
 

@@ -1,6 +1,6 @@
 # Handoff 019g: the refresh, the candidate, release 0.16.0
 
-**Status (2026-12-24):** open. Part A (#338) and Part B (#340) reviewed and found sound; the walk is done (one entry); 019g-2 and 019g-3 reviewed and found sound; 019g-4 (two lines) is on Part A before it lands.
+**Status (2026-12-24):** open. Part A (#338) and Part B (#340) reviewed and found sound; the walk is done (one entry); 019g-2, 019g-3 and 019g-4 reviewed and found sound; Part A and Part B landed on 2026-12-24 (`c084e17`, `6046658`); 019g-5 (Clippy of Rust 1.101.0) before the tag.
 **RFC.** 019, decision 9, with Amendment 3 (the refresh, measured); 1.0 condition 3.
 **Spec.** REQ-ARCH-007 (amended: Wasmtime on its long-term-support line); external design §22.1 (the release) and §22.6 (the policy); `docs/src/maintainers/contract.md`.
 **For.** The agent. Open one draft PR from `main` (Part A), with one commit per item. Part B is one commit on a branch of its own above A, its own draft PR.
@@ -234,3 +234,16 @@ The review of 2026-12-24 (`.git-exclude/reviewed/handoff-019g/README.md`, sectio
 **Gate:** `cargo fmt`, `scripts/check-doc-refs.sh`, `mdbook build docs`; CI green on Part A and on Part B rebased on it (the architect re-runs a job that got no runner).
 
 **Return:** `.git-exclude/review-requests/019g-4-the-limit-and-a-word/README.md`.
+
+## After the landing: 019g-5 (before the tag)
+
+Part A (#338) and Part B (#340) landed on `main` on 2026-12-24 (`c084e17`, `6046658`). `main`'s CI on both is red, though nothing of the code changed: **Rust 1.101.0 came out, and the `check` job installs the latest stable.** Its Clippy has a lint that 1.100 did not raise. The tag waits for a green `main`.
+
+1. **The workspace is Clippy-clean on Rust 1.101.0.**
+   - **Seen:** in runs 51607086247 and 51607128860, `check` on ubuntu-latest, ubuntu-24.04-arm and windows-latest fails at `cargo clippy --workspace --all-targets --all-features -- -D warnings` with `clippy::unnecessary_lazy_evaluations`, at `crates/mimlys-core/src/spi.rs:1102`: `(den > 0).then(|| num as f64 / den as f64)`, "use `then_some` instead". Clippy stops at the first crate that fails, so **the other crates have not been checked by 1.101 yet; there may be more.**
+   - **Change:** take Clippy's suggestion where it keeps the behaviour. At line 1102 it does: a float division by zero is no panic, and its value is thrown away when `den` is 0. **Line 1105 is not the same:** `(self.steps > 0).then(|| self.chars / self.steps)` is an integer division, which panics on zero, so it must stay lazy (1.101 does not flag it either). For any other lint 1.101 raises, use its suggestion if it keeps the behaviour. Otherwise use `#[allow(…)]` on the item, with a comment that says why. List every lint you met and what you did.
+   - **Run:** `cargo +1.101.0 clippy --workspace --all-targets --all-features -- -D warnings` on Linux, and for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin` as you did for 019g-2. Also run it without features for `-p mimlys-mcp` (019g-2's seam). `cargo fmt`. The tests run in CI on 1.101.
+   - **Not changed:** the release's compiler stays `RELEASE_RUSTC: 1.100.1`, the one the dry run built the archives with, and the minimum Rust version is unchanged. `then_some` is stable since Rust 1.62.
+2. **Where:** a new branch from `main`'s tip (this commit), one PR, base `main`. CI must be green on it; a re-run of a macOS job that got no runner is the architect's.
+
+**Return:** `.git-exclude/review-requests/019g-5-clippy-1-101/README.md`.
