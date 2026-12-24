@@ -151,6 +151,27 @@ struct Closer {
     child: ChildGuard,
 }
 
+/// Where a request of a connection meets the SDK's answer (a test's seam names it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Site {
+    /// One page of `tools/list`.
+    Listing,
+    /// The sending of a call.
+    Send,
+    /// The answer to a call.
+    Response,
+}
+
+/// How a test makes a request fail (see `Connection::fail_next`).
+#[cfg(feature = "test-server")]
+#[derive(Clone, Copy, Debug)]
+pub enum Injected {
+    /// The SDK's `TransportClosed`: the server has ended.
+    Closed,
+    /// The SDK's `Timeout`: it has not.
+    Timeout,
+}
+
 /// One live connection. Every request goes through the peer, which is shared:
 /// nothing here is held across a wait.
 pub struct Connection {
@@ -162,6 +183,9 @@ pub struct Connection {
     /// A request failed because the transport was closed: the server has ended, whatever the
     /// SDK's own view of its service loop says at this moment (see `note_closed`).
     ended: AtomicBool,
+    /// A test's seam: the next request at a place fails as this, in place of what the SDK says.
+    #[cfg(feature = "test-server")]
+    injected: Mutex<Option<(Site, Injected)>>,
     /// The calls in flight, for the span of the standard-error reader's lines.
     reader_span: mimlys_core::log_span::ReaderSpan,
     /// What the reader of the server's standard output knows: whether a message went past
@@ -269,6 +293,8 @@ impl Connection {
             info,
             dirty,
             ended: AtomicBool::new(false),
+            #[cfg(feature = "test-server")]
+            injected: Mutex::new(None),
             reader_span,
             lines,
         })
@@ -314,6 +340,38 @@ impl Connection {
         }
     }
 
+    /// What the SDK answered at `site`; in a test's build, what the test armed for it instead
+    /// (once). The one place where an answer of the SDK is read, so that a test reaches each of
+    /// them without a server that dies at the right moment.
+    fn through<T>(
+        &self,
+        site: Site,
+        real: Result<T, rmcp::ServiceError>,
+    ) -> Result<T, rmcp::ServiceError> {
+        #[cfg(feature = "test-server")]
+        {
+            let mut armed = self.injected.lock().expect("injected lock");
+            if armed.as_ref().is_some_and(|(at, _)| *at == site) {
+                let (_, how) = armed.take().expect("armed");
+                return Err(match how {
+                    Injected::Closed => rmcp::ServiceError::TransportClosed,
+                    Injected::Timeout => rmcp::ServiceError::Timeout {
+                        timeout: Duration::from_millis(1),
+                    },
+                });
+            }
+        }
+        let _ = site;
+        real
+    }
+
+    /// A test's seam: the next request of `site` fails as `how`, though the SDK's service is
+    /// open (the state `note_closed` reads, with no timing in it).
+    #[cfg(feature = "test-server")]
+    pub fn fail_next(&self, site: Site, how: Injected) {
+        *self.injected.lock().expect("injected lock") = Some((site, how));
+    }
+
     /// Whether the transport is gone.
     pub fn is_closed(&self) -> bool {
         self.stop_if_a_message_was_too_large();
@@ -347,8 +405,14 @@ impl Connection {
                 return Err("list:timeout".into());
             }
             let page = bounded(
-                self.peer
-                    .list_tools(Some(PaginatedRequestParams::default().with_cursor(cursor))),
+                async {
+                    self.through(
+                        Site::Listing,
+                        self.peer
+                            .list_tools(Some(PaginatedRequestParams::default().with_cursor(cursor)))
+                            .await,
+                    )
+                },
                 left,
                 cancel,
             )
@@ -394,11 +458,12 @@ impl Connection {
         let request = ClientRequest::CallToolRequest(rmcp::model::Request::new(
             CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments),
         ));
-        let handle = match self
-            .peer
-            .send_cancellable_request(request, PeerRequestOptions::no_options())
-            .await
-        {
+        let handle = match self.through(
+            Site::Send,
+            self.peer
+                .send_cancellable_request(request, PeerRequestOptions::no_options())
+                .await,
+        ) {
             Ok(h) => h,
             Err(e) => {
                 self.note_closed(&e);
@@ -415,7 +480,7 @@ impl Connection {
         loop {
             tokio::select! {
                 r = &mut response => {
-                    return match r {
+                    return match self.through(Site::Response, r) {
                         Ok(ServerResult::CallToolResult(result)) => CallOutcome::Result {
                             content: result
                                 .content

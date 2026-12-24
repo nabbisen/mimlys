@@ -1022,6 +1022,109 @@ fn m5_undeclared_tool_needs_approval() {
     );
 }
 
+/// A started connection to the test server, with nothing armed.
+async fn started_connection() -> mimlys_mcp::client::Connection {
+    let mut config = ServerConfig::new("t", testserver(), vec![]);
+    config.env_allow = vec!["PATH".into()];
+    let connection = mimlys_mcp::client::Connection::start(
+        &config,
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    )
+    .await
+    .unwrap();
+    assert!(!connection.is_closed());
+    connection
+}
+
+/// One request at `site`: a page of the listing, or a call (its send and its answer).
+/// `Ok` is the request's own success; `Err` the reason it failed with.
+async fn request_at(
+    connection: &mimlys_mcp::client::Connection,
+    site: mimlys_mcp::client::Site,
+) -> Result<(), String> {
+    use mimlys_mcp::client::Site;
+    match site {
+        Site::Listing => connection
+            .list_tools(std::time::Duration::from_secs(30), None)
+            .await
+            .map(|_| ()),
+        Site::Send | Site::Response => match connection
+            .call(
+                "engine_status",
+                Default::default(),
+                std::time::Duration::from_secs(30),
+                &Cancellation::new(),
+                std::time::Duration::from_secs(5),
+            )
+            .await
+        {
+            CallOutcome::Result { .. } => Ok(()),
+            CallOutcome::Failed { reason } => Err(reason),
+            other => Err(format!("{other:?}")),
+        },
+    }
+}
+
+const SITES: [mimlys_mcp::client::Site; 3] = [
+    mimlys_mcp::client::Site::Listing,
+    mimlys_mcp::client::Site::Send,
+    mimlys_mcp::client::Site::Response,
+];
+
+/// REQ-MCP-001, by state: a request that comes back as the SDK's `TransportClosed` marks its
+/// connection ended, at each of the three places that read the SDK's answer, though the SDK's
+/// own service is still open (the server has not died: only the mark can make `is_closed`
+/// true). The race this holds (rmcp 3.17 ends a request a moment before its channel reports
+/// closed) has no timing in it here.
+#[test]
+fn m5_a_request_that_fails_as_closed_marks_the_connection_ended_at_each_place() {
+    use mimlys_mcp::client::Injected;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        for site in SITES {
+            let connection = started_connection().await;
+            assert!(request_at(&connection, site).await.is_ok(), "{site:?}");
+            assert!(!connection.is_closed(), "{site:?}: a good request");
+            connection.fail_next(site, Injected::Closed);
+            assert!(!connection.is_closed(), "{site:?}: armed, not yet failed");
+            let failed = request_at(&connection, site).await;
+            let reason = failed.expect_err("the armed request fails");
+            assert!(reason.ends_with(":closed"), "{site:?}: {reason}");
+            assert!(connection.is_closed(), "{site:?}: marked ended");
+            connection.shutdown(std::time::Duration::from_secs(2)).await;
+        }
+    });
+}
+
+/// The other side of the rule, by state: a failure that is not `TransportClosed` (a timeout)
+/// leaves the connection open at each of the three places, and it still serves.
+#[test]
+fn m5_another_failure_leaves_the_connection_open_at_each_place() {
+    use mimlys_mcp::client::Injected;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        for site in SITES {
+            let connection = started_connection().await;
+            connection.fail_next(site, Injected::Timeout);
+            let failed = request_at(&connection, site).await;
+            let reason = failed.expect_err("the armed request fails");
+            assert!(reason.ends_with(":timeout"), "{site:?}: {reason}");
+            assert!(!connection.is_closed(), "{site:?}: still open");
+            assert!(
+                request_at(&connection, site).await.is_ok(),
+                "{site:?}: serves"
+            );
+            connection.shutdown(std::time::Duration::from_secs(2)).await;
+        }
+    });
+}
+
 /// REQ-MCP-007 / REQ-MCP-001 (library level): cancellation sends the
 /// notification and ends the call within the grace period; a server that
 /// ignores it is killed; the deadline is `timeout`; a dead server is
