@@ -1,6 +1,6 @@
 # Handoff 019g: the refresh, the candidate, release 0.16.0
 
-**Status (2026-12-24):** open. Part A (#338) and Part B (#340) reviewed and found sound; the walk is done (one entry); 019g-2 and 019g-3 are on Part A before it lands.
+**Status (2026-12-24):** open. Part A (#338) and Part B (#340) reviewed and found sound; the walk is done (one entry); 019g-2 and 019g-3 reviewed and found sound; 019g-4 (two lines) is on Part A before it lands.
 **RFC.** 019, decision 9, with Amendment 3 (the refresh, measured); 1.0 condition 3.
 **Spec.** REQ-ARCH-007 (amended: Wasmtime on its long-term-support line); external design §22.1 (the release) and §22.6 (the policy); `docs/src/maintainers/contract.md`.
 **For.** The agent. Open one draft PR from `main` (Part A), with one commit per item. Part B is one commit on a branch of its own above A, its own draft PR.
@@ -214,3 +214,21 @@ The architect walked the candidate on 2026-12-24 (`.git-exclude/reviewed/walkthr
    - **Shown:** run the test 200 times in a loop on Linux, and give the count.
 
 **Return:** in 019g-2's request (`.git-exclude/review-requests/019g-2-the-race-held/README.md`), as its items 4 and 5.
+
+## After review of 019g-2 and 019g-3: 019g-4 (on Part A, before it lands)
+
+The review of 2026-12-24 (`.git-exclude/reviewed/handoff-019g/README.md`, section "019g-2 and 019g-3") found the race tests, the pins test and Getting started sound, and answered the request's questions there. Two lines first.
+
+1. **The `check` job's limit is 90 minutes, as the Rosetta job's** (`.github/workflows/ci.yml`, `timeout-minutes: 60` of the job `check`).
+   - **Why:** Part A's run 51505544387 lost `check (windows-latest)` at its limit, though every one of its steps had passed and its skip lines had been printed (at the baselines): the runner cancelled it while `Swatinem/rust-cache` was saving the cache. A change of `Cargo.lock` restores the cache only by its restore key, so the build compiles the changed crates again: 15 minutes on Windows in that run, against 3 with the full cache. The tests then take 38 to 40, and the cache's save 2. The same will happen on `main`'s first run after Part A lands, and a save cut short leaves the next run without the cache too.
+   - **Measured:** of the 31 `check (windows-latest)` jobs from 2026-12-21 to 2026-12-24, those with the full cache took 37 to 47 minutes; those of Part A and Part B, after their change of `Cargo.lock`, took 50 to 60.
+   - **Change:** `timeout-minutes: 90`, with a comment of a line or two saying why (a change of `Cargo.lock` builds the changed crates again; a hang is bounded by each test's own deadline long before). Nothing else of the job.
+2. **Getting started §6: one word.** The sentence now reads "mimlys copies the project (…) into a private workspace, prints each event as it happens." Make it "…into a private workspace **and** prints each event as it happens." No CHANGELOG line.
+
+**Not changed, and why:**
+- `scripts/model-engine.sh:180` (`curl … | grep -q 'model-job-small:latest'`): it cannot race. Ollama's answer is one line of JSON, and `grep` matches a line only once it has the line's end, so it has read curl's last byte before it can leave.
+- `Site` stays public in a build without `test-server` (019g-2's request, Q3): it is hidden, holds no capability, and three `cfg` attributes at the call sites would make the production code harder to read for nothing.
+
+**Gate:** `cargo fmt`, `scripts/check-doc-refs.sh`, `mdbook build docs`; CI green on Part A and on Part B rebased on it (the architect re-runs a job that got no runner).
+
+**Return:** `.git-exclude/review-requests/019g-4-the-limit-and-a-word/README.md`.
