@@ -53,7 +53,11 @@ else
 fi
 if "$script" check "$pins" model "$d/model.gguf" > /dev/null; then ok "check accepts it"; else bad "check refused a good file"; fi
 # Asked again, it is read again and used.
-if "$script" get "$pins" model "$d" 2>&1 | grep -q 'in place and verified'; then ok "a file in place is checked again and used"; else bad "a file in place was not used"; fi
+# The output is captured and then matched, not piped into `grep -q`: under `pipefail`, `grep -q` leaves at the
+# line it wants, the script's last line (the file's path) then meets a closed pipe (SIGPIPE, 141), and the
+# condition is false though the line was found (a race, seen on macOS).
+again="$("$script" get "$pins" model "$d" 2>&1)" || again="(exit $?) $again"
+if grep -q 'in place and verified' <<< "$again"; then ok "a file in place is checked again and used"; else bad "a file in place was not used: $again"; fi
 
 # 2. A byte of the pinned hash changed (mutation 1 of the handoff): refused, nothing left.
 mut="$work/mutated.pins"
