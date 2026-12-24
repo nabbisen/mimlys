@@ -229,6 +229,8 @@ The review of 2026-12-24 (`.git-exclude/reviewed/handoff-019g/README.md`, sectio
 - `scripts/model-engine.sh:180` (`curl … | grep -q 'model-job-small:latest'`): it cannot race. Ollama's answer is one line of JSON, and `grep` matches a line only once it has the line's end, so it has read curl's last byte before it can leave.
 - `Site` stays public in a build without `test-server` (019g-2's request, Q3): it is hidden, holds no capability, and three `cfg` attributes at the call sites would make the production code harder to read for nothing.
 
+**Rebase Part A on `main`'s tip first** (this review's commit), so that it lands as a fast-forward, then Part B on Part A's new head.
+
 **Gate:** `cargo fmt`, `scripts/check-doc-refs.sh`, `mdbook build docs`; CI green on Part A and on Part B rebased on it (the architect re-runs a job that got no runner).
 
 **Return:** `.git-exclude/review-requests/019g-4-the-limit-and-a-word/README.md`.
