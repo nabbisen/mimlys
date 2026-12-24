@@ -1,6 +1,6 @@
 # Handoff 019g: the refresh, the candidate, release 0.16.0
 
-**Status (2026-12-24):** open. Part A (#338) and Part B (#340) reviewed and found sound; 019g-2 is on Part A before it lands; the walk runs from Part A's head.
+**Status (2026-12-24):** open. Part A (#338) and Part B (#340) reviewed and found sound; the walk is done (one entry); 019g-2 and 019g-3 are on Part A before it lands.
 **RFC.** 019, decision 9, with Amendment 3 (the refresh, measured); 1.0 condition 3.
 **Spec.** REQ-ARCH-007 (amended: Wasmtime on its long-term-support line); external design §22.1 (the release) and §22.6 (the policy); `docs/src/maintainers/contract.md`.
 **For.** The agent. Open one draft PR from `main` (Part A), with one commit per item. Part B is one commit on a branch of its own above A, its own draft PR.
@@ -195,3 +195,22 @@ The review of 2026-12-24 (`.git-exclude/reviewed/handoff-019g/README.md`) found 
 **Not yours, and decided in the review:** the date in `## [0.16.0]` (set at the release, by the architect); Q1's two fuel fixes of Wasmtime 50.0.0 (a residual in the threat register's 0.16 row, the architect's; nothing in the release notes); the commit `013c462` stays its own commit.
 
 **Return:** `.git-exclude/review-requests/019g-2-the-race-held/README.md`.
+
+## After the walk: 019g-3 (on Part A, with 019g-2, before it lands)
+
+The architect walked the candidate on 2026-12-24 (`.git-exclude/reviewed/walkthrough-0.16.0/README.md`): Linux in full, from Part A's head `013c462`, with a real model. No stumble; one entry. CI found one more defect, in a test script. Both go on Part A, with 019g-2.
+
+1. **Getting started §6 says that a first task may show no card** (the walk's N1).
+   - **Today:** the demo's text says "every write your own tasks ask for is shown the same way", and §6 says that the task "stops at a write with the card you saw in the demo, when your profile asks before writes". The profile that `init` writes asks before no tool (`approval_tools = []`), so the walk's first task wrote to its private workspace with no card. The reader learns why only from Configuration.
+   - **Change, in a sentence or two of §6:**
+     - with the configuration `init` writes, a write to the private workspace asks nothing: `promote` is where you are asked, before anything reaches your project;
+     - to be asked before each write, name the tools in the profile's `approval_tools`, with a link to Configuration.
+   - **The demo's sentence (§4)** says "every write a task asks you about is shown the same way", or words of the same truth.
+   - No CHANGELOG line: 0.16's book entry covers it.
+2. **`scripts/test-model-pins.sh`, line 56: a check that fails when the pipe races.**
+   - **Seen:** Part B's run 51376740153, the job "the model job (macos-latest, ollama)", step "the pins script refuses what it says": `FAIL: a file in place was not used`. Part A's run passed the same job on the same scripts.
+   - **Why:** the script runs under `set -uo pipefail`, and the line pipes `model-pins.sh get … 2>&1` into `grep -q`. `grep -q` exits at the matched line (`in place and verified`). `model-pins.sh` then prints the file's path (`printf '%s\n' "$final"`, line 148), gets SIGPIPE if `grep` is gone, and exits 141. `pipefail` makes the condition false, though the line was found. It is a race of the test, there since 019d-2 (`3aa4bff`), not a defect of the pins script.
+   - **Change:** capture the output, then match it, for example `out="$("$script" get "$pins" model "$d" 2>&1)"` and then `grep -q … <<< "$out"`. Check the script's other pipes into `grep -q` for a producer that writes after the match, and say what you found. The architect found only this one, in `scripts/*.sh`.
+   - **Shown:** run the test 200 times in a loop on Linux, and give the count.
+
+**Return:** in 019g-2's request (`.git-exclude/review-requests/019g-2-the-race-held/README.md`), as its items 4 and 5.

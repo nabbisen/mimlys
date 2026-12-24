@@ -104,6 +104,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 19 | [019f-2 After review: the crates' last sentence, "not covered" defined for both reasons, a macro exported through `cfg_attr`, the CHANGELOG's three stale words (on #337, before it lands)](./019f-the-policy-and-the-hidden-items/implementation-handoff.md#after-review-019f-2-four-small-corrections-on-337-before-it-lands) | RFC 019 decision 8 (Amendment 2) | 019f |
 | 20 | [019g The refresh (`cargo update`; Wasmtime on its long-term-support line, 48.0.x; rmcp 3.17 and chrono gone), the in-process deadline test timed after the compile, the decisions re-read, the candidate at 0.16.0 and its dry run for the walk, release 0.16.0 with the contract frozen](./019g-release-0.16.0/implementation-handoff.md) | RFC 019 decision 9 (Amendment 3) | 019f |
 | 21 | [019g-2 After review: the rmcp race fix held by tests by state at each of its three places, the request where the owner relays it, Part B rebased (on #338, before it lands)](./019g-release-0.16.0/implementation-handoff.md#after-review-019g-2-on-part-a-before-it-lands) | RFC 019 decision 9 (Amendment 3) | 019g |
+| 22 | [019g-3 After the walk: Getting started says that a first task may show no card; the pins test's pipe race (on #338, with 019g-2)](./019g-release-0.16.0/implementation-handoff.md#after-the-walk-019g-3-on-part-a-with-019g-2-before-it-lands) | RFC 019 decision 9 | 019g-2 |
 
 ## Release 0.15
 
