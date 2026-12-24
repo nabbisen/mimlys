@@ -26,7 +26,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # 90 minutes: a change of Cargo.lock restores the cache only by its restore key, so the changed
+    # crates are built again (15 minutes on Windows, against 3 with the full cache), then the tests (about
+    # 40) and the cache's save; a hang is bounded by each test's own deadline long before.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the `stable` branch on 2026-11-03
