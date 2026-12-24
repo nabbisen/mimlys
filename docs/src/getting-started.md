@@ -86,7 +86,7 @@ The demo removed …
 To use mimlys with your own model, run `mimlys init`.
 ```
 
-That card is the real one: every write your own tasks ask for is shown the same way, rendered by mimlys and never written by the model. The write went to a private workspace; `promote` brought it into the demo's own sample project; the demo then removed its folder (`--keep` keeps it, and says where). Your project, your tasks and your configuration were never touched.
+That card is the real one: every write a task asks you about is shown the same way, rendered by mimlys and never written by the model. The write went to a private workspace; `promote` brought it into the demo's own sample project; the demo then removed its folder (`--keep` keeps it, and says where). Your project, your tasks and your configuration were never touched.
 
 ## 5. Your model
 
@@ -136,7 +136,7 @@ With your model, in your own project's folder:
 mimlys run "fix the failing test in this project" --scope .
 ```
 
-mimlys copies the project (without `.git/`, `target/`, `node_modules/`, secrets and the like) into a private workspace, prints each event as it happens, and stops at a write with the card you saw in the demo, when your profile asks before writes. Press `a` to approve, `r` to reject (the model proposes again), `v` to see every argument in full first. Nothing reaches your project yet.
+mimlys copies the project (without `.git/`, `target/`, `node_modules/`, secrets and the like) into a private workspace, prints each event as it happens. **With the configuration `mimlys init` writes, a write to the private workspace asks nothing:** the workspace is private, and `promote` is where you are asked, before anything reaches your project. To be asked before each write, name the tools in your profile's `approval_tools` (for example `["write_file", "replace_in_file"]`; [Configuration](./reference/configuration.md#profiles) has the profile). The task then stops at a write with the card you saw in the demo: press `a` to approve, `r` to reject (the model proposes again), `v` to see every argument in full first. Nothing reaches your project yet.
 
 The model may also ask you a question before it acts (for example for the path of the failing test). It shows as "Question from the model", with the question under it: type your answer and press Enter. A goal that names the file avoids the question, for example `"fix the failing test in tests/sum.test.js"`.
 
