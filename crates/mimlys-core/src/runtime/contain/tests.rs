@@ -84,7 +84,7 @@ fn req_sec_011_a_finished_future_that_panics_on_drop_is_contained() {
 fn req_sec_011_a_panic_in_the_call_or_a_poll_is_returned_not_reported() {
     let (seen, report) = reports();
     let mut cx = Context::from_waker(Waker::noop());
-    let mut in_call = Box::pin(contained(
+    let mut in_call = std::pin::pin!(contained(
         || -> BoxFuture<'static, u32> { panic!("in the call") },
         report,
     ));
@@ -93,7 +93,7 @@ fn req_sec_011_a_panic_in_the_call_or_a_poll_is_returned_not_reported() {
         other => panic!("{other:?}"),
     }
     let (_, report) = reports();
-    let mut in_poll = Box::pin(contained(
+    let mut in_poll = std::pin::pin!(contained(
         || -> BoxFuture<'static, u32> { Box::pin(async { panic!("in a poll") }) },
         report,
     ));

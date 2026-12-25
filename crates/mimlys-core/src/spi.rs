@@ -1099,7 +1099,7 @@ impl ContextSums {
 
     /// The derived metrics.
     pub fn finish(&self) -> ContextMetrics {
-        let ratio = |num: u64, den: u64| (den > 0).then(|| num as f64 / den as f64);
+        let ratio = |num: u64, den: u64| (den > 0).then_some(num as f64 / den as f64);
         ContextMetrics {
             measured_steps: self.steps,
             context_chars_avg: (self.steps > 0).then(|| self.chars / self.steps),
