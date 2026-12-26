@@ -91,6 +91,55 @@ jobs:
           if [ -f target/tmp/skips.log ]; then mv target/tmp/skips.log target/tmp/skips-served.log; fi
           if [ -f target/tmp/skips-embedded.log ]; then mv target/tmp/skips-embedded.log target/tmp/skips.log; fi
           exit "$status"
+      # The real rypsok (handoff 020b, part 3; RFC 020, decision 3): `m5_real_rypsok` runs on this one
+      # job, against rypsok at the version the book names (`docs/src/reference/external-tools.md`).
+      # Installed once and cached by the version, the OS and the compiler's version; the step after
+      # it prints the version that is there. The test starts rypsok with a configuration of its
+      # own whose Wikipedia is a server on loopback, so the run reaches nothing outside the runner.
+      # Steps of the job, not jobs: they add no check to the count, and the test records no skip
+      # (it is an opt-in test, named in scripts/check-skip-tier.sh).
+      - name: rypsok, the version the book names
+        id: rypsok
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          version=0.10.0
+          grep -q "cargo install rypsok --locked --version $version" docs/src/reference/external-tools.md || {
+            echo "the book no longer names rypsok $version: change the version here and in the book together" >&2
+            exit 1
+          }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "compiler=$(rustc --version | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+      - id: rypsok-cache
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/rypsok
+          key: rypsok-${{ steps.rypsok.outputs.version }}-${{ runner.os }}-${{ steps.rypsok.outputs.compiler }}
+      - name: install rypsok (when it is not cached)
+        if: matrix.os == 'ubuntu-latest' && steps.rypsok-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo install rypsok --locked --version "=${{ steps.rypsok.outputs.version }}" --root "$RUNNER_TEMP/rypsok"
+      - name: the version of rypsok that is installed
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          installed=$("$RUNNER_TEMP/rypsok/bin/rypsok" --version | tee /dev/stderr)
+          test "$installed" = "rypsok ${{ steps.rypsok.outputs.version }}"
+      - name: the real rypsok (m5_real_rypsok, and only that test)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        env:
+          MIMLYS_RYPSOK_BIN: ${{ runner.temp }}/rypsok/bin/rypsok
+        run: |
+          set -o pipefail
+          cargo test -p mimlys --all-features --test m5_mcp -- --exact m5_real_rypsok --nocapture 2>&1 | tee "$RUNNER_TEMP/rypsok-test.log"
+          if grep -q 'skipped: set MIMLYS_RYPSOK_BIN' "$RUNNER_TEMP/rypsok-test.log"; then
+            echo "the test skipped: it did not run against rypsok" >&2
+            exit 1
+          fi
+          grep -q '^test m5_real_rypsok ... ok$' "$RUNNER_TEMP/rypsok-test.log"
+          grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/rypsok-test.log"
       # REQ-CONF-013 (handoff 013d item 3): the CPU part of clause C on a real
       # cgroup. The job's own cgroup is not writable, so the suites above run on
       # the subreaper rung. This step runs the two suites that touch the cgroup
