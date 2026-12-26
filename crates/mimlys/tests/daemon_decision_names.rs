@@ -5,7 +5,10 @@
 //! have no other beside it: `common::served`), runs `mimlys run` on a pseudo-terminal (Unix), lets
 //! another client act, and types the key when that client's request has been answered: a state of
 //! the task, never a time. The flags are in `decision_names.rs`.
-
+//!
+//! Unix only: the prompt is read on a pseudo-terminal (`common::pty::Terminal`, which is Unix's
+//! `openpty`); on Windows the file is empty, and no skip is recorded. (Handoff 020b, part 2: the
+//! reason is written here; the `cfg` stays.)
 #![cfg(unix)]
 
 use serde_json::Value;
