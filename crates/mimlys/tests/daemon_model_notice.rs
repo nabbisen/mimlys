@@ -4,8 +4,9 @@
 //! once**, whether the start said it first or the event does. Embedded and served.
 //!
 //! The file's name starts with `daemon_`: it starts its own daemon for the served half.
-
-#![cfg(unix)]
+//!
+//! On every platform (handoff 020b, part 2): nothing here needs a terminal or a signal; the daemon
+//! is started and stopped by `mimlys daemon start` and `daemon stop`, which work on Windows too.
 
 use mimlys_model::mock::{MockConfig, MockServer, Reply};
 use serde_json::{Value, json};
