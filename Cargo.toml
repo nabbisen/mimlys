@@ -68,7 +68,7 @@ uuid = { version = "1", features = ["v7", "serde"] }
 jiff = "0.2"
 unicode-normalization = "0.1"
 thiserror = "2"
-cap-std = "3"
+cap-std = "4"
 regex = "1"
 globset = "0.4"
 url = "2"
