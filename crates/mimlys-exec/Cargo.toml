@@ -17,8 +17,8 @@ regex.workspace = true
 globset.workspace = true
 tokio.workspace = true
 bytes = "1"
-# The streams of a record travel as base64 text (protocol version 2); already in the lock through reqwest.
-base64 = "0.22"
+# The streams of a record travel as base64 text (protocol version 2). Only the scalar engine is used (STANDARD), so the default `simd-unsafe` feature is off.
+base64 = { version = "0.23", default-features = false, features = ["std"] }
 thiserror.workspace = true
 tracing.workspace = true
 wasmtime.workspace = true
