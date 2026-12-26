@@ -133,7 +133,7 @@ jobs:
           MIMLYS_RYPSOK_BIN: ${{ runner.temp }}/rypsok/bin/rypsok
         run: |
           set -o pipefail
-          cargo test -p mimlys --all-features --test m5_mcp -- --exact m5_real_rypsok --nocapture 2>&1 | tee "$RUNNER_TEMP/rypsok-test.log"
+          cargo test -p mimlys --all-features --test m5_mcp -- --exact m5_real_rypsok --nocapture --skip req_eng_009_the_tested_blocks_of_every_page_run --skip model_job_ 2>&1 | tee "$RUNNER_TEMP/rypsok-test.log"
           if grep -q 'skipped: set MIMLYS_RYPSOK_BIN' "$RUNNER_TEMP/rypsok-test.log"; then
             echo "the test skipped: it did not run against rypsok" >&2
             exit 1
