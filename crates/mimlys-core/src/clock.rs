@@ -21,9 +21,24 @@ pub enum InstantError {
     Parse(String),
 }
 
+/// The earliest instant, in milliseconds since the Unix epoch (LIM-U4).
+///
+/// This is the range that 0.16.0 accepts, held here so that a library cannot move it: the
+/// time library's own range is wider at its top by 999 ms from version 1 on (RFC 020,
+/// decision 1: a move of a dependency changes nothing that a covered part accepts or refuses).
+pub const INSTANT_MIN_MILLIS: i64 = -377_705_023_201_000;
+
+/// The latest instant, in milliseconds since the Unix epoch (LIM-U4): the last whole second
+/// that 0.16.0 accepts. See [`INSTANT_MIN_MILLIS`].
+pub const INSTANT_MAX_MILLIS: i64 = 253_402_207_200_000;
+
 impl Instant {
-    /// Builds an instant from milliseconds since the Unix epoch (UTC).
+    /// Builds an instant from milliseconds since the Unix epoch (UTC), within
+    /// [`INSTANT_MIN_MILLIS`] and [`INSTANT_MAX_MILLIS`].
     pub fn from_unix_millis(millis: i64) -> Result<Self, InstantError> {
+        if !(INSTANT_MIN_MILLIS..=INSTANT_MAX_MILLIS).contains(&millis) {
+            return Err(InstantError::OutOfRange(millis));
+        }
         Timestamp::from_millisecond(millis)
             .map(|_| Self(millis))
             .map_err(|_| InstantError::OutOfRange(millis))
