@@ -1,6 +1,6 @@
 # Handoff 019g: the refresh, the candidate, release 0.16.0
 
-**Status (2026-12-24):** open. Part A (#338) and Part B (#340) reviewed and found sound; the walk is done (one entry); 019g-2, 019g-3 and 019g-4 reviewed and found sound; Part A and Part B landed on 2026-12-24 (`c084e17`, `6046658`); 019g-5 (Clippy of Rust 1.101.0) before the tag.
+**Status (2026-12-26):** complete. Part A (#338, with 019g-2 to 019g-4) landed at `c084e17` and Part B (#340) at `6046658` on 2026-12-24; 019g-5 (#341, Clippy of Rust 1.101.0) at `86d0deb` on 2026-12-26; released as 0.16.0 on 2026-12-26 (review `.git-exclude/reviewed/handoff-019g/README.md`).
 **RFC.** 019, decision 9, with Amendment 3 (the refresh, measured); 1.0 condition 3.
 **Spec.** REQ-ARCH-007 (amended: Wasmtime on its long-term-support line); external design §22.1 (the release) and §22.6 (the policy); `docs/src/maintainers/contract.md`.
 **For.** The agent. Open one draft PR from `main` (Part A), with one commit per item. Part B is one commit on a branch of its own above A, its own draft PR.
