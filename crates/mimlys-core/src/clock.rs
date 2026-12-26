@@ -66,7 +66,7 @@ impl Instant {
     pub fn to_rfc3339(&self) -> String {
         let zoned = Timestamp::from_millisecond(self.0)
             .expect("an Instant always holds a representable value")
-            .to_zoned(TimeZone::UTC);
+            .to_zoned_datetime(TimeZone::UTC);
         format!(
             "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
             zoned.year(),
