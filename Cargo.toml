@@ -65,7 +65,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 uuid = { version = "1", features = ["v7", "serde"] }
-jiff = "0.2"
+jiff = "1"
 unicode-normalization = "0.1"
 thiserror = "2"
 cap-std = "4"
@@ -85,4 +85,9 @@ wasmtime-wasi = { version = "=48.0.12", default-features = false, features = ["p
 # The Markdown parser mdbook renders with: a dev-dependency of `crates/mimlys` only (the book's check and
 # runner, RFC 019 decision 5), never a dependency of a published crate.
 pulldown-cmark = { version = "0.13", default-features = false }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "charset"] }
+# The HTTP client (RFC 020, decision 1). No TLS feature that chooses a provider or roots: the program builds
+# its own configuration (`mimlys-model/src/tls.rs`: ring, the built-in roots) and hands it over whole. Not named:
+# `rustls`, `default-tls` (aws-lc-rs, the platform's verifier), `http2`, `system-proxy` (the platform's proxy settings).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "charset"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"

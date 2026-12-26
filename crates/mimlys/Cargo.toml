@@ -35,6 +35,8 @@ mimlys-core = { workspace = true, features = ["test-support"] }
 mimlys-model = { workspace = true, features = ["mock-server"] }
 rusqlite.workspace = true
 tempfile = "3"
+# A TLS server and client on loopback, for the test that holds which roots the program trusts (tests/tls_roots.rs).
+rustls.workspace = true
 # The parser the book's check and runner read the pages with (tests/book).
 pulldown-cmark.workspace = true
 # Paused time, for the stop signals' grace (REQ-CLI-005).

@@ -59,3 +59,54 @@ fn req_arch_006_fake_clock_is_controllable() {
     let s2 = SystemClock.now();
     assert!(s2 >= s1);
 }
+
+/// LIM-U4: the range of an instant is mimlys's own (020a-2): both bounds are accepted, each one
+/// millisecond beyond is refused, whatever the time library accepts; the bounds print and parse
+/// as they did in 0.16.0, and the 999 ms above the last whole second are refused whole.
+#[test]
+fn lim_u4_the_range_of_an_instant_is_held_by_mimlys() {
+    for edge in [INSTANT_MIN_MILLIS, INSTANT_MAX_MILLIS] {
+        assert_eq!(Instant::from_unix_millis(edge).unwrap().unix_millis(), edge);
+    }
+    for beyond in [
+        INSTANT_MIN_MILLIS - 1,
+        INSTANT_MAX_MILLIS + 1,
+        i64::MIN,
+        i64::MAX,
+    ] {
+        assert_eq!(
+            Instant::from_unix_millis(beyond),
+            Err(InstantError::OutOfRange(beyond)),
+            "{beyond}"
+        );
+    }
+    let first = Instant::from_unix_millis(INSTANT_MIN_MILLIS)
+        .unwrap()
+        .to_rfc3339();
+    let last = Instant::from_unix_millis(INSTANT_MAX_MILLIS)
+        .unwrap()
+        .to_rfc3339();
+    assert_eq!(first, "-9999-01-02T01:59:59.000Z");
+    assert_eq!(last, "9999-12-30T22:00:00.000Z");
+    // The upper bound's text reads back. The lower bound's does not, today: the library prints a
+    // negative year as `-9999` and reads only the six-digit form of RFC 3339's extension
+    // (`-009999`). That is held as it is (nothing writes an instant that early; the bound is
+    // the library's own).
+    assert_eq!(Instant::parse(&last).unwrap().to_rfc3339(), last);
+    assert_eq!(
+        Instant::parse(&first),
+        Err(InstantError::Parse(first.clone()))
+    );
+    assert_eq!(
+        Instant::parse("-009999-01-02T01:59:59.000Z")
+            .unwrap()
+            .unix_millis(),
+        INSTANT_MIN_MILLIS
+    );
+    for text in ["9999-12-30T22:00:00.001Z", "9999-12-30T22:00:00.999Z"] {
+        assert!(
+            matches!(Instant::parse(text), Err(InstantError::OutOfRange(_))),
+            "{text}"
+        );
+    }
+}

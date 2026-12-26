@@ -243,6 +243,7 @@ impl OpenAiBackend {
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
+            .tls_backend_preconfigured(crate::tls::client_config())
             .build()
             .expect("a default client builds");
         let resolved = match config.structured_output {
