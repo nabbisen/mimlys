@@ -515,6 +515,7 @@ impl Served {
                 Err(FrameError::Eof) => return Ok(()),
                 Err(e) => return Err(e),
             };
+            mimlys_core::debug_seam::arm();
             // Counted until its reply is written, so that the daemon's end waits for it. A
             // subscription is not: it lasts as long as its client, and nothing is lost with it.
             let _handling =
@@ -603,6 +604,7 @@ impl Served {
                     wire::write(stream, &Reply::Queue { line })?;
                 }
                 Request::Status => {
+                    mimlys_core::debug_seam::panic_at("daemon_request");
                     wire::write(
                         stream,
                         &Reply::Status {
@@ -1389,6 +1391,7 @@ pub async fn serve(
             };
             loop {
                 tokio::time::sleep(tick).await;
+                mimlys_core::debug_seam::panic_at("daemon_idle_watch");
                 if !quiet(&served) {
                     said_busy = false;
                     continue;

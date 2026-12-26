@@ -244,6 +244,7 @@ impl Runtime {
         // From here the step holds the tokens a request reaches (an entry made by a request
         // before the step is kept).
         self.begin_interruption(task_id);
+        crate::debug_seam::panic_at("runtime_step");
         let now = self.deps.clock.now();
         // A task found `running` whose backend is no longer configured (recovery resumed it
         // before the file changed), or is configured and cannot be made (a key by reference that

@@ -91,6 +91,7 @@ impl Store {
         body: impl FnOnce(&Transaction<'_>) -> Result<R, PersistenceError>,
     ) -> Result<R, PersistenceError> {
         let mut conn = self.conn.lock().map_err(|_| poisoned())?;
+        mimlys_core::debug_seam::panic_at_when_armed("store_lock");
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage("begin"))?;
