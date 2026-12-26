@@ -466,7 +466,12 @@ fn m1_child_environment_is_allow_listed() {
             // The run's own registry (a path, the harness's seam), set by `testloop`.
             "MIMLYS_RUN_DIR"
         ]
-        .contains(&n.as_str())),
+        .contains(&n.as_str())
+            // On macOS, CoreFoundation sets this at load, from the process's user id, not from
+            // the parent's environment (as `mimlys-exec`'s `own_clauses` says of the worker). The
+            // program links CoreFoundation since reqwest 0.13 (handoff 020a-2: its platform
+            // verifier, which is compiled and never constructed), so `mimlys-testloop` has it.
+            || (cfg!(target_os = "macos") && n == "__CF_USER_TEXT_ENCODING")),
         "{names:?}"
     );
 }
