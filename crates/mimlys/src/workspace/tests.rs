@@ -861,6 +861,106 @@ mod snapshots {
         );
     }
 
+    /// REQ-WS-007: the text of the diff that `promote` shows and `promote --patch` writes is held
+    /// byte for byte, for the shapes of change the diff library must not alter between releases
+    /// (020a item 6: the library moves only while this test passes unchanged). The files of one
+    /// task are changed together, so that one plan holds every case; each case is a path.
+    #[test]
+    fn req_ws_007_the_text_of_a_diff_is_held_byte_for_byte() {
+        let fx = Fx::new();
+        let twenty = |a: &str, b: &str| -> (String, String) {
+            let before: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+            let after = before
+                .replace("line 2\n", &format!("{a}\n"))
+                .replace("line 19\n", &format!("{b}\n"));
+            (before, after)
+        };
+        let (far_before, far_after) = twenty("two", "nineteen");
+        // (path, before, after, the diff the plan holds for it)
+        let cases: Vec<(&str, Option<&str>, Option<String>, &str)> = vec![
+            (
+                "case/a_line_changed.txt",
+                Some("a\nb\nc\n"),
+                Some("a\nB\nc\n".into()),
+                "--- a/case/a_line_changed.txt\n+++ b/case/a_line_changed.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+            ),
+            (
+                "case/added_at_both_ends.txt",
+                Some("m\n"),
+                Some("s\nm\ne\n".into()),
+                "--- a/case/added_at_both_ends.txt\n+++ b/case/added_at_both_ends.txt\n@@ -1 +1,3 @@\n+s\n m\n+e\n",
+            ),
+            (
+                "case/no_newline_before.txt",
+                Some("a\nb"),
+                Some("a\nb\n".into()),
+                "--- a/case/no_newline_before.txt\n+++ b/case/no_newline_before.txt\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b\n",
+            ),
+            (
+                "case/no_newline_after.txt",
+                Some("a\nb\n"),
+                Some("a\nb".into()),
+                "--- a/case/no_newline_after.txt\n+++ b/case/no_newline_after.txt\n@@ -1,2 +1,2 @@\n a\n-b\n+b\n\\ No newline at end of file\n",
+            ),
+            (
+                "case/emptied.txt",
+                Some("x\ny\n"),
+                Some(String::new()),
+                "--- a/case/emptied.txt\n+++ b/case/emptied.txt\n@@ -1,2 +0,0 @@\n-x\n-y\n",
+            ),
+            (
+                "case/crlf.txt",
+                Some("a\r\nb\r\nc\r\n"),
+                Some("a\r\nB\r\nc\r\n".into()),
+                "--- a/case/crlf.txt\n+++ b/case/crlf.txt\n@@ -1,3 +1,3 @@\n a\r\n-b\r\n+B\r\n c\r\n",
+            ),
+            (
+                "case/two_hunks_far_apart.txt",
+                Some(far_before.as_str()),
+                Some(far_after),
+                "--- a/case/two_hunks_far_apart.txt\n+++ b/case/two_hunks_far_apart.txt\n@@ -1,5 +1,5 @@\n line 1\n-line 2\n+two\n line 3\n line 4\n line 5\n@@ -16,5 +16,5 @@\n line 16\n line 17\n line 18\n-line 19\n+nineteen\n line 20\n",
+            ),
+            (
+                "case/created.txt",
+                None,
+                Some("n1\nn2\n".into()),
+                "--- a/case/created.txt\n+++ b/case/created.txt\n@@ -0,0 +1,2 @@\n+n1\n+n2\n",
+            ),
+            (
+                "case/deleted.txt",
+                Some("d1\nd2\n"),
+                None,
+                "--- a/case/deleted.txt\n+++ b/case/deleted.txt\n@@ -1,2 +0,0 @@\n-d1\n-d2\n",
+            ),
+        ];
+        std::fs::create_dir_all(fx.scope.path().join("case")).unwrap();
+        std::fs::create_dir_all(fx.tree().join("case")).unwrap();
+        for (path, before, _, _) in &cases {
+            if let Some(before) = before {
+                std::fs::write(fx.scope.path().join(path), before).unwrap();
+                std::fs::write(fx.tree().join(path), before).unwrap();
+            }
+        }
+        let base = fx.snap(SnapshotReason::Base, None);
+        for (path, _, after, _) in &cases {
+            match after {
+                Some(after) => std::fs::write(fx.tree().join(path), after).unwrap(),
+                None => std::fs::remove_file(fx.tree().join(path)).unwrap(),
+            }
+        }
+        let root = fx.scope.path().to_string_lossy().into_owned();
+        let plan = fx.p.promotion_plan(fx.task, &base.record, &root).unwrap();
+        for (path, _, _, expected) in &cases {
+            let found: Vec<&str> = plan
+                .text_diffs
+                .iter()
+                .filter(|(p, _)| p == path)
+                .map(|(_, d)| d.as_str())
+                .collect();
+            assert_eq!(found, [*expected], "{path}");
+        }
+    }
+
     /// REQ-WS-007 / REQ-SEC-015 / INV-10: promotion diffs against the base,
     /// refuses conflicts, backs up, applies only the plan, and reverses.
     #[test]
