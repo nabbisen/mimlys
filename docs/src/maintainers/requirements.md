@@ -14,7 +14,7 @@ Every requirement has an identifier, a milestone in which it is verified, and a 
 | A | Analysis: a threat-model review or a measurement report |
 | D | Demonstration against a live backend, tool server or platform |
 
-Milestones M0 to M6c are defined in `ROADMAP.md`; `All` marks a requirement that holds from M1 on. Numbers are never written here; they are cited as `LIM-` identifiers of [Limits and Defaults](./limits-and-defaults.md). Threats are cited as `THR-` identifiers of the [Threat Register](./threat-register.md). Terms are those of the [Glossary](./glossary.md). Decisions `D-nn` and findings (`C-`, `M-`, `R-`, `A-`, `X-`, `T-`, `K-`) refer to the startup review (owner's archive, `reviewed/startup/`).
+Milestones M0 to M11 are defined in `ROADMAP.md`; `All` marks a requirement that holds from M1 on. Numbers are never written here; they are cited as `LIM-` identifiers of [Limits and Defaults](./limits-and-defaults.md). Threats are cited as `THR-` identifiers of the [Threat Register](./threat-register.md). Terms are those of the [Glossary](./glossary.md). Decisions `D-nn` and findings (`C-`, `M-`, `R-`, `A-`, `X-`, `T-`, `K-`) refer to the startup review (owner's archive, `reviewed/startup/`).
 
 Normative words: **shall** (binding), **should** (binding unless a recorded reason exists), **may** (permitted).
 
@@ -958,6 +958,12 @@ A command that reads the store shall show an event, a state, a wait kind or a re
 | M4 | A local model completes a scripted repair of a WASM-targetable workload within budgets; token and prefix measurements reported |
 | M5 | rypsok tools run under capability and destination policy; `engine_status` invisible to the model |
 | M6a / M6b / M6c | The confinement clause tests pass on the platform; a declared host tool runs offline: the demonstration of external design §23 |
+| M7a | Every M7a requirement passes; the demonstration of external design §23 |
+| M7b | Every M7b requirement passes; the demonstration of external design §23 |
+| M8 | Every M8 requirement passes; the demonstration of external design §23 |
+| M9 | Every M9 requirement passes on the three platforms (a socket on Linux and macOS, a named pipe on Windows); the demonstration of external design §23 |
+| M10 | Every M10 requirement passes; the demonstration of external design §23 |
+| M11 | REQ-PERS-003, REQ-CLI-005, REQ-APR-007, REQ-ENG-009, REQ-MAIN-001 and REQ-ARCH-007, as RFC 019 amended them, pass on the three platforms; the demonstration of external design §23 |
 
 ---
 

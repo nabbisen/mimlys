@@ -426,7 +426,7 @@ task and ten runs on one machine; a model that does not return structured
 calls does not act. The example below shows how a model is configured; it does
 not promise that your model drives a task.
 
-```sh,untested=install,both-shells
+```sh,untested=model,both-shells
 # llama.cpp: a context of 16 384 tokens, the chat template with tools
 llama-server -m qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf --port 8080 -c 16384 --jinja
 # Ollama: the same files, with the context set in a Modelfile (see below)
@@ -517,7 +517,7 @@ PARAMETER num_ctx 16384
 
 The `*` matches both parts of the model (`-00001-of-00002.gguf` and `-00002-of-00002.gguf`, from [Qwen's listing](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF)), which stand side by side in the Modelfile's folder; Ollama's own page on importing a model says to name the parts of a split model this way. Naming the first part alone does not work: `ollama create` stops with `invalid split GGUF: … has 1 shards, expected 2`. The project ran `ollama create` (Ollama 0.40.22) with this Modelfile on the two parts of the 7B build, and it made the model, with `num_ctx 16384` and the tools capability; the 14B build, in three parts, was not run with it.
 
-```sh,untested=install,both-shells
+```sh,untested=model,both-shells
 ollama create qwen2.5-7b-instruct-16k -f Modelfile
 ```
 

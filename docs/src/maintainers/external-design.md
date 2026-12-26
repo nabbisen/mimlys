@@ -1514,6 +1514,12 @@ Anything else is refused, naming the line and the language, and so is a block wi
 | M4 | A local model repairs a scripted defect in a JavaScript workload within LIM-T1 steps; the prefix of segments 1–4 is byte-stable across steps; the measurement report exists |
 | M5 | `rypsok.web_search` and `rypsok.web_fetch` run under a `network` grant; a `web_fetch` to an ungranted domain is `denied`; `rypsok.engine_status` is not listed to the model |
 | M6a, M6b, M6c | `cargo test --offline` of a native project runs under every mandatory clause; `status` lists the clauses enforced. **Exception, M6b (0.7.0):** on Windows the clause suite passes with the probe tool, but `cargo` cannot run inside an AppContainer on current Windows (the `NUL` device is refused), so this demonstration is not met there; investigated on 2026-11-03 on Windows Server 2022 and 2025 (the same on both): `NUL`, `\\.\NUL` and `\\?\GLOBALROOT\Device\Null` are refused to the container for read and write, and `cargo` opens `NUL` as the standard input of every `rustc`; no remedy that keeps clauses F, N and P was found, so this is an exception without a remedy, revisited if Windows changes the container's access to the device |
+| M7a | A second terminal watches a running task; the storage view sums to what the disk holds; `task prune` frees what it listed |
+| M7b | Two runtimes: the second waits and says why; a build stays within its CPU share where the platform bounds it (REQ-CONF-013; on CI, Linux in a delegated cgroup) |
+| M8 | The M4 task under each effort level, measured; the fitness probe classifies the models measured so far (the M8 report) |
+| M9 | A task is approved from a second terminal; one queue holds the user's tasks |
+| M10 | From the README alone on a clean account: install, the demonstration, a model connected and probed, a first task, leaving cleanly; walked on Linux, read on macOS and Windows (RFC 018 decision 10) |
+| M11 | Every leaf command's example runs on the three platforms; the M4 task runs end to end through llama.cpp and Ollama with a small pinned model on the three platforms; the release candidate is walked on Linux with a real model (RFC 019) |
 
 ---
 

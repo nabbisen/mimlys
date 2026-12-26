@@ -151,7 +151,18 @@ Milestones are the unit of planning, release and acceptance. Every requirement i
 | Phase 3, the contract | **019e**: `contract.md`, `conflict`'s `with`, vocabulary fields documented, stale marks, the removal of `config_version` 1 and of `status --json`'s `backend`. **019f**: the compatibility policy (the program's contract is covered; no Rust item is, and every public item is hidden, with a guard; exact internal pins; external design §22.6). **019g**: the dependency refresh, the decisions re-read, the candidate walked, release 0.16.0 with the contract frozen |
 | Cut point | If 019d runs long on one platform, 0.16.0 ships without that platform's model job and condition 1 stays open; 1.0.0 waits for it, nothing else moves |
 | Done when | each handoff's acceptance; every leaf command's tested example green on three platforms; the model jobs green; `contract.md` and the policy published; every CI job green with skips counted; the threat register's review for 0.16; the CHANGELOG |
-| Next | 1.0.0, with no change to the contract; a defect found in between is fixed in 0.16.x. Then the first maintenance: reqwest 0.13 (its 0.12 line has no release since 2025-12-22; RFC 019 Amendment 3) |
+| Next | 1.0.0, with no change to the contract; a defect found in between is fixed in 0.16.x. Then the first maintenance: reqwest 0.13 (its 0.12 line has no release since 2025-12-22; RFC 019 Amendment 3). **Changed on 2026-12-26:** reqwest moves before 1.0.0, with the other dependencies (RFC 020, the section below) |
+
+## 1.0.0 (scoped 2026-12-26: the road to 1.0)
+
+| | |
+|---|---|
+| Objective | The last pass before 1.0's promise, with no change to any part that the contract's page covers (0.16.0's promise kept word for word) |
+| Scope | `.git-exclude/reviewed/scope-0.17/README.md`, every item checked against 0.16.0's code (`41217b5`) and re-read with the owner's philosophy; authorized on 2026-12-26 as option A of its §3: **no 0.17.0**, the work ships as 1.0.0 (RFC 020) |
+| In | **020a**: the nine dependencies a major behind move, one commit each, unless a move changes a covered part (toml waits for 1.1, since every maintained line reads TOML 1.1; similar only with its diffs unchanged byte for byte; reqwest 0.13 keeps ring, the built-in roots and today's proxies). **020b**: one rule for a panic in a long-lived thread (half-changed state never used again), with a test; `daemon_model_notice` on Windows; the real rypsok on CI. **020c**: the decisions re-read, `1.0.0-rc.1` walked, the release. The architect's corrections of the records (M4 report, acceptance rows M7a to M11, two block marks) |
+| Out | Additions, which are 1.x minor releases with their own RFCs (adaptive effort part two, DR-016 and DR-017, LIM-X1 configurable); a change of a covered default; a second Verus proof; Wasmtime 60 (2027-08); toml 1.x (1.1) |
+| Done when | each handoff's acceptance; every CI job green with skips counted; no covered part changed; the candidate walked; the threat register's review for 1.0; the CHANGELOG's 1.0.0 section saying the contract is 0.16.0's |
+| Next | 1.1: toml with TOML 1.1, announced as an addition; then additions, each by its RFC; Wasmtime 60 within its first year |
 
 ## After 0.11 (the themes; their releases set in the scope of 0.12, 2026-11-18)
 
@@ -185,6 +196,7 @@ Milestones are the unit of planning, release and acceptance. Every requirement i
 | 015 (accepted) | Adaptive effort, part one (effort levels, a backend per level, the fitness probe, the plan-first gate; Amendment 1, 2026-11-21) | 0.13 | owner's direction of 2026-11-10 (D-E1 to D-E4) |
 | 014 (implemented) | The local daemon (per user and store, local socket) | 0.14.0; decided at 0.10's disposition | owner's review of 2026-11-08; DR-002 in part |
 | 019 (implemented) | The contract kept (one write per transition, a creation whole or absent, the stop signal's truths, every command's example, a real model on CI, the contract and its policy, the freeze) | 0.16.0 (M11) | the scope of 0.16, 2026-12-14 |
+| 020 (accepted) | The road to 1.0 (the dependencies moved unless a covered part would change, one rule for a panic in a long-lived thread, two paths shown working, the candidate walked; no covered part changes) | 1.0.0 | the scope of 0.17, 2026-12-26 |
 
 RFCs enter `rfcs/proposed/`, move to `rfcs/accepted/` on the owner's sign-off, and to `rfcs/done/` when the release that ships them is tagged (an RFC whose milestones span several releases stays in `accepted/` with a Status line saying what shipped) (RFC 000, five-folder variant).
 
