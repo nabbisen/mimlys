@@ -39,6 +39,8 @@ pub mod confine;
 #[doc(hidden)]
 pub mod context;
 #[doc(hidden)]
+pub mod debug_seam;
+#[doc(hidden)]
 pub mod decision;
 #[doc(hidden)]
 pub mod driver;
