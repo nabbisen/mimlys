@@ -12,6 +12,12 @@ not covered**: the crates are parts of the program, not a library. Before
 fields, tool names and schemas, effects, rejection codes, event names, CLI
 commands, JSON output fields) is announced here under "Changed".
 
+## [Unreleased]
+
+### Changed
+
+- `mimlys-persist` (handoff 020a, item 5): **the bundled SQLite is 3.55.0, from 3.54.1** (rusqlite 0.44, from 0.41). The store's file format, its journal mode (WAL), `synchronous = FULL` and `foreign_keys = ON` are as they were, and 0.16.0 opens a store that this build wrote.
+
 ## [0.16.0] - 2026-12-26
 
 **The contract is frozen at 0.16.0: 1.0.0 follows with no change to any part that [the contract's page](https://github.com/nabbisen/mimlys/blob/main/docs/src/maintainers/contract.md) covers, and a defect found before it is fixed in 0.16.x.**
