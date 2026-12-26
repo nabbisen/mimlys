@@ -2172,21 +2172,74 @@ fn m5_configuration_and_check() {
     }
 }
 
-/// External design §23, M5, against a real `rypsok serve` when
-/// `MIMLYS_RYPSOK_BIN` names the binary. rypsok is started with no
-/// configuration file, so its `web_search` reaches the real Wikipedia over
-/// the internet; no fixture server is started. The test checks only that the
-/// task reaches `completed`: the scripted backend completes it whatever the
-/// tool answered, so an unavailable search (no network) passes too. It shows
-/// that the real binary starts, is imported and pinned, and is called;
-/// it does not check an answer.
+/// A stand-in for Wikipedia's API on loopback, for the real rypsok's `web_search`: it answers every
+/// request with one hit, and counts the requests (rypsok asks `GET /w/api.php?...`). Returns its
+/// base address and the count.
+fn wikipedia_on_loopback() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let count = std::sync::Arc::clone(&count);
+            std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                let mut buf = [0u8; 2048];
+                while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => seen.extend_from_slice(&buf[..n]),
+                    }
+                }
+                if String::from_utf8_lossy(&seen).starts_with("GET /w/api.php?") {
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+                let body = r#"{"query":{"search":[{"title":"Rust (programming language)","snippet":"A <span>language</span> of the loopback","timestamp":"2026-10-01T12:00:00Z"}]}}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    (base, asked)
+}
+
+/// External design §23, M5, against a real `rypsok serve` when `MIMLYS_RYPSOK_BIN` names the
+/// binary (the CI job `check (ubuntu-latest)` installs rypsok 0.10.0, the version the book names,
+/// and runs this test alone with the variable set: handoff 020b, part 3).
+///
+/// **It reaches nothing outside the machine.** rypsok is started with a configuration of its own
+/// (`[engines.w] type = "wikipedia"` with `base_url` on loopback, which rypsok admits for
+/// a loopback address), and the Wikipedia on the other end is [`wikipedia_on_loopback`].
+///
+/// **It checks that the real server started, was imported and pinned, and was called, and that
+/// the call reached rypsok's search**: from the task's own record, the `server.started` event;
+/// the import of `rypsok.web_search` with its definition's hash, and the same hash in the
+/// `tool.pinned` event; the action `succeeded`; and the loopback engine was asked once, with the
+/// hit's title in the observation the model read. A program that is not rypsok, or a server that
+/// never started, fails each of these.
 #[test]
 fn m5_real_rypsok() {
     let Some(bin) = std::env::var_os("MIMLYS_RYPSOK_BIN").filter(|v| !v.is_empty()) else {
         eprintln!("skipped: set MIMLYS_RYPSOK_BIN to run against a real rypsok");
         return;
     };
+    let (wikipedia, asked) = wikipedia_on_loopback();
     let data = tempfile::tempdir().unwrap();
+    let rypsok_config = data.path().join("rypsok.toml");
+    std::fs::write(
+        &rypsok_config,
+        format!(
+            "config_version = 1\n[engines.w]\ntype = \"wikipedia\"\ncategories = [\"general\"]\nbase_url = {wikipedia:?}\n"
+        ),
+    )
+    .unwrap();
     let script = data.path().join("script.json");
     std::fs::write(
         &script,
@@ -2214,7 +2267,7 @@ script = {script:?}
 tools = [{builtin}, "rypsok.web_search", "rypsok.web_fetch"]
 [servers.rypsok]
 command = {bin:?}
-args = ["serve"]
+args = ["serve", "--config", {rypsok_config:?}]
 env_allow = ["PATH"]
 [servers.rypsok.tools.web_search]
 effect = "external_read"
@@ -2228,6 +2281,7 @@ destination_arguments = ["url"]
             script = script.to_string_lossy(),
             builtin = BUILTIN,
             bin = PathBuf::from(&bin).to_string_lossy(),
+            rypsok_config = rypsok_config.to_string_lossy(),
         ),
     )
     .unwrap();
@@ -2249,7 +2303,65 @@ destination_arguments = ["url"]
     let stdout = out.stdout;
     eprintln!("{stdout}\n{}", out.stderr);
     let value: Value = serde_json::from_str(stdout.trim()).unwrap();
-    assert_eq!(value["task"]["state"], "completed");
+    assert_eq!(value["task"]["state"], "completed", "{value}");
+
+    // Imported, with the definition's hash.
+    let import = &value["task"]["versions"]["tool_imports"]["rypsok.web_search"];
+    assert_eq!(import["server"], "rypsok", "{value}");
+    assert!(import["unavailable"].is_null(), "{import}");
+    let hash = import["hash"].as_str().unwrap_or_default().to_owned();
+    assert!(
+        !hash.is_empty(),
+        "no hash recorded for the import: {import}"
+    );
+
+    // The task's own record: the server started, the definition was pinned with that hash, the
+    // action ran and succeeded.
+    let db = data.path().join("d/mimlys.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let events: Vec<Value> = conn
+        .prepare("select record from events order by rowid")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|text| serde_json::from_str(&text.unwrap()).unwrap())
+        .collect();
+    let named =
+        |name: &str| -> Vec<&Value> { events.iter().filter(|e| e["event"] == name).collect() };
+    assert!(
+        named("server.started")
+            .iter()
+            .any(|e| e["server"] == "rypsok"),
+        "the server did not start: {events:?}"
+    );
+    assert!(
+        named("tool.pinned")
+            .iter()
+            .any(|e| e["tool"] == "rypsok.web_search" && e["hash"] == hash.as_str()),
+        "the definition was not pinned with the import's hash {hash}: {events:?}"
+    );
+    let finished: Vec<&str> = named("action.finished")
+        .iter()
+        .filter_map(|e| e["status"].as_str())
+        .collect();
+    assert_eq!(finished, ["succeeded"], "{events:?}");
+
+    // The call reached rypsok's search, which asked the engine on loopback once, and the answer
+    // the model reads is the hit rypsok built from it.
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let observations: Vec<String> = conn
+        .prepare("select record from observations")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        observations
+            .iter()
+            .any(|o| o.contains("Rust (programming language)")),
+        "the hit of the loopback engine is not in what the model reads: {observations:?}"
+    );
 }
 
 /// The effective deadline of each action of a task, by tool, from the store.
