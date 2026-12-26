@@ -13,6 +13,8 @@
 pub mod fake;
 #[doc(hidden)]
 pub mod openai;
+#[doc(hidden)]
+pub mod tls;
 
 #[cfg(feature = "mock-server")]
 #[doc(hidden)]

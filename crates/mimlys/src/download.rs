@@ -200,6 +200,7 @@ async fn get(url: &str, deadline: Duration) -> Result<Vec<u8>, Failure> {
     let client = reqwest::Client::builder()
         .timeout(deadline)
         .user_agent(concat!("mimlys/", env!("CARGO_PKG_VERSION")))
+        .tls_backend_preconfigured(mimlys_model::tls::client_config())
         .build()
         .map_err(|e| Failure::Fatal(e.without_url().to_string()))?;
     let mut response = client.get(url).send().await.map_err(classify)?;
