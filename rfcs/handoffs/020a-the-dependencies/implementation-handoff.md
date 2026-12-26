@@ -1,6 +1,6 @@
 # Handoff 020a: the dependencies, moved unless a covered part would change
 
-**Status (2026-12-26):** open.
+**Status (2026-12-26):** reviewed; the eight commits landed (`1ef978f`); 020a-2 open (below).
 **RFC.** 020, decision 1.
 **Spec.** REQ-ARCH-007 (pinned engines: Wasmtime and rmcp do **not** move here); external design §22.6 (the policy); `docs/src/maintainers/contract.md` (what is covered); `docs/src/upgrading.md` ("Going back").
 **For.** The agent. Open one draft PR from `main`, with **one commit per item below**, so that a regression bisects to one crate.
@@ -150,3 +150,88 @@ One section per item, each with:
 - for items 6 and 9, the stops and measurements, if any.
 
 End with the "still open" list: anything not done, and why.
+
+## After review: 020a-2 (jiff with a guard, reqwest 0.13, the CHANGELOG's line)
+
+The review of 2026-12-26 (`.git-exclude/reviewed/handoff-020a/README.md`) found the eight commits of #342 sound. They are on `main`. It decided the request's three questions:
+- **D1 (b):** jiff moves with a guard that keeps today's range;
+- **D2:** similar waits for 1.1, and its test stays;
+- **D3 (a):** reqwest moves to 0.13, with a TLS configuration that mimlys builds and hands over whole.
+
+It also corrected one finding: **`system-proxy` stays off.** hyper-util's `Matcher::from_system` reads the environment's variables without it, and the feature would add macOS's and Windows's system settings to a download. One branch, from `main`'s tip, one commit per step.
+
+1. **jiff 0.2 → 1, with the range of an instant held by mimlys (D1).**
+   - **First, on jiff 0.2, one commit:** `mimlys-core/src/clock.rs` gets two constants. Their doc comment says this is the range 0.16.0 accepts, held so that a library cannot move it (RFC 020, decision 1):
+     - `INSTANT_MIN_MILLIS = -377_705_023_201_000`;
+     - `INSTANT_MAX_MILLIS = 253_402_207_200_000`.
+   - `Instant::from_unix_millis` refuses a value outside them, with `InstantError::OutOfRange`, before jiff is called. Nothing else changes.
+   - **The test, in `clock/tests.rs`,** names LIM-U4. It holds that:
+     - `from_unix_millis` accepts both bounds and refuses each bound ±1 beyond;
+     - `to_rfc3339` of the bounds gives `-9999-01-02T01:59:59.000Z` and `9999-12-30T22:00:00.000Z`, or what jiff 0.2 prints for them today (read them, and hold what you read);
+     - `Instant::parse` of both of those texts round-trips;
+     - `Instant::parse("9999-12-30T22:00:00.001Z")` and `Instant::parse("9999-12-30T22:00:00.999Z")` are refused.
+
+     It passes on jiff 0.2.
+   - **Then, one commit:** the move, as held in `b1fe644` (`jiff = "1"`, `to_zoned` → `to_zoned_datetime`). The test passes unchanged.
+   - **Mutation:** on jiff 1, remove the guard's check. The test fails. Give its output.
+   - The held branch `dev/020a-with-jiff` and its bundle are yours to delete once this lands.
+2. **reqwest 0.12 → 0.13, with mimlys's own TLS configuration (D3).**
+   - **The manifests:**
+     - `reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "charset"] }`;
+     - `rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }`, today's features of rustls;
+     - `webpki-roots = "1"`.
+
+     Do not name `rustls`, `system-proxy`, `http2` or `default-tls` on reqwest.
+   - **One function, in `mimlys-model`, builds the `rustls::ClientConfig`** that both clients use. Name it, and read its doc comment against this list:
+     - the provider is ring, given explicitly: `ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))`. A process-wide default is never read;
+     - the protocol versions are rustls's safe defaults, TLS 1.2 and 1.3, as today;
+     - the roots are `webpki_roots::TLS_SERVER_ROOTS`, and only those;
+     - there is no client certificate;
+     - `alpn_protocols` is `["http/1.1"]` (what 0.12 sets without `http2`);
+     - SNI is on.
+   - **Both clients take that function's configuration whole,** through `ClientBuilder::tls_backend_preconfigured`:
+     - the backend's client (`mimlys-model/src/openai.rs:243-247`) keeps `no_proxy()` and `redirect(Policy::none())`;
+     - the download's client (`crates/mimlys/src/download.rs:200`) keeps its timeout and user agent, and reqwest's default proxy (the environment's) and redirect behaviour, as today.
+
+     No other `reqwest::Client` is built in the workspace. Say how you checked.
+   - **Shown by `cargo tree`, with `--target all`, each output in the request:**
+     - `-i aws-lc-rs` and `-i aws-lc-sys`: nothing;
+     - `-i ring`: through rustls;
+     - `-i webpki-roots`: `mimlys-model`;
+     - `-i h2`: nothing;
+     - `-e features -i hyper-util`: no `client-proxy-system`;
+     - `-d`: a single `rustls`.
+
+     List the packages that the lock gains and loses against `main`.
+   - **Tests:**
+     - **the configuration, by state:** the function's configuration has ring's cipher suites (equal to `ring::default_provider()`'s), as many roots as `TLS_SERVER_ROOTS`, and ALPN exactly `http/1.1`;
+     - **the verifier, through the binary, on Linux.** Gate it with `cfg(all(unix, not(target_vendor = "apple")))`, and write the reason beside the `cfg`:
+       - On Linux the platform verifier reads its roots through `rustls-native-certs`, which honours `SSL_CERT_FILE`, so the test can tell the two verifiers apart there.
+       - Start a TLS server on loopback, with a certificate issued by a test certificate authority. Generate the pair at test time, or check in a fixed pair valid for at least 100 years; say which.
+       - **Positive control, in the same test:** a rustls client that trusts that authority completes a handshake with the server.
+       - Then run `mimlys` against the server, through the backend (`status`, if a backend's `url` may be `https`) or through the download. Name the path and say why.
+       - Set `SSL_CERT_FILE` (and `SSL_CERT_DIR`), on the child process only, to name the authority.
+       - The request must be refused, with the failure the program gives today for a certificate it does not trust. Show that failure as it is printed.
+       - **Mutation:** build that client without `tls_backend_preconfigured`. reqwest's platform verifier then trusts the authority through `SSL_CERT_FILE`, and the test fails. Give its output.
+     - **Unchanged and named:**
+       - the redirect tests (`crates/mimlys-model/src/openai/tests/redirect.rs` and `crates/mimlys/tests/redirect.rs`);
+       - `backend_no_proxy.rs`;
+       - the download's tests;
+       - the model jobs on CI, which carry every request to a real engine.
+   - **Measured:** the time of a clean `cargo install --path crates/mimlys --locked` on Linux, before and after, on this machine under the thermal rule. If the difference is above 10 %, say so before going on.
+3. **The CHANGELOG, one line under `[Unreleased]` → "Changed",** below the SQLite line. It names:
+   - the dependencies moved, from and to: jiff, base64, windows-sys, cap-std, process-wrap, reqwest, and the patch moves of `cargo update`, as one phrase;
+   - those that stay until 1.1: toml 0.8 (TOML 1.1) and similar 2 (the diff text).
+
+   It also says that TLS is unchanged: ring, the built-in roots, HTTP/1.1.
+
+**For the whole PR:**
+- `cargo deny check`, with no ignore added;
+- `rust-version` stays 1.97, and the "minimum Rust version" job is green;
+- Clippy on Linux, `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`;
+- full CI with the skip lines at the baselines;
+- the model jobs green.
+
+A macOS job that got no runner is the architect's to re-run.
+
+**Return:** `.git-exclude/review-requests/020a-2-jiff-and-reqwest/README.md`. Its table's commit column is checked against `git log`.

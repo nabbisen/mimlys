@@ -113,6 +113,8 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | Order | Handoff | RFC | Depends on |
 |---|---|---|---|
 | 1 | [020a The dependencies, moved unless a covered part would change (toml stays; similar only with its diffs unchanged; reqwest 0.13 keeps ring, the built-in roots and today's proxies)](./020a-the-dependencies/implementation-handoff.md) | [RFC 020](../accepted/020-the-road-to-1-0.md) | — |
+| 2 | [020a-2 After review: jiff with the range of an instant held by mimlys; reqwest 0.13 with mimlys's own TLS configuration (ring, the built-in roots, HTTP/1.1); the CHANGELOG's line](./020a-the-dependencies/implementation-handoff.md#after-review-020a-2-jiff-with-a-guard-reqwest-013-the-changelogs-line) | RFC 020 decision 1 | 020a |
+| 3 | [020b One rule for a panic (the reading first), `daemon_model_notice` on Windows, the real rypsok on CI](./020b-the-panic-rule-and-two-paths/implementation-handoff.md) | RFC 020 decisions 2 and 3 | 020a |
 
 ## Release 0.15
 
