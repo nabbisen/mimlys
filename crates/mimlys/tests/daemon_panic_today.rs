@@ -9,6 +9,11 @@
 //! `std` lock (`Store::conn`, which every write of every request takes); (c) the embedded
 //! runtime's task loop during a step; (d) a long-lived task of the daemon (the idle watch).
 //!
+//! The file's name starts with `daemon_`: it starts its own daemon, and the served run of the
+//! suite (`MIMLYS_TEST_SERVED`) leaves it alone, as it does the other suites of that name. (The
+//! first CI run showed why: served, the embedded test ran through a daemon of the harness's, and
+//! hung.)
+//!
 //! Unix and debug builds only: the seam is compiled into debug builds only, and the daemon's
 //! socket and the signals are Unix's (on Windows the file is empty, and no skip is recorded).
 #![cfg(all(unix, debug_assertions))]
