@@ -8,17 +8,37 @@ use std::sync::Arc;
 const CHILD: &str = "MIMLYS_GUARD_TEST_CHILD";
 
 /// Runs the test `name` again as a child (the child sees the variable `CHILD`) and returns its
-/// exit code and standard error.
+/// exit code and standard error. **A child that is not over within 30 s is killed and the test
+/// fails** (a helper that waits for ever where it should end the process is a defect, not a hang
+/// of the suite).
 fn child(name: &str) -> (Option<i32>, String) {
-    let out = Command::new(std::env::current_exe().unwrap())
+    use std::io::Read;
+    let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &format!("guard::tests::{name}"), "--nocapture"])
         .env(CHILD, "1")
-        .output()
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
         .unwrap();
-    (
-        out.status.code(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    let mut stderr = child.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the child test {name} did not end within 30 s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    (status.code(), reader.join().unwrap())
 }
 
 fn is_child() -> bool {

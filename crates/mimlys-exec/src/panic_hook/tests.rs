@@ -120,22 +120,40 @@ fn the_second_line_says_what_to_do_in_the_words_of_the_case() {
 const CHILD: &str = "MIMLYS_PANIC_HOOK_TEST_CHILD";
 
 /// Runs this test binary again on the test `name`, as a child that sees `CHILD` set to `mode`.
+/// **A child that is not over within 30 s is killed and the test fails:** a hook that does not end
+/// the process is a defect, not a hang of the suite.
 fn child(name: &str, mode: &str) -> (Option<i32>, String, std::time::Duration) {
+    use std::io::Read;
     let began = std::time::Instant::now();
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             &format!("panic_hook::tests::{name}"),
             "--nocapture",
         ])
         .env(CHILD, mode)
-        .output()
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
         .unwrap();
-    (
-        out.status.code(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-        began.elapsed(),
-    )
+    let mut stderr = child.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if began.elapsed() > std::time::Duration::from_secs(30) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the child test {name} did not end within 30 s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    (status.code(), reader.join().unwrap(), began.elapsed())
 }
 
 /// §20.1: ending from inside the hook cannot hang on a lock another thread holds. Standard error's
