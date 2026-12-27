@@ -11,6 +11,7 @@ use crate::messages;
 use crate::output::Output;
 use crate::prompt::{Decision, Interaction, PlanDecision, StopHandle};
 use mimlys_core::api::{Answering, Reply, Request};
+use mimlys_core::guard::Guarded;
 use mimlys_core::ids::ActionId;
 use mimlys_core::ids::{RequestId, SystemIds, TaskId};
 use mimlys_core::limits::LIM_O1_STOP_MS;
@@ -20,7 +21,7 @@ use mimlys_core::spi::PositionedEvent;
 use mimlys_core::step::StepOutcome;
 use mimlys_core::task::{TaskState, WaitKind};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// Nothing requested, a pause requested, a cancellation requested.
 const NONE: u8 = 0;
@@ -232,12 +233,14 @@ pub struct Signals {
     /// then says so, if it ended `cancelled` (never before).
     interrupted: AtomicBool,
     /// The lines said, for the unit tests; each was also written to standard error.
+    /// Lock: recovered. A push.
     said: Mutex<Vec<String>>,
     /// Whether a prompt waits for the user (REQ-CLI-005).
     prompt: Mutex<Prompt>,
     /// Ends the wait of the prompt, when the channel to the user has one that can be ended.
     stop: Option<StopHandle>,
     /// What the signals act on, once the task is known, and the signals that came before.
+    /// Lock: ending. Several fields of one state machine changed in steps (`held += 1`, then a match on `request`).
     early: Mutex<Early>,
     /// What ends the command at a second signal while the request is in flight: the process
     /// (the unit tests put their own).
@@ -425,10 +428,7 @@ impl Signals {
     /// let go. A command ends its process, which lets everything go; `mimlys demo` removes a store
     /// while it still runs, and Windows will not remove a database file that is open.
     pub fn release(&self) {
-        self.early
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .step = None;
+        self.early.ending().step = None;
     }
 
     /// The task exists and is followed: the signals act on it from now on, and those that came
@@ -444,7 +444,7 @@ impl Signals {
 
     fn bind_step(self: &Arc<Self>, step: &Arc<dyn Interrupt>) {
         let held = {
-            let mut early = self.early.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut early = self.early.ending();
             early.step = Some(Arc::clone(step));
             std::mem::take(&mut early.held)
         };
@@ -470,7 +470,7 @@ impl Signals {
             Held,
         }
         let then = {
-            let mut early = self.early.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut early = self.early.ending();
             match &early.step {
                 Some(step) => Then::Act(Arc::clone(step)),
                 None => {
@@ -544,17 +544,13 @@ impl Signals {
         struct Done<'a>(&'a Signals);
         impl Drop for Done<'_> {
             fn drop(&mut self) {
-                self.0
-                    .early
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .request = None;
+                self.0.early.ending().request = None;
             }
         }
         hold_before_request();
         let id = RequestId::new(&SystemIds);
         let (first, left) = {
-            let mut early = self.early.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut early = self.early.ending();
             let held = if early.step.is_none() { early.held } else { 0 };
             if stops && held >= 1 {
                 return None;
@@ -578,10 +574,7 @@ impl Signals {
     /// How many signals came before the task was bound.
     #[cfg(test)]
     fn held(&self) -> u32 {
-        self.early
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .held
+        self.early.ending().held
     }
 
     #[cfg(test)]
@@ -607,7 +600,7 @@ impl Signals {
     /// signal has already come (to an earlier prompt, or while the step that
     /// led here was running), and the process leaves instead of asking.
     pub fn begin_prompt(&self) -> bool {
-        let mut prompt = self.prompt.lock().expect("prompt lock");
+        let mut prompt = self.prompt.recovered();
         if *prompt == Prompt::Stopped || self.stage() != NONE {
             *prompt = Prompt::Stopped;
             return false;
@@ -620,7 +613,7 @@ impl Signals {
     /// whatever it returned is dropped, nothing is decided, and the process
     /// leaves with the task waiting.
     pub fn end_prompt(&self) -> bool {
-        let mut prompt = self.prompt.lock().expect("prompt lock");
+        let mut prompt = self.prompt.recovered();
         if *prompt == Prompt::Stopped {
             return true;
         }
@@ -632,7 +625,7 @@ impl Signals {
     /// else happens; true when it did. After the first one the process is
     /// leaving, and a further signal is taken the same way.
     fn stop_prompt(&self) -> bool {
-        let mut prompt = self.prompt.lock().expect("prompt lock");
+        let mut prompt = self.prompt.recovered();
         match *prompt {
             Prompt::Idle => false,
             Prompt::Active => {
@@ -649,12 +642,12 @@ impl Signals {
     /// Writes one line to standard error and keeps it.
     fn say(&self, line: String) {
         crate::output::diag(&line);
-        self.said.lock().expect("said lock").push(line);
+        self.said.recovered().push(line);
     }
 
     #[cfg(test)]
     fn lines(&self) -> Vec<String> {
-        self.said.lock().expect("said lock").clone()
+        self.said.recovered().clone()
     }
 
     /// One stop signal arrived. The first asks the step to start no new action

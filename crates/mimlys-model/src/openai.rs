@@ -19,6 +19,7 @@
 pub mod context;
 pub mod schema;
 
+use mimlys_core::guard::Guarded;
 use mimlys_core::limits::LIM_M4_PROBE_MS;
 use mimlys_core::native::{self, DecisionTransport, ReplyCall};
 use mimlys_core::spi::{
@@ -198,6 +199,7 @@ struct ContextRecheck {
 pub struct OpenAiBackend {
     client: reqwest::Client,
     config: OpenAiConfig,
+    /// Lock: recovered. One assignment.
     resolved: Mutex<Option<Resolved>>,
     transport: Mutex<Option<TransportState>>,
     last_usage: Mutex<Option<Usage>>,
@@ -269,7 +271,7 @@ impl OpenAiBackend {
 
     /// The mode in force, once resolved.
     pub fn resolved_mode(&self) -> Option<Resolved> {
-        *self.resolved.lock().expect("mode lock")
+        *self.resolved.recovered()
     }
 
     fn endpoint(&self, path: &str) -> String {
@@ -453,7 +455,7 @@ impl OpenAiBackend {
                 other => self.try_format(*other, deadline, cancel).await?,
             };
             if accepted {
-                *self.resolved.lock().expect("mode lock") = Some(*candidate);
+                *self.resolved.recovered() = Some(*candidate);
                 return Ok((*candidate, fell_back));
             }
             fell_back = true;
@@ -515,7 +517,7 @@ impl OpenAiBackend {
         deadline: Duration,
         cancel: &Cancellation,
     ) -> Result<Settled, BackendError> {
-        if let Some(state) = self.transport.lock().expect("transport lock").clone() {
+        if let Some(state) = self.transport.recovered().clone() {
             return Ok(Settled::Resolved(state));
         }
         let state = match self.config.decision_transport {
@@ -549,13 +551,13 @@ impl OpenAiBackend {
                 }
             }
         };
-        *self.transport.lock().expect("transport lock") = Some(state.clone());
+        *self.transport.recovered() = Some(state.clone());
         Ok(Settled::Resolved(state))
     }
 
     /// The transport in force, once settled.
     pub fn settled_transport(&self) -> Option<TransportState> {
-        self.transport.lock().expect("transport lock").clone()
+        self.transport.recovered().clone()
     }
 
     /// The startup probe (LIM-M4): the model listing, then the decision
@@ -770,14 +772,14 @@ impl OpenAiBackend {
         need_tokens: u64,
         warn: impl FnOnce(u64) + Send + 'static,
     ) {
-        *self.context_recheck.lock().expect("recheck lock") = Some(ContextRecheck {
+        *self.context_recheck.recovered() = Some(ContextRecheck {
             need_tokens,
             warn: Box::new(warn),
         });
     }
 
     async fn recheck_context(&self) {
-        let Some(recheck) = self.context_recheck.lock().expect("recheck lock").take() else {
+        let Some(recheck) = self.context_recheck.recovered().take() else {
             return;
         };
         let deadline = Duration::from_millis(LIM_M4_PROBE_MS.max(1) as u64);
@@ -1117,7 +1119,7 @@ impl ModelBackend for OpenAiBackend {
     }
 
     fn last_usage(&self) -> Option<Usage> {
-        *self.last_usage.lock().expect("usage lock")
+        *self.last_usage.recovered()
     }
 
     fn decision_transport<'a>(
@@ -1134,7 +1136,7 @@ impl ModelBackend for OpenAiBackend {
     }
 
     fn last_text_chars(&self) -> Option<u64> {
-        *self.last_text_chars.lock().expect("text lock")
+        *self.last_text_chars.recovered()
     }
 }
 
@@ -1146,8 +1148,8 @@ impl OpenAiBackend {
         cancel: Cancellation,
     ) -> Result<Vec<u8>, BackendError> {
         {
-            *self.last_usage.lock().expect("usage lock") = None;
-            *self.last_text_chars.lock().expect("text lock") = None;
+            *self.last_usage.recovered() = None;
+            *self.last_text_chars.recovered() = None;
             let deadline = Duration::from_millis(
                 request.deadline_ms.min(self.config.timeout_ms).max(1) as u64,
             );
@@ -1238,7 +1240,7 @@ impl OpenAiBackend {
                             detail: "response_shape".into(),
                         });
                     }
-                    *self.last_usage.lock().expect("usage lock") = usage_of(&value);
+                    *self.last_usage.recovered() = usage_of(&value);
                     Ok(self.read_native_reply(&value, &request.functions))
                 }
                 Exchange::Response { body, .. } => {
@@ -1252,7 +1254,7 @@ impl OpenAiBackend {
                         .ok_or_else(|| BackendError::Unavailable {
                             detail: "response_shape".into(),
                         })?;
-                    *self.last_usage.lock().expect("usage lock") = usage_of(&value);
+                    *self.last_usage.recovered() = usage_of(&value);
                     let mut bytes = content.as_bytes().to_vec();
                     if bytes.len() > request.max_bytes.saturating_add(1) {
                         bytes.truncate(request.max_bytes.saturating_add(1));
@@ -1305,7 +1307,7 @@ impl OpenAiBackend {
                 .and_then(|m| m.get("content"))
                 .and_then(Value::as_str)
                 .map_or(0, |text| text.chars().count() as u64);
-            *self.last_text_chars.lock().expect("text lock") = (chars > 0).then_some(chars);
+            *self.last_text_chars.recovered() = (chars > 0).then_some(chars);
         }
         match native::map_reply(functions, &calls) {
             Ok(bytes) => bytes,

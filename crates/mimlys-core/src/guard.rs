@@ -126,6 +126,15 @@ pub trait Waiting {
     /// `wait` on a lock that ends the process when it is poisoned.
     #[track_caller]
     fn wait_ending<'a, T>(&self, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T>;
+
+    /// `wait_timeout_while` on a lock that ends the process when it is poisoned.
+    #[track_caller]
+    fn wait_timeout_while_ending<'a, T>(
+        &self,
+        guard: MutexGuard<'a, T>,
+        timeout: Duration,
+        condition: impl FnMut(&mut T) -> bool,
+    ) -> (MutexGuard<'a, T>, WaitTimeoutResult);
 }
 
 impl Waiting for Condvar {
@@ -146,6 +155,21 @@ impl Waiting for Condvar {
     fn wait_ending<'a, T>(&self, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
         match self.wait(guard) {
             Ok(guard) => guard,
+            Err(_) => end(
+                "a lock whose data moves in several steps was left by a panic",
+                Location::caller(),
+            ),
+        }
+    }
+
+    fn wait_timeout_while_ending<'a, T>(
+        &self,
+        guard: MutexGuard<'a, T>,
+        timeout: Duration,
+        condition: impl FnMut(&mut T) -> bool,
+    ) -> (MutexGuard<'a, T>, WaitTimeoutResult) {
+        match self.wait_timeout_while(guard, timeout, condition) {
+            Ok(waited) => waited,
             Err(_) => end(
                 "a lock whose data moves in several steps was left by a panic",
                 Location::caller(),

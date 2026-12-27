@@ -12,6 +12,7 @@ use mimlys_core::action::{ExecutionMetrics, FailureCause, HostFaultDetail, Termi
 use mimlys_core::bound::{self, Cleaned, bound_result};
 use mimlys_core::context::Redactor;
 use mimlys_core::event::Event;
+use mimlys_core::guard::Guarded;
 use mimlys_core::ids::TaskId;
 use mimlys_core::limits::LIM_I5_MESSAGE_CHARS;
 use mimlys_core::observation::Notice;
@@ -234,12 +235,14 @@ pub struct McpTools {
     /// Imported at creation, by full name.
     imported: BTreeMap<String, Imported>,
     /// Tools unpinned for this task (RFC 009 §7).
+    /// Lock: ending. `set.insert` and the append of `tool.unpinned` are two steps under one lock: a panic between them leaves the set changed and the event not written.
     unpinned: Mutex<BTreeSet<String>>,
     /// The servers whose listing failed at the step's boundary or at a call's
     /// own pin check (the order is not fixed: the notice that a list changed is
     /// read on a task of its own), with the reason, until the next boundary: a call to one of them is
     /// `tool_unavailable` with that reason without asking the server again, so
     /// that a server that does not answer costs one wait (LIM-O6) in a step.
+    /// Lock: recovered. One insert, a clear.
     boundary_failures: Mutex<BTreeMap<String, String>>,
     /// Decisions on the loop's runtime.
     handle: tokio::runtime::Handle,
@@ -487,10 +490,7 @@ impl McpTools {
     /// server's: the tool is unpinned for this task and the model is told to
     /// start a new one. Nothing was sent.
     fn definition_changed(&self, name: &str, started: tokio::time::Instant) -> ExecutionOutcome {
-        self.unpinned
-            .lock()
-            .expect("unpinned lock")
-            .insert(name.to_owned());
+        self.unpinned.ending().insert(name.to_owned());
         ExecutionOutcome::tool_error(
             "definition_changed",
             json!({"hint": "a new task pins the new definition"}),
@@ -515,7 +515,7 @@ impl McpTools {
 
 impl ToolProvider for McpTools {
     fn definitions(&self) -> Vec<ToolDefinition> {
-        let unpinned = self.unpinned.lock().expect("unpinned lock");
+        let unpinned = self.unpinned.ending();
         self.imported
             .values()
             .filter(|i| !unpinned.contains(&i.name))
@@ -537,10 +537,7 @@ impl ToolProvider for McpTools {
     ) -> Vec<String> {
         let mut changed = Vec::new();
         // A new boundary: what the last one found is forgotten.
-        self.boundary_failures
-            .lock()
-            .expect("boundary failures lock")
-            .clear();
+        self.boundary_failures.recovered().clear();
         for server in self.servers.all() {
             if !server.is_dirty() {
                 continue;
@@ -560,8 +557,7 @@ impl ToolProvider for McpTools {
                 // boundary, without the server being asked, and waited for, again.
                 Err(error) => {
                     self.boundary_failures
-                        .lock()
-                        .expect("boundary failures lock")
+                        .recovered()
                         .insert(server.name().to_owned(), error.reason());
                     continue;
                 }
@@ -577,7 +573,7 @@ impl ToolProvider for McpTools {
             }
         }
         if !changed.is_empty() {
-            let mut unpinned = self.unpinned.lock().expect("unpinned lock");
+            let mut unpinned = self.unpinned.ending();
             for c in &changed {
                 unpinned.insert(c.clone());
             }
@@ -604,8 +600,7 @@ impl ToolProvider for McpTools {
             // step: one wait, not two (the reason is the boundary's).
             let failed = self
                 .boundary_failures
-                .lock()
-                .expect("boundary failures lock")
+                .recovered()
                 .get(server.name())
                 .cloned();
             if let Some(reason) = failed {
@@ -647,8 +642,7 @@ impl ToolProvider for McpTools {
                     // being waited for again. The next boundary clears it.
                     Err(error) => {
                         self.boundary_failures
-                            .lock()
-                            .expect("boundary failures lock")
+                            .recovered()
                             .insert(server.name().to_owned(), error.reason());
                         return map_server_error(error, started.elapsed().as_millis() as i64);
                     }

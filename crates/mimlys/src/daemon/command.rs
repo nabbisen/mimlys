@@ -1118,7 +1118,7 @@ impl stop_wait::Looks for AfterStop<'_> {
         Instant::now()
     }
 
-    fn lock(&mut self) -> mimlys_persist::LockState {
+    fn lock_state(&mut self) -> mimlys_persist::LockState {
         mimlys_persist::lock_state(self.data_dir)
     }
 

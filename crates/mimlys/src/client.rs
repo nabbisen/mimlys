@@ -12,6 +12,7 @@ use mimlys_core::api::{
     AlreadyApplied, Answering, Envelope, Notice, Outcome, Reply, Request, Response,
 };
 use mimlys_core::grant::{Grant, GrantKind};
+use mimlys_core::guard::Guarded;
 use mimlys_core::ids::{GrantId, PromotionId, RequestId, SnapshotId, SystemIds, TaskId};
 use mimlys_core::runtime::{
     CreateTask, EffortPlan, ModelChange, Runtime, RuntimeError, Session, StartRefusal,
@@ -20,7 +21,7 @@ use mimlys_core::snapshot::{Footprint, Promotion, PromotionPlan, SnapshotRecord}
 use mimlys_core::spi::PersistenceError;
 use mimlys_core::task::{Extension, Task};
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 /// What carries an envelope to the runtime that handles it and brings the response back. It
@@ -52,12 +53,6 @@ pub trait Transport: Send + Sync {
     /// own poll is what wakes it.
     fn changes(&self) -> Arc<Notify> {
         Arc::new(Notify::new())
-    }
-
-    /// The driver's loop, when it has ended: it only ends by a panic of a step, and a follower
-    /// that finds it ends in the same way, never as a hang.
-    fn ended_driver(&self) -> Option<tokio::task::JoinHandle<()>> {
-        None
     }
 
     /// The error of the step that failed for this task, kept until a decision hands the task over
@@ -199,6 +194,7 @@ pub struct Client {
     /// deletion sent once more under one of them, and answered that the task is not found, is
     /// answered "the task is gone" (external design §4, "The recorded outcome"). Shared by the
     /// clones of the client.
+    /// Lock: recovered. One insert.
     deletions: Arc<Mutex<HashSet<RequestId>>>,
     /// The id the next request is sent under, when the command made it before the request was
     /// sent ([`Client::under`]): taken by that request, once. A client that was not given one
@@ -270,8 +266,7 @@ impl Client {
     /// The id of the next request: the one [`Client::under`] gave, once, else a new one.
     fn next_id(&self) -> RequestId {
         self.next
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .take()
             .unwrap_or_else(|| RequestId::new(&SystemIds))
     }
@@ -442,9 +437,7 @@ impl Client {
     }
 
     fn deletions(&self) -> std::sync::MutexGuard<'_, HashSet<RequestId>> {
-        self.deletions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.deletions.recovered()
     }
 
     /// A follower of the task begins: the driver takes it if it is running.
@@ -466,12 +459,6 @@ impl Client {
             changes.notified(),
         )
         .await;
-        if let Some(ended) = self.transport.ended_driver()
-            && let Err(error) = ended.await
-            && error.is_panic()
-        {
-            std::panic::resume_unwind(error.into_panic());
-        }
     }
 
     /// The error of the step that failed for this task, kept until a decision hands the task over

@@ -10,6 +10,7 @@ use super::{LocalWorkspaces, is_excluded, join};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use mimlys_core::clock::Instant;
+use mimlys_core::guard::Guarded;
 use mimlys_core::hash::{Hash, hash_bytes};
 use mimlys_core::ids::{ActionId, SnapshotId, TaskId};
 use mimlys_core::limits::LIM_W3_FILE_BYTES;
@@ -1142,7 +1143,7 @@ impl LocalWorkspaces {
     fn before_entry(&self, expect: &Expect<'_>, path: &str) -> Result<(), WorkspaceError> {
         #[cfg(test)]
         if matches!(expect, Expect::Base(_))
-            && let Some(hook) = self.apply_hook.lock().expect("hook").as_ref()
+            && let Some(hook) = self.apply_hook.recovered().as_ref()
         {
             return hook(path);
         }
@@ -1330,11 +1331,7 @@ impl LocalWorkspaces {
         }
         // The task's tools hold a handle on its tree: on Windows a directory with
         // an open handle cannot be removed, so they go first.
-        self.tools
-            .lock()
-            .expect("workspace tools")
-            .open
-            .remove(&task_id);
+        self.tools.recovered().open.remove(&task_id);
         remove_tree(&self.task_dir(task_id), &self.data_dir, &mut failed);
         if failed.is_empty() {
             self.files.finish_deletion(task_id).map_err(persist)?;

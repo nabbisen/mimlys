@@ -1,6 +1,7 @@
 //! The panic hook of the binaries (REQ-SEC-011): a panic that ends the
-//! process writes one line to standard error, bounded and with the configured
-//! secrets redacted, never the default hook's text, location or note.
+//! process writes the panic's line to standard error, bounded and with the configured
+//! secrets redacted, never the default hook's text, location or note; the second line says that
+//! mimlys ended after a defect and what to do (RFC 020, Amendment 1), and the exit code is 101.
 //!
 //! The panics are injected by debug builds only (`cargo test` builds them): the
 //! variable `MIMLYS_DEBUG_PANIC_AFTER_CONFIG` for `mimlys`, after the
@@ -18,11 +19,22 @@ const SECRET: &str = "hunter2-the-secret-value";
 
 fn assert_one_hook_line(stderr: &str) -> serde_json::Value {
     let lines: Vec<&str> = stderr.lines().collect();
-    assert_eq!(lines.len(), 1, "exactly one line:\n{stderr}");
+    assert_eq!(
+        lines.len(),
+        2,
+        "the panic's line and the line that says mimlys ended:\n{stderr}"
+    );
     assert!(
         !stderr.contains("panicked at") && !stderr.contains("RUST_BACKTRACE"),
         "not the default hook's text:\n{stderr}"
     );
+    let second: serde_json::Value = serde_json::from_str(lines[1])
+        .unwrap_or_else(|e| panic!("the second line is JSON ({e}):\n{stderr}"));
+    assert_eq!(
+        second["fields"]["message"], "mimlys ended after a defect of its own",
+        "{stderr}"
+    );
+    assert!(second["fields"]["what_to_do"].is_string(), "{stderr}");
     serde_json::from_str(lines[0]).unwrap_or_else(|e| panic!("one JSON line ({e}):\n{stderr}"))
 }
 
@@ -68,7 +80,7 @@ fn req_sec_011_the_hook_redacts_and_bounds_a_panic_after_the_configuration_loade
         .env("MIMLYS_TEST_KEY", SECRET)
         .env("MIMLYS_DEBUG_PANIC_AFTER_CONFIG", &message);
     let out = run_bounded(&mut cmd, dir.path());
-    assert_ne!(out.code(), 0, "{}", out.stderr);
+    assert_eq!(out.code(), 101, "{}", out.stderr);
     assert!(!out.stderr.contains(SECRET), "{}", out.stderr);
     let line = assert_one_hook_line(&out.stderr);
     let text = line["fields"]["panic_message"].as_str().unwrap();
@@ -91,7 +103,7 @@ fn req_sec_011_the_worker_hook_bounds_and_strips_a_panic() {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mimlys-worker"));
     cmd.arg("--debug-panic").arg(&message).env_clear();
     let out = run_bounded(&mut cmd, dir.path());
-    assert_ne!(out.code(), 0, "{}", out.stderr);
+    assert_eq!(out.code(), 101, "{}", out.stderr);
     let line = assert_one_hook_line(&out.stderr);
     let text = line["fields"]["panic_message"].as_str().unwrap();
     assert!(text.starts_with("worker boom second "), "{text}");

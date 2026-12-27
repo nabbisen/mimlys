@@ -6,6 +6,7 @@ use super::classify::{End, Observed, StepFacts};
 use crate::client::Client;
 use mimlys_core::api::Request;
 use mimlys_core::event::Event;
+use mimlys_core::guard::Guarded;
 use mimlys_core::ids::TaskId;
 use mimlys_core::native::DecisionTransport;
 use mimlys_core::rejection::RejectionCode;
@@ -28,6 +29,7 @@ use std::sync::{Arc, Mutex};
 pub struct Stop {
     requested: AtomicBool,
     signals: AtomicU32,
+    /// Lock: recovered. One assignment.
     armed: Mutex<Option<(Client, TaskId)>>,
 }
 
@@ -70,7 +72,7 @@ impl Stop {
     pub fn signal(&self) {
         let first = self.signals.fetch_add(1, Ordering::SeqCst) == 0;
         self.requested.store(true, Ordering::SeqCst);
-        let armed = self.armed.lock().expect("stop lock");
+        let armed = self.armed.recovered();
         if let Some((client, task_id)) = armed.as_ref() {
             Self::interrupt(client, *task_id, first);
         }
@@ -88,7 +90,7 @@ impl Stop {
 
     /// The task now exists: a stop requested before it did is applied to it.
     fn arm(&self, client: Client, task_id: TaskId) {
-        let mut armed = self.armed.lock().expect("stop lock");
+        let mut armed = self.armed.recovered();
         if self.requested() {
             Self::interrupt(&client, task_id, true);
         }
@@ -96,7 +98,7 @@ impl Stop {
     }
 
     fn disarm(&self) {
-        *self.armed.lock().expect("stop lock") = None;
+        *self.armed.recovered() = None;
     }
 }
 

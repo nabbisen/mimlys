@@ -9,6 +9,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::app::AppError;
+use mimlys_core::guard::Guarded;
 use serde::Serialize;
 use std::io::{IsTerminal, Write};
 use std::sync::Mutex;
@@ -67,6 +68,7 @@ static READER_GONE: AtomicBool = AtomicBool::new(false);
 
 /// The first write to standard output that failed for any other reason (a full disk, an I/O
 /// error), kept to be said once, on standard error, when the command ends.
+/// Lock: recovered. The first failure of a write, set once by one `get_or_insert_with`.
 static WRITE_FAILED: Mutex<Option<String>> = Mutex::new(None);
 
 /// The one write to standard output: every line of every command goes through here
@@ -87,15 +89,17 @@ fn put(bytes: &[u8], flush: bool) {
             // `EPIPE` on Unix, `ERROR_NO_DATA` and `ERROR_BROKEN_PIPE` on Windows: the standard
             // library maps all of them to this kind.
             READER_GONE.store(true, Ordering::SeqCst);
-        } else if let Ok(mut failed) = WRITE_FAILED.lock() {
-            failed.get_or_insert_with(|| e.to_string());
+        } else {
+            WRITE_FAILED
+                .recovered()
+                .get_or_insert_with(|| e.to_string());
         }
     }
 }
 
 /// The first failure, other than a reader that has gone, of a write to standard output.
 pub fn write_failure() -> Option<String> {
-    WRITE_FAILED.lock().ok().and_then(|failed| failed.clone())
+    WRITE_FAILED.recovered().clone()
 }
 
 /// Whether standard output is a pipe (or a terminal) whose reader has gone, found without
@@ -136,6 +140,7 @@ pub fn error_document(error: &AppError) {
 
 /// The models a notice of a change was said for in this process: a command says each change once,
 /// whichever of its starts and its followers meets it first (external design §20).
+/// Lock: recovered. One push of a triple; a notice said twice at worst.
 static MODEL_NOTICES: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
 
 /// Says, on standard error, that the backend serves another model than the task last ran with
@@ -146,9 +151,7 @@ static MODEL_NOTICES: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new
 pub fn model_changed_notice(backend: &str, was: &str, now: &str) -> bool {
     let key = (backend.to_owned(), was.to_owned(), now.to_owned());
     {
-        let mut said = MODEL_NOTICES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut said = MODEL_NOTICES.recovered();
         if said.contains(&key) {
             return false;
         }

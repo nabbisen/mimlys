@@ -4,6 +4,7 @@
 //! LIM-O21 is dropped. It holds the lines of the runtime's log (redacted as it is on standard
 //! error) and the connections, which are not events.
 
+use mimlys_core::guard::Guarded;
 use mimlys_core::limits::{LIM_O20_DAEMON_LOG_BYTES, LIM_O21_DAEMON_LOG_COPIES};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -30,6 +31,7 @@ pub struct RotatingLog {
     path: PathBuf,
     max_bytes: u64,
     copies: usize,
+    /// Lock: recovered. A rotation is several steps; a wrong size only moves the next rotation, and the file's own length gives it back.
     state: Mutex<State>,
 }
 
@@ -75,10 +77,7 @@ impl RotatingLog {
     /// Writes `bytes`, rotating first when they would take the file past its bound. A line is
     /// never split between two files.
     pub fn write_line(&self, bytes: &[u8]) -> std::io::Result<()> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self.state.recovered();
         if state.size > 0 && state.size + bytes.len() as u64 > self.max_bytes {
             // The oldest copy goes, the others move up, and the file becomes the first copy.
             let _ = std::fs::remove_file(self.copy_path(self.copies));

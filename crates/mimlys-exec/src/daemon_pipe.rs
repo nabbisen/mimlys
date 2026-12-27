@@ -23,11 +23,12 @@
 
 #![allow(unsafe_code)]
 
+use mimlys_core::guard::Guarded;
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING,
@@ -532,6 +533,7 @@ impl Stopper {
 pub struct PipeListener {
     name: Vec<u16>,
     security: Security,
+    /// Lock: recovered. One take or one replace.
     pending: Mutex<Option<Owned>>,
     stop: Arc<Owned>,
 }
@@ -547,10 +549,7 @@ impl PipeListener {
             stop: Arc::new(event(true)?),
         };
         let first = listener.instance(true)?;
-        *listener
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(first);
+        *listener.pending.recovered() = Some(first);
         Ok(listener)
     }
 
@@ -591,11 +590,7 @@ impl PipeListener {
     /// Waits for a client and returns its connection; [`io::ErrorKind::Interrupted`] when the
     /// [`Stopper`] was used.
     pub fn accept(&self) -> io::Result<PipeStream> {
-        let waiting = self
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let waiting = self.pending.recovered().take();
         let waiting = match waiting {
             Some(instance) => instance,
             None => self.instance(false)?,
@@ -605,7 +600,7 @@ impl PipeListener {
         // the name is never without an instance (a client would find no pipe). If it cannot be
         // made now, the next `accept` makes it.
         if let Ok(next) = self.instance(false) {
-            *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(next);
+            *self.pending.recovered() = Some(next);
         }
         connected?;
         Ok(PipeStream::new(waiting, End::Server))
@@ -659,7 +654,7 @@ impl PipeListener {
     /// The SIDs of the entries of the pipe's DACL, read back from the system (a test's proof that
     /// the pipe admits the user alone, and that the default was not taken).
     pub fn dacl_trustees(&self) -> io::Result<Vec<String>> {
-        let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let pending = self.pending.recovered();
         let Some(instance) = pending.as_ref() else {
             return Err(io::Error::other("no instance of the pipe is waiting"));
         };

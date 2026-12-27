@@ -14,13 +14,14 @@
 use crate::api::{Envelope, Line, Notice, Outcome, Reply, Request, Response};
 use crate::clock::Instant;
 use crate::event::{Actor, LineState as LineChange};
+use crate::guard::Guarded;
 use crate::ids::{RequestId, SystemIds, TaskId};
 use crate::limits::LIM_X1_RUNNING_TASKS;
 use crate::runtime::{Runtime, RuntimeError, Session};
 use crate::step::StepOutcome;
 use crate::task::{Task, TaskState};
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// What one turn of the driver did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +72,7 @@ pub struct Drained {
 pub struct Driver {
     runtime: Arc<Runtime>,
     /// The tasks in line, the next to step first.
+    /// Lock: recovered. Push/pop of one id.
     owned: Mutex<VecDeque<TaskId>>,
     /// The errors of steps that failed. **Kept for the task until a decision hands it over again**
     /// (handoff 018b-8): every follower of the task is answered with it, those that wait and those
@@ -79,6 +81,7 @@ pub struct Driver {
     /// The tasks whose step failed and that nothing has handed over since: they are `running` in
     /// the store, and nothing runs them (handoff 018b-7). A follower is answered with the failure;
     /// a stop of the host does not wait for a pause that no step will take.
+    /// Lock: recovered. One insert or remove.
     stalled: Mutex<std::collections::HashSet<TaskId>>,
     /// The daemon's line (external design §19.5): a resume that LIM-X1 does not allow yet waits
     /// here and starts when the task ahead leaves `running`. Embedded mode has none: a command
@@ -125,9 +128,7 @@ impl Driver {
     }
 
     fn line(&self) -> Option<std::sync::MutexGuard<'_, LineState>> {
-        self.line
-            .as_ref()
-            .map(|l| l.lock().unwrap_or_else(PoisonError::into_inner))
+        self.line.as_ref().map(|l| l.ending())
     }
 
     /// What the task would wait behind if it were resumed now: the task that runs, when LIM-X1
@@ -827,14 +828,14 @@ impl Driver {
     }
 
     fn owned(&self) -> std::sync::MutexGuard<'_, VecDeque<TaskId>> {
-        self.owned.lock().unwrap_or_else(PoisonError::into_inner)
+        self.owned.recovered()
     }
 
     fn failures(&self) -> std::sync::MutexGuard<'_, HashMap<TaskId, RuntimeError>> {
-        self.failures.lock().unwrap_or_else(PoisonError::into_inner)
+        self.failures.recovered()
     }
 
     fn stalled(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<TaskId>> {
-        self.stalled.lock().unwrap_or_else(PoisonError::into_inner)
+        self.stalled.recovered()
     }
 }

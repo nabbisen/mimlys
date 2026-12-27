@@ -7,6 +7,7 @@
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
+use mimlys_core::guard::Guarded;
 use mimlys_core::ids::TaskId;
 use mimlys_core::limits::LIM_X6_ENDED_TASKS_REMEMBERED;
 use mimlys_core::path::{CaseMode, WorkspacePath};
@@ -75,6 +76,7 @@ pub struct LocalWorkspaces {
     patterns: Vec<String>,
     max_bytes: u64,
     max_files: u64,
+    /// Lock: recovered. A cache: one remove.
     tools: Mutex<ToolCache>,
     sandbox: Option<SandboxTools>,
     external: Option<Arc<mimlys_mcp::tools::Servers>>,
@@ -85,6 +87,7 @@ pub struct LocalWorkspaces {
     probe_scope: Option<PathBuf>,
     /// Test only: called with the path of each entry a promotion is about to apply; an error stops it there.
     #[cfg(test)]
+    /// Lock: recovered. One assignment.
     apply_hook: Mutex<Option<ApplyHook>>,
 }
 
@@ -149,18 +152,12 @@ impl HostToolList {
 
     /// The list now.
     pub fn get(&self) -> Vec<mimlys_core::host_tool::HostToolDeclaration> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.0.recovered().clone()
     }
 
     /// Replaces the list: the tasks whose tools are built after this see it.
     pub fn set(&self, tools: Vec<mimlys_core::host_tool::HostToolDeclaration>) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = tools;
+        *self.0.recovered() = tools;
     }
 }
 
@@ -672,7 +669,7 @@ impl WorkspaceProvider for LocalWorkspaces {
     }
 
     fn tools(&self, task_id: TaskId) -> Result<Arc<dyn ToolProvider>, WorkspaceError> {
-        let mut cache = self.tools.lock().expect("workspace tools");
+        let mut cache = self.tools.recovered();
         // A task that has ended has no tools to offer: nothing is built and no server is
         // imported for it (every caller refuses an ended task before it asks; an answer with no
         // tools would let one carry on as if the task could still act).
@@ -725,7 +722,7 @@ impl WorkspaceProvider for LocalWorkspaces {
 
     fn task_ended(&self, task_id: TaskId) {
         // The task's tools go with it (handoff 014a-5, item 2): dropped outside the lock.
-        let dropped = self.tools.lock().expect("workspace tools").end(task_id);
+        let dropped = self.tools.recovered().end(task_id);
         drop(dropped);
         // LIM-X3: the restarts counted for the task, by the servers and by the workers.
         if let Some(servers) = &self.external {

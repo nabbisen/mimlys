@@ -1,6 +1,6 @@
 //! Metrics derived from events and records (REQ-OBS-003, REQ-OBS-008).
 
-use crate::sqlite::{poisoned, storage};
+use crate::sqlite::{connection, storage};
 use mimlys_core::event::{AdmissionState, Event, EventRecord, LineState};
 use mimlys_core::ids::TaskId;
 use mimlys_core::newer::{Read, UnknownWord};
@@ -15,7 +15,7 @@ pub fn metrics(
     conn: &std::sync::Mutex<rusqlite::Connection>,
     task_id: Option<TaskId>,
 ) -> Result<Metrics, PersistenceError> {
-    let conn = conn.lock().map_err(|_| poisoned())?;
+    let conn = connection(conn);
     let conn = &*conn;
     (|| -> Result<Metrics, PersistenceError> {
         let mut m = Metrics::default();

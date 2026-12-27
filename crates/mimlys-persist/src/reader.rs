@@ -54,6 +54,8 @@ pub enum LockState {
 /// }
 /// ```
 pub struct ReadStore {
+    /// Lock: recovered, through [`crate::sqlite::connection`]. It only reads: nothing of it can
+    /// be left half-changed.
     pub(crate) conn: Mutex<Connection>,
     pub(crate) data_dir: PathBuf,
     exists: bool,
@@ -205,7 +207,7 @@ impl ReadStore {
 
     /// The schema version in the database.
     pub fn schema_version(&self) -> Result<u32, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| crate::sqlite::poisoned())?;
+        let conn = crate::sqlite::connection(&self.conn);
         crate::sqlite::read_version(&conn)
     }
 }

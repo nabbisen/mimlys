@@ -88,3 +88,142 @@ fn req_sec_011_the_location_is_crate_relative() {
         assert_eq!(crate_relative(file), expected, "{file}");
     }
 }
+
+/// §20.1: the second line says that mimlys ended after a defect and what to do, in the words of
+/// the case: an embedded run, a daemon, the worker.
+#[test]
+fn the_second_line_says_what_to_do_in_the_words_of_the_case() {
+    let embedded: serde_json::Value = serde_json::from_str(&ending_line("mimlys", false)).unwrap();
+    let text = embedded["fields"]["what_to_do"].as_str().unwrap();
+    assert!(text.contains("next mimlys command") && text.contains("mimlys task list"));
+    assert!(!text.contains("daemon start"), "{text}");
+    let daemon: serde_json::Value = serde_json::from_str(&ending_line("mimlys", true)).unwrap();
+    let text = daemon["fields"]["what_to_do"].as_str().unwrap();
+    assert!(text.contains("mimlys daemon start") && text.contains("next mimlys command"));
+    let worker: serde_json::Value =
+        serde_json::from_str(&ending_line("mimlys-worker", false)).unwrap();
+    assert!(
+        worker["fields"]["what_to_do"]
+            .as_str()
+            .unwrap()
+            .contains("starts another")
+    );
+    for line in [
+        ending_line("mimlys", false),
+        ending_line("mimlys", true),
+        ending_line("mimlys-worker", false),
+    ] {
+        assert_eq!(line.lines().count(), 1, "one line: {line}");
+    }
+}
+
+const CHILD: &str = "MIMLYS_PANIC_HOOK_TEST_CHILD";
+
+/// Runs this test binary again on the test `name`, as a child that sees `CHILD` set to `mode`.
+fn child(name: &str, mode: &str) -> (Option<i32>, String, std::time::Duration) {
+    let began = std::time::Instant::now();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("panic_hook::tests::{name}"),
+            "--nocapture",
+        ])
+        .env(CHILD, mode)
+        .output()
+        .unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        began.elapsed(),
+    )
+}
+
+/// §20.1: ending from inside the hook cannot hang on a lock another thread holds. Standard error's
+/// lock is held (by a thread that never lets it go) when a thread panics: the process ends with
+/// code 101 within the bound, and the lines that could not be written are the only loss.
+#[test]
+fn the_hook_ends_the_process_although_another_thread_holds_standard_errors_lock() {
+    match std::env::var(CHILD).as_deref() {
+        Ok("stderr") => {
+            install("mimlys");
+            let held = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let holder = std::sync::Arc::clone(&held);
+            std::thread::spawn(move || {
+                let _lock = std::io::stderr().lock();
+                holder.wait();
+                std::thread::sleep(Duration::from_secs(3600));
+            });
+            held.wait();
+            panic!("a panic while another thread holds standard error");
+        }
+        Ok(_) => unreachable!(),
+        Err(_) => {}
+    }
+    let (code, _, took) = child(
+        "the_hook_ends_the_process_although_another_thread_holds_standard_errors_lock",
+        "stderr",
+    );
+    assert_eq!(code, Some(101), "ended by the code, not by the watchdog");
+    assert!(took < END_WATCHDOG, "{took:?}");
+}
+
+/// Standard output's lock is held too, and a panic ends the process all the same.
+#[test]
+fn the_hook_ends_the_process_although_another_thread_holds_standard_outputs_lock() {
+    match std::env::var(CHILD).as_deref() {
+        Ok("stdout") => {
+            install("mimlys");
+            let held = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let holder = std::sync::Arc::clone(&held);
+            std::thread::spawn(move || {
+                let _lock = std::io::stdout().lock();
+                holder.wait();
+                std::thread::sleep(Duration::from_secs(3600));
+            });
+            held.wait();
+            panic!("a panic while another thread holds standard output");
+        }
+        Ok(_) => unreachable!(),
+        Err(_) => {}
+    }
+    let (code, stderr, took) = child(
+        "the_hook_ends_the_process_although_another_thread_holds_standard_outputs_lock",
+        "stdout",
+    );
+    assert_eq!(code, Some(101));
+    assert!(took < END_WATCHDOG, "{took:?}");
+    assert_eq!(
+        stderr.lines().filter(|l| l.starts_with('{')).count(),
+        2,
+        "{stderr}"
+    );
+}
+
+/// A daemon's step (its socket, its log) is run before the lines go to standard error, and it is
+/// given both lines; a step that never returns holds up nothing but itself.
+#[test]
+fn a_daemons_step_is_given_both_lines_and_a_step_that_never_returns_holds_up_nothing() {
+    match std::env::var(CHILD).as_deref() {
+        Ok("daemon") => {
+            install("mimlys");
+            set_at_end(|lines| {
+                eprintln!("AT_END {}", lines.len());
+                std::thread::sleep(Duration::from_secs(3600));
+            });
+            panic!("a panic in a daemon");
+        }
+        Ok(_) => unreachable!(),
+        Err(_) => {}
+    }
+    let (code, stderr, took) = child(
+        "a_daemons_step_is_given_both_lines_and_a_step_that_never_returns_holds_up_nothing",
+        "daemon",
+    );
+    assert_eq!(code, Some(101));
+    assert!(took < END_WATCHDOG, "{took:?}");
+    assert!(stderr.contains("AT_END 2"), "{stderr}");
+    assert!(
+        stderr.contains("mimlys daemon start"),
+        "the daemon's words: {stderr}"
+    );
+}

@@ -6,6 +6,7 @@
 //! return verbatim, to test malformed output), optionally `delay_ms`, or
 //! `fail` from `unavailable`, `timeout`.
 
+use mimlys_core::guard::Guarded;
 use mimlys_core::spi::{
     BackendDescriptor, BackendError, BoxFuture, Cancellation, GenerateRequest, Locality,
     ModelBackend,
@@ -45,6 +46,7 @@ pub enum ScriptEntry {
 /// A backend that answers from a script and records requests.
 #[derive(Debug)]
 pub struct FakeBackend {
+    /// Lock: recovered. One pop.
     script: Mutex<VecDeque<ScriptEntry>>,
     requests: Mutex<Vec<GenerateRequest>>,
 }
@@ -73,12 +75,12 @@ impl FakeBackend {
 
     /// Every request received so far.
     pub fn requests(&self) -> Vec<GenerateRequest> {
-        self.requests.lock().expect("fake lock").clone()
+        self.requests.recovered().clone()
     }
 
     /// Entries still queued.
     pub fn remaining(&self) -> usize {
-        self.script.lock().expect("fake lock").len()
+        self.script.recovered().len()
     }
 }
 
@@ -90,11 +92,10 @@ impl ModelBackend for FakeBackend {
     ) -> BoxFuture<'a, Result<Vec<u8>, BackendError>> {
         Box::pin(async move {
             let max_bytes = request.max_bytes;
-            self.requests.lock().expect("fake lock").push(request);
+            self.requests.recovered().push(request);
             let entry = self
                 .script
-                .lock()
-                .expect("fake lock")
+                .recovered()
                 .pop_front()
                 .ok_or(BackendError::ScriptExhausted)?;
             let (bytes, delay, fail) = match entry {

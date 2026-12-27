@@ -5,7 +5,7 @@
 //! written and fsynced before their rows.
 
 use crate::crash;
-use crate::sqlite::{Store, io, poisoned, restrict_file, storage};
+use crate::sqlite::{Store, connection, io, restrict_file, storage};
 use mimlys_core::action::{Action, ActionStatus, Execution};
 use mimlys_core::approval::ApprovalRequest;
 use mimlys_core::event::EventRecord;
@@ -90,7 +90,7 @@ impl Store {
         point: &'static str,
         body: impl FnOnce(&Transaction<'_>) -> Result<R, PersistenceError>,
     ) -> Result<R, PersistenceError> {
-        let mut conn = self.conn.lock().map_err(|_| poisoned())?;
+        let mut conn = connection(&self.conn);
         mimlys_core::debug_seam::panic_at_when_armed("store_lock");
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -126,7 +126,7 @@ impl Store {
 
     /// Whether `task.recovered` was recorded since the task's last entry into `recovering`.
     pub(crate) fn recovered_recorded(&self, task_id: TaskId) -> Result<bool, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| poisoned())?;
+        let conn = connection(&self.conn);
         conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND name = 'task.recovered'
                AND position > (SELECT COALESCE(MAX(position), 0) FROM events
@@ -364,7 +364,7 @@ macro_rules! persistence_read {
                 sql: &str,
                 params: &[&dyn rusqlite::ToSql],
             ) -> Result<Vec<T>, PersistenceError> {
-                let conn = self.conn.lock().map_err(|_| poisoned())?;
+                let conn = connection(&self.conn);
                 let mut stmt = conn.prepare(sql).map_err(storage("prepare"))?;
                 let rows = stmt
                     .query_map(params, |r| r.get::<_, String>(0))
@@ -394,7 +394,7 @@ macro_rules! persistence_read {
         }
 
         fn list_tasks(&self) -> Result<Vec<TaskSummary>, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let mut stmt = conn
                 .prepare("SELECT task_id, goal, state, created_at, updated_at, record FROM tasks ORDER BY created_at DESC")
                 .map_err(storage("prepare"))?;
@@ -443,7 +443,7 @@ macro_rules! persistence_read {
         }
 
         fn tasks_in_state(&self, state: &str) -> Result<Vec<TaskId>, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let mut stmt = conn
                 .prepare("SELECT task_id FROM tasks WHERE state = ?1 ORDER BY created_at")
                 .map_err(storage("prepare"))?;
@@ -470,7 +470,7 @@ macro_rules! persistence_read {
         }
 
         fn load_steps(&self, task_id: TaskId) -> Result<Vec<Step>, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let mut stmt = conn
                 .prepare("SELECT record, rejection_detail FROM steps WHERE task_id = ?1 ORDER BY idx")
                 .map_err(storage("prepare"))?;
@@ -567,7 +567,7 @@ macro_rules! persistence_read {
             task_id: Option<TaskId>,
             limit: usize,
         ) -> Result<Vec<PositionedEvent>, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let mut stmt = conn
                 .prepare("SELECT position, record FROM events WHERE position > ?1 AND (?2 IS NULL OR task_id = ?2) ORDER BY position LIMIT ?3")
                 .map_err(storage("prepare"))?;
@@ -597,7 +597,7 @@ macro_rules! persistence_read {
             task_id: Option<TaskId>,
             request_id: RequestId,
         ) -> Result<Option<PositionedEvent>, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let (sql, task) = match task_id {
                 Some(task) => (EVENT_OF_REQUEST_IN_TASK, Some(task.to_string())),
                 None => (EVENT_OF_REQUEST_CREATING, None),
@@ -627,7 +627,7 @@ macro_rules! persistence_read {
             task_id: Option<TaskId>,
             limit: usize,
         ) -> Result<Vec<mimlys_core::spi::PositionedRead>, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let mut stmt = conn
                 .prepare("SELECT position, record FROM events WHERE position > ?1 AND (?2 IS NULL OR task_id = ?2) ORDER BY position LIMIT ?3")
                 .map_err(storage("prepare"))?;
@@ -657,7 +657,7 @@ macro_rules! persistence_read {
             kind: RecordKind,
             task_id: TaskId,
         ) -> Result<Vec<RawRecord>, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let mut stmt = conn.prepare(raw_sql(kind)).map_err(storage("prepare"))?;
             let rows = stmt
                 .query_map([task_id.to_string()], |r| {
@@ -700,7 +700,7 @@ macro_rules! persistence_read {
             &self,
             task_id: TaskId,
         ) -> Result<Option<WorkspaceState>, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let state: Option<String> = conn
                 .query_row(
                     "SELECT state FROM workspaces WHERE task_id = ?1",
@@ -733,7 +733,7 @@ macro_rules! persistence_read {
         fn promotions_applying(&self) -> Result<Vec<Promotion>, PersistenceError> {
             // A promotion a newer release wrote is not returned: the start leaves it as it is
             // (REQ-MAIN-006); only that release knows what restoring it means.
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let mut stmt = conn
                 .prepare("SELECT record FROM promotions WHERE state = 'applying' ORDER BY applied_at, rowid")
                 .map_err(storage("prepare"))?;
@@ -753,7 +753,7 @@ macro_rules! persistence_read {
             &self,
             hashes: &[mimlys_core::hash::Hash],
         ) -> Result<Vec<(mimlys_core::hash::Hash, u64, u64)>, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let mut stmt = conn
                 .prepare("SELECT size, refs FROM objects WHERE hash = ?1")
                 .map_err(storage("prepare"))?;
@@ -769,7 +769,7 @@ macro_rules! persistence_read {
         }
 
         fn blob_bytes(&self, task_id: TaskId) -> Result<u64, PersistenceError> {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let total: i64 = conn
                 .query_row(
                     "SELECT coalesce(sum(size), 0) FROM blobs WHERE task_id = ?1",
@@ -782,7 +782,7 @@ macro_rules! persistence_read {
 
         fn get_blob(&self, blob_id: BlobId) -> Result<Vec<u8>, PersistenceError> {
             let exists: i64 = {
-                let conn = self.conn.lock().map_err(|_| poisoned())?;
+                let conn = connection(&self.conn);
                 conn.query_row(
                     "SELECT count(*) FROM blobs WHERE blob_id = ?1",
                     [blob_id.to_string()],
@@ -1395,7 +1395,7 @@ impl Store {
         snapshots: &[SnapshotRecord],
         releases: &std::collections::BTreeMap<mimlys_core::hash::Hash, u64>,
     ) -> Result<DeletedRows, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| poisoned())?;
+        let conn = connection(&self.conn);
         let mut out = DeletedRows {
             snapshots: snapshots.iter().map(|s| s.snapshot_id).collect(),
             ..DeletedRows::default()
@@ -1471,7 +1471,7 @@ impl Store {
     /// `recovery::recover_blob_files` removes them (REQ-PERS-005).
     pub fn orphan_blobs(&self) -> Result<Vec<String>, PersistenceError> {
         let known: std::collections::HashSet<String> = {
-            let conn = self.conn.lock().map_err(|_| poisoned())?;
+            let conn = connection(&self.conn);
             let mut stmt = conn
                 .prepare("SELECT blob_id FROM blobs")
                 .map_err(storage("prepare"))?;

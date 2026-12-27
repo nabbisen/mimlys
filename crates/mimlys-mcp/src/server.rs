@@ -6,6 +6,7 @@
 use crate::client::{CallOutcome, Connection, Interrupted, bounded};
 use mimlys_core::action::EffectKind;
 use mimlys_core::event::Event;
+use mimlys_core::guard::Guarded;
 use mimlys_core::hash::Hash;
 use mimlys_core::ids::TaskId;
 use mimlys_core::limits::{
@@ -207,6 +208,7 @@ struct Current {
 struct Live {
     connection: Connection,
     info: ServerInfo,
+    /// Lock: recovered. One assignment of both together.
     current: Mutex<Current>,
 }
 
@@ -249,6 +251,7 @@ struct TaskStarts {
 pub struct Server {
     config: ServerConfig,
     /// The running process; held for a moment, never across a wait.
+    /// Lock: recovered. One assignment or one take of the server's live connection.
     live: Mutex<Option<Arc<Live>>>,
     /// One start at a time.
     start: tokio::sync::Mutex<()>,
@@ -261,6 +264,7 @@ pub struct Server {
     /// What each task has had of this server (LIM-X3): an entry is made at the task's first
     /// need of the server, and removed when the task ends ([`Server::forget_task`]). A start
     /// made for no task (a listing) touches no entry: it is never counted for any task.
+    /// Lock: recovered. A counter and one flag.
     tasks: Mutex<HashMap<TaskId, TaskStarts>>,
     /// Why the last start failed; cleared by a start that succeeds.
     last_start_failure: Mutex<Option<String>>,
@@ -270,6 +274,7 @@ pub struct Server {
     /// restart); shared with the connection's notification handler.
     dirty: Arc<AtomicBool>,
     /// The last list seen, for a provider that needs it without starting the server.
+    /// Lock: recovered. One assignment.
     last: Mutex<Option<Listing>>,
 }
 
@@ -307,15 +312,14 @@ impl Server {
 
     /// Takes the events produced since the last call.
     pub fn drain_events(&self) -> Vec<Event> {
-        std::mem::take(&mut *self.events.lock().expect("events lock"))
+        std::mem::take(&mut *self.events.recovered())
     }
 
     /// The server's process, while one runs: it leads a session of its own (`setsid`), which is
     /// how the daemon tells its own tree from its clients (REQ-SEC-016).
     pub fn process_id(&self) -> Option<u32> {
         self.live
-            .lock()
-            .expect("live lock")
+            .recovered()
             .as_ref()
             .filter(|l| !l.connection.is_closed())
             .and_then(|l| l.connection.process_id())
@@ -324,8 +328,7 @@ impl Server {
     /// Whether the process is running (as far as the transport knows).
     pub async fn is_running(&self) -> bool {
         self.live
-            .lock()
-            .expect("live lock")
+            .recovered()
             .as_ref()
             .is_some_and(|l| !l.connection.is_closed())
     }
@@ -334,19 +337,18 @@ impl Server {
     /// there is one: a test's seam for LIM-I22.
     pub fn message_reader(&self) -> Option<Arc<crate::lines::LineState>> {
         self.live
-            .lock()
-            .expect("live lock")
+            .recovered()
             .as_ref()
             .map(|l| Arc::clone(l.connection.lines()))
     }
 
     /// The last list seen, without starting the server.
     pub fn last_list(&self) -> Option<Listing> {
-        self.last.lock().expect("last lock").clone()
+        self.last.recovered().clone()
     }
 
     fn push_event(&self, event: Event) {
-        self.events.lock().expect("events lock").push(event);
+        self.events.recovered().push(event);
     }
 
     /// LIM-O6: the time a start, a listing and each of its pages are given.
@@ -389,7 +391,7 @@ impl Server {
         let live = self.ensure_started(task, cancel).await?;
         if self.dirty.load(Ordering::SeqCst) {
             let left = |begun: tokio::time::Instant| within.saturating_sub(begun.elapsed());
-            let gate = bounded(self.relist.lock(), left(begun), cancel)
+            let gate = bounded(tokio::sync::Mutex::lock(&self.relist), left(begun), cancel)
                 .await
                 .map_err(|why| self.unavailable(list_reason(why)))?;
             // The relisting waited for may have brought the list up to date.
@@ -397,7 +399,7 @@ impl Server {
                 match live.connection.list_tools(left(begun), cancel).await {
                     Ok(tools) => {
                         let hashes = crate::import::hashes(&self.config.name, &tools);
-                        *live.current.lock().expect("current lock") = Current { tools, hashes };
+                        *live.current.recovered() = Current { tools, hashes };
                     }
                     Err(reason) => {
                         self.dirty.store(true, Ordering::SeqCst);
@@ -407,14 +409,14 @@ impl Server {
             }
             drop(gate);
         }
-        let current = live.current.lock().expect("current lock");
+        let current = live.current.recovered();
         let snapshot = (
             live.info.clone(),
             current.tools.clone(),
             current.hashes.clone(),
         );
         drop(current);
-        *self.last.lock().expect("last lock") = Some(snapshot.clone());
+        *self.last.recovered() = Some(snapshot.clone());
         Ok(snapshot)
     }
 
@@ -441,12 +443,12 @@ impl Server {
             return Ok(live);
         }
         let startup = self.startup();
-        let _gate = bounded(self.start.lock(), startup, cancel)
+        let _gate = bounded(tokio::sync::Mutex::lock(&self.start), startup, cancel)
             .await
             .map_err(|why| self.unavailable(start_reason(why)))?;
         // Another caller may have started it while this one waited.
         let died = {
-            let mut slot = self.live.lock().expect("live lock");
+            let mut slot = self.live.recovered();
             match slot.as_ref() {
                 Some(live) if !live.connection.is_closed() => return Ok(Arc::clone(live)),
                 Some(_) => slot.take(),
@@ -468,7 +470,7 @@ impl Server {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let started = self.start_and_list(startup, cancel).await;
         if let Err(error) = &started {
-            *self.last_start_failure.lock().expect("failure lock") = Some(error.reason());
+            *self.last_start_failure.recovered() = Some(error.reason());
         }
         let (connection, info, tools) = started?;
         if self.epoch.load(Ordering::SeqCst) != epoch {
@@ -482,20 +484,20 @@ impl Server {
             server: self.config.name.clone(),
             version: info.version.clone(),
         });
-        *self.last_start_failure.lock().expect("failure lock") = None;
+        *self.last_start_failure.recovered() = None;
         let live = Arc::new(Live {
             connection,
             info,
             current: Mutex::new(Current { tools, hashes }),
         });
-        *self.live.lock().expect("live lock") = Some(Arc::clone(&live));
+        *self.live.recovered() = Some(Arc::clone(&live));
         Ok(live)
     }
 
     /// Notes that `task` needs the server; whether this is its first need. A task that was
     /// refused for the limit is refused again, here, every time it asks.
     fn first_need_of(&self, task: TaskId) -> Result<bool, ServerError> {
-        let mut tasks = self.tasks.lock().expect("tasks lock");
+        let mut tasks = self.tasks.recovered();
         match tasks.entry(task) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(TaskStarts::default());
@@ -510,7 +512,7 @@ impl Server {
 
     /// Counts one restart for `task`, or refuses it for good when its allowance (LIM-X3) is used.
     fn count_restart(&self, task: TaskId) -> Result<(), ServerError> {
-        let mut tasks = self.tasks.lock().expect("tasks lock");
+        let mut tasks = self.tasks.recovered();
         let starts = tasks.entry(task).or_default();
         if starts.restarts >= LIM_X3_RESTARTS {
             starts.refused = true;
@@ -523,11 +525,7 @@ impl Server {
     fn restart_limit_reached(&self) -> ServerError {
         ServerError::RestartLimitReached {
             server: self.config.name.clone(),
-            last: self
-                .last_start_failure
-                .lock()
-                .expect("failure lock")
-                .clone(),
+            last: self.last_start_failure.recovered().clone(),
         }
     }
 
@@ -535,7 +533,7 @@ impl Server {
     /// that lives for many tasks keeps one count for each task that is alive, and none for
     /// the ones that are over.
     pub fn forget_task(&self, task: TaskId) {
-        self.tasks.lock().expect("tasks lock").remove(&task);
+        self.tasks.recovered().remove(&task);
     }
 
     /// The restarts counted for `task`, or `None` when nothing is counted for it (a test's seam
@@ -543,8 +541,7 @@ impl Server {
     #[cfg(feature = "test-server")]
     pub fn restarts_of(&self, task: TaskId) -> Option<u32> {
         self.tasks
-            .lock()
-            .expect("tasks lock")
+            .recovered()
             .get(&task)
             .map(|starts| starts.restarts)
     }
@@ -582,8 +579,7 @@ impl Server {
     /// The process, when it is running.
     fn running(&self) -> Option<Arc<Live>> {
         self.live
-            .lock()
-            .expect("live lock")
+            .recovered()
             .as_ref()
             .filter(|l| !l.connection.is_closed())
             .map(Arc::clone)
@@ -650,7 +646,7 @@ impl Server {
         // is observed from the send on, below.
         let live = self.ensure_started(Some(task), Some(start_gate)).await?;
         if let Some(pinned) = pinned
-            && live.current.lock().expect("current lock").hashes.get(tool) != Some(pinned)
+            && live.current.recovered().hashes.get(tool) != Some(pinned)
         {
             return Ok(CallOutcome::DefinitionChanged);
         }
@@ -668,7 +664,7 @@ impl Server {
         if matches!(outcome, CallOutcome::Killed) {
             // Only the process this call used: a restart another caller made
             // meanwhile stays.
-            let mut slot = self.live.lock().expect("live lock");
+            let mut slot = self.live.recovered();
             if slot.as_ref().is_some_and(|l| Arc::ptr_eq(l, &live)) {
                 *slot = None;
             }
@@ -687,7 +683,7 @@ impl Server {
     /// flight.
     pub async fn shutdown(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
-        let live = self.live.lock().expect("live lock").take();
+        let live = self.live.recovered().take();
         if let Some(l) = live {
             l.connection.shutdown(self.shutdown_grace()).await;
             self.push_event(Event::ServerStopped {

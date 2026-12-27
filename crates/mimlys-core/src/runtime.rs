@@ -26,6 +26,7 @@ pub use storage::{Holdings, TaskHolding};
 
 use crate::clock::Clock;
 use crate::event::{Actor, Event, EventRecord};
+use crate::guard::Guarded;
 use crate::hash::Hash;
 use crate::ids::{ActionId, EventId, IdSource, StepId, TaskId};
 use crate::path::PlatformRules;
@@ -35,7 +36,7 @@ use crate::spi::{
     WorkspaceError, WorkspaceProvider,
 };
 use crate::task::{HaltDetail, StateError, Task};
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 /// The session the control API acts under (v1: the CLI process).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -535,6 +536,7 @@ pub struct Runtime {
     policy_hash: Hash,
     exclusions: ExclusionMatcher,
     /// The interruption requests of each task with work in flight (REQ-SCHED-004).
+    /// Lock: recovered. One insert or remove; a registry, replaced whole.
     interruptions: std::sync::Mutex<std::collections::HashMap<TaskId, Interruption>>,
     /// The tasks with a step in flight or a cancel in progress (REQ-DEC-001, REQ-TASK-006).
     steps: steps::Steps,
@@ -543,6 +545,7 @@ pub struct Runtime {
     /// The redactor built from the configured secrets.
     redactor: crate::context::Redactor,
     /// Each task's previous request in this process, for the prefix measure (REQ-CTX-010).
+    /// Lock: recovered. A cache, replaced whole.
     last_requests: std::sync::Mutex<std::collections::HashMap<TaskId, Vec<crate::spi::Message>>>,
     /// External tools unpinned per task in this process (RFC 009 §7).
     unpinned:
@@ -555,6 +558,7 @@ pub struct Runtime {
     engine_gate: Option<Arc<dyn crate::spi::Admission>>,
     /// The tasks whose last execution went on unadmitted, so that the event and the warning are
     /// made once while it lasts, not at every execution.
+    /// Lock: recovered. One insert or remove.
     unadmitted: std::sync::Mutex<std::collections::HashSet<TaskId>>,
     /// The tasks that are `running` in the store and that no step runs: a task whose step failed
     /// and that nothing has handed over since (a stalled task), and a task that waits in a
@@ -579,6 +583,7 @@ pub struct Runtime {
 
 /// The tasks that are `running` in the store and that no step runs (see [`Runtime::mark_stepless`]),
 /// shared between the runtimes over one store that must count the same tasks under LIM-X1.
+/// Lock: recovered. One insert or one remove of a task id.
 pub type Stepless = Arc<std::sync::Mutex<std::collections::HashSet<TaskId>>>;
 
 /// Why a backend name was not found.
@@ -795,17 +800,13 @@ impl Runtime {
     /// How many tasks have an entry in the registry of interruptions (tests).
     #[cfg(test)]
     pub(crate) fn interruption_entries(&self) -> usize {
-        self.interruptions
-            .lock()
-            .expect("interruption registry")
-            .len()
+        self.interruptions.recovered().len()
     }
 
     /// The task's requests, as they are; nothing is created.
     fn interruption(&self, task_id: TaskId) -> Interruption {
         self.interruptions
-            .lock()
-            .expect("interruption registry")
+            .recovered()
             .get(&task_id)
             .cloned()
             .unwrap_or_default()
@@ -815,11 +816,7 @@ impl Runtime {
     /// reaches the tokens the step holds. The step has just found the task `running`, so the
     /// task is known and not terminal; a request made earlier is kept.
     pub(crate) fn begin_interruption(&self, task_id: TaskId) {
-        self.interruptions
-            .lock()
-            .expect("interruption registry")
-            .entry(task_id)
-            .or_default();
+        self.interruptions.recovered().entry(task_id).or_default();
     }
 
     /// The entry a request is made on: of a task that is known and not terminal, and no other
@@ -836,7 +833,7 @@ impl Runtime {
         request: &'static str,
         set: impl FnOnce(&Interruption),
     ) -> Result<(), RuntimeError> {
-        let mut registry = self.interruptions.lock().expect("interruption registry");
+        let mut registry = self.interruptions.recovered();
         let task =
             self.deps
                 .persistence
@@ -979,12 +976,7 @@ impl Runtime {
     /// created for a task without any. Called by the step that ended
     /// `cancelled`, which spends the request, and at every task transition.
     pub(crate) fn clear_interruption(&self, task_id: TaskId) {
-        if let Some(interruption) = self
-            .interruptions
-            .lock()
-            .expect("interruption registry")
-            .get_mut(&task_id)
-        {
+        if let Some(interruption) = self.interruptions.recovered().get_mut(&task_id) {
             // The tokens are fresh.
             *interruption = Interruption::default();
         }
@@ -1004,22 +996,10 @@ impl Runtime {
     /// a daemon keeps the runtime alive, so an entry left here would be a leak
     /// for every finished task.
     pub(crate) fn forget_task(&self, task_id: TaskId) {
-        self.interruptions
-            .lock()
-            .expect("interruption registry")
-            .remove(&task_id);
-        self.last_requests
-            .lock()
-            .expect("last requests lock")
-            .remove(&task_id);
-        self.unpinned
-            .lock()
-            .expect("unpinned lock")
-            .remove(&task_id);
-        self.unadmitted
-            .lock()
-            .expect("unadmitted lock")
-            .remove(&task_id);
+        self.interruptions.recovered().remove(&task_id);
+        self.last_requests.recovered().remove(&task_id);
+        self.unpinned.ending().remove(&task_id);
+        self.unadmitted.recovered().remove(&task_id);
         self.clear_stepless(task_id);
         // What the providers count for the task (the restarts of LIM-X3) ends with it.
         self.deps.workspaces.task_ended(task_id);
@@ -1043,7 +1023,7 @@ impl Runtime {
     /// The tasks a step runs now, the ones LIM-X1 counts: the tasks `running` in the store, but
     /// the ones no step runs (see [`Runtime::mark_stepless`]).
     pub fn running_tasks(&self) -> Result<Vec<TaskId>, RuntimeError> {
-        let stepless = self.stepless.lock().unwrap_or_else(PoisonError::into_inner);
+        let stepless = self.stepless.recovered();
         Ok(self
             .deps
             .persistence
@@ -1065,10 +1045,7 @@ impl Runtime {
     /// gives a task up (its step failed) or lets one wait in line for its first step, so that the
     /// runtime's own check of LIM-X1 (`resume_task`) reads the same tasks the driver's line does.
     pub fn mark_stepless(&self, task_id: TaskId) {
-        self.stepless
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(task_id);
+        self.stepless.recovered().insert(task_id);
     }
 
     /// The set of tasks no step runs, to hand to another runtime over the same store
@@ -1091,10 +1068,7 @@ impl Runtime {
 
     /// Says that a step runs the task again, or that it is not `running` any more.
     pub fn clear_stepless(&self, task_id: TaskId) {
-        self.stepless
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&task_id);
+        self.stepless.recovered().remove(&task_id);
     }
 
     pub(crate) fn event(

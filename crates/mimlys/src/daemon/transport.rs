@@ -25,12 +25,13 @@ use crate::daemon::wire::{
 use crate::probe::drive::Stop;
 use crate::probe::run::Ended;
 use mimlys_core::api::{Envelope, Line, Notice, Outcome, Response};
+use mimlys_core::guard::Guarded;
 use mimlys_core::ids::{RequestId, TaskId};
 use mimlys_core::runtime::RuntimeError;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 /// The test seam of the repeat after a break: `MIMLYS_DAEMON_CUT_ANSWER=<request name>` makes a
@@ -151,6 +152,7 @@ pub struct Socket {
     /// The follower's subscription, once begun.
     subscribed: AtomicBool,
     ended: Arc<AtomicBool>,
+    /// Lock: recovered. One assignment.
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// A request that may change something can have left.
     change_left: AtomicBool,
@@ -415,7 +417,7 @@ impl Socket {
                 }
             });
         if let Ok(handle) = spawned {
-            *self.thread.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
+            *self.thread.recovered() = Some(handle);
         }
     }
 }

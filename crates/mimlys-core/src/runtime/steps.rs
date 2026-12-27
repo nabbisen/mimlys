@@ -27,11 +27,12 @@
 //!
 //! Whichever of the parties comes second finds the other's work done.
 
+use crate::guard::{Guarded, Waiting};
 use crate::ids::{RequestId, TaskId};
 use crate::runtime::{RuntimeError, Session};
 use crate::task::StateError;
 use std::collections::HashMap;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// A request that waits for the step in flight to end, noted in the slot: who made it, and
@@ -97,6 +98,7 @@ pub(super) enum Held<'a> {
 /// tasks that have ended.
 #[derive(Default)]
 pub(super) struct Steps {
+    /// Lock: ending. A claim is several flags changed in steps that the exclusion of two steps rests on: a half-made claim leaves a task that no step can run, or two.
     slots: Mutex<HashMap<TaskId, Slot>>,
     /// Signalled when a step ends, a cancel or a request releases its claim.
     changed: Condvar,
@@ -127,14 +129,14 @@ pub(super) struct WriteGuard<'a> {
 }
 
 impl Steps {
-    fn lock(&self) -> MutexGuard<'_, HashMap<TaskId, Slot>> {
+    fn claims(&self) -> MutexGuard<'_, HashMap<TaskId, Slot>> {
         // A panic elsewhere must not stop a guard from being released.
-        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+        self.slots.ending()
     }
 
     /// Claims the task for a step, or refuses it as `conflict`, naming the task.
     pub(super) fn begin_step(&self, task_id: TaskId) -> Result<StepGuard<'_>, RuntimeError> {
-        let mut slots = self.lock();
+        let mut slots = self.claims();
         let slot = slots.entry(task_id).or_default();
         let refusal = if slot.cancel {
             Some(format!(
@@ -172,7 +174,7 @@ impl Steps {
         &self,
         task_id: TaskId,
     ) -> Result<(CancelGuard<'_>, bool), RuntimeError> {
-        let mut slots = self.lock();
+        let mut slots = self.claims();
         loop {
             let slot = slots.entry(task_id).or_default();
             if slot.cancel {
@@ -193,10 +195,7 @@ impl Steps {
                     slot.step,
                 ));
             }
-            slots = self
-                .changed
-                .wait(slots)
-                .unwrap_or_else(PoisonError::into_inner);
+            slots = self.changed.wait_ending(slots);
         }
     }
 
@@ -208,7 +207,7 @@ impl Steps {
         task_id: TaskId,
         on_step: OnStep<'_>,
     ) -> Result<Held<'_>, RuntimeError> {
-        let mut slots = self.lock();
+        let mut slots = self.claims();
         let mut waiting = false;
         let result = loop {
             let slot = slots.entry(task_id).or_default();
@@ -221,10 +220,7 @@ impl Steps {
                 });
             }
             if slot.writer {
-                slots = self
-                    .changed
-                    .wait(slots)
-                    .unwrap_or_else(PoisonError::into_inner);
+                slots = self.changed.wait_ending(slots);
                 continue;
             }
             if slot.step {
@@ -242,10 +238,7 @@ impl Steps {
                                 waiting = true;
                                 slot.waiting += 1;
                             }
-                            slots = self
-                                .changed
-                                .wait(slots)
-                                .unwrap_or_else(PoisonError::into_inner);
+                            slots = self.changed.wait_ending(slots);
                             continue;
                         }
                     },
@@ -263,10 +256,7 @@ impl Steps {
                             slot.waiting += 1;
                             say();
                         }
-                        slots = self
-                            .changed
-                            .wait(slots)
-                            .unwrap_or_else(PoisonError::into_inner);
+                        slots = self.changed.wait_ending(slots);
                         continue;
                     }
                 }
@@ -291,40 +281,39 @@ impl Steps {
     /// Waits until no step of the task is in flight, for at most `within`;
     /// whether none is.
     pub(super) fn wait_for_step_end(&self, task_id: TaskId, within: Duration) -> bool {
-        let (_slots, timeout) = self
-            .changed
-            .wait_timeout_while(self.lock(), within, |slots| {
-                slots.get(&task_id).is_some_and(|slot| slot.step)
-            })
-            .unwrap_or_else(PoisonError::into_inner);
+        let (_slots, timeout) =
+            self.changed
+                .wait_timeout_while_ending(self.claims(), within, |slots| {
+                    slots.get(&task_id).is_some_and(|slot| slot.step)
+                });
         !timeout.timed_out()
     }
 
     /// Whether a cancel of the task is in progress.
     #[cfg(test)]
     pub(super) fn cancel_in_progress(&self, task_id: TaskId) -> bool {
-        self.lock().get(&task_id).is_some_and(|slot| slot.cancel)
+        self.claims().get(&task_id).is_some_and(|slot| slot.cancel)
     }
 
     /// Whether a step of the task is in flight.
     pub(super) fn step_in_flight(&self, task_id: TaskId) -> bool {
-        self.lock().get(&task_id).is_some_and(|slot| slot.step)
+        self.claims().get(&task_id).is_some_and(|slot| slot.step)
     }
 
     /// How many requests wait for the task's step to end.
     #[cfg(test)]
     pub(super) fn waiting(&self, task_id: TaskId) -> u32 {
-        self.lock().get(&task_id).map_or(0, |slot| slot.waiting)
+        self.claims().get(&task_id).map_or(0, |slot| slot.waiting)
     }
 
     /// How many tasks hold a slot.
     #[cfg(test)]
     pub(super) fn held(&self) -> usize {
-        self.lock().len()
+        self.claims().len()
     }
 
     fn release(&self, task_id: TaskId, edit: impl FnOnce(&mut Slot)) {
-        let mut slots = self.lock();
+        let mut slots = self.claims();
         if let Some(slot) = slots.get_mut(&task_id) {
             edit(slot);
             if *slot == Slot::default() {
@@ -344,7 +333,7 @@ impl StepGuard<'_> {
     pub(super) fn finish(mut self, mut apply: impl FnMut(Option<Note>, Option<Note>)) {
         loop {
             let (pause, stop) = {
-                let mut slots = self.steps.lock();
+                let mut slots = self.steps.claims();
                 let Some(slot) = slots.get_mut(&self.task_id) else {
                     self.released = true;
                     return;

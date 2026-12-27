@@ -7,6 +7,7 @@ use crate::client::Client;
 use crate::config::{Config, ConfigError, Loaded};
 use crate::workspace::LocalWorkspaces;
 use mimlys_core::clock::SystemClock;
+use mimlys_core::guard::Guarded;
 use mimlys_core::ids::{IdSource, SystemIds, TaskId};
 use mimlys_core::path::PlatformRules;
 use mimlys_core::runtime::{Reader, Runtime, RuntimeDeps, RuntimeError, Session};
@@ -468,6 +469,7 @@ pub struct App {
     /// makes none of them but `default`.
     pub backends: Arc<ConfiguredBackends>,
     /// What each backend probe found, once it ran, by the backend's name (LIM-M4).
+    /// Lock: recovered. One insert.
     backend_probe: std::sync::Mutex<std::collections::BTreeMap<String, BackendProbe>>,
     /// The store, as the runtime holds it: the fitness probe builds a runtime of its own over it
     /// (REQ-MDL-011).
@@ -497,6 +499,7 @@ pub struct App {
     /// The dependency step's worker, when a tool declares `network` (RFC 011 §8).
     pub fetch_worker: Option<Arc<mimlys_exec::worker::Worker>>,
     /// The AppContainer and its permission record (Windows; RFC 011 §3, §7).
+    /// Lock: ending. A request changes it in several steps (apply, revoke); a half-changed container is the confinement's read set.
     pub container: std::sync::Mutex<Option<crate::toolchain::Container>>,
     /// Declared host tools this machine cannot run yet, with the reason
     /// (`acl_not_applied: <path>` until `toolchain grant` is run).
@@ -1239,7 +1242,7 @@ impl App {
     /// A task already running keeps the tools it was given.
     pub fn refresh_host_tools(&self) {
         let usable: Vec<_> = {
-            let guard = self.container.lock().expect("container");
+            let guard = self.container.ending();
             self.host_tools
                 .iter()
                 .filter(|d| crate::toolchain::unavailable_reason(guard.as_ref(), d).is_none())
@@ -1252,7 +1255,7 @@ impl App {
     /// Whether a path of the read set carries the container's entry on
     /// Windows (`Some`), or needs none (`None`).
     pub fn path_applied(&self, path: &str) -> Option<bool> {
-        let guard = self.container.lock().expect("container");
+        let guard = self.container.ending();
         guard
             .as_ref()
             .and_then(|c| crate::toolchain::applied(c, Path::new(path)))
@@ -1273,12 +1276,7 @@ impl App {
     /// backend is the one the task about to start runs on, found by its name: no other is
     /// contacted.
     pub async fn probe_backend_named(&self, name: &str) -> Result<Option<String>, AppError> {
-        if self
-            .backend_probe
-            .lock()
-            .expect("probe lock")
-            .contains_key(name)
-        {
+        if self.backend_probe.recovered().contains_key(name) {
             return Ok(None);
         }
         let backend = self.backends.get(name)?;
@@ -1299,8 +1297,7 @@ impl App {
             });
         }
         self.backend_probe
-            .lock()
-            .expect("probe lock")
+            .recovered()
             .insert(name.to_owned(), probe);
         Ok(notice)
     }
@@ -1339,11 +1336,7 @@ impl App {
 
     /// The probe result of the backend `name`, when the probe ran.
     pub fn backend_probe_of(&self, name: &str) -> Option<BackendProbe> {
-        self.backend_probe
-            .lock()
-            .expect("probe lock")
-            .get(name)
-            .cloned()
+        self.backend_probe.recovered().get(name).cloned()
     }
 
     /// Ends the worker (REQ-CONF-009) and records `runtime.stopped`.

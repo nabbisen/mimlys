@@ -7,6 +7,7 @@
 
 use crate::lines::{BoundedLines, LineState};
 use crate::server::{Listed, ServerConfig, ServerInfo};
+use mimlys_core::guard::Guarded;
 use mimlys_core::limits::LIM_I22_SERVER_MESSAGE_BYTES;
 use mimlys_core::spi::Cancellation;
 use rmcp::ClientHandler;
@@ -176,6 +177,7 @@ pub enum Injected {
 /// nothing here is held across a wait.
 pub struct Connection {
     peer: Peer<RoleClient>,
+    /// Lock: recovered. One take.
     closer: Mutex<Option<Closer>>,
     process_id: Option<u32>,
     info: ServerInfo,
@@ -185,6 +187,7 @@ pub struct Connection {
     ended: AtomicBool,
     /// A test's seam: the next request at a place fails as this, in place of what the SDK says.
     #[cfg(feature = "test-server")]
+    /// Lock: recovered. One assignment.
     injected: Mutex<Option<(Site, Injected)>>,
     /// The calls in flight, for the span of the standard-error reader's lines.
     reader_span: mimlys_core::log_span::ReaderSpan,
@@ -350,7 +353,7 @@ impl Connection {
     ) -> Result<T, rmcp::ServiceError> {
         #[cfg(feature = "test-server")]
         {
-            let mut armed = self.injected.lock().expect("injected lock");
+            let mut armed = self.injected.recovered();
             if armed.as_ref().is_some_and(|(at, _)| *at == site) {
                 let (_, how) = armed.take().expect("armed");
                 return Err(match how {
@@ -369,7 +372,7 @@ impl Connection {
     /// open (the state `note_closed` reads, with no timing in it).
     #[cfg(feature = "test-server")]
     pub fn fail_next(&self, site: Site, how: Injected) {
-        *self.injected.lock().expect("injected lock") = Some((site, how));
+        *self.injected.recovered() = Some((site, how));
     }
 
     /// Whether the transport is gone.
@@ -379,8 +382,7 @@ impl Connection {
             || self.peer.is_transport_closed()
             || self
                 .closer
-                .lock()
-                .expect("closer lock")
+                .recovered()
                 .as_ref()
                 .is_none_or(|c| c.service.is_closed())
     }
@@ -539,7 +541,7 @@ impl Connection {
     /// (clause K, through the child guard). Requests in flight on the peer
     /// fail at once.
     fn kill(&self) {
-        let closer = self.closer.lock().expect("closer lock").take();
+        let closer = self.closer.recovered().take();
         if let Some(closer) = closer {
             closer.service.cancellation_token().cancel();
             drop(closer);
@@ -551,7 +553,7 @@ impl Connection {
     /// group (REQ-MCP-001). It waits for no request: a listing or a call in
     /// flight on another task ends with the transport.
     pub async fn shutdown(&self, grace: Duration) {
-        let closer = self.closer.lock().expect("closer lock").take();
+        let closer = self.closer.recovered().take();
         let Some(mut closer) = closer else { return };
         let deadline = tokio::time::Instant::now() + grace;
         // Closing the service drops the child's standard input.

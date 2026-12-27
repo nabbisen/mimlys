@@ -13,6 +13,7 @@ use mimlys_core::action::{
     EffectView, ExecutionMetrics, FailureCause, HostFaultDetail, Termination,
 };
 use mimlys_core::confine::{Clause, ClauseState, Probe};
+use mimlys_core::guard::Guarded;
 use mimlys_core::ids::{ActionId, ExecutionId, TaskId};
 use mimlys_core::limits::{LIM_O2_CANCEL_MS, LIM_X3_RESTARTS, LIM_X4_WORKER_START_MS};
 use mimlys_core::spi::{Cancellation, ExecutionOutcome};
@@ -229,6 +230,7 @@ struct Live {
 /// The worker handle. One execution at a time (LIM-X2).
 pub struct Worker {
     config: WorkerConfig,
+    /// Lock: recovered. The lock is held across a whole execution; a panic of the host there leaves a child that may be mid-frame, and the data is then not used as it is: the handle's own handling of a worker that died (take it, kill its tree, spawn another) is what the next use meets.
     live: Mutex<Option<Live>>,
     probe_cache: Mutex<Option<Probe>>,
     /// When set, what the administrator accepted as best effort: every worker
@@ -240,6 +242,7 @@ pub struct Worker {
     /// [`Worker::with_marker`]): on macOS, where the profile names it.
     markers: std::sync::atomic::AtomicBool,
     /// What the last verification of the sweep from outside the sandbox found.
+    /// Lock: recovered. One assignment of an enum.
     outside: Mutex<OutsideSweep>,
     /// A test makes the known member's answer wrong (the verification fails).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -310,13 +313,13 @@ impl Worker {
     /// the result is cached for the process. Without a specification, or when
     /// the worker cannot be started, every clause is unavailable with the reason.
     pub fn probe_confined(&self) -> Probe {
-        if let Some(p) = self.probe_cache.lock().expect("probe cache").as_ref() {
+        if let Some(p) = self.probe_cache.recovered().as_ref() {
             return p.clone();
         }
         let probe = self
             .run_probe()
             .unwrap_or_else(|reason| Probe::unavailable(&reason));
-        *self.probe_cache.lock().expect("probe cache") = Some(probe.clone());
+        *self.probe_cache.recovered() = Some(probe.clone());
         probe
     }
 
@@ -441,7 +444,7 @@ impl Worker {
     /// runtime offers host tools; the dependency step's worker is exempt from
     /// clause N, which it does not have by design (REQ-CONF-007).
     pub fn require_mandatory_clauses(&self, accepted: &[Clause]) {
-        *self.require.lock().expect("require") = Some(accepted.to_vec());
+        *self.require.recovered() = Some(accepted.to_vec());
     }
 
     /// The clauses this handle's workers are not asked for.
@@ -460,12 +463,12 @@ impl Worker {
 
     /// What the last started worker reported.
     pub fn facts(&self) -> WorkerFacts {
-        self.facts.lock().expect("facts").clone()
+        self.facts.recovered().clone()
     }
 
     /// Starts the worker now and probes it.
     pub fn start(&self) -> Result<WorkerFacts, String> {
-        let mut live = self.live.lock().expect("worker");
+        let mut live = self.live.recovered();
         if live.is_none() {
             *live = Some(self.spawn(None)?);
         }
@@ -505,7 +508,7 @@ impl Worker {
         }
         // What the administrator accepted as best effort: the worker applies
         // the same rule to its own report before it runs a host tool.
-        if let Some(accepted) = self.require.lock().expect("require").as_ref()
+        if let Some(accepted) = self.require.recovered().as_ref()
             && !accepted.is_empty()
         {
             args.push("--accept-best-effort".into());
@@ -611,8 +614,7 @@ impl Worker {
                 // (REQ-SEC-003): the process that serves is the one that confined itself.
                 let short = self
                     .require
-                    .lock()
-                    .expect("require")
+                    .recovered()
                     .as_ref()
                     .map(|accepted| report_shortfall(&clauses, accepted, &self.exempt_clauses()))
                     .unwrap_or_default();
@@ -633,7 +635,7 @@ impl Worker {
                     interpreters,
                     interpreter_errors,
                 };
-                *self.facts.lock().expect("facts") = live.facts.clone();
+                *self.facts.recovered() = live.facts.clone();
                 self.verify_outside(&mut live);
                 self.write_record(&live);
                 Ok(live)
@@ -662,7 +664,7 @@ impl Worker {
     /// `host_fault{worker_died}` (REQ-ARCH-008).
     pub fn execute(&self, execution: Execution, cancel: Cancellation) -> ExecutionOutcome {
         let started = Instant::now();
-        let mut live = self.live.lock().expect("worker");
+        let mut live = self.live.recovered();
         let _ = started;
         // The lock makes this the one execution in flight; the log thread
         // writes the worker's lines in the span current here (the step's).
@@ -680,8 +682,7 @@ impl Worker {
         if live.is_none() {
             let count = *self
                 .restarts
-                .lock()
-                .expect("restarts")
+                .recovered()
                 .get(&execution.task_id)
                 .unwrap_or(&0);
             if count > LIM_X3_RESTARTS {
@@ -707,8 +708,7 @@ impl Worker {
             }
             *self
                 .restarts
-                .lock()
-                .expect("restarts")
+                .recovered()
                 .entry(execution.task_id)
                 .or_insert(0) += 1;
         }
@@ -719,15 +719,14 @@ impl Worker {
     /// that lives for many tasks keeps a count for each task that is alive and none for the ones
     /// that are over.
     pub fn forget_task(&self, task_id: TaskId) {
-        self.restarts.lock().expect("restarts").remove(&task_id);
+        self.restarts.recovered().remove(&task_id);
     }
 
     /// The restarts counted for the task: the worker's deaths in its executions (a test's seam
     /// for LIM-X3).
     pub fn restarts_of(&self, task_id: TaskId) -> u32 {
         self.restarts
-            .lock()
-            .expect("restarts")
+            .recovered()
             .get(&task_id)
             .copied()
             .unwrap_or(0)
@@ -735,14 +734,14 @@ impl Worker {
 
     /// Kills the worker without a shutdown, for the death tests.
     pub fn kill_for_test(&self) {
-        if let Some(l) = self.live.lock().expect("worker").as_mut() {
+        if let Some(l) = self.live.recovered().as_mut() {
             l.child.kill_tree();
         }
     }
 
     /// Ends the worker; the tree is terminated (REQ-CONF-009).
     pub fn shutdown(&self) {
-        if let Some(l) = self.live.lock().expect("worker").take() {
+        if let Some(l) = self.live.recovered().take() {
             self.end_live(l);
         }
     }
@@ -816,7 +815,7 @@ impl Worker {
     /// What the last verification of the sweep from outside the sandbox found
     /// (macOS; handoff 011p, item 4): `status` says so when it is unavailable.
     pub fn outside_sweep(&self) -> OutsideSweep {
-        self.outside.lock().expect("outside").clone()
+        self.outside.recovered().clone()
     }
 
     /// Makes the verification of the sweep from outside fail, by making the
@@ -852,7 +851,7 @@ impl Worker {
         };
         match crate::confine::macos::outside::verify(pid, marker, seam) {
             Ok(()) => {
-                *self.outside.lock().expect("outside") = OutsideSweep::Verified;
+                *self.outside.recovered() = OutsideSweep::Verified;
                 true
             }
             Err(reason) => {
@@ -860,7 +859,7 @@ impl Worker {
                     target: "mimlys_worker",
                     "the sweep outside the sandbox is unavailable: {reason}"
                 );
-                *self.outside.lock().expect("outside") = OutsideSweep::Unavailable(reason);
+                *self.outside.recovered() = OutsideSweep::Unavailable(reason);
                 false
             }
         }

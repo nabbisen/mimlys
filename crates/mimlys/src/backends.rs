@@ -16,6 +16,7 @@ use crate::config::{
     BackendKind, BackendSection, Config, ConfigError, DecisionTransport, Loaded, StructuredOutput,
     range,
 };
+use mimlys_core::guard::Guarded;
 use mimlys_core::limits::{
     LIM_C1_CONTEXT_CHARS_RANGE, LIM_M1_REQUEST_MS_RANGE, LIM_M2_MAX_TOKENS_RANGE,
     LIM_O12_MAX_IN_FLIGHT_RANGE,
@@ -597,6 +598,7 @@ pub struct ConfiguredBackends {
     loaded: Loaded,
     registry_dir: Result<std::path::PathBuf, String>,
     owner: crate::registry::Owner,
+    /// Lock: recovered. A cache: one insert after the backend is made.
     made: std::sync::Mutex<BTreeMap<String, Arc<Backend>>>,
 }
 
@@ -624,7 +626,7 @@ impl ConfiguredBackends {
     /// The backend named `name`, made now if it has not been. An unknown name is the error
     /// [`Config::backend`] gives, naming the configured ones.
     pub fn get(&self, name: &str) -> Result<Arc<Backend>, AppError> {
-        let mut made = self.made.lock().expect("backends lock");
+        let mut made = self.made.recovered();
         if let Some(backend) = made.get(name) {
             return Ok(Arc::clone(backend));
         }
@@ -635,12 +637,7 @@ impl ConfiguredBackends {
 
     /// The names of the backends made so far: what a command opened, and no other.
     pub fn made_names(&self) -> Vec<String> {
-        self.made
-            .lock()
-            .expect("backends lock")
-            .keys()
-            .cloned()
-            .collect()
+        self.made.recovered().keys().cloned().collect()
     }
 }
 

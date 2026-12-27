@@ -20,24 +20,53 @@
 //! that mode.
 //!
 //! A panic the runtime contains and logs itself (a model backend or a tool
-//! provider) is not written here again: the hook is silent while
+//! provider, one execution, one daemon request: `mimlys_core::guard::contain`) is not
+//! written here again: the hook is silent while
 //! `mimlys_core::panic_text::inside_containment` says so.
+//!
+//! **Any other panic ends the process, at once** (RFC 020, Amendment 1; external design §20.1):
+//! what the panic may have left half-changed is never used again. The hook writes the panic's
+//! line, then one line saying that mimlys ended after a defect of its own and what to do, and
+//! exits with code 101. A daemon removes its socket first and writes both lines into its log
+//! ([`set_at_end`]). `mimlys_core::guard`'s ending lock ends the process the same way
+//! ([`end`]), even inside a containment, where a panic would be caught.
+//!
+//! **Ending cannot hang.** Every step that could wait on something another thread holds (the
+//! standard streams' locks, a file) runs on a thread of its own that the ending waits for at most
+//! [`END_STEP_WAIT`]; `std::process::exit` takes no lock of mimlys's (`std` flushes stdout with
+//! `try_lock`); and a watchdog thread, started first, aborts the process after
+//! [`END_WATCHDOG`] if anything still stands in the way (the process then ends by `SIGABRT`
+//! instead of the code 101: the one case in which the code differs).
 
 use mimlys_core::context::Redactor;
+use mimlys_core::guard::EXIT_AFTER_A_DEFECT;
 use mimlys_core::panic_text::{bounded_message, inside_containment, payload_text};
 use std::io::Write;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 #[cfg(test)]
 mod tests;
 
 static REDACTOR: OnceLock<Redactor> = OnceLock::new();
+static BINARY: OnceLock<&'static str> = OnceLock::new();
+
+/// What a daemon does when the process ends after a defect, before the lines are written to
+/// standard error: it is given the two lines (to append to its log) and removes its socket.
+type AtEnd = Box<dyn Fn(&[String]) + Send + Sync>;
+static AT_END: OnceLock<AtEnd> = OnceLock::new();
+
+/// How long the ending waits for one step that another thread may hold up.
+pub const END_STEP_WAIT: Duration = Duration::from_millis(1500);
+/// After this long the watchdog aborts a process that is still ending.
+pub const END_WATCHDOG: Duration = Duration::from_secs(5);
 
 /// Installs the hook for `binary` (`mimlys` or `mimlys-worker`). Call it first
 /// thing in `main`, after `harden_process`. A hook that itself failed would
-/// abort the process, so it only formats and does one write whose error it
-/// ignores.
+/// abort the process, so it only formats, writes with its error ignored, and ends.
 pub fn install(binary: &'static str) {
+    let _ = BINARY.set(binary);
+    mimlys_core::guard::set_ender(end_of_a_lock);
     std::panic::set_hook(Box::new(move |info| {
         if inside_containment() {
             return;
@@ -45,9 +74,117 @@ pub fn install(binary: &'static str) {
         let thread = std::thread::current();
         let text = payload_text(info.payload());
         let location = info.location().map(|l| (l.file(), l.line()));
-        let line = line(binary, thread.name(), &text, location, REDACTOR.get());
-        let _ = writeln!(std::io::stderr().lock(), "{line}");
+        let first = line(binary, thread.name(), &text, location, REDACTOR.get());
+        end(binary, first);
     }));
+}
+
+/// Says on standard error that a panic was **contained** (one execution of the worker): the
+/// containment is silent for the hook, so whoever contained it says it, in the hook's line.
+pub fn report_contained(binary: &str, message: &str) {
+    let thread = std::thread::current();
+    let line = serde_json::json!({
+        "level": "ERROR",
+        "fields": {
+            "message": "a panic was contained: the execution's outcome is a host fault",
+            "binary": binary,
+            "thread": bounded_message(thread.name().unwrap_or("unnamed"), REDACTOR.get()),
+            "panic_message": bounded_message(message, REDACTOR.get()),
+        },
+    });
+    let _ = writeln!(std::io::stderr().lock(), "{line}");
+}
+
+/// From now on a daemon's ending runs `at_end` first, with the two lines it ends with (it
+/// appends them to its log and removes its socket). Once: a second call is ignored.
+pub fn set_at_end(at_end: impl Fn(&[String]) + Send + Sync + 'static) {
+    let _ = AT_END.set(Box::new(at_end));
+}
+
+/// The ender `mimlys_core::guard` calls when an ending lock is found poisoned.
+fn end_of_a_lock(what: &str, file: &str, line: u32) -> ! {
+    let binary = BINARY.get().copied().unwrap_or("mimlys");
+    let redactor = REDACTOR.get();
+    let location = bounded_message(&format!("{}:{line}", crate_relative(file)), redactor);
+    let first = serde_json::json!({
+        "level": "ERROR",
+        "fields": {
+            "message": "a lock was left by a panic and mimlys will not use what it guards",
+            "binary": binary,
+            "thread": bounded_message(std::thread::current().name().unwrap_or("unnamed"), redactor),
+            "location": location,
+            "panic_message": bounded_message(what, redactor),
+        },
+    })
+    .to_string();
+    end(binary, first)
+}
+
+/// The second line: that mimlys ended after a defect of its own, and what to do. (It is not
+/// covered; it must be true: §20.1.)
+pub fn ending_line(binary: &str, daemon: bool) -> String {
+    let what_to_do = if binary == "mimlys-worker" {
+        "The program that started the worker sees it end and starts another; the execution it \
+         was running is a host fault."
+    } else if daemon {
+        "The tasks it was running are recovered by the next mimlys command, or by `mimlys daemon \
+         start`; `mimlys task list` shows them. Please report the line above."
+    } else {
+        "The tasks it was running are recovered by the next mimlys command; `mimlys task list` \
+         shows them. Please report the line above."
+    };
+    serde_json::json!({
+        "level": "ERROR",
+        "fields": {
+            "message": "mimlys ended after a defect of its own",
+            "binary": binary,
+            "what_to_do": what_to_do,
+        },
+    })
+    .to_string()
+}
+
+/// Ends the process now, after a defect: a daemon's own step first (its socket, its log), the
+/// panic's line and the second line on standard error, the exit code 101. See the module's
+/// words on why it cannot hang.
+pub fn end(binary: &str, first_line: String) -> ! {
+    // The watchdog starts first: whatever stands in the way, the process ends.
+    let _ = std::thread::Builder::new()
+        .name("mimlys-end-watchdog".into())
+        .spawn(|| {
+            std::thread::sleep(END_WATCHDOG);
+            std::process::abort();
+        });
+    let lines = vec![first_line, ending_line(binary, AT_END.get().is_some())];
+    // Each step on a thread of its own, waited for a bounded time: a lock another thread holds
+    // (standard error, the log) holds up that step and no other.
+    let for_the_daemon = lines.clone();
+    step(move || {
+        if let Some(at_end) = AT_END.get() {
+            at_end(&for_the_daemon);
+        }
+    });
+    step(move || {
+        let mut err = std::io::stderr().lock();
+        for line in &lines {
+            let _ = writeln!(err, "{line}");
+        }
+    });
+    std::process::exit(EXIT_AFTER_A_DEFECT)
+}
+
+/// Runs `f` on a thread of its own and waits for it at most [`END_STEP_WAIT`].
+fn step(f: impl FnOnce() + Send + 'static) {
+    let (done, finished) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("mimlys-end".into())
+        .spawn(move || {
+            f();
+            let _ = done.send(());
+        });
+    if spawned.is_ok() {
+        let _ = finished.recv_timeout(END_STEP_WAIT);
+    }
 }
 
 /// From now on the hook redacts these configured secrets (`(name, value)`
@@ -81,7 +218,7 @@ pub fn line(
     serde_json::json!({
         "level": "ERROR",
         "fields": {
-            "message": "a panic ended its thread and was not contained",
+            "message": "a panic of mimlys was not contained",
             "binary": binary,
             "thread": bounded_message(thread.unwrap_or("unnamed"), redactor),
             "location": location,

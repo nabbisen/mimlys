@@ -43,13 +43,13 @@ impl<S: FnMut(Duration) -> LockState> Looks for Fake<S> {
         self.start + self.passed
     }
 
-    fn lock(&mut self) -> LockState {
+    fn lock_state(&mut self) -> LockState {
         self.last = (self.script)(self.passed);
         self.last.clone()
     }
 
     fn who(&mut self) -> Held {
-        match self.lock() {
+        match self.lock_state() {
             LockState::Free => Held::Free,
             LockState::Held(Some(h)) if self.daemons.contains(&h.pid) => Held::Daemon(h.pid),
             LockState::Held(Some(h)) => Held::Other(h.pid),

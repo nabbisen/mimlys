@@ -3,12 +3,13 @@
 //! FULL, foreign keys, a busy timeout of LIM-O3, forward-only migrations,
 //! and a refusal of a newer schema.
 
+use mimlys_core::guard::Guarded;
 use mimlys_core::spi::PersistenceError;
 use rusqlite::Connection;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// The schema version this runtime writes and understands.
@@ -43,6 +44,9 @@ const MIGRATIONS: [(u32, &str); 4] = [
 /// The SQLite store. One per data directory; holds the runtime lock for its lifetime, or until it
 /// is [released](Store::release_the_lock).
 pub struct Store {
+    /// Lock: recovered, through [`connection`]. Each write is one transaction, and a panic's
+    /// unwinding rolls it back, so the connection holds no half of a write; one that still has
+    /// a transaction open ends the process.
     pub(crate) conn: Mutex<Connection>,
     pub(crate) data_dir: PathBuf,
     lock: File,
@@ -147,7 +151,7 @@ impl Drop for Store {
     /// held without a record for that time. A store that was released did all of it then: what
     /// is there now is another's.
     fn drop(&mut self) {
-        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let conn = self.conn.recovered();
         if self.give_up(conn).is_err() && !self.released.load(Ordering::SeqCst) {
             // No database could be put in its place: the record still goes, as the lock does.
             let _ = fs::remove_file(self.data_dir.join(HOLDER_FILE));
@@ -185,7 +189,7 @@ impl Store {
     /// now, so that no transaction is cut. A second call does nothing.
     pub fn release_the_lock(&self) -> Result<(), PersistenceError> {
         // Held for all of it: nothing uses the database between its close and the lock's release.
-        let conn = self.conn.lock().map_err(|_| poisoned())?;
+        let conn = connection(&self.conn);
         self.give_up(conn)
     }
 
@@ -209,7 +213,7 @@ impl Store {
 
     /// The journal mode and synchronous setting in force, for tests and `status`.
     pub fn pragmas(&self) -> Result<(String, i64), PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| poisoned())?;
+        let conn = connection(&self.conn);
         let journal: String = conn
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
             .map_err(storage("pragma"))?;
@@ -224,13 +228,13 @@ impl Store {
         &self,
         f: impl FnOnce(&mut Connection) -> R,
     ) -> Result<R, PersistenceError> {
-        let mut conn = self.conn.lock().map_err(|_| poisoned())?;
+        let mut conn = connection(&self.conn);
         Ok(f(&mut conn))
     }
 
     /// The schema version stored in the database.
     pub fn schema_version(&self) -> Result<u32, PersistenceError> {
-        let conn = self.conn.lock().map_err(|_| poisoned())?;
+        let conn = connection(&self.conn);
         read_version(&conn)
     }
 }
@@ -351,10 +355,15 @@ pub(crate) fn io(detail: &'static str) -> impl Fn(std::io::Error) -> Persistence
     }
 }
 
-pub(crate) fn poisoned() -> PersistenceError {
-    PersistenceError::Storage {
-        detail: "connection_poisoned".into(),
-    }
+/// The store's connection, for one use (the panic rule: RFC 020, Amendment 1; external design
+/// §20.1). **A poisoned lock is recovered**, because each write is one transaction that a
+/// panic's unwinding rolls back (`rusqlite::Transaction` rolls back when it is dropped), so
+/// that no half of a write is left in the database. **A recovered connection with a transaction
+/// still open ends the process** (`is_autocommit()` is false): that is a state this rule does
+/// not know how to leave, and nothing is used again that it may have changed.
+#[track_caller]
+pub(crate) fn connection(conn: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    conn.recovered_if(|connection| connection.is_autocommit())
 }
 
 /// What a test looks at as a store's database has closed and nothing else of its end is done.

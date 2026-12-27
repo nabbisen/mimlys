@@ -5,6 +5,7 @@
 
 use super::guards::{Captured, Interrupt, InterruptReason};
 use bytes::Bytes;
+use mimlys_core::guard::Guarded;
 use mimlys_core::limits::LIM_S6_CLOCK_GRANULARITY_MS;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -37,7 +38,7 @@ impl BoundedOutput {
 
     /// The bytes captured so far (at most the capacity).
     pub fn contents(&self) -> Vec<u8> {
-        self.captured.bytes.lock().expect("capture lock").clone()
+        self.captured.bytes.recovered().clone()
     }
 
     /// Whether the program wrote more than the capture holds: a stream of exactly its bound is
@@ -47,7 +48,7 @@ impl BoundedOutput {
     }
 
     fn push(&self, bytes: &[u8]) -> Result<(), ()> {
-        let mut buf = self.captured.bytes.lock().expect("capture lock");
+        let mut buf = self.captured.bytes.recovered();
         let room = self.capacity.saturating_sub(buf.len());
         if bytes.len() > room {
             buf.extend_from_slice(&bytes[..room]);
@@ -96,7 +97,7 @@ impl OutputStream for BoundedOutput {
     }
 
     fn check_write(&mut self) -> Result<usize, StreamError> {
-        let used = self.captured.bytes.lock().expect("capture lock").len();
+        let used = self.captured.bytes.recovered().len();
         // Never report "closed": a write past the limit must trap, not fail quietly.
         Ok(self.capacity.saturating_sub(used).max(1))
     }

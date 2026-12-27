@@ -26,7 +26,7 @@ pub(super) trait Looks {
     /// The time now.
     fn now(&mut self) -> Instant;
     /// Whether the store's lock is held.
-    fn lock(&mut self) -> LockState;
+    fn lock_state(&mut self) -> LockState;
     /// Whose the store's lock is.
     fn who(&mut self) -> Held;
     /// Stops a daemon that serves the data directory now and that this command has not stopped,
@@ -68,7 +68,7 @@ pub(super) fn first_holder(looks: &mut impl Looks, until: Instant) -> Held {
 pub(super) fn until_free(looks: &mut impl Looks, until: Instant) -> Result<(), StillHeld> {
     let mut free_since = None;
     loop {
-        let state = looks.lock();
+        let state = looks.lock_state();
         if state == LockState::Free {
             let now = looks.now();
             if now.duration_since(*free_since.get_or_insert(now)) >= SETTLE {

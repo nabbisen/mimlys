@@ -21,6 +21,7 @@ use crate::clock::Instant;
 use crate::decision::DECISION_SCHEMA_VERSION;
 use crate::event::{Actor, Event};
 use crate::grant::GrantSet;
+use crate::guard::Guarded;
 use crate::hooks::{PolicyHooks, TaskView};
 use crate::ids::{
     ActionId, ApprovalId, BlobId, ExecutionId, ObservationId, QuestionId, StepId, TaskId,
@@ -458,7 +459,7 @@ impl Runtime {
             tools.refresh_pins(&task.versions.tool_imports, &interruption)
         })?;
         self.record_provider_events(tools)?;
-        let mut unpinned = self.unpinned.lock().expect("unpinned lock");
+        let mut unpinned = self.unpinned.ending();
         let set = unpinned.entry(task.task_id).or_default();
         for tool in changed {
             if set.insert(tool.clone()) {
@@ -640,7 +641,7 @@ impl Runtime {
             // The prefix is measured over the request as sent: the `tools`
             // array included in the `tool_calls` transport (REQ-CTX-010).
             let sent = crate::context::prefix_view(&assembled.messages, &offer.functions);
-            let mut last = self.last_requests.lock().expect("last requests lock");
+            let mut last = self.last_requests.recovered();
             if let Some(previous) = last.get(&task.task_id) {
                 measures.context.prefix_chars =
                     crate::context::common_prefix_chars(previous, &sent) as u64;
@@ -1670,12 +1671,7 @@ impl Runtime {
                 }
                 WaitChange::Unadmitted { reason } => {
                     // Once while it lasts: a task of fifty executions says it once.
-                    if !self
-                        .unadmitted
-                        .lock()
-                        .expect("unadmitted lock")
-                        .insert(task_id)
-                    {
+                    if !self.unadmitted.recovered().insert(task_id) {
                         return Ok(());
                     }
                     let reason = bounded_message(&reason, Some(&self.redactor));
@@ -1711,10 +1707,7 @@ impl Runtime {
         Ok(match outcome {
             crate::spi::AdmissionOutcome::Admitted { held, .. } => {
                 if held.is_some() {
-                    self.unadmitted
-                        .lock()
-                        .expect("unadmitted lock")
-                        .remove(&task_id);
+                    self.unadmitted.recovered().remove(&task_id);
                 }
                 Admit::Go(held)
             }
@@ -1761,12 +1754,7 @@ impl Runtime {
                     "the model request has the engine's gate"
                 ),
                 WaitChange::Unadmitted { reason } => {
-                    if self
-                        .unadmitted
-                        .lock()
-                        .expect("unadmitted lock")
-                        .insert(task_id)
-                    {
+                    if self.unadmitted.recovered().insert(task_id) {
                         let reason = bounded_message(
                             &format!("engine gate: {reason}"),
                             Some(&self.redactor),
@@ -1805,10 +1793,7 @@ impl Runtime {
             {
                 crate::spi::AdmissionOutcome::Admitted { held, waited_ms } => {
                     if held.is_some() {
-                        self.unadmitted
-                            .lock()
-                            .expect("unadmitted lock")
-                            .remove(&task_id);
+                        self.unadmitted.recovered().remove(&task_id);
                     }
                     EngineGate::Entered { held, waited_ms }
                 }

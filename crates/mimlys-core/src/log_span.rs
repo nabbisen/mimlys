@@ -15,6 +15,7 @@
 //! several, where a line cannot be told apart). A line that the process wrote
 //! during a call but that the reader reads after the call ended has no ids.
 
+use crate::guard::Guarded;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::Span;
@@ -22,6 +23,7 @@ use tracing::Span;
 /// The calls in flight on one process and their spans. Cloning shares them.
 #[derive(Clone, Debug, Default)]
 pub struct ReaderSpan {
+    /// Lock: recovered. A push.
     calls: Arc<Mutex<Vec<(u64, Span)>>>,
     next: Arc<AtomicU64>,
 }
@@ -36,7 +38,7 @@ impl ReaderSpan {
     /// is running this call) as a call in flight until the guard drops.
     pub fn begin(&self) -> ReaderSpanGuard {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.lock().push((id, Span::current()));
+        self.in_flight().push((id, Span::current()));
         ReaderSpanGuard {
             id,
             owner: self.clone(),
@@ -45,14 +47,14 @@ impl ReaderSpan {
 
     /// The span to write a line in now: that of the one call in flight, else none.
     pub fn current(&self) -> Span {
-        match self.lock().as_slice() {
+        match self.in_flight().as_slice() {
             [(_, span)] => span.clone(),
             _ => Span::none(),
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(u64, Span)>> {
-        self.calls.lock().unwrap_or_else(|e| e.into_inner())
+    fn in_flight(&self) -> std::sync::MutexGuard<'_, Vec<(u64, Span)>> {
+        self.calls.recovered()
     }
 }
 
@@ -65,7 +67,7 @@ pub struct ReaderSpanGuard {
 
 impl Drop for ReaderSpanGuard {
     fn drop(&mut self) {
-        self.owner.lock().retain(|(id, _)| *id != self.id);
+        self.owner.in_flight().retain(|(id, _)| *id != self.id);
     }
 }
 

@@ -237,15 +237,15 @@ pub struct Seam {
 /// tests read to show that none ran for a worker whose verification failed, or
 /// that one did for another.
 #[cfg(target_os = "macos")]
+/// Lock: recovered. A counter per marker, changed by one increment.
 static SWEEPS_RUN: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// The sweeps from outside this process has run for the worker of `marker`.
 #[cfg(target_os = "macos")]
 pub fn sweeps_run(marker: &str) -> usize {
-    SWEEPS_RUN
-        .lock()
-        .map_or(0, |m| m.get(marker).copied().unwrap_or(0))
+    use mimlys_core::guard::Guarded;
+    SWEEPS_RUN.recovered().get(marker).copied().unwrap_or(0)
 }
 
 /// `sandbox_check`, resolved.
@@ -296,9 +296,8 @@ impl Outside {
     /// The sweep: every member of the worker whose profile names `marker`,
     /// signalled through the guard, until none is left or `grace` passes.
     pub fn sweep(&self, marker: &str, grace: Duration) -> OutsideReport {
-        if let Ok(mut runs) = SWEEPS_RUN.lock() {
-            *runs.entry(marker.to_owned()).or_default() += 1;
-        }
+        use mimlys_core::guard::Guarded;
+        *SWEEPS_RUN.recovered().entry(marker.to_owned()).or_default() += 1;
         sweep_outside_with(
             grace,
             || self.candidates(marker),

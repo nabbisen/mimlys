@@ -11,6 +11,7 @@
 
 use crate::sandbox::{Interrupt, InterruptReason};
 use mimlys_core::action::{ExecutionMetrics, HostFaultDetail, Termination};
+use mimlys_core::guard::Guarded;
 use mimlys_core::host_tool::HostToolDeclaration;
 use mimlys_core::limits::LIM_H4_HOST_OUTPUT_BYTES;
 #[cfg(target_os = "macos")]
@@ -589,6 +590,7 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 /// A stream captured on its own thread to the bound, draining past it.
 struct Capture {
     handle: Option<std::thread::JoinHandle<()>>,
+    /// Lock: recovered. The lock is local to one execution; a wrong total at worst changes that execution's "cut" notice.
     buffer: Arc<Mutex<(Vec<u8>, u64)>>,
     stream: Stream,
 }
@@ -603,7 +605,7 @@ fn capture<R: Read + Send + 'static>(reader: Option<R>, stream: Stream) -> Captu
                 match reader.read(&mut chunk) {
                     Ok(0) | Err(_) => return,
                     Ok(n) => {
-                        let mut b = buffer.lock().expect("capture");
+                        let mut b = buffer.recovered();
                         b.1 += n as u64;
                         let room = LIM_H4_HOST_OUTPUT_BYTES.saturating_sub(b.0.len());
                         b.0.extend_from_slice(&chunk[..n.min(room)]);
@@ -635,7 +637,7 @@ impl Capture {
                 let _ = h.join();
             }
         }
-        let (bytes, total) = std::mem::take(&mut *self.buffer.lock().expect("capture"));
+        let (bytes, total) = std::mem::take(&mut *self.buffer.recovered());
         // The tool printed more than the capture holds: the notice says what was kept.
         let notice = (total as usize > bytes.len()).then_some(Notice::OutputTruncated {
             stream: self.stream,

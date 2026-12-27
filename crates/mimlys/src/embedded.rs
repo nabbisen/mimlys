@@ -11,9 +11,10 @@
 use crate::client::{ConnectionBroken, Transport};
 use mimlys_core::api::{Envelope, Notice, Response};
 use mimlys_core::driver::{Driver, Turn};
+use mimlys_core::guard::Guarded;
 use mimlys_core::ids::TaskId;
 use mimlys_core::runtime::{Runtime, RuntimeError};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -26,12 +27,14 @@ pub struct InProcess {
     /// A follower is told that something changed.
     changed: Arc<Notify>,
     /// The driver's loop, once started (at the first request that gives it work).
+    /// Lock: recovered. One assignment or take.
     task: Mutex<Option<JoinHandle<()>>>,
     /// One creation or resumption at a time. A daemon takes requests on a thread of each
     /// connection: two creations at once would both find the line free and both start (LIM-X1 then
     /// refuses the second with `conflict`, though it should wait in line), and would write the
     /// same snapshot objects at the same moment. Held only for the request itself, which does not
     /// wait for a step, so that no stop request is held behind it (handoff 014d).
+    /// Lock: recovered. No data to be half-changed.
     starting: Mutex<()>,
     me: Weak<InProcess>,
 }
@@ -85,7 +88,7 @@ impl InProcess {
     /// Starts the driver's loop on the executor of the process, once. Outside an executor there
     /// is no loop to start: nothing runs steps, which is what a command without one means.
     fn ensure_driving(&self) {
-        let mut task = self.task.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut task = self.task.recovered();
         if task.is_some() {
             return;
         }
@@ -171,7 +174,7 @@ impl Transport for InProcess {
         crate::follow::hold_request(name, crate::follow::HeldAt::Before);
         let _one_at_a_time = self
             .takes_a_place(&envelope.request)
-            .then(|| self.starting.lock().unwrap_or_else(PoisonError::into_inner));
+            .then(|| self.starting.recovered());
         let response = self.driver.handle_noticing(envelope, notice);
         crate::follow::hold_request(name, crate::follow::HeldAt::After);
         // The request may have made a task `running`, or ended the wait of a task.
@@ -195,11 +198,6 @@ impl Transport for InProcess {
         Arc::clone(&self.changed)
     }
 
-    fn ended_driver(&self) -> Option<JoinHandle<()>> {
-        let mut task = self.task.lock().unwrap_or_else(PoisonError::into_inner);
-        task.take_if(|t| t.is_finished())
-    }
-
     fn failure(&self, task_id: TaskId) -> Option<RuntimeError> {
         self.driver.failure(task_id)
     }
@@ -207,12 +205,7 @@ impl Transport for InProcess {
 
 impl Drop for InProcess {
     fn drop(&mut self) {
-        if let Some(task) = self
-            .task
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+        if let Some(task) = self.task.recovered().take() {
             task.abort();
         }
     }

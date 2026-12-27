@@ -29,6 +29,7 @@ use crate::registry::{Bounds, DaemonEntry, Handle, Registry};
 use mimlys_core::api::{Envelope, Outcome, Response};
 use mimlys_core::clock::{Clock, SystemClock};
 use mimlys_core::event::{DaemonRefusalReason, Event};
+use mimlys_core::guard::{Guarded, Waiting};
 use mimlys_core::ids::{RequestId, SystemIds, TaskId};
 use mimlys_core::limits::{LIM_O1_STOP_MS, LIM_O14_DAEMON_CONNECT_MS, LIM_O24_DAEMON_STOP_MS};
 use mimlys_core::runtime::{RuntimeError, Session};
@@ -39,7 +40,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// The reason `daemon.refused` records for a peer of the daemon's own tree (§17.1).
@@ -95,6 +96,7 @@ pub struct Served {
     /// The requests being handled now, which the daemon answers before it gives the store up.
     in_flight: InFlight,
     stopping: AtomicBool,
+    /// Lock: recovered. One assignment.
     last_activity: Mutex<Instant>,
     /// Counts what the driver's host said changed; each subscriber waits for it to move.
     seen: (Mutex<u64>, Condvar),
@@ -103,6 +105,7 @@ pub struct Served {
     stopped: Mutex<Option<StopReport>>,
     /// The stop handles of the probes that run now (`model probe` through the daemon): a stop of
     /// the daemon signals each, as a stop signal ends a probe of a command.
+    /// Lock: recovered. A push and a retain.
     probes: Mutex<Vec<Arc<Stop>>>,
     /// The answers to the last `toolchain` requests, for a request sent once more.
     toolchain_done: RememberedToolchain,
@@ -154,6 +157,7 @@ fn still_to_wait_for(
 /// then, another process would write beside it.
 #[derive(Default)]
 struct InFlight {
+    /// Lock: recovered. A counter.
     count: Mutex<usize>,
     none: Condvar,
 }
@@ -161,17 +165,16 @@ struct InFlight {
 impl InFlight {
     /// A request is being handled until the returned guard is dropped.
     fn begin(&self) -> Handling<'_> {
-        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        *self.count.recovered() += 1;
         Handling(self)
     }
 
     /// Waits until no request is being handled, at most `within`; says whether none is.
     fn wait_for_none(&self, within: Duration) -> bool {
-        let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = self.count.recovered();
         let (count, _) = self
             .none
-            .wait_timeout_while(count, within, |count| *count > 0)
-            .unwrap_or_else(PoisonError::into_inner);
+            .wait_timeout_while_recovered(count, within, |count| *count > 0);
         *count == 0
     }
 }
@@ -181,7 +184,7 @@ struct Handling<'a>(&'a InFlight);
 
 impl Drop for Handling<'_> {
     fn drop(&mut self) {
-        let mut count = self.0.count.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut count = self.0.count.recovered();
         *count -= 1;
         if *count == 0 {
             self.0.none.notify_all();
@@ -194,6 +197,8 @@ impl Drop for Handling<'_> {
 /// answer back, and a permission is never written twice nor a revoke answered "held nothing"
 /// for a directory it has just freed. Only successes are kept: a request that failed took no
 /// effect that the repeat would have to answer for.
+/// Lock: recovered. One push or one pop of an answer; a remembered answer lost is a repeat that
+/// is answered by doing the request again, as for a request never seen.
 #[derive(Default)]
 struct RememberedToolchain(Mutex<VecDeque<(RequestId, wire::ToolchainAnswer)>>);
 
@@ -209,7 +214,7 @@ impl RememberedToolchain {
         id: RequestId,
         run: impl FnOnce() -> Result<wire::ToolchainAnswer, ToolchainFailure>,
     ) -> Result<wire::ToolchainAnswer, ToolchainFailure> {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.0.recovered();
         if let Some((_, answer)) = kept.iter().find(|(kept_id, _)| *kept_id == id) {
             return Ok(answer.clone());
         }
@@ -246,18 +251,14 @@ fn toolchain_failure(error: &AppError) -> ToolchainFailure {
 /// The connections that are open, by the pid of the peer's process: a client **process** is what
 /// `daemon status` counts (a follower holds one connection for as long as it follows, each request
 /// its own for a moment, so the connections alone say little of how many terminals there are).
+/// Lock: recovered. A counter per pid, changed by one increment or one decrement.
 #[derive(Default)]
 struct Connections(Mutex<BTreeMap<Option<u32>, u32>>);
 
 impl Connections {
     /// A connection of the process `pid` is open until the returned guard is dropped.
     fn open(&self, pid: Option<u32>) -> OpenConnection<'_> {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(pid)
-            .or_insert(0) += 1;
+        *self.0.recovered().entry(pid).or_insert(0) += 1;
         OpenConnection { of: self, pid }
     }
 
@@ -267,7 +268,7 @@ impl Connections {
     /// by a daemon that is about to end for having nothing to do** (external design §19.5, "A
     /// daemon met while it ends").
     fn end_if_none(&self, ending: &AtomicBool, quiet: impl FnOnce() -> bool) -> bool {
-        let open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = self.0.recovered();
         let end = open.is_empty() && quiet();
         if end {
             ending.store(true, Ordering::SeqCst);
@@ -277,7 +278,7 @@ impl Connections {
 
     /// How many processes hold a connection, and how many connections they hold.
     fn counts(&self) -> (u32, u32) {
-        let open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let open = self.0.recovered();
         (
             u32::try_from(open.len()).unwrap_or(u32::MAX),
             open.values().sum(),
@@ -293,7 +294,7 @@ struct OpenConnection<'a> {
 
 impl Drop for OpenConnection<'_> {
     fn drop(&mut self) {
-        let mut open = self.of.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut open = self.of.0.recovered();
         if let Some(count) = open.get_mut(&self.pid) {
             *count -= 1;
             if *count == 0 {
@@ -305,18 +306,12 @@ impl Drop for OpenConnection<'_> {
 
 impl Served {
     fn touch(&self) {
-        *self
-            .last_activity
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        *self.last_activity.recovered() = Instant::now();
     }
 
     /// Whether the answer to a request of this name is the one the seam cuts (once).
     fn cut_answer_of(&self, name: &str) -> bool {
-        let mut cut = self
-            .cut_answer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut cut = self.cut_answer.recovered();
         if cut.as_deref() == Some(name) {
             *cut = None;
             return true;
@@ -674,13 +669,13 @@ impl Served {
     /// goes (a write fails) or the daemon stops.
     fn subscription(&self, stream: &mut plat::Stream) -> Result<(), FrameError> {
         let (lock, changed) = &self.seen;
-        let mut seen = *lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = *lock.recovered();
         loop {
             let moved = {
-                let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-                let (guard, _) = changed
-                    .wait_timeout_while(guard, SUBSCRIPTION_BEAT, |now| *now == seen)
-                    .unwrap_or_else(PoisonError::into_inner);
+                let guard = lock.recovered();
+                let (guard, _) =
+                    changed
+                        .wait_timeout_while_recovered(guard, SUBSCRIPTION_BEAT, |now| *now == seen);
                 let now = *guard;
                 let moved = now != seen;
                 seen = now;
@@ -780,11 +775,7 @@ impl Served {
         let grace = Duration::from_millis(LIM_O1_STOP_MS.unsigned_abs());
         let mut signalled = 0;
         loop {
-            let running = self
-                .probes
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
+            let running = self.probes.recovered().clone();
             if running.is_empty() || begun.elapsed() >= cap {
                 return;
             }
@@ -811,7 +802,7 @@ impl Served {
     /// not depend on when its step failed: one that failed before the stop is left out of the pause
     /// requests, and one that fails while the stop waits is left out of the wait.
     fn stop(&self) -> StopReport {
-        let mut done = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut done = self.stopped.recovered();
         if let Some(answer) = done.as_ref() {
             return answer.clone();
         }
@@ -986,10 +977,7 @@ impl Served {
             Err(e) => return Ok(failed(e)),
         };
         let stop = Stop::new();
-        self.probes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Arc::clone(&stop));
+        self.probes.recovered().push(Arc::clone(&stop));
         // What the client says on this connection while the probe runs: a stop request, or its end.
         let watcher = stream.try_clone().map(|mut reader| {
             let stop = Arc::clone(&stop);
@@ -1015,10 +1003,7 @@ impl Served {
             clock,
             Some(self.runtime.stepless()),
         ));
-        self.probes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|s| !Arc::ptr_eq(s, &stop));
+        self.probes.recovered().retain(|s| !Arc::ptr_eq(s, &stop));
         self.touch();
         // The watcher ends when the connection does (the caller shuts it down after the answer).
         drop(watcher);
@@ -1059,7 +1044,7 @@ impl Served {
             );
         }
         let ends = matches!(request, wire::ToolchainRequest::RevokeAll)
-            && self.app.container.lock().is_ok_and(|c| c.is_some());
+            && self.app.container.ending().is_some();
         let stopped = ends.then(|| {
             let report = self.stop();
             wire::DaemonStopped {
@@ -1282,6 +1267,29 @@ fn register(run_dir: &Path, data_dir: &Path, socket: &Path) -> Result<Handle, St
     })
 }
 
+/// What the daemon does when the process ends after a defect of mimlys (RFC 020, Amendment 1;
+/// external design §20.1), before its lines go to standard error: **the socket is removed first**
+/// (a client then finds no daemon, as for a daemon that ended; a pipe goes with the process on
+/// Windows), and the panic's line and the second line are appended to the log, which standard
+/// error does not reach (a daemon's is detached). The step takes no lock of the daemon's: the
+/// log is opened again for the append, and a lock that another thread holds cannot hold it up.
+fn end_after_a_defect_removes(socket: &Path, data_dir: &Path) {
+    let socket = socket.to_owned();
+    let log = super::log::log_path(data_dir);
+    mimlys_exec::panic_hook::set_at_end(move |lines| {
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&socket);
+        #[cfg(not(unix))]
+        let _ = &socket;
+        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&log) {
+            use std::io::Write;
+            for line in lines {
+                let _ = writeln!(file, "{line}");
+            }
+        }
+    });
+}
+
 /// Runs the daemon until it is stopped: opens nothing itself (the app holds the store's lock,
 /// [`open_the_store`]), binds the socket, records itself in the registry if it has not yet,
 /// serves, and ends by `stop`, by its idle time, or by a stop signal, each of which pauses what
@@ -1307,6 +1315,7 @@ pub async fn serve(
         fault: Fault::Internal,
     })?;
     let (listener, path) = bind(&run_dir, &data_dir)?;
+    end_after_a_defect_removes(&path, &data_dir);
     let started_at = SystemClock.now();
     let registered = match record {
         Some(record) => record,
@@ -1367,7 +1376,7 @@ pub async fn serve(
             loop {
                 changes.notified().await;
                 let (lock, changed) = &served.seen;
-                *lock.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+                *lock.recovered() += 1;
                 changed.notify_all();
             }
         });
@@ -1381,14 +1390,7 @@ pub async fn serve(
             // the state a reader (and a test) waits for, rather than a time chosen to be long
             // enough (handoff 014d, item 0).
             let mut said_busy = false;
-            let quiet = |served: &Served| {
-                served
-                    .last_activity
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .elapsed()
-                    >= idle
-            };
+            let quiet = |served: &Served| served.last_activity.recovered().elapsed() >= idle;
             loop {
                 tokio::time::sleep(tick).await;
                 mimlys_core::debug_seam::panic_at("daemon_idle_watch");
@@ -1716,16 +1718,18 @@ fn start_connection(served: &Arc<Served>, stream: plat::Stream, peer: Peer) {
         .spawn(move || {
             let _inside = executor.enter();
             let mut stream = stream;
-            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                served.connection(&mut stream, peer)
-            }));
+            let ended = mimlys_core::guard::contain(|| served.connection(&mut stream, peer));
             match ended {
                 Ok(Err(e)) => {
                     tracing::debug!(pid = ?peer.pid, "connection ended: {e}");
                 }
                 Ok(Ok(())) => {}
-                Err(_) => {
-                    tracing::error!(pid = ?peer.pid, "a request panicked; its connection was closed");
+                Err(panicked) => {
+                    tracing::error!(
+                        pid = ?peer.pid,
+                        panic_message = %mimlys_core::panic_text::bounded_message(&panicked.message, None),
+                        "a request panicked; its connection was closed"
+                    );
                 }
             }
         });

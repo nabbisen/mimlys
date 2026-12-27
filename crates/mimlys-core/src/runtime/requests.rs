@@ -14,10 +14,11 @@
 //! sent it again while the first was still handled) are made to take turns ([`InFlight`]), so
 //! that the second finds what the first recorded.
 
+use crate::guard::{Guarded, Waiting};
 use crate::ids::RequestId;
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 thread_local! {
     static CURRENT: RefCell<Option<RequestId>> = const { RefCell::new(None) };
@@ -53,6 +54,7 @@ pub(super) fn current() -> Option<RequestId> {
 /// The ids of the requests being handled now.
 #[derive(Default)]
 pub(super) struct InFlight {
+    /// Lock: recovered. One insert or remove.
     ids: Mutex<HashSet<RequestId>>,
     done: Condvar,
 }
@@ -65,15 +67,15 @@ pub(super) struct Turn<'a> {
 }
 
 impl InFlight {
-    fn lock(&self) -> MutexGuard<'_, HashSet<RequestId>> {
-        self.ids.lock().unwrap_or_else(PoisonError::into_inner)
+    fn taken(&self) -> MutexGuard<'_, HashSet<RequestId>> {
+        self.ids.recovered()
     }
 
     /// Waits until no other request of this id is being handled, and takes the id.
     pub(super) fn enter(&self, id: RequestId) -> Turn<'_> {
-        let mut ids = self.lock();
+        let mut ids = self.taken();
         while ids.contains(&id) {
-            ids = self.done.wait(ids).unwrap_or_else(PoisonError::into_inner);
+            ids = self.done.wait_recovered(ids);
         }
         ids.insert(id);
         Turn {
@@ -85,13 +87,13 @@ impl InFlight {
     /// How many ids are held (tests).
     #[cfg(test)]
     pub(super) fn held(&self) -> usize {
-        self.lock().len()
+        self.taken().len()
     }
 }
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        self.in_flight.lock().remove(&self.id);
+        self.in_flight.taken().remove(&self.id);
         self.in_flight.done.notify_all();
     }
 }

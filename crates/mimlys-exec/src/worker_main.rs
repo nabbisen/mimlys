@@ -15,6 +15,7 @@ use crate::sandbox::{
 };
 use mimlys_core::action::{HostFaultDetail, Termination};
 use mimlys_core::confine::Clause;
+use mimlys_core::guard::Guarded;
 use mimlys_core::limits::LIM_S5_MODULE_BYTES;
 use mimlys_core::observation::Notice;
 use mimlys_core::path::WorkspacePath;
@@ -485,6 +486,8 @@ fn serve(state: State) {
             }
         }
     });
+    // Lock: recovered. It only orders the writers of one frame at a time; it holds no data of
+    // its own beyond the stream.
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
     let mut in_flight: Option<(mimlys_core::ids::ExecutionId, Interrupt)> = None;
     let mut shutting_down = false;
@@ -564,7 +567,7 @@ fn serve(state: State) {
                 let done_tx = tx.clone();
                 let state = Arc::clone(&state);
                 std::thread::spawn(move || {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let result = mimlys_core::guard::contain(|| {
                         execute(
                             &state,
                             execution_id,
@@ -576,18 +579,22 @@ fn serve(state: State) {
                             replay,
                             &interrupt,
                         )
-                    }));
+                    });
                     let (termination, stdout_bytes, stderr_bytes, metrics, notices) = match result {
                         Ok(r) => r,
-                        Err(_) => (
-                            Termination::HostFault {
-                                detail: HostFaultDetail::Unavailable,
-                            },
-                            Vec::new(),
-                            Vec::new(),
-                            Default::default(),
-                            vec![],
-                        ),
+                        Err(panicked) => {
+                            // The containment is silent for the panic hook: the worker says it.
+                            crate::panic_hook::report_contained("mimlys-worker", &panicked.message);
+                            (
+                                Termination::HostFault {
+                                    detail: HostFaultDetail::Unavailable,
+                                },
+                                Vec::new(),
+                                Vec::new(),
+                                Default::default(),
+                                vec![],
+                            )
+                        }
                     };
                     let mut payload = serde_json::json!({ "termination": serde_json::to_value(&termination).ok().and_then(|v| v.get("termination").cloned()).unwrap_or_default() });
                     if let Termination::Exited { exit_code } = &termination {
@@ -619,7 +626,7 @@ fn serve(state: State) {
 }
 
 fn send(stdout: &Arc<Mutex<std::io::Stdout>>, response: &Response, limit: usize) {
-    let mut out = stdout.lock().expect("stdout");
+    let mut out = stdout.recovered();
     if let Err(e) = write_frame(&mut *out, response, limit) {
         eprintln!("worker: cannot write a frame: {e}");
         std::process::exit(2);

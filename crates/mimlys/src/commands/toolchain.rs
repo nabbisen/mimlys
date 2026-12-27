@@ -10,6 +10,7 @@ use crate::daemon::wire::{ToolchainAnswer, ToolchainRequest};
 use crate::messages;
 use crate::output::Output;
 use crate::prompt::Interaction;
+use mimlys_core::guard::Guarded;
 use std::path::Path;
 
 /// Prints the read set and each declared tool's paths; on Windows, whether
@@ -75,7 +76,7 @@ fn ask(app: &App, request: ToolchainRequest) -> Result<ToolchainAnswer, AppError
 /// so that a task that starts after this sees the permission.
 pub fn apply(app: &App, request: &ToolchainRequest) -> Result<ToolchainAnswer, AppError> {
     let answer = {
-        let mut guard = app.container.lock().expect("container");
+        let mut guard = app.container.ending();
         let Some(container) = guard.as_mut() else {
             return Ok(ToolchainAnswer::NotNeeded);
         };
@@ -107,11 +108,7 @@ pub fn apply(app: &App, request: &ToolchainRequest) -> Result<ToolchainAnswer, A
 
 /// The container's profile, or `None` where this platform needs none.
 fn profile_of(app: &App) -> Option<String> {
-    app.container
-        .lock()
-        .expect("container")
-        .as_ref()
-        .map(|c| c.profile.clone())
+    app.container.ending().as_ref().map(|c| c.profile.clone())
 }
 
 /// REQ-CONF-011: the same refusal as a declaration's `read_paths`; an entry for the container
@@ -187,7 +184,7 @@ pub fn revoke(
     out: &Output,
 ) -> Result<(), AppError> {
     let dir = {
-        let guard = app.container.lock().expect("container");
+        let guard = app.container.ending();
         let Some(container) = guard.as_ref() else {
             out.line(messages::TOOLCHAIN_NOTHING_TO_APPLY);
             out.value(&serde_json::json!({"applied": false, "reason": "not_needed"}));
@@ -245,7 +242,7 @@ pub fn revoke_all(
     out: &Output,
 ) -> Result<(), AppError> {
     let (profile, plan, task_entries) = {
-        let guard = app.container.lock().expect("container");
+        let guard = app.container.ending();
         let Some(container) = guard.as_ref() else {
             out.line(messages::TOOLCHAIN_REVOKE_ALL_NOTHING);
             out.value(&crate::toolchain::Outcome::default().to_json());
