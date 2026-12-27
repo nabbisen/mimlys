@@ -1,6 +1,6 @@
 # Handoff 020b: one rule for a panic, and the two paths no test shows
 
-**Status (2026-12-27):** Parts 1 to 3 reviewed (#344); 020b-2 open (below).
+**Status (2026-12-28):** Parts 1 to 3 reviewed and landed (#344, `3f1e5bc`); 020b-2 reviewed and landed (#345, `f6f5b50`); 020b-3 open (below).
 **RFC.** 020, decisions 2 and 3.
 **Spec.**
 - REQ-SEC-011 and REQ-ENG-004, and external design §21: the containment of an adapter's panic, which stays as it is;
@@ -198,3 +198,46 @@ The four tests of `daemon_panic_today.rs` hold today's behaviour. This handoff t
 - **The thermal rule** (the review's note). A run under load uses a load that keeps the machine under 85 °C. Stop starting new runs once a reading reaches it.
 
 **Return:** `.git-exclude/review-requests/020b-2-the-panic-rule/README.md`. Its commit table is checked against `git log`.
+
+## After review: 020b-3 (the rule's last gaps)
+
+**Status:** open. 020b-2 is reviewed and landed (#345). The review is the architect's. What follows is all you need from it.
+
+**Why.** The panic rule holds on every platform. What is left are four gaps: two where the record says more than the code holds, two that a future change could slip through. Each is small. Close them before 1.0, so that the rule's claims are true as written.
+
+**Start from `main`'s tip.** One PR.
+
+1. **Every lock field says its class, and the check script holds it.**
+   - 16 production lock fields have no `Lock: recovered|ending. <why>` line:
+     - `client.rs:209` `next`;
+     - `follow.rs:239` `prompt`;
+     - `daemon/server.rs:102` `seen`, `:105` `stopped`, `:114` `cut_answer`;
+     - `mimlys-model/src/openai.rs:204-207` `transport`, `last_usage`, `last_text_chars`, `context_recheck`;
+     - `mimlys-mcp/src/server.rs:270` `last_start_failure`, `:272` `events`;
+     - `mimlys-exec/src/worker.rs:235` `probe_cache`, `:238` `require`, `:250` `restarts`, `:251` `facts`;
+     - `mimlys-core/src/driver.rs:80` `failures`.
+   - Their helper is already right: each is `recovered()`, and the architect read every use. Write the comment for each, saying in the table's words why its data cannot be left half-changed.
+   - **`stopped` needs the most care.** `stop()` holds it across the whole stop. A contained panic in the middle leaves `None`, and the next `stop` runs the stop again. Say why running it again is whole, or change the class if it is not.
+   - **Make the script hold it.** In production code, refuse a field whose type names `Mutex<` or `RwLock<` and has no `Lock: recovered.` or `Lock: ending.` line in its doc comment. A comment above a group of fields does not count: one line per field. Add fixtures for a field with the line, one without it, and a field in test code, plus a mutant that removes the check.
+   - Regenerate `locks-by-field` for the request; it should list 65 fields.
+2. **A panic in the payload's destructor is contained, as the comment says.**
+   - Today `guard::contain` drops the thread's mark before `Panicked::from_payload` drops the payload. A panic hook runs before unwinding begins, so the binaries' hook finds the thread unmarked and ends the process with 101. The architect reproduced that order in a standalone program.
+   - The unit test `a_panic_in_the_payloads_drop_is_stopped_too` passes only because no ending hook is installed in it.
+   - **Fix:** take the payload's text and drop the payload while the thread is still marked.
+   - **Test:** a child process with the binaries' hook installed (as `panic_hook/tests.rs` does), where `contain(|| panic_any(<a type whose Drop panics>))` returns `Err` and the process goes on. It fails on today's order: show that.
+3. **The check script refuses the other ways a `std` lock's poison is met:** `Mutex::try_lock` (`TryLockError::Poisoned`), `Mutex::get_mut` and `Mutex::into_inner`.
+   - There is no instance today.
+   - `std::fs::File::try_lock` and `try_lock_shared` are used in `registry.rs` and `reader.rs`, and they must still pass.
+   - `.get_mut()` and `.into_inner()` are common on other types. Choose what the script can hold without a type checker, for example `sync::TryLockError` and `TryLockError::Poisoned` refused, and `Mutex::get_mut`/`Mutex::into_inner` in a path refused. Say what it still cannot see.
+   - Fixtures for each verdict, plus a mutant per new check.
+4. **`daemon_served`'s two tests get a sleeper length each.** They share `1239` today, and in your run one cause failed both. Name each length after its test, or give a reason not to.
+
+**How to run (both from 020b-2's review):**
+- **The thermal rule.** Read the temperature in a command of its own, right before each run. Start only under 85 °C; at 85 °C or more, wait for 80 °C before starting. **Never pause or stop a test process that has started.** A watcher that pauses the process group breaks this rule: a paused run measures the pause. Add no load of your own.
+- **Start test runs with `setsid`, not `nohup`.** `nohup` makes the shell ignore SIGHUP, and the tests' own clients inherit that.
+
+**For the whole PR:**
+- Clippy on the three targets; `cargo fmt --check`; the check scripts, with `test-check-panic-rule.sh` and `--mutants`.
+- Full CI, with the skip lines at the baselines.
+
+**Return:** `.git-exclude/review-requests/020b-3-the-rules-last-gaps/README.md`. Its commit table is checked against `git log`.
