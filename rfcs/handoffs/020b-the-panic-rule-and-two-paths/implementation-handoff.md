@@ -1,6 +1,6 @@
 # Handoff 020b: one rule for a panic, and the two paths no test shows
 
-**Status (2026-12-26):** open.
+**Status (2026-12-27):** Parts 1 to 3 reviewed (#344); 020b-2 open (below).
 **RFC.** 020, decisions 2 and 3.
 **Spec.**
 - REQ-SEC-011 and REQ-ENG-004, and external design §21: the containment of an adapter's panic, which stays as it is;
@@ -121,3 +121,80 @@ Report each of the following. Stop after it: the architect reviews it, then writ
 - Part 1's report, item by item, with the tests that show today's behaviour, by name.
 - Parts 2 and 3, each with what changed, the tests by name, the mutations and their outputs, and the CI evidence.
 - End with the "still open" list: anything not done, and why.
+
+## After review: 020b-2 (the panic rule, delivered)
+
+The review of 2026-12-27 (`.git-exclude/reviewed/handoff-020b/README.md`) found #344 sound. The rule is decided:
+- **RFC 020 Amendment 1;**
+- **external design §20.1**, which is the specification here. Read it first.
+
+The four tests of `daemon_panic_today.rs` hold today's behaviour. This handoff turns them into the rule's tests.
+
+0. **The order.** #343 (020a-2) and #344 both start at `64b464c`. The one the architect lands first is on `main`. **Rebase the other on `main`'s tip and push it.** Once its CI is green the architect lands it, and re-runs any macOS job that got no runner. Then open 020b-2's PR from `main`'s tip.
+1. **The two lock helpers and the containment helper.**
+   - **Recovered:** takes a `std` lock and, if it is poisoned, clears the poison and returns the guard.
+   - **Ending:** takes a `std` lock and, if it is poisoned, ends the process as §20.1's last row says. It does so **even inside a containment.** A panic would be caught there, so the helper must end the process another way. Say how, and show it.
+   - **The `Condvar` waits** follow their lock's helper.
+   - **Containment:** the one way a panic is caught. It marks the thread as inside a containment: what `panic_text::inside_containment` reads, and what `runtime/contain.rs` does today. `worker_main.rs:567`, `daemon/server.rs:1716` and `download.rs:197` use it. Report what `client.rs:471` (`resume_unwind` of the embedded driver) becomes once the driver's panic ends the process at once: removed, or kept with its reason.
+   - **Every field of your table** (`evidence/31-part1-item2-locks.md`) is taken through its class's helper. Each recovered field has a comment saying why its data cannot be left half-changed, in your table's words.
+   - The five fields of the ending class: `line`, `slots`, `unpinned`, `container`, `early`.
+   - **The store's connection** is recovered. After recovery, `is_autocommit()` false ends the process. Today's `connection_poisoned` error goes; say what replaces each of its 23 sites.
+   - Where the helpers live, which crate depends on which, and `scripts/check-core-deps.sh` still passing: say so.
+2. **The hook ends the process** when the panicking thread is not inside a containment (`mimlys-exec/src/panic_hook.rs`, the binaries `mimlys` and `mimlys-worker`).
+   - **The second line,** after the panic's own line, says that mimlys ended after a defect of mimlys, and what to do. Embedded: the next command recovers the tasks; `mimlys task list` shows them. A daemon: `mimlys daemon start`, or any command. Read the words against §20.1. They are not covered, but they must be true.
+   - **A daemon removes its socket before it ends.** On Windows the pipe goes with the process: say so. In its log, the panic's line and the second line.
+   - **Exit code 101.**
+   - **Show that ending from inside the hook cannot hang** on a lock another thread holds (stderr, stdout, the log's writer). If `std::process::exit` can, say what you use instead and why. `unsafe` stays forbidden.
+   - **The worker:** a panic outside an execution's containment ends the worker, and the host already reads that as `host_fault{worker_died}` and restarts it (§20). Say that this holds.
+3. **The tests,** in `daemon_panic_rule.rs`, which replaces `daemon_panic_today.rs`. A file name that starts with `daemon_` keeps the served run away from it.
+   - **On the three platforms,** unless a part cannot run on one. Then the reason goes beside its `cfg`, as in the other files. Every run is bounded with `run_bounded`.
+   - **(a) A request that panics holding no lock:**
+     - its client gets an error (name it), never a hang;
+     - the daemon goes on, with the same process id;
+     - another client's `run` completes.
+   - **(b) A panic inside a write's transaction.** Add a seam place inside the body, after a first statement has written:
+     - the daemon goes on;
+     - what the statement wrote is not in the store;
+     - `integrity_check` is ok;
+     - another client's `run` completes.
+   - **(b2) A request that panics while holding a lock of the ending class.** Add a seam place in one of them, and say which:
+     - the daemon ends at that lock's next use, with its two lines in the log, and its socket is gone;
+     - a waiting client gets `unavailable`, `component: "daemon"`;
+     - the next `daemon start` recovers.
+   - **(c) The embedded step:**
+     - exit 101 and the two lines on stderr;
+     - the next command halts the task with `recovered`.
+   - **(d) The daemon's idle watch:**
+     - the daemon ends at once, with its two lines in the log, and its socket is gone;
+     - the next command says that no daemon runs, as for a daemon that ended.
+   - **(e) The hang met while probing.** A panic in a running task's own transaction, while a client follows the task (`store_lock#N` on a later transaction):
+     - the following client ends with `unavailable`, `component: "daemon"`, within its bound;
+     - the next start recovers the task.
+
+     If (e) is the same path as (b) once the connection is recovered, say so, and show what the follower sees.
+   - **(f) The abort of the served run** ("panic in a destructor during cleanup … aborting"):
+     - reproduce it on `main` before the change, and name the destructor;
+     - show that the rule removes it.
+   - **Mutations,** each with the test that kills it and its output:
+     - the recovered helper ending instead;
+     - the ending helper recovering instead;
+     - the hook not ending;
+     - the daemon not removing its socket;
+     - the connection's `is_autocommit()` check removed;
+     - one ending-class field moved to the recovered helper.
+4. **The check script** (`scripts/check-panic-rule.sh`, or a name you give it, run by the rules job). In production code (a file before its `#[cfg(test)]`, the test files apart) it refuses:
+   - a `.lock()`, `.read()`, `.write()` or `.wait(` on a `std::sync` type that does not go through the helpers;
+   - a `catch_unwind` outside the containment helper.
+
+   **Fixtures it must refuse,** each with its verdict, as the other check scripts do. A row on `repository-guards.md`.
+5. **The book and the records.**
+   - **The book:** if the page of errors or of the daemon says what happens when mimlys "crashes", read it against §20.1 and say what changed. The architect has written §20.1 and Amendment 1.
+   - **The CHANGELOG,** under `[Unreleased]` → "Changed": one line saying what a panic does now. It is behaviour that is not covered, but a user may meet it.
+6. **The rypsok step's minutes when its cache is warm,** from this PR's runs.
+
+**For the whole PR:**
+- Clippy on the three targets; `cargo fmt --check`; the check scripts.
+- Full CI, with the skip lines at the baselines, or each change explained by name.
+- **The thermal rule** (the review's note). A run under load uses a load that keeps the machine under 85 °C. Stop starting new runs once a reading reaches it.
+
+**Return:** `.git-exclude/review-requests/020b-2-the-panic-rule/README.md`. Its commit table is checked against `git log`.

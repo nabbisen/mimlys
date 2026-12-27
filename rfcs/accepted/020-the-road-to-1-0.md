@@ -1,6 +1,6 @@
 # RFC 020 — The road to 1.0
 
-**Status.** Accepted 2026-12-26, by the owner (the scope of 0.17, `.git-exclude/reviewed/scope-0.17/README.md`, "Authorized", read as its recommendation, option A of its §3: no 0.17.0; the work below ships as 1.0.0).
+**Status.** Accepted 2026-12-26, by the owner (the scope of 0.17, `.git-exclude/reviewed/scope-0.17/README.md`, "Authorized", read as its recommendation, option A of its §3: no 0.17.0; the work below ships as 1.0.0). Amendment 1 (2026-12-27) says how decision 2 applies, after the lead's reading.
 **Touches.** The dependencies of the six crates (`Cargo.toml`, `Cargo.lock`); the daemon's and the runtime's handling of a panic in one of their threads (`mimlys`, `mimlys-mcp`, `mimlys-exec`); tests (`daemon_model_notice` on Windows, the real rypsok on CI); external design §13 or §19.5 for the panic rule; the CHANGELOG.
 **Release.** 1.0.0, through a candidate `1.0.0-rc.1` that is walked. **No part that the contract's page covers changes** (0.16.0's promise: "1.0.0 follows with no change to any part that the contract's page covers").
 
@@ -108,3 +108,57 @@ The scope of 0.17 checked 0.16.0 as released (`41217b5`) and found:
 - **A second Verus proof:** it needs `mimlys-core` split in two. It fits in 1.x.
 - **Wasmtime 60:** due 2027-08, within its first year (RFC 019 Amendment 3).
 - **`cargo` in a Windows AppContainer:** no remedy exists.
+
+## Amendment 1 (2026-12-27, the panic rule, after the reading)
+
+**From.** Handoff 020b's Part 1, the lead's reading (review `.git-exclude/reviewed/handoff-020b/README.md`), run on Linux with a debug-only seam (`MIMLYS_DEBUG_PANIC_AT`). It found what decision 2 had not yet met:
+
+- **The daemon contains a panic of one request, on purpose** (`daemon/server.rs`): the connection closes and the daemon goes on serving.
+  - A request that held no lock leaves nothing, and the next client is served.
+- **A request that panicked while holding the store's lock leaves a daemon that can never write again until it ends.**
+  - Every later `run` fails with `internal`, "storage failure: connection_poisoned".
+  - The store itself is whole, and a restart works.
+- **A panic in a detached task of the daemon ends nothing and says nothing.**
+  - The idle watch dies, and the daemon never ends by idleness.
+  - The `changes` watcher and the signal listener are the same.
+  - Elsewhere, a detached reader's panic leaves its waiter waiting for ever: the worker's stdin reader, `mimlys-stdin`.
+- **While probing, a client following a task hung** after a panic in that task's own transaction, even after SIGTERM.
+- **Locks:** 111 sites panic again on a poisoned lock (`expect`), 59 use it as it is (`into_inner`), and 23 return an error.
+  - Of 61 fields, 56 guard data that cannot be left half-changed: one assignment, a counter, a cache that is rebuilt, one insert or remove.
+  - The store's connection is one more such field, because each write is one transaction.
+  - Five fields guard several values that move together: the driver's line, the step claims, the unpinned set with its event, the applied container, and the follower's early signals. Three of the five are used as they are today.
+
+**Decision 2, as amended.** The principle stands: state that a panic may have left half-changed is never used again. It is applied in four parts.
+
+1. **The containments stay.** Each one's state is its own:
+   - a model backend's or a tool provider's panic (`unavailable`, external design §21's adapters);
+   - one execution in the worker (`host_fault`);
+   - one daemon request (its connection closes, and the daemon goes on).
+
+   Every place that catches a panic does so through the one containment helper, which marks the thread as inside a containment.
+2. **Every lock of `std::sync` is taken through one of two helpers:**
+   - **recovered:** for data that cannot be left half-changed, with a comment beside the field that says why;
+   - **ending:** a poisoned lock ends the process, even inside a containment.
+
+   **The store's connection is recovered.** A panic inside a write's transaction rolls it back as it unwinds. A recovered connection that still has a transaction open (`is_autocommit()` false) ends the process.
+3. **Any other panic ends the process at once.**
+   - The panic hook writes its line, then one line that says the process ended after a defect of mimlys, and what to do.
+   - A daemon removes its socket first.
+   - The exit code is 101, as an uncontained panic gives today.
+   - A daemon's client gets the error a lost answer gives (`unavailable`, `component: "daemon"`), never a hang.
+   - The next command, or `daemon start`, recovers the tasks (external design §16.3).
+4. **A check script holds parts 2 and 3:**
+   - no lock is taken in production code except through the two helpers;
+   - no panic is caught except through the containment helper.
+
+**Not taken:**
+- `panic = "abort"` in the release profile: it would end the containments too.
+- The helpers alone: they do not see a panic in a detached task.
+- The hook alone: it does not see a poisoned lock under a containment.
+
+**Compatibility.** No covered part changes.
+- The exit codes 0, 1 and 2 are covered. 101 is what an uncontained panic already gives.
+- The error kinds are today's.
+- The wording of the lines is not covered.
+
+The rule is written in external design §20.1, and delivered by handoff 020b-2.

@@ -1,6 +1,6 @@
 # Handoff 020a: the dependencies, moved unless a covered part would change
 
-**Status (2026-12-26):** reviewed; the eight commits landed (`1ef978f`); 020a-2 open (below).
+**Status (2026-12-27):** done. The eight commits landed (`1ef978f`); 020a-2 landed (`12e6520`).
 **RFC.** 020, decision 1.
 **Spec.** REQ-ARCH-007 (pinned engines: Wasmtime and rmcp do **not** move here); external design §22.6 (the policy); `docs/src/maintainers/contract.md` (what is covered); `docs/src/upgrading.md` ("Going back").
 **For.** The agent. Open one draft PR from `main`, with **one commit per item below**, so that a regression bisects to one crate.

@@ -1203,13 +1203,30 @@ One daemon per operating-system user and data directory serves the control API (
 | Confinement clause unavailable | host tools unavailable; tier `core`; reason shown | REQ-CONF-004 |
 | Mandatory clause best-effort | tier `core`, unless `policy.accept_best_effort` names it: then `full (… accepted …)` shown in `status` and in approvals | RFC 011 §5 |
 | Host tool argument outside the declaration | rejection `denied{argument_not_allowed}` naming the position and the value, or the bound | REQ-CONF-006 |
-| Runtime crash | recovery of §16.3; nothing replayed | REQ-PERS-007 |
+| Runtime crash | recovery of §16.3; nothing replayed; a panic of mimlys itself: §20.1 | REQ-PERS-007 |
 | Approval expires | halt `approval_expired` | REQ-APR-006 |
 | Workspace quota | halt `workspace_quota` | REQ-WS-008 |
 | Part of the workspace cannot be read (an action changed its permissions, or another failure of a read) | halt `workspace_unreadable`, the event `workspace.unreadable{path, kind?}`, a line naming the path and the remedy (restore its permissions, then resume, for a permission problem; the failure's own words otherwise); after a rollback that failed, the line also says that the workspace was not rolled back (`rollback_failed` on the halt's state change); never an internal error that leaves the task `running` (review of handoff 002e) | REQ-WS-004 |
 | Second runtime on the data directory | refuses to start, `conflict`, naming the holder (`the store is in use by runtime <pid> since <time>`) | REQ-PERS-001 |
 | Engine context smaller than one request needs (the budget's tokens at the transport's lowest measured characters per token, plus `max_tokens`) | `status` shows `context: <n> tokens per request (needs about <m>)` and a warning with the engine's remedy (llama.cpp's `-c` for all its slots, or Ollama's `num_ctx`); `run` and the commands that drive steps say it once on standard error; the run goes on. The context is the engine's word (llama.cpp's `/props`; Ollama's `/api/ps` for a loaded model, else the Modelfile's `num_ctx`), else `unknown`, never assumed | REQ-MDL-003 |
 | MCP definition changed | tool unavailable for the task; `tool.unpinned` | REQ-MCP-002 |
+
+### 20.1 A panic (RFC 020 decision 2 and its Amendment 1, from 1.0)
+
+A panic is a defect of mimlys, never a user's error. **What a panic may have left half-changed is never used again.** The store is the truth: each transition is one transaction, and the recovery of §16.3 handles a process that ended at any point.
+
+| Where the panic happens | What follows |
+|---|---|
+| A model backend or a tool provider (an adapter) | contained: `unavailable`, with `component` `model_backend` or `tool_provider` (§18); the task goes on as for any unavailable component |
+| One execution inside the worker | contained: the execution's outcome is `host_fault`; the worker goes on |
+| One request inside a daemon | contained: that request's connection closes, and its client gets an error, never a hang; the daemon goes on serving other clients and tasks |
+| While a lock is held whose data cannot be left half-changed (one assignment, a counter, a cache that is rebuilt, one insert or remove; the field's comment says which) | the lock is recovered and used; nothing else follows |
+| While a lock is held whose data moves in several steps | the process ends at the lock's next use, even inside a containment (as in the last row) |
+| Inside a write to the store | the write's transaction is rolled back as the panic unwinds; the connection is recovered. A recovered connection with a transaction still open ends the process (as in the last row) |
+| Anywhere else: the `main` thread, the embedded runtime, a daemon's long-lived task (the idle watch, the watcher of changes, the signal listener), a reader thread | the process ends at once. On stderr (and in a daemon's log), the panic's line, then one line saying that mimlys ended after a defect and what to do. A daemon removes its socket first. Exit code 101. A daemon's clients get `unavailable` with `component: "daemon"` (the answer was lost), never a hang. The next command, or `daemon start`, recovers the tasks it was running: each is `halted` with `recovered` (§16.3) |
+
+- **Release builds unwind** (no `panic = "abort"`): a containment needs it.
+- **Exit code 101 is not one of the covered codes** (0, 1, 2; §19.2). It is what an uncontained panic has always given, and the contract's page lists the codes that are covered.
 
 ---
 
