@@ -433,8 +433,20 @@ fn a_panic_in_the_embedded_step_ends_the_process_with_its_two_lines_and_the_next
 #[test]
 fn a_panic_in_the_idle_watch_ends_the_daemon_at_once_with_its_two_lines() {
     let env = Env::new();
-    // An idle time of 300 ms: the watch looks soon, and the seam panics at its first look.
-    env.start_daemon("daemon_idle_watch", Some(300));
+    // An idle time of 300 ms: the watch looks soon, and the seam panics at its first look. On a
+    // slow runner (macOS x86_64 under Rosetta, 020b-2's first CI) the daemon ends **before**
+    // `daemon start` has seen it ready: the command then says so, and names the code, 101, which
+    // is also the rule (the daemon's process ended with it). Either is right.
+    let started = env.run_with(&["daemon", "start"], "daemon_idle_watch", Some(300));
+    if started.code() != 0 {
+        assert!(
+            started.stderr.contains("its process ended with code 101")
+                || started.stdout.contains("its process ended with code 101"),
+            "{}\n{}",
+            started.stdout,
+            started.stderr
+        );
+    }
     env.wait_until_no_daemon();
 
     let log = env.log();
