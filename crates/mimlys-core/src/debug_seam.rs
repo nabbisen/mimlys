@@ -7,6 +7,17 @@
 //! a request makes first). A place reached through [`panic_at_when_armed`] counts only after
 //! [`arm`] was called: the daemon arms the seam when it reads a client's first request, so that
 //! the place is reached by a request, never by the daemon's own start.
+//!
+//! `place#A-B` panics from the A-th time to the B-th (a client that sends a request again after
+//! a break meets a place that panics twice), and `place:kind` names the kind of a place that has
+//! kinds (`daemon_request:create_task`).
+//!
+//! The places of the panic rule's tests (handoff 020b-2): `daemon_request:<request>` (a request of
+//! the control API, before anything of it is done), `store_write` (inside a write's transaction,
+//! after its first statement wrote), `store_open_transaction` (a transaction left open on the
+//! store's connection), `slots_held` (inside the claims lock of the steps, which is of the ending
+//! class), `store_lock` (the store's lock, before the transaction), `runtime_step`,
+//! `daemon_idle_watch`.
 
 /// The variable that names the place.
 pub const PLACE_ENV: &str = "MIMLYS_DEBUG_PANIC_AT";
@@ -28,22 +39,55 @@ pub fn panic_at_when_armed(place: &str) {
     }
 }
 
+/// [`panic_at_when_armed`] for a place that has a kind: the variable names `place:kind` (the
+/// control API's request by its name: `daemon_request:create_task`).
+#[cfg(debug_assertions)]
+pub fn panic_at_when_armed_kind(place: &str, kind: &str) {
+    panic_at_when_armed(&format!("{place}:{kind}"));
+}
+
 /// Panics when `place` is the one `MIMLYS_DEBUG_PANIC_AT` names, at the time it names (the first,
 /// when it names none), once.
 #[cfg(debug_assertions)]
 pub fn panic_at(place: &str) {
+    if reached(place) {
+        panic!("{PLACE_ENV}: a panic at {place}");
+    }
+}
+
+/// Whether `place` is the one `MIMLYS_DEBUG_PANIC_AT` names, and this is the time it names: for
+/// a place that does something before it panics (the store's open transaction). Counts only
+/// after [`arm`] was called.
+#[cfg(debug_assertions)]
+pub fn reached_when_armed(place: &str) -> bool {
+    ARMED.load(std::sync::atomic::Ordering::SeqCst) && reached(place)
+}
+
+#[cfg(debug_assertions)]
+fn reached(place: &str) -> bool {
     use std::sync::atomic::{AtomicU64, Ordering};
     static REACHED: AtomicU64 = AtomicU64::new(0);
     let Ok(named) = std::env::var(PLACE_ENV) else {
-        return;
+        return false;
     };
-    let (named, nth) = match named.split_once('#') {
-        Some((named, n)) => (named.to_owned(), n.parse::<u64>().unwrap_or(1)),
-        None => (named, 1),
+    let (named, times) = match named.split_once('#') {
+        Some((named, times)) => (named.to_owned(), times.to_owned()),
+        None => (named, "1".to_owned()),
     };
-    if named == place && REACHED.fetch_add(1, Ordering::SeqCst) + 1 == nth {
-        panic!("{PLACE_ENV}: a panic at {place}");
+    if named != place {
+        return false;
     }
+    // `N`: the N-th time; `A-B`: from the A-th time to the B-th (a client that sends a request
+    // again after a break meets a place that panics twice).
+    let (from, to) = match times.split_once('-') {
+        Some((a, b)) => (a.parse::<u64>().unwrap_or(1), b.parse::<u64>().unwrap_or(1)),
+        None => {
+            let n = times.parse::<u64>().unwrap_or(1);
+            (n, n)
+        }
+    };
+    let nth = REACHED.fetch_add(1, Ordering::SeqCst) + 1;
+    (from..=to).contains(&nth)
 }
 
 /// A release build: nothing.
@@ -60,3 +104,15 @@ pub fn arm() {}
 #[cfg(not(debug_assertions))]
 #[inline(always)]
 pub fn panic_at_when_armed(_place: &str) {}
+
+/// A release build: nothing.
+#[cfg(not(debug_assertions))]
+#[inline(always)]
+pub fn reached_when_armed(_place: &str) -> bool {
+    false
+}
+
+/// A release build: nothing.
+#[cfg(not(debug_assertions))]
+#[inline(always)]
+pub fn panic_at_when_armed_kind(_place: &str, _kind: &str) {}

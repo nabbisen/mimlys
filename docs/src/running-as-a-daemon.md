@@ -352,6 +352,10 @@ counts the waits for a slot. How long the line is now, and who is connected, are
 tasks that waited in line are left `created`, and `status` lists them as `not started`, with the
 command that starts each. `daemon stop` lists them, and `daemon restart` puts them back in line.
 
+### When the daemon ends after a defect
+
+A daemon that meets a defect of mimlys's own ends **at once** (see [mimlys ended after a defect of its own](./when-something-goes-wrong.md#mimlys-ended-after-a-defect-of-its-own)), unless the defect is in one request, which ends that request alone and leaves the daemon going. It removes its socket first (on Windows the pipe goes with the process), writes two lines to its log, and exits with 101. A command that was talking to it, or following a task of it, ends with `unavailable` and `detail.component: "daemon"` (`answer_lost` when its request had been sent), and never waits for a daemon that is not there. A task that was running stays `running` in the store: `mimlys daemon start`, or any other command, finds it and halts it with the reason `recovered`; the tasks that waited in line are left `created`, as when a daemon ends in any way but `stop`.
+
 ## Repeats
 
 A request can reach the daemon and its answer be lost: the connection breaks. The command makes

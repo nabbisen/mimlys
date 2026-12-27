@@ -540,7 +540,10 @@ impl Served {
                     return Ok(());
                 }
                 Request::Control { envelope } => {
+                    // A test seam (debug builds): a request of the control API that panics,
+                    // holding no lock, before anything of it was done.
                     let name = envelope.request.name();
+                    mimlys_core::debug_seam::panic_at_when_armed_kind("daemon_request", name);
                     let changes = envelope.request.changes_state();
                     let task_of_request = envelope.request.task_id();
                     let answer = {
@@ -599,7 +602,6 @@ impl Served {
                     wire::write(stream, &Reply::Queue { line })?;
                 }
                 Request::Status => {
-                    mimlys_core::debug_seam::panic_at("daemon_request");
                     wire::write(
                         stream,
                         &Reply::Status {

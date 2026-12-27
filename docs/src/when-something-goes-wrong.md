@@ -148,6 +148,16 @@ if nothing on this machine explains it (a full disk, a directory removed while m
 
 An `internal` error ends with these words. Look first at what they name (a full disk, a folder you removed). If nothing explains it, report it with the two outputs: `mimlys --version` and `mimlys status --json`. **Do not include a configuration file's secrets or your project's contents.**
 
+## mimlys ended after a defect of its own
+
+```text
+mimlys ended after a defect of its own
+```
+
+This line comes second, on standard error (and, for a daemon, in its log `logs/daemon.log`), after a line that says where the panic was; the exit code is 101. It is a defect of mimlys, not of your configuration or your machine: a place that mimlys's own code did not expect, outside the places where it can end one request or one execution and go on. **mimlys ends at once**, because it cannot tell what that place left half done, and your tasks are not lost: a task that was running is `running` in the store until the next `mimlys` command, or `mimlys daemon start`, which finds it and halts it with the reason `recovered`; `mimlys task list` shows it. A daemon removes its socket before it ends, and a command that was talking to it gets `unavailable` with `detail.component: "daemon"`. Report it with the line above and the two outputs that `internal` names; do not include a configuration file's secrets.
+
+A panic inside one daemon request, or inside one execution of a worker, is not this: the request's command gets an error, the execution is a host fault, and the daemon and the task go on.
+
 ## If the words are not enough
 
 `mimlys status` shows the whole state; `mimlys events <task>` lists every recorded event of a task; `mimlys task show <task>` shows its plan, grants and what it waits for. Each platform's limits (for example, that on Windows `cargo` cannot run inside the sandbox yet) are in [What mimlys may do to your machine](./what-mimlys-may-do.md).

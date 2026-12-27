@@ -92,6 +92,11 @@ impl Store {
     ) -> Result<R, PersistenceError> {
         let mut conn = connection(&self.conn);
         mimlys_core::debug_seam::panic_at_when_armed("store_lock");
+        if mimlys_core::debug_seam::reached_when_armed("store_open_transaction") {
+            // A test seam (debug builds): a panic that leaves a transaction open on the connection.
+            let _ = conn.execute_batch("BEGIN");
+            panic!("store_open_transaction: a panic with a transaction left open");
+        }
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage("begin"))?;
@@ -827,6 +832,8 @@ impl Persistence for Store {
         // the snapshot it starts from, the workspace's state and the events, in order.
         self.transaction("create_task", |tx| {
             upsert_task(tx, task)?;
+            // A test seam (debug builds): a panic inside a write, after its first statement.
+            mimlys_core::debug_seam::panic_at_when_armed("store_write");
             for grant in grants {
                 insert_grant(tx, grant)?;
             }

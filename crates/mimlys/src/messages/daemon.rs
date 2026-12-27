@@ -528,6 +528,16 @@ pub fn daemon_answer_lost(detail: &str, shows: &str) -> String {
     )
 }
 
+/// A command that follows a task of a daemon, and the daemon ended while the store still has the
+/// task `running` (RFC 020, Amendment 1: a daemon ends at once after a defect of mimlys; a
+/// daemon that was killed is the same): the follower is told, and does not wait for a daemon that
+/// is not there.
+pub fn daemon_ended_under_a_follower(shows: &str) -> String {
+    format!(
+        "the daemon ended while this command followed the task, which the store still has `running`; `{shows}` shows it; the next mimlys command, or `mimlys daemon start`, recovers it"
+    )
+}
+
 /// What `daemon_not_sent` says of a daemon that `serve = "on_demand"` started for this command
 /// and that was gone before the command could use it.
 pub const DAEMON_STARTED_AND_GONE: &str = "the daemon this command started ended before it could be used, as a `mimlys daemon stop` in progress ends it";

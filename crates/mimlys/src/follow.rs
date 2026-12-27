@@ -1115,6 +1115,13 @@ pub async fn drive_with(
                 if let Some(error) = client.failure(task_id) {
                     return Err(error.into());
                 }
+                // The daemon of the task ended, and the store (read again now) still has the task
+                // `running`: nobody runs it. A daemon that was stopped paused it first.
+                if let Some(error) = client.daemon_ended_under(task_id)
+                    && runtime.get_task(task_id)?.task.state == TaskState::Running
+                {
+                    return Err(error.into());
+                }
             }
             TaskState::WaitingUser { wait_kind } => {
                 if !interaction.interactive() {

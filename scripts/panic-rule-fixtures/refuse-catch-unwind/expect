@@ -1,0 +1,1 @@
+refuse: crates/x/src/lib.rs:3: `catch_unwind` outside `mimlys_core::guard::contain`

@@ -208,6 +208,9 @@ impl Steps {
         on_step: OnStep<'_>,
     ) -> Result<Held<'_>, RuntimeError> {
         let mut slots = self.claims();
+        // A test seam (debug builds): a request that panics while it holds the claims, whose data
+        // moves in several steps.
+        crate::debug_seam::panic_at_when_armed("slots_held");
         let mut waiting = false;
         let result = loop {
             let slot = slots.entry(task_id).or_default();

@@ -1,0 +1,1 @@
+refuse: crates/y/src/lib.rs:2: a `.lock()` of a `std::sync` mutex

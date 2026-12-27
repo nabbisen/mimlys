@@ -61,6 +61,13 @@ pub trait Transport: Send + Sync {
         None
     }
 
+    /// Whether the daemon this transport follows was reached and is gone now: its subscription
+    /// broke and no daemon answers at its place (RFC 020, Amendment 1: a daemon ends at once
+    /// after a defect of mimlys). Embedded mode has no daemon to lose.
+    fn daemon_gone(&self) -> bool {
+        false
+    }
+
     /// Runs the fitness probe of one backend (`mimlys model probe`, REQ-MDL-011) where the store
     /// is held, when that is not this process: a transport to a daemon asks the daemon, which
     /// owns the store (REQ-PERS-014) and runs the probe on it; `stop` is forwarded to it as the
@@ -459,6 +466,21 @@ impl Client {
             changes.notified(),
         )
         .await;
+    }
+
+    /// The error a follower ends with when the daemon of the task ended under it while the store
+    /// still has the task `running`: `unavailable`, `component: "daemon"`, never a wait for a daemon
+    /// that is not there (external design §20.1). `None` while the daemon is there, and for a
+    /// client with no daemon.
+    pub fn daemon_ended_under(&self, task_id: TaskId) -> Option<RuntimeError> {
+        self.transport
+            .daemon_gone()
+            .then(|| RuntimeError::DaemonLost {
+                reason: "answer_lost".to_owned(),
+                detail: crate::messages::daemon_ended_under_a_follower(&format!(
+                    "mimlys task show {task_id}"
+                )),
+            })
     }
 
     /// The error of the step that failed for this task, kept until a decision hands the task over

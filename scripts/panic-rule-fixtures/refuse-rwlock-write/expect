@@ -1,0 +1,1 @@
+refuse: crates/x/src/lib.rs:3: a `.read()` or `.write()` of a lock

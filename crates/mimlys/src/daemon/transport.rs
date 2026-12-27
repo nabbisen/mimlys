@@ -156,6 +156,10 @@ pub struct Socket {
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// A request that may change something can have left.
     change_left: AtomicBool,
+    /// A daemon was reached by this transport (a request or the subscription).
+    met: Arc<AtomicBool>,
+    /// The daemon was reached and is gone now (RFC 020, Amendment 1).
+    gone: Arc<AtomicBool>,
 }
 
 impl Socket {
@@ -171,6 +175,8 @@ impl Socket {
             ended: Arc::new(AtomicBool::new(false)),
             thread: Mutex::new(None),
             change_left: AtomicBool::new(false),
+            met: Arc::new(AtomicBool::new(false)),
+            gone: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -194,7 +200,10 @@ impl Socket {
 
     fn attempt(&self) -> Attempt {
         match connect::reach(&self.run_dir, &self.data_dir, &self.loaded) {
-            Ok(Reach::Daemon(daemon)) if daemon.usable() => Attempt::Usable(daemon),
+            Ok(Reach::Daemon(daemon)) if daemon.usable() => {
+                self.met.store(true, Ordering::SeqCst);
+                Attempt::Usable(daemon)
+            }
             Ok(Reach::Daemon(daemon)) => Attempt::Refused(daemon.refusal()),
             Ok(_) => Attempt::Broken("no daemon answers".to_owned()),
             Err(e) => Attempt::Broken(e.to_string()),
@@ -380,19 +389,32 @@ impl Socket {
             self.data_dir.clone(),
             self.loaded.clone(),
         );
-        let (changed, ended) = (Arc::clone(&self.changed), Arc::clone(&self.ended));
+        let (changed, ended, met, gone) = (
+            Arc::clone(&self.changed),
+            Arc::clone(&self.ended),
+            Arc::clone(&self.met),
+            Arc::clone(&self.gone),
+        );
         let spawned = std::thread::Builder::new()
             .name("daemon-subscription".into())
             .spawn(move || {
                 // A subscription that breaks is made again for as long as the transport lives:
                 // the follower's poll covers the moments between.
                 while !ended.load(Ordering::SeqCst) {
-                    let Ok(Reach::Daemon(mut daemon)) =
-                        connect::reach(&run_dir, &data_dir, &loaded)
-                    else {
+                    let found = connect::reach(&run_dir, &data_dir, &loaded);
+                    // A daemon that was reached and has no socket now is gone: the follower is
+                    // woken to look, and ends if the store still has its task `running`.
+                    if met.load(Ordering::SeqCst) && matches!(found, Ok(Reach::None | Reach::Dead))
+                    {
+                        gone.store(true, Ordering::SeqCst);
+                        changed.notify_one();
+                    }
+                    let Ok(Reach::Daemon(mut daemon)) = found else {
                         std::thread::sleep(std::time::Duration::from_millis(250));
                         continue;
                     };
+                    met.store(true, Ordering::SeqCst);
+                    gone.store(false, Ordering::SeqCst);
                     if !daemon.usable()
                         || wire::write(&mut daemon.stream, &Request::Subscribe).is_err()
                     {
@@ -496,6 +518,10 @@ impl Transport for Socket {
 
     fn served(&self) -> bool {
         true
+    }
+
+    fn daemon_gone(&self) -> bool {
+        self.gone.load(Ordering::SeqCst)
     }
 
     fn change_may_have_left(&self) -> bool {
