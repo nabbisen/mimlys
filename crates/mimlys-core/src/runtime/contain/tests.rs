@@ -3,6 +3,7 @@
 //! future dropped while it was still pending.
 
 use super::*;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::task::Waker;
 

@@ -56,6 +56,8 @@ pub mod fake_admission;
 #[doc(hidden)]
 pub mod grant;
 #[doc(hidden)]
+pub mod guard;
+#[doc(hidden)]
 pub mod hash;
 #[doc(hidden)]
 pub mod hooks;

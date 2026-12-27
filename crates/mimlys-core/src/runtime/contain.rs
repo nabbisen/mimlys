@@ -13,37 +13,12 @@
 //! the runtime, which logs it bounded and redacted; the process-wide hook of
 //! the binaries is silent for it (`panic_text::inside_containment`).
 
-use crate::panic_text::{InsideContainment, payload_text};
+pub(super) use crate::guard::Panicked;
+use crate::guard::contain as catch;
 use crate::spi::BoxFuture;
-use std::any::Any;
 use std::future::Future;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::task::{Context, Poll};
-
-/// A panic that was stopped. The message is the adapter's own text, neither
-/// bounded nor redacted yet: the runtime does both before it logs it.
-#[derive(Debug)]
-pub(super) struct Panicked {
-    pub(super) message: String,
-}
-
-impl Panicked {
-    fn from_payload(payload: Box<dyn Any + Send>) -> Self {
-        let message = payload_text(payload.as_ref());
-        // Dropping the payload is arbitrary code as well.
-        let _ = catch_unwind(AssertUnwindSafe(move || drop(payload)));
-        Self { message }
-    }
-}
-
-/// Runs `f`, catching a panic, with the thread marked as inside containment.
-fn catch<R>(f: impl FnOnce() -> R) -> Result<R, Panicked> {
-    let inside = InsideContainment::enter();
-    let caught = catch_unwind(AssertUnwindSafe(f));
-    drop(inside);
-    caught.map_err(Panicked::from_payload)
-}
 
 /// Runs a synchronous call of an adapter under containment.
 pub(super) fn contained_call<R>(call: impl FnOnce() -> R) -> Result<R, Panicked> {
