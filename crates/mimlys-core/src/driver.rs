@@ -86,6 +86,8 @@ pub struct Driver {
     /// The daemon's line (external design §19.5): a resume that LIM-X1 does not allow yet waits
     /// here and starts when the task ahead leaves `running`. Embedded mode has none: a command
     /// drives one task, and a second `running` task is refused `conflict`, as it always was.
+    /// Lock: ending. The line's state moves in several steps (who waits, who drives, since when):
+    /// a panic between two of them leaves a line that is not whole, and nothing is read from it.
     line: Option<Mutex<LineState>>,
 }
 

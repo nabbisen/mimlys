@@ -26,12 +26,14 @@ fn child(name: &str) -> (Option<i32>, String) {
         let _ = stderr.read_to_string(&mut text);
         text
     });
-    let started = std::time::Instant::now();
+    // 1500 looks of 20 ms: 30 s, counted (the clock is `Clock`'s alone, REQ-ARCH-006).
+    let mut looks = 0;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        if started.elapsed() > std::time::Duration::from_secs(30) {
+        looks += 1;
+        if looks > 1500 {
             let _ = child.kill();
             let _ = child.wait();
             panic!("the child test {name} did not end within 30 s");

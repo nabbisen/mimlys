@@ -163,19 +163,11 @@ async fn req_arch_009_the_driver_ends_with_the_command() {
     panic!("the transport is still held");
 }
 
-/// External design §4: a follower that finds the driver ended by a panic ends in the same way,
-/// and never hangs.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "a step panicked")]
-async fn req_arch_009_a_follower_ends_as_the_driver_does_when_a_step_panics() {
-    let (_runtime, transport, client) = rig(vec![]);
-    // A loop of the driver that ended in a panic.
-    let ended = tokio::spawn(async { panic!("a step panicked") });
-    *transport.task.lock().unwrap() = Some(ended);
-    for _ in 0..200 {
-        client.changed().await;
-    }
-}
+// (A follower that finds the driver ended by a panic ends in the same way, and never hangs: it
+// was `req_arch_009_a_follower_ends_as_the_driver_does_when_a_step_panics`, which a driver that
+// panicked, a task of the executor, made the follower panic with. Since RFC 020 Amendment 1 the
+// panic ends the process at once, so no follower ever meets a driver that ended; what a follower
+// of a daemon sees is `daemon_panic_rule.rs`, (e), and the embedded one, (c).)
 
 /// Outside an executor there is no loop to start, and a request is handled all the same: a
 /// command that has none (a synchronous one) steps nothing.
