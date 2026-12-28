@@ -201,8 +201,13 @@ impl Panicked {
 pub fn contain<R>(f: impl FnOnce() -> R) -> Result<R, Panicked> {
     let inside = InsideContainment::enter();
     let caught = catch_unwind(AssertUnwindSafe(f));
+    // The payload is read and dropped **while the thread is still marked**: its destructor is code
+    // that can panic, and a panic hook runs before the unwinding of that panic begins, so a hook
+    // that finds the thread unmarked ends the process for a panic that is contained here
+    // (handoff 020b-3, item 2).
+    let result = caught.map_err(Panicked::from_payload);
     drop(inside);
-    caught.map_err(Panicked::from_payload)
+    result
 }
 
 #[cfg(test)]

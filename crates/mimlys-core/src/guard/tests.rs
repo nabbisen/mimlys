@@ -200,6 +200,10 @@ fn a_contained_panic_is_returned_with_its_text_and_the_thread_is_marked_meanwhil
     assert!(!inside_containment());
 }
 
+/// The text, and that the panic is stopped. **No ending hook is installed in this test**, so it
+/// cannot tell where the thread's mark is dropped: that is
+/// `mimlys-exec`'s `a_panic_in_the_payloads_drop_is_contained_with_the_binaries_hook_installed`,
+/// which has the binaries' hook (handoff 020b-3, item 2).
 #[test]
 fn a_panic_in_the_payloads_drop_is_stopped_too() {
     struct Bad;

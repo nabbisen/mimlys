@@ -245,3 +245,50 @@ fn a_daemons_step_is_given_both_lines_and_a_step_that_never_returns_holds_up_not
         "the daemon's words: {stderr}"
     );
 }
+
+/// A panic in the destructor of a contained panic's payload is contained too (§20.1; handoff
+/// 020b-3, item 2). The hook runs **before** the unwinding of the destructor's own panic begins, so
+/// it asks whether the thread is inside a containment at that moment: it must be, or the hook ends
+/// the process. The unit test of `guard` has no ending hook, so it could not tell (that test is
+/// still there for the text); this one has the binaries' hook, in a child, and the process must go
+/// on: `contain` returns `Err`, and the child says so and ends by itself with code 0.
+#[test]
+fn a_panic_in_the_payloads_drop_is_contained_with_the_binaries_hook_installed() {
+    match std::env::var(CHILD).as_deref() {
+        Ok("payload") => {
+            struct Bad;
+            impl Drop for Bad {
+                fn drop(&mut self) {
+                    panic!("a destructor of the payload");
+                }
+            }
+            install("mimlys");
+            let caught = mimlys_core::guard::contain(|| -> u8 { std::panic::panic_any(Bad) });
+            match caught {
+                Err(panicked) => {
+                    eprintln!("WENT_ON {}", panicked.message);
+                    std::process::exit(0);
+                }
+                Ok(_) => {
+                    eprintln!("NOT_CAUGHT");
+                    std::process::exit(2);
+                }
+            }
+        }
+        Ok(_) => unreachable!(),
+        Err(_) => {}
+    }
+    let (code, stderr, _) = child(
+        "a_panic_in_the_payloads_drop_is_contained_with_the_binaries_hook_installed",
+        "payload",
+    );
+    assert!(
+        !stderr.contains("mimlys ended after a defect"),
+        "the hook ended the process for a panic that is contained: {stderr}"
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stderr.contains("WENT_ON a panic with a payload that is not text"),
+        "{stderr}"
+    );
+}
