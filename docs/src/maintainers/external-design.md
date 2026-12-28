@@ -1211,7 +1211,7 @@ One daemon per operating-system user and data directory serves the control API (
 | Engine context smaller than one request needs (the budget's tokens at the transport's lowest measured characters per token, plus `max_tokens`) | `status` shows `context: <n> tokens per request (needs about <m>)` and a warning with the engine's remedy (llama.cpp's `-c` for all its slots, or Ollama's `num_ctx`); `run` and the commands that drive steps say it once on standard error; the run goes on. The context is the engine's word (llama.cpp's `/props`; Ollama's `/api/ps` for a loaded model, else the Modelfile's `num_ctx`), else `unknown`, never assumed | REQ-MDL-003 |
 | MCP definition changed | tool unavailable for the task; `tool.unpinned` | REQ-MCP-002 |
 
-### 20.1 A panic (RFC 020 decision 2 and its Amendment 1, from 1.0)
+### 20.1 A panic (RFC 020 decision 2 and its Amendment 1, from 0.17)
 
 A panic is a defect of mimlys, never a user's error. **What a panic may have left half-changed is never used again.** The store is the truth: each transition is one transaction, and the recovery of §16.3 handles a process that ended at any point.
 

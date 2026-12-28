@@ -22,6 +22,18 @@ mimlys daemon restart
 
 The sections are from the release notes as they stood in this book's README until 0.15; the [changelog](https://github.com/nabbisen/mimlys/blob/main/CHANGELOG.md) has the rest.
 
+### Upgrading from 0.16.0
+
+0.17.0 changes no part that the contract's page covers: the contract is 0.16.0's. It moves the program's dependencies to their current major versions, and gives one rule for a defect of mimlys's own that panics. **Read first:**
+
+- **A defect of mimlys now ends the process, and says so.** A panic outside the few places that contain one (a model backend's or a tool provider's call, one execution in the worker, one request of a daemon) ends the command or the daemon at once: on standard error, and in a daemon's log, the panic's line, then a line saying that mimlys ended after a defect of its own and what to do. The exit code is 101. Run the next command, or `mimlys daemon start`: the tasks that were running are recovered, `halted` with `recovered`, as after any end of the process. Before, such a panic could leave a daemon that went on without serving any write (`storage failure: connection_poisoned`, an error that is gone), or that never ended by idleness.
+- **If you script mimlys:** 101 is not one of the covered exit codes (0, 1 and 2); it is what an uncontained panic gave before too. A command that follows a task of a daemon that has ended now ends with `unavailable`, `detail.component: "daemon"`, instead of waiting. No error kind, field or event is added or removed.
+- **If you build mimlys** (`cargo install`): the bundled SQLite is 3.55.0, and TLS is as it was (ring, the built-in Mozilla roots, HTTP/1.1; the system's trust store and proxy settings are not read). `Cargo.lock` holds more crates, for a platform's certificate verifier that the program compiles and never uses; they need no C compiler. The Rust floor is unchanged (1.97).
+
+The store's schema is unchanged (version 4), `config_version` stays 2, the worker's protocol, the daemon's frame and hello versions and the event schema (2) are unchanged, and no word is added to a store. A client and a daemon of different releases still refuse each other, so **restart your daemon after you upgrade** (`mimlys daemon restart`).
+
+**Before going back to 0.16.0.** 0.16.0 opens a store that 0.17.0 wrote, and writes to it: the file's format is SQLite's, the same in both. Nothing in a store or in a configuration is new to it. 0.16.0's own `daemon restart` and `daemon stop` work on a 0.17.0 daemon, since a stop is the one request that every version answers.
+
 ### Upgrading from 0.15.0
 
 0.16.0 is the release that prepares 1.0.0: it writes the contract down (its page is in the maintainers' part of this book), removes two things 0.13.0 announced, tells the truth of a stop signal, and puts the engine on a line that is still supported. **Read first:**
