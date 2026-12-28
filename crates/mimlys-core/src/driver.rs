@@ -77,6 +77,7 @@ pub struct Driver {
     /// The errors of steps that failed. **Kept for the task until a decision hands it over again**
     /// (handoff 018b-8): every follower of the task is answered with it, those that wait and those
     /// that attach later, and none of them takes it away from the others.
+    /// Lock: recovered. One insert, one remove and reads of one entry each; an entry that was not made is a task that is not reported stalled and is recovered by the next start, as for a task whose failure is not kept.
     failures: Mutex<HashMap<TaskId, RuntimeError>>,
     /// The tasks whose step failed and that nothing has handed over since: they are `running` in
     /// the store, and nothing runs them (handoff 018b-7). A follower is answered with the failure;

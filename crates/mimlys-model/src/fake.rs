@@ -48,6 +48,7 @@ pub enum ScriptEntry {
 pub struct FakeBackend {
     /// Lock: recovered. One pop.
     script: Mutex<VecDeque<ScriptEntry>>,
+    /// Lock: recovered. One `push` of one whole request, and a clone of the list.
     requests: Mutex<Vec<GenerateRequest>>,
 }
 

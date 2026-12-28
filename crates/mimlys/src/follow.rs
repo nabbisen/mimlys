@@ -236,6 +236,7 @@ pub struct Signals {
     /// Lock: recovered. A push.
     said: Mutex<Vec<String>>,
     /// Whether a prompt waits for the user (REQ-CLI-005).
+    /// Lock: recovered. A three-valued state assigned whole (`Idle`, `Active`, `Stopped`); `stop_prompt` writes `Stopped` before it calls `stop()`, so a panic in that call leaves the state the process leaves on.
     prompt: Mutex<Prompt>,
     /// Ends the wait of the prompt, when the channel to the user has one that can be ended.
     stop: Option<StopHandle>,

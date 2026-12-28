@@ -201,9 +201,13 @@ pub struct OpenAiBackend {
     config: OpenAiConfig,
     /// Lock: recovered. One assignment.
     resolved: Mutex<Option<Resolved>>,
+    /// Lock: recovered. A cache of what the transport found: read as a clone, replaced whole.
     transport: Mutex<Option<TransportState>>,
+    /// Lock: recovered. What the last call used: one assignment of a whole value, or `None`; read as a copy.
     last_usage: Mutex<Option<Usage>>,
+    /// Lock: recovered. The length of the last call's text: one assignment of a number, or `None`; read as a copy.
     last_text_chars: Mutex<Option<u64>>,
+    /// Lock: recovered. A request for a check of the context, set whole and taken whole (`take()`): it is there or it is not, and a check that is not asked for is not made.
     context_recheck: Mutex<Option<ContextRecheck>>,
 }
 

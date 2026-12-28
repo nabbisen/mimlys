@@ -267,8 +267,10 @@ pub struct Server {
     /// Lock: recovered. A counter and one flag.
     tasks: Mutex<HashMap<TaskId, TaskStarts>>,
     /// Why the last start failed; cleared by a start that succeeds.
+    /// Lock: recovered. One assignment of the text, or of `None`, and a clone of it; it is said to the user and decides nothing.
     last_start_failure: Mutex<Option<String>>,
     /// Events produced and not yet drained (RFC 009 §1).
+    /// Lock: recovered. One `push` of one whole event, and one `take` of the whole list at the drain; no step of either leaves an event half in the list.
     events: Mutex<Vec<Event>>,
     /// Whether the last known list may be stale (`list_changed` or a
     /// restart); shared with the connection's notification handler.

@@ -141,6 +141,7 @@ impl ToolProvider for ComposedTools {
 /// The declared host tools that a task may be offered (RFC 011 §6), which a daemon changes while it
 /// runs: a `toolchain grant` or `revoke` it serves makes a tool available or not for the tasks
 /// that start after it (handoff 014d-5). Clones share the one list.
+/// Lock: recovered. One assignment of the whole list, and a clone of it; the list is there whole or as it was.
 #[derive(Clone, Default)]
 pub struct HostToolList(Arc<Mutex<Vec<mimlys_core::host_tool::HostToolDeclaration>>>);
 

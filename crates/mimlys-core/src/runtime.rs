@@ -548,6 +548,7 @@ pub struct Runtime {
     /// Lock: recovered. A cache, replaced whole.
     last_requests: std::sync::Mutex<std::collections::HashMap<TaskId, Vec<crate::spi::Message>>>,
     /// External tools unpinned per task in this process (RFC 009 §7).
+    /// Lock: ending. `set.insert` and the append of `ToolUnpinned` are two steps under one lock (`refresh_tools`): a panic between them leaves the set changed and the event not written.
     unpinned:
         std::sync::Mutex<std::collections::HashMap<TaskId, std::collections::BTreeSet<String>>>,
     /// The admission of executions across the user's runtimes (RFC 013 decision 5); none in a

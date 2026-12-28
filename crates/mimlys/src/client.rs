@@ -206,6 +206,7 @@ pub struct Client {
     /// The id the next request is sent under, when the command made it before the request was
     /// sent ([`Client::under`]): taken by that request, once. A client that was not given one
     /// makes the id of each request itself.
+    /// Lock: recovered. One `take()` or one replacement of the whole `Option`: the id is there or it is not, and a request that finds none makes a new one, as a client that was given none does.
     next: Arc<Mutex<Option<RequestId>>>,
 }
 

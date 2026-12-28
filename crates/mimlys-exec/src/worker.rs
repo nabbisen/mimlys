@@ -232,9 +232,11 @@ pub struct Worker {
     config: WorkerConfig,
     /// Lock: recovered. The lock is held across a whole execution; a panic of the host there leaves a child that may be mid-frame, and the data is then not used as it is: the handle's own handling of a worker that died (take it, kill its tree, spawn another) is what the next use meets.
     live: Mutex<Option<Live>>,
+    /// Lock: recovered. A cache of the probe: read, and replaced whole (`Some(probe.clone())`); a cache that was not made is made again.
     probe_cache: Mutex<Option<Probe>>,
     /// When set, what the administrator accepted as best effort: every worker
     /// this handle spawns must report the mandatory clauses before it is used.
+    /// Lock: recovered. One assignment of the whole list of clauses, and read; the list is there whole or it is not.
     require: Mutex<Option<Vec<Clause>>>,
     /// Workers are made per task (see `Worker::per_task`).
     per_task: std::sync::atomic::AtomicBool,
@@ -247,7 +249,9 @@ pub struct Worker {
     /// A test makes the known member's answer wrong (the verification fails).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     verify_wrong: std::sync::atomic::AtomicBool,
+    /// Lock: recovered. One increment of one task's count, one removal, one read: a count short by one is one restart more that LIM-X3 allows, and it is never half an increment.
     restarts: Mutex<BTreeMap<TaskId, u32>>,
+    /// Lock: recovered. One assignment of the whole value (`live.facts.clone()`), and a clone of it.
     facts: Mutex<WorkerFacts>,
     /// The execution in flight, for the span of the log thread's lines.
     reader_span: mimlys_core::log_span::ReaderSpan,

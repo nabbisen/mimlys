@@ -99,9 +99,11 @@ pub struct Served {
     /// Lock: recovered. One assignment.
     last_activity: Mutex<Instant>,
     /// Counts what the driver's host said changed; each subscriber waits for it to move.
+    /// Lock: recovered. A counter changed by `+= 1`: a subscriber compares it with the last it saw and waits for it to move, and it wakes on its beat too (`SUBSCRIPTION_BEAT`), so a count lost is a change seen a beat late, never a wrong one.
     seen: (Mutex<u64>, Condvar),
     shutdown: tokio::sync::Notify,
     /// What the first `stop` answered, for the ones after it.
+    /// Lock: recovered. `None` until the one assignment of the whole report at the very end of `stop`; `stop` holds the lock for the whole stop, so a second one waits and answers the same. A panic contained in the middle leaves `None`, and the next `stop` runs the stop again, which is whole: it sets the flag again, signals the probes again, finds the queue it drained empty, and a task it paused is no longer `running` (a pause is one transaction of the store). **What the second run cannot give back is the first one's list**: a task the first run paused is paused in the store (`mimlys task list` shows it) and is not in the second report's `paused`.
     stopped: Mutex<Option<StopReport>>,
     /// The stop handles of the probes that run now (`model probe` through the daemon): a stop of
     /// the daemon signals each, as a stop signal ends a probe of a command.
@@ -111,6 +113,7 @@ pub struct Served {
     toolchain_done: RememberedToolchain,
     /// The test seam of the repeat after a break ([`CUT_ANSWER_ENV`]): the request whose first
     /// answer is not sent. Always none in a release.
+    /// Lock: recovered. A test seam: read, and replaced by `None` in one assignment once its request has come; always `None` in a release.
     cut_answer: Mutex<Option<String>>,
 }
 
