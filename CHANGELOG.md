@@ -12,7 +12,9 @@ not covered**: the crates are parts of the program, not a library. Before
 fields, tool names and schemas, effects, rejection codes, event names, CLI
 commands, JSON output fields) is announced here under "Changed".
 
-## [Unreleased]
+## [0.17.0] - 2026-12-28
+
+**0.17.0 changes no part that [the contract's page](https://github.com/nabbisen/mimlys/blob/main/docs/src/maintainers/contract.md) covers: the contract is 0.16.0's, and 1.0.0, when it comes, follows with no change to it. A defect found before 1.0.0 is fixed in a patch of the latest release (0.17.x). What changes is under the contract: the dependencies, at their current major versions, and one rule for a defect of mimlys's own that panics.**
 
 ### Changed
 
