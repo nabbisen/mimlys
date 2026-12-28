@@ -1,6 +1,6 @@
 # Handoff 020b: one rule for a panic, and the two paths no test shows
 
-**Status (2026-12-28):** Parts 1 to 3 reviewed and landed (#344, `3f1e5bc`); 020b-2 reviewed and landed (#345, `f6f5b50`); 020b-3 open (below).
+**Status (2026-12-28):** done. Parts 1 to 3 landed (#344, `3f1e5bc`); 020b-2 landed (#345, `f6f5b50`); 020b-3 landed (#346, `2f9e080`).
 **RFC.** 020, decisions 2 and 3.
 **Spec.**
 - REQ-SEC-011 and REQ-ENG-004, and external design §21: the containment of an adapter's panic, which stays as it is;
@@ -201,7 +201,7 @@ The four tests of `daemon_panic_today.rs` hold today's behaviour. This handoff t
 
 ## After review: 020b-3 (the rule's last gaps)
 
-**Status:** open. 020b-2 is reviewed and landed (#345). The review is the architect's. What follows is all you need from it.
+**Status:** done (#346, `2f9e080`, 2026-12-28).
 
 **Why.** The panic rule holds on every platform. What is left are four gaps: two where the record says more than the code holds, two that a future change could slip through. Each is small. Close them before 1.0, so that the rule's claims are true as written.
 
