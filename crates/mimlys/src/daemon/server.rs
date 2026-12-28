@@ -1278,21 +1278,31 @@ fn register(run_dir: &Path, data_dir: &Path, socket: &Path) -> Result<Handle, St
 /// Windows), and the panic's line and the second line are appended to the log, which standard
 /// error does not reach (a daemon's is detached). The step takes no lock of the daemon's: the
 /// log is opened again for the append, and a lock that another thread holds cannot hold it up.
+/// **The two lines go to the log in one write** (handoff 020b-4): the daemon's own log writer
+/// writes each of its lines whole, and a line of it that came between the two, or inside the
+/// second, would leave a log that does not parse.
 fn end_after_a_defect_removes(socket: &Path, data_dir: &Path) {
-    let socket = socket.to_owned();
     let log = super::log::log_path(data_dir);
-    mimlys_exec::panic_hook::set_at_end(move |lines| {
+    mimlys_exec::panic_hook::set_at_end(ending_step(socket.to_owned(), move || {
+        std::fs::OpenOptions::new().append(true).open(&log)
+    }));
+}
+
+/// The step of [`end_after_a_defect_removes`], over how the log is opened (the test's is a writer
+/// that records each call to `write`).
+fn ending_step<W: std::io::Write>(
+    socket: PathBuf,
+    open_log: impl Fn() -> std::io::Result<W> + Send + Sync + 'static,
+) -> impl Fn(&[String]) + Send + Sync + 'static {
+    move |lines| {
         #[cfg(unix)]
         let _ = std::fs::remove_file(&socket);
         #[cfg(not(unix))]
         let _ = &socket;
-        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&log) {
-            use std::io::Write;
-            for line in lines {
-                let _ = writeln!(file, "{line}");
-            }
+        if let Ok(mut file) = open_log() {
+            let _ = mimlys_exec::panic_hook::write_lines_whole(&mut file, lines);
         }
-    });
+    }
 }
 
 /// Runs the daemon until it is stopped: opens nothing itself (the app holds the store's lock,

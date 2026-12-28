@@ -292,3 +292,32 @@ fn req_sec_016_the_daemons_own_check_of_its_directory_is_a_place_it_refuses() {
     };
     assert_eq!(socket_fault(system).kind(), "internal");
 }
+
+/// 020b-4: the daemon's step of an ending writes the two lines to its log **in one call to
+/// `write`**, each with its newline, whatever else appends to the log. A pair of writes (the text,
+/// then the newline) lets a line of the daemon's own log land inside the second line. (`mutation:
+/// one writeln! for each line`, here or in `mimlys_exec::panic_hook::write_lines_whole`, fails
+/// this.)
+#[test]
+fn the_endings_step_writes_both_lines_to_the_log_in_one_call() {
+    use std::sync::{Arc, Mutex};
+    struct Shared(Arc<Mutex<Vec<Vec<u8>>>>);
+    impl std::io::Write for Shared {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().push(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let step = ending_step(PathBuf::from("no-such-socket"), move || {
+        Ok(Shared(Arc::clone(&seen)))
+    });
+    step(&["one".to_owned(), "two".to_owned()]);
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0], b"one\ntwo\n");
+}

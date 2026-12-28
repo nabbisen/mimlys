@@ -165,12 +165,23 @@ pub fn end(binary: &str, first_line: String) -> ! {
         }
     });
     step(move || {
-        let mut err = std::io::stderr().lock();
-        for line in &lines {
-            let _ = writeln!(err, "{line}");
-        }
+        let _ = write_lines_whole(&mut std::io::stderr().lock(), &lines);
     });
     std::process::exit(EXIT_AFTER_A_DEFECT)
+}
+
+/// Writes `lines` to `out` **in one call to `write`**: one buffer that holds each line with its
+/// newline, and one `write_all` of it (handoff 020b-4). A line written as its text and then its
+/// newline is two writes, and a line that another writer of the file appends in between lands
+/// inside it, or between the two lines; one write of a file opened for appending is whole. The
+/// ending writes its two lines to the daemon's log and to standard error this way.
+pub fn write_lines_whole(out: &mut impl std::io::Write, lines: &[String]) -> std::io::Result<()> {
+    let mut whole = String::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+    for line in lines {
+        whole.push_str(line);
+        whole.push('\n');
+    }
+    out.write_all(whole.as_bytes())
 }
 
 /// Runs `f` on a thread of its own and waits for it at most [`END_STEP_WAIT`].

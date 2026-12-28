@@ -242,7 +242,9 @@ fn assert_two_lines(text: &str, first_words: &[&str], to_do: &[&str]) {
         .get(at + 1)
         .unwrap_or_else(|| panic!("no second line after the first:\n{text}"));
     assert!(second.contains(SECOND_LINE), "{second}\n{text}");
-    let second: Value = serde_json::from_str(second).unwrap();
+    let second: Value = serde_json::from_str(second).unwrap_or_else(|e| {
+        panic!("the second line does not parse ({e}): {second:?}\nthe log, whole:\n{text}")
+    });
     assert!(
         second["fields"]["what_to_do"]
             .as_str()

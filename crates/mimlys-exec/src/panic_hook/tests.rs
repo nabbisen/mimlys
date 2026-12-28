@@ -292,3 +292,32 @@ fn a_panic_in_the_payloads_drop_is_contained_with_the_binaries_hook_installed() 
         "{stderr}"
     );
 }
+
+/// A writer that records each call to `write` (handoff 020b-4).
+#[derive(Default)]
+pub(crate) struct Recorder(pub(crate) Vec<Vec<u8>>);
+
+impl std::io::Write for Recorder {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.push(buf.to_vec());
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The ending's two lines go to a file that another writer appends to **in one call to `write`**,
+/// each with its newline: a write of a file opened for appending is whole, a pair of writes is
+/// not. (`mutation: one writeln! for each line` fails this.)
+#[test]
+fn the_two_lines_are_written_in_one_call_with_their_newlines() {
+    let mut out = Recorder::default();
+    let lines = vec![r#"{"first":1}"#.to_owned(), r#"{"second":2}"#.to_owned()];
+    write_lines_whole(&mut out, &lines).unwrap();
+    assert_eq!(out.0.len(), 1, "one call to write, not {:?}", out.0.len());
+    assert_eq!(
+        String::from_utf8(out.0[0].clone()).unwrap(),
+        "{\"first\":1}\n{\"second\":2}\n"
+    );
+}
