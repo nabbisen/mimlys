@@ -1,6 +1,6 @@
 # Handoff 020b: one rule for a panic, and the two paths no test shows
 
-**Status (2026-12-28):** Parts 1 to 3 landed (#344, `3f1e5bc`); 020b-2 landed (#345, `f6f5b50`); 020b-3 landed (#346, `2f9e080`); 020b-4 open (below).
+**Status (2026-12-28):** done. Parts 1 to 3 landed (#344, `3f1e5bc`); 020b-2 landed (#345, `f6f5b50`); 020b-3 landed (#346, `2f9e080`); 020b-4 landed (#347, `9bb8d38`).
 **RFC.** 020, decisions 2 and 3.
 **Spec.**
 - REQ-SEC-011 and REQ-ENG-004, and external design §21: the containment of an adapter's panic, which stays as it is;
@@ -244,7 +244,7 @@ The four tests of `daemon_panic_today.rs` hold today's behaviour. This handoff t
 
 ## After review: 020b-4 (the ending's two lines, written whole)
 
-**Status:** open.
+**Status:** done (#347, `9bb8d38`, 2026-12-28).
 
 **Why.** `main`'s CI on `d2f8c3e` (run 52217282395, `check (windows-latest)`) failed in `daemon_panic_rule`'s test `a_panic_in_the_idle_watch_ends_the_daemon_at_once_with_its_two_lines`, at `daemon_panic_rule.rs:245`. The second line of the log did not parse: `Error("trailing characters", line: 1, column: 270)`. Column 270 is about the length of the daemon's second line, so something was appended after it before its newline.
 
