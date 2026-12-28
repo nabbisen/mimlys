@@ -117,6 +117,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 3 | [020b One rule for a panic (the reading first), `daemon_model_notice` on Windows, the real rypsok on CI](./020b-the-panic-rule-and-two-paths/implementation-handoff.md) | RFC 020 decisions 2 and 3 | 020a |
 | 4 | [020b-2 After review: the panic rule delivered (two lock helpers and one containment, the hook ends any other panic, a check script), RFC 020 Amendment 1, external design §20.1](./020b-the-panic-rule-and-two-paths/implementation-handoff.md#after-review-020b-2-the-panic-rule-delivered) | RFC 020 decision 2, Amendment 1 | 020b |
 | 5 | [020b-3 After review: the rule's last gaps (every lock field says its class and the check script holds it; a panic in a payload's destructor contained; `try_lock`, `get_mut`, `into_inner` refused; a sleeper length per test)](./020b-the-panic-rule-and-two-paths/implementation-handoff.md#after-review-020b-3-the-rules-last-gaps) | RFC 020 decision 2, Amendment 1 | 020b-2 |
+| 6 | [020b-4 After review: the ending's two lines written whole in the daemon's log (one write; a test without a race)](./020b-the-panic-rule-and-two-paths/implementation-handoff.md#after-review-020b-4-the-endings-two-lines-written-whole) | RFC 020 decision 2, Amendment 1 | 020b-3 |
 
 ## Release 0.15
 

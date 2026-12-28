@@ -1,6 +1,6 @@
 # Handoff 020b: one rule for a panic, and the two paths no test shows
 
-**Status (2026-12-28):** done. Parts 1 to 3 landed (#344, `3f1e5bc`); 020b-2 landed (#345, `f6f5b50`); 020b-3 landed (#346, `2f9e080`).
+**Status (2026-12-28):** Parts 1 to 3 landed (#344, `3f1e5bc`); 020b-2 landed (#345, `f6f5b50`); 020b-3 landed (#346, `2f9e080`); 020b-4 open (below).
 **RFC.** 020, decisions 2 and 3.
 **Spec.**
 - REQ-SEC-011 and REQ-ENG-004, and external design §21: the containment of an adapter's panic, which stays as it is;
@@ -241,3 +241,33 @@ The four tests of `daemon_panic_today.rs` hold today's behaviour. This handoff t
 - Full CI, with the skip lines at the baselines.
 
 **Return:** `.git-exclude/review-requests/020b-3-the-rules-last-gaps/README.md`. Its commit table is checked against `git log`.
+
+## After review: 020b-4 (the ending's two lines, written whole)
+
+**Status:** open.
+
+**Why.** `main`'s CI on `d2f8c3e` (run 52217282395, `check (windows-latest)`) failed in `daemon_panic_rule`'s test `a_panic_in_the_idle_watch_ends_the_daemon_at_once_with_its_two_lines`, at `daemon_panic_rule.rs:245`. The second line of the log did not parse: `Error("trailing characters", line: 1, column: 270)`. Column 270 is about the length of the daemon's second line, so something was appended after it before its newline.
+
+- **The cause, from the code.** `end_after_a_defect_removes` (`daemon/server.rs`) writes each line with `writeln!(file, "{line}")` on an unbuffered `File`. That is two writes per line: the text, then `\n`.
+- The daemon's own log writer writes each of its lines whole, in one write through its own lock (`logging.rs`, `RedactingFile::flush`).
+- So a log line that another thread of the daemon writes at the same moment can land **inside** the second line (before its newline) or **between** the two lines.
+- The test then fails, and a reader of the log meets a line that is two JSON objects.
+- It is a race. It passed on Windows in #345's and #346's runs. It can happen on every platform: `O_APPEND` keeps each write whole, not a pair of writes.
+
+**Start from `main`'s tip.** One PR.
+
+1. **The two lines go to the log in one write.** Build one buffer that holds both lines, each with its newline (`"{first}\n{second}\n"`), and write it with one `write_all`. Keep the rest of the step as it is: its own file handle, no lock of the daemon's, the socket removed first.
+2. **A test that holds it, without a race.**
+   - Make the step's write a function over `impl Write`.
+   - Unit-test it with a writer that records each call to `write`: exactly one call, holding both lines with their newlines.
+   - Mutation: one `writeln!` per line. Show it fails.
+3. **The daemon test says what it saw.** In `assert_two_lines`, a line that does not parse fails with the line and the log's text, not a bare `unwrap`.
+4. **Look for the same pattern** wherever the ending writes: the standard error step writes under `stderr().lock()`, which other writers of the process also take. Say whether anything else writes a line in more than one call to a file that another writer appends to. Fix it the same way, or say why not.
+
+**For the whole PR:**
+- Clippy on the three targets; `cargo fmt --check`; the check scripts.
+- `daemon_panic_rule` run several times on Linux.
+- Full CI, with the skip lines at the baselines.
+- The thermal rule, and `setsid` for test runs, as in 020b-3.
+
+**Return:** `.git-exclude/review-requests/020b-4-the-ending-lines-written-whole/README.md`. Its commit table is checked against `git log`.
