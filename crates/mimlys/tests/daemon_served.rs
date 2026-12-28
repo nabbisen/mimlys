@@ -33,6 +33,15 @@ fn ask() -> Value {
     json!({"decision": "ask_user", "question": "Which branch?"})
 }
 
+/// The lengths of the two slow tools whose **processes are counted by their command line**
+/// (`sleepers`, a `pgrep` of `sleep <secs>` over the whole machine): **each has its own, named after
+/// its test**, so that one test's leftover or running sleeper cannot be read as the other's
+/// (handoff 020b-3, item 4: one cause failed both of them in 020b-2's run). They differ from every
+/// other length of this file, and no length of this file is another test's.
+#[cfg(unix)]
+const SLEEP_CLOSING_THE_TERMINAL: &str = "1239";
+const SLEEP_STOP_PAUSES: &str = "1241";
+
 /// A host tool that runs for `secs` seconds: on Linux it leaves a sleeper in a session of its own
 /// too (the tree a cancel must end), and on Windows one in a process group of its own; macOS has
 /// no `setsid` command, and its tool only sleeps.
@@ -717,7 +726,7 @@ fn req_cli_005_a_client_that_goes_away_leaves_the_task_running() {
 #[cfg(unix)]
 #[test]
 fn req_cli_005_closing_the_terminal_of_a_following_client_leaves_the_task_running() {
-    let env = Env::new(&[slow("1239"), complete()]);
+    let env = Env::new(&[slow(SLEEP_CLOSING_THE_TERMINAL), complete()]);
     if !full_tier(
         &env,
         "req_cli_005_closing_the_terminal_of_a_following_client_leaves_the_task_running",
@@ -740,7 +749,9 @@ fn req_cli_005_closing_the_terminal_of_a_following_client_leaves_the_task_runnin
         .spawn()
         .unwrap();
     assert!(
-        wait_for(Duration::from_secs(60), || sleepers("1239") >= 1),
+        wait_for(Duration::from_secs(60), || sleepers(
+            SLEEP_CLOSING_THE_TERMINAL
+        ) >= 1),
         "the tool runs"
     );
     let _ = Command::new("kill")
@@ -761,7 +772,8 @@ fn req_cli_005_closing_the_terminal_of_a_following_client_leaves_the_task_runnin
             .any(|e| e["event"] == "task.pause_requested"),
         "no pause was asked for"
     );
-    // `sleep 1239` is 1239 seconds: cancel it from another client, as a user would.
+    // `sleep 1239` (`SLEEP_CLOSING_THE_TERMINAL`) is 1239 seconds: cancel it from another client,
+    // as a user would.
     assert_eq!(env.run(&["task", "cancel", &id]).code(), 0);
     env.wait_state(&id, "cancelled");
 }
@@ -894,7 +906,7 @@ fn req_arch_004_a_repeat_after_a_broken_connection_is_applied_once() {
 /// paused`)
 #[test]
 fn req_cli_008_stop_pauses_a_running_task_lists_it_and_resumes_nothing() {
-    let env = Env::new(&[slow("1239"), complete()]);
+    let env = Env::new(&[slow(SLEEP_STOP_PAUSES), complete()]);
     if !full_tier(
         &env,
         "req_cli_008_stop_pauses_a_running_task_lists_it_and_resumes_nothing",
@@ -904,7 +916,7 @@ fn req_cli_008_stop_pauses_a_running_task_lists_it_and_resumes_nothing() {
     env.start_daemon();
     let id = env.run_detached(&["--grant", "host_tool:probe"]);
     assert!(
-        wait_for(Duration::from_secs(60), || sleepers("1239") >= 1),
+        wait_for(Duration::from_secs(60), || sleepers(SLEEP_STOP_PAUSES) >= 1),
         "the tool runs"
     );
     let (code, stopped) = env.json(&["daemon", "stop"]);
@@ -913,7 +925,7 @@ fn req_cli_008_stop_pauses_a_running_task_lists_it_and_resumes_nothing() {
     // Nothing resumes by itself: the task stays paused, and there is no daemon to resume it.
     assert_eq!(env.state(&id), "paused");
     assert!(
-        wait_for(Duration::from_secs(30), || sleepers("1239") == 0),
+        wait_for(Duration::from_secs(30), || sleepers(SLEEP_STOP_PAUSES) == 0),
         "the tool's tree is gone"
     );
     std::thread::sleep(Duration::from_secs(2));
