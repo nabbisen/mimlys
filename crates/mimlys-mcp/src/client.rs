@@ -76,10 +76,31 @@ struct Handler {
 impl ClientHandler for Handler {
     fn on_tool_list_changed(
         &self,
-        _context: NotificationContext<RoleClient>,
+        context: NotificationContext<RoleClient>,
     ) -> impl std::future::Future<Output = ()> + Send + '_ {
         self.dirty.store(true, Ordering::SeqCst);
-        std::future::ready(())
+        // A test build can say to the server that the notice is recorded
+        // (`MIMLYS_TEST_ACK_LIST_CHANGED` in the environment of the process), so that a test
+        // stand-in can hold an answer back until the client knows what the answer follows: a test
+        // judges by that state, not by the time the handler's task takes (handoff 020c-2).
+        // A release has no such code.
+        #[cfg(feature = "test-server")]
+        let ack = std::env::var_os("MIMLYS_TEST_ACK_LIST_CHANGED").map(|_| context.peer);
+        #[cfg(not(feature = "test-server"))]
+        let _ = context;
+        async move {
+            #[cfg(feature = "test-server")]
+            if let Some(peer) = ack {
+                let _ = peer
+                    .send_notification(rmcp::model::ClientNotification::CustomNotification(
+                        rmcp::model::CustomNotification::new(
+                            "notifications/mimlys/list_changed_recorded",
+                            None,
+                        ),
+                    ))
+                    .await;
+            }
+        }
     }
 
     fn get_info(&self) -> rmcp::model::ClientConfig {

@@ -615,7 +615,7 @@ script = {script:?}
 tools = [{builtin}, "rypsok.change_definition", "rypsok.web_search"]
 [servers.rypsok]
 command = {server:?}
-env_allow = ["PATH", "MIMLYS_TESTSERVER_HANG_LIST_AFTER", "MIMLYS_TESTSERVER_LIST_LOG"]
+env_allow = ["PATH", "MIMLYS_TESTSERVER_HANG_LIST_AFTER", "MIMLYS_TESTSERVER_LIST_LOG", "MIMLYS_TESTSERVER_ANSWER_AFTER_NOTICE_RECORDED"]
 startup_ms = 120000
 [servers.rypsok.tools.change_definition]
 effect = "external_read"
@@ -665,6 +665,11 @@ fn req_mcp_007_a_stop_signal_ends_the_wait_for_a_listing_within_lim_o1() {
     let err_path = env.data.path().join("hung.stderr");
     command
         .env("MIMLYS_TESTSERVER_HANG_LIST_AFTER", "1")
+        // The state, not the order (handoff 020c-2): the answer of `change_definition` is held
+        // until the client has recorded the server's notice, so the boundary relists (and waits
+        // for a listing that never comes) in every run, whatever the speed of the machine.
+        .env("MIMLYS_TESTSERVER_ANSWER_AFTER_NOTICE_RECORDED", "1")
+        .env("MIMLYS_TEST_ACK_LIST_CHANGED", "1")
         .env(
             "MIMLYS_TESTSERVER_LIST_LOG",
             env.data.path().join("lists.log"),

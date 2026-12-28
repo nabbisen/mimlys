@@ -486,6 +486,26 @@ impl McpTools {
 }
 
 impl McpTools {
+    /// Adds to `changed` each tool of `server` that is pinned (and available) with a hash other
+    /// than the one in `current`, or that `current` does not list.
+    fn compare(
+        &self,
+        pinned: &BTreeMap<String, ImportRecord>,
+        server: &str,
+        current: &BTreeMap<String, mimlys_core::hash::Hash>,
+        changed: &mut Vec<String>,
+    ) {
+        for (name, record) in pinned {
+            if record.server != server || record.unavailable.is_some() {
+                continue;
+            }
+            let tool = name.split_once('.').map(|(_, t)| t).unwrap_or(name);
+            if current.get(tool) != Some(&record.hash) {
+                changed.push(name.clone());
+            }
+        }
+    }
+
     /// What a call gives when the definition it is pinned with is not the
     /// server's: the tool is unpinned for this task and the model is told to
     /// start a new one. Nothing was sent.
@@ -539,7 +559,16 @@ impl ToolProvider for McpTools {
         // A new boundary: what the last one found is forgotten.
         self.boundary_failures.recovered().clear();
         for server in self.servers.all() {
+            // A list that is not marked stale is compared too, with what the running process
+            // last listed and with no wait (handoff 020c-2): the mark is cleared by whoever
+            // relists, and a change that the call's own pin check, a `status` or another task's
+            // boundary took is in that list and not in the mark. Skipping the server then left
+            // the change known to the connection and never recorded for this task.
             if !server.is_dirty() {
+                let Some(known) = server.known_hashes() else {
+                    continue;
+                };
+                self.compare(pinned, server.name(), &known, &mut changed);
                 continue;
             }
             let handle = self.handle.clone();
@@ -562,15 +591,7 @@ impl ToolProvider for McpTools {
                     continue;
                 }
             };
-            for (name, record) in pinned {
-                if record.server != server.name() || record.unavailable.is_some() {
-                    continue;
-                }
-                let tool = name.split_once('.').map(|(_, t)| t).unwrap_or(name);
-                if current.get(tool) != Some(&record.hash) {
-                    changed.push(name.clone());
-                }
-            }
+            self.compare(pinned, server.name(), &current, &mut changed);
         }
         if !changed.is_empty() {
             let mut unpinned = self.unpinned.ending();

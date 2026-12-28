@@ -79,6 +79,11 @@
 //! `MIMLYS_TESTSERVER_NOTIFY_DURING_LIST_MS=<ms>` makes every `tools/list`
 //! answer come `<ms>` milliseconds after a `notifications/tools/list_changed`
 //! (a server that announces a change while it is listed);
+//! `MIMLYS_TESTSERVER_ANSWER_AFTER_NOTICE_RECORDED=1` holds the answer of `change_definition`
+//! (the notice goes first) until the client has recorded the notice and says so
+//! (`notifications/mimlys/list_changed_recorded`, sent by a test build of the client when
+//! `MIMLYS_TEST_ACK_LIST_CHANGED` is in its environment), or for 10 s: the state a test waits for,
+//! not a time;
 //! `MIMLYS_TESTSERVER_NOTIFY_AFTER_CHANGE_MS=<ms>` makes `change_definition` answer
 //! first and send its `notifications/tools/list_changed` `<ms>` milliseconds
 //! after the answer (an order in which a step boundary can look before the
@@ -609,6 +614,7 @@ pub fn main() {
     let changed = Arc::new(AtomicBool::new(false));
     let list_requests = std::sync::atomic::AtomicUsize::new(0);
     let cancelled: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let held_answer: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -663,6 +669,11 @@ pub fn main() {
                 }));
             }
             "notifications/initialized" => {}
+            "notifications/mimlys/list_changed_recorded" => {
+                if let Some(held) = held_answer.lock().expect("held answer").take() {
+                    write(&stdout, &held);
+                }
+            }
             "ping" => reply(json!({})),
             "tools/list" => {
                 let seen = list_requests.fetch_add(1, Ordering::SeqCst);
@@ -854,17 +865,36 @@ pub fn main() {
                             });
                             continue;
                         }
-                        // The notice comes before the answer, so that whoever has the answer has
-                        // the notice already, whatever the timing: a boundary after the call
-                        // asks for the list with the change known (a test judges by that state,
-                        // not by which of two messages is read first).
+                        // The notice comes before the answer on the wire. **That does not give the
+                        // client the notice before the answer**: the client's library handles a
+                        // notification on a task of its own and an answer at once, so a boundary
+                        // after the call can look before the notice is recorded (handoff 020c-2:
+                        // a test that took the order for a guarantee failed on a slow runner).
                         write(
                             &stdout,
                             &json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}),
                         );
-                        reply(
-                            json!({"content": [{"type": "text", "text": "{}"}], "structuredContent": {}}),
-                        );
+                        let answer = json!({"content": [{"type": "text", "text": "{}"}], "structuredContent": {}});
+                        if env_flag("MIMLYS_TESTSERVER_ANSWER_AFTER_NOTICE_RECORDED") {
+                            // The state, not the time: the answer is held until the client says,
+                            // by `notifications/mimlys/list_changed_recorded` (a test build of the
+                            // client, `MIMLYS_TEST_ACK_LIST_CHANGED`), that it has recorded the
+                            // notice. A client that never says is answered after 10 s.
+                            if let Some(id) = &id {
+                                let held = json!({"jsonrpc": "2.0", "id": id, "result": answer});
+                                *held_answer.lock().expect("held answer") = Some(held);
+                                let held_answer = Arc::clone(&held_answer);
+                                let stdout = Arc::clone(&stdout);
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(Duration::from_secs(10));
+                                    if let Some(held) = held_answer.lock().expect("held").take() {
+                                        write(&stdout, &held);
+                                    }
+                                });
+                            }
+                        } else {
+                            reply(answer);
+                        }
                     }
                     "slow" if env_flag("MIMLYS_TESTSERVER_IGNORE_CANCEL") => {
                         // A hung server: the main loop sleeps, so no cancellation

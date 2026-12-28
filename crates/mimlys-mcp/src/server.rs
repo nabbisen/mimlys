@@ -307,6 +307,16 @@ impl Server {
         &self.config.name
     }
 
+    /// What the running process last listed, as hashes by tool, with no start, no relisting and no
+    /// wait; `None` when no process runs. It is what a step boundary compares the pins with when
+    /// the list is not marked stale: the mark is cleared by **whoever** relists (the call's own pin
+    /// check, a `status`, another task's boundary), and a change that one of them took is in this
+    /// list and no longer in the mark (handoff 020c-2).
+    pub fn known_hashes(&self) -> Option<BTreeMap<String, Hash>> {
+        self.running()
+            .map(|live| live.current.recovered().hashes.clone())
+    }
+
     /// Whether the list may be stale.
     pub fn is_dirty(&self) -> bool {
         self.dirty.load(Ordering::SeqCst)

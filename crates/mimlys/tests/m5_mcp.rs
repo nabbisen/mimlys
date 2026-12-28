@@ -827,6 +827,7 @@ fn m5_pinning_breaks_visibly() {
         "",
         &[],
     );
+    let env = answer_after_the_notice_is_recorded(env);
     let scope = env.scope();
     let (code, value) = env.json(&["run", "pin", "--scope", scope.to_str().unwrap()]);
     assert_eq!(code, 0, "{value}");
@@ -842,10 +843,9 @@ fn m5_pinning_breaks_visibly() {
         .filter_map(|e| e["tool"].as_str())
         .collect();
     assert_eq!(unpinned, ["rypsok.web_search"]);
-    // The invariant, and not the boundary that sees the notice (review of 014b-5, decision 2; the
-    // MCP library handles a notification on a task of its own, so no order on the wire fixes
-    // which boundary has it): a changed tool is unpinned before its next call, and is never
-    // called under its old pin. The only call that was made is the one that changed the
+    // The notice was recorded before the answer of `change_definition` was sent (above), so the
+    // boundary of step 2 finds the change: a changed tool is unpinned before its next call, and
+    // is never called under its old pin. The only call that was made is the one that changed the
     // definition, and it was made before the unpin; nothing was started after it.
     let at = |name: &str| names(&events).iter().position(|n| n == name);
     let unpinned_at = at("tool.unpinned").expect("the definition was unpinned");
@@ -3093,6 +3093,20 @@ fn allow_in_server_environment(env: &Env, name: &str) {
     std::fs::write(&env.config, text).unwrap();
 }
 
+/// The state, not the order and not the time (handoff 020c-2): the SDK handles the server's
+/// notice on a task of its own and its answer at once, so on a slow runner the step after
+/// `change_definition` could look before the notice was recorded, and every test that reads that
+/// step failed there (`m5_pinning_breaks_visibly`, the two of `req_mcp_007_…` below).
+/// The stand-in holds the answer of `change_definition` until the client says that it has
+/// recorded the notice (`MIMLYS_TEST_ACK_LIST_CHANGED`, a test build of the client), so the next
+/// boundary has the change to find. What a late notice does is tested at the provider, the state
+/// waited for (`req_mcp_002_a_change_…_took_…`).
+fn answer_after_the_notice_is_recorded(env: Env) -> Env {
+    allow_in_server_environment(&env, "MIMLYS_TESTSERVER_ANSWER_AFTER_NOTICE_RECORDED");
+    env.env("MIMLYS_TESTSERVER_ANSWER_AFTER_NOTICE_RECORDED", "1")
+        .env("MIMLYS_TEST_ACK_LIST_CHANGED", "1")
+}
+
 /// REQ-MCP-007, REQ-MCP-002 (handoff 009g, items 1 and 7), end to end: the
 /// server announces a changed list and then never answers the listing. At the
 /// next step boundary, and again at the call's pin check, the listing ends at the
@@ -3111,7 +3125,8 @@ fn req_mcp_007_an_unanswered_listing_leaves_the_tool_pinned_and_the_call_unavail
         &[],
     );
     allow_in_server_environment(&env, "MIMLYS_TESTSERVER_HANG_LIST_AFTER");
-    let env = env.env("MIMLYS_TESTSERVER_HANG_LIST_AFTER", "1");
+    let env =
+        answer_after_the_notice_is_recorded(env).env("MIMLYS_TESTSERVER_HANG_LIST_AFTER", "1");
     let scope = env.scope();
     let (code, value) = env.json(&["run", "pin", "--scope", scope.to_str().unwrap()]);
     assert_eq!(code, 0, "{value}");
@@ -3855,7 +3870,8 @@ fn req_mcp_007_an_unanswering_server_costs_one_wait_in_a_step() {
         &[],
     );
     allow_in_server_environment(&env, "MIMLYS_TESTSERVER_HANG_LIST_AFTER");
-    let env = env.env("MIMLYS_TESTSERVER_HANG_LIST_AFTER", "1");
+    let env =
+        answer_after_the_notice_is_recorded(env).env("MIMLYS_TESTSERVER_HANG_LIST_AFTER", "1");
     let scope = env.scope();
     let (code, value) = env.json(&["run", "wait", "--scope", scope.to_str().unwrap()]);
     assert_eq!(code, 0, "{value}");
@@ -4074,6 +4090,173 @@ fn one_wait_in_a_step(notice_after_ms: Option<u64>) {
             "the server was asked once after its first listing: {waits:?}"
         );
         server.shutdown().await;
+    });
+}
+
+/// What the three tests below run on: the stand-in server with the notice of `change_definition`
+/// sent late (the order the transport does not fix, forced), a provider over it, and the
+/// two steps a test needs. `taken_by` is what takes the change **before the step's boundary does**.
+async fn a_change_taken_before_the_boundary(taken_by: &str) -> Vec<String> {
+    use mimlys_core::path::PlatformRules;
+    use mimlys_core::spi::{ExecutionContext, ToolProvider};
+    use mimlys_core::validate::permissive::PermissiveHooks;
+    use mimlys_core::validate::{Outcome, ValidationContext, validate};
+    let servers = std::sync::Arc::new(mimlys_mcp::tools::Servers::new(vec![knob_server(
+        5000,
+        &[("MIMLYS_TESTSERVER_NOTIFY_AFTER_CHANGE_MS", "100".to_owned())],
+    )]));
+    let server = std::sync::Arc::clone(&servers.all()[0]);
+    let provider = std::sync::Arc::new(
+        mimlys_mcp::tools::McpTools::open(a_task(), std::sync::Arc::clone(&servers)).await,
+    );
+    let pinned = provider.imports();
+    let definitions = provider.definitions();
+    let hooks = PermissiveHooks;
+    let context = ValidationContext {
+        task_running: true,
+        pending_user_item: false,
+        tools: &definitions,
+        rules: PlatformRules::current(),
+        grants: &hooks,
+        effects: &hooks,
+        budgets: &hooks,
+        plan_required: false,
+    };
+    let run = |tool: &'static str, arguments: Value| {
+        let raw =
+            serde_json::to_vec(&json!({"decision": "act", "tool": tool, "arguments": arguments}))
+                .unwrap();
+        let Outcome::Authorized(action) = validate(&context, &raw) else {
+            panic!("{tool}: not authorized");
+        };
+        let provider = std::sync::Arc::clone(&provider);
+        async move {
+            provider
+                .execute(
+                    &action,
+                    ExecutionContext {
+                        deadline_ms: 30_000,
+                        cancel: Cancellation::new(),
+                        start_gate: Cancellation::new(),
+                        redactor: Default::default(),
+                    },
+                )
+                .await
+        }
+    };
+    let boundary = || {
+        let provider = std::sync::Arc::clone(&provider);
+        let pinned = pinned.clone();
+        async move {
+            tokio::task::spawn_blocking(move || {
+                provider.refresh_pins(&pinned, &Cancellation::new())
+            })
+            .await
+            .unwrap()
+        }
+    };
+    // Step 1: the definition changes. The boundary after it looks before the notice is recorded
+    // (the notice comes 100 ms after the answer), and finds nothing changed.
+    let changed = run("t.change_definition", json!({})).await;
+    assert_eq!(changed.failure, None, "{changed:?}");
+    let before = boundary().await;
+    assert!(
+        before.is_empty() && !server.is_dirty(),
+        "the order is not the forced one: {before:?}"
+    );
+    // The state, not the time: wait until the notice has been recorded.
+    let mut recorded = false;
+    for _ in 0..2000 {
+        if server.is_dirty() {
+            recorded = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(recorded, "the notice never arrived");
+    // Something other than the boundary takes the change, and clears the mark.
+    match taken_by {
+        "the call's own pin check" => {
+            let outcome = run("t.web_search", json!({"query": "after the change"})).await;
+            assert_eq!(
+                outcome.failure,
+                Some(mimlys_core::action::FailureCause::ToolError {
+                    detail: "definition_changed".to_owned()
+                }),
+                "the call was not made under the old pin: {outcome:?}"
+            );
+        }
+        "a listing for another reason" => {
+            // What `status`, or another task's boundary, does.
+            server.list().await.expect("the server lists");
+        }
+        other => panic!("{other}"),
+    }
+    assert!(!server.is_dirty(), "{taken_by} did not take the mark");
+    // The step's boundary: the list is not marked, and the change is in it.
+    let after = boundary().await;
+    server.shutdown().await;
+    after
+}
+
+/// REQ-MCP-002, THR-25, RFC 009 §7 (handoff 020c-2, point 3): **a change that the call's own pin
+/// check took is unpinned at the next boundary.** The check relists and clears the list's mark,
+/// refuses the call (`definition_changed`) and hides the tool for this task; the boundary then
+/// skipped a list that was not marked, so `tool.unpinned` was never recorded and the model never
+/// named the tool as changed. The state is waited for (the notice recorded), not the time.
+#[test]
+fn req_mcp_002_a_change_the_calls_own_check_took_is_unpinned_at_the_next_boundary() {
+    let rt = multi_thread_runtime();
+    let changed = rt.block_on(a_change_taken_before_the_boundary(
+        "the call's own pin check",
+    ));
+    assert_eq!(
+        changed,
+        ["t.web_search"],
+        "the boundary missed a change it was told of"
+    );
+}
+
+/// REQ-MCP-002, THR-25, RFC 009 §7 (handoff 020c-2, point 3): the same for **any other listing**
+/// that takes the change first (a `status`, another task's boundary on the same server): the
+/// mark is cleared by whoever relists, and the boundary compares the pins with what the
+/// connection last listed.
+#[test]
+fn req_mcp_002_a_change_another_listing_took_is_unpinned_at_the_next_boundary() {
+    let rt = multi_thread_runtime();
+    let changed = rt.block_on(a_change_taken_before_the_boundary(
+        "a listing for another reason",
+    ));
+    assert_eq!(
+        changed,
+        ["t.web_search"],
+        "the boundary missed a change it was told of"
+    );
+}
+
+/// The control of the two above: a list that is not marked and has not changed gives nothing, so
+/// the comparison made without the mark unpins no tool that did not change.
+#[test]
+fn req_mcp_002_a_list_that_is_not_marked_and_did_not_change_unpins_nothing() {
+    let rt = multi_thread_runtime();
+    rt.block_on(async {
+        use mimlys_core::spi::ToolProvider;
+        let servers = std::sync::Arc::new(mimlys_mcp::tools::Servers::new(vec![knob_server(
+            5000,
+            &[],
+        )]));
+        let provider = std::sync::Arc::new(
+            mimlys_mcp::tools::McpTools::open(a_task(), std::sync::Arc::clone(&servers)).await,
+        );
+        let pinned = provider.imports();
+        assert!(!servers.all()[0].is_dirty());
+        let again = std::sync::Arc::clone(&provider);
+        let unpinned =
+            tokio::task::spawn_blocking(move || again.refresh_pins(&pinned, &Cancellation::new()))
+                .await
+                .unwrap();
+        assert!(unpinned.is_empty(), "{unpinned:?}");
+        servers.all()[0].shutdown().await;
     });
 }
 
