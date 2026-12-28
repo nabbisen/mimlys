@@ -18,11 +18,18 @@
 # `#[cfg(test)] mod tests;` in the middle of a file, under `#[cfg(not(test))]`, in a second crate,
 # in a file named as the helper's but not its path); the poison by hand (`is_poisoned`,
 # `clear_poison`); `.read()` and `.write()` of a lock; a `Condvar` wait of each of its three
-# forms; `catch_unwind` and `resume_unwind`.
+# forms; `catch_unwind` and `resume_unwind`; the other ways a poison is met (`sync::TryLockError`,
+# `TryLockError::Poisoned`, `Mutex::get_mut`, `Mutex::into_inner`, a `.get_mut()` or `.into_inner()`
+# whose `Result` is handled on the spot); a lock field or type alias without its `Lock: <class>.
+# <why>` line (none, a plain comment, no reason, a group's comment, a tuple struct of two, an enum
+# variant's field, the field after a test-only field); a lock after a test-only field.
 # The passes: the helpers' own methods; a `#[cfg(test)]` module and a `#[cfg(any(test, ..))]`
 # item; a file named `tests.rs` or `*_tests.rs` and a `tests` directory; comments and strings;
 # the standard streams' `.lock()`, tokio's `.lock().await` and a child's `.wait()`; the helper's
-# own file.
+# own file; lock fields that say their class (a doc comment, an attribute between, a multi-line
+# type, a tuple, a variant, an alias, `tokio`'s), lock fields in test code, what is not a lock field,
+# and a file lock (`std::fs::TryLockError`, `try_lock_shared`) with `get_mut` and `into_inner` of
+# other types.
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -94,7 +101,7 @@ judge() { # <what was done> <mutant script>
     survived=$((survived + 1))
   fi
 }
-for check in lock rwlock wait poison catch; do
+for check in lock rwlock wait poison catch trylock lockpath lockresult lockfield lockalias; do
   sed "/# CHECK:$check\$/d" "$under_test" > "$tmp/mutant-$check.sh"
   judge "the $check check removed" "$tmp/mutant-$check.sh"
 done
@@ -104,8 +111,23 @@ judge 'a test attribute hides the rest of the file' "$tmp/mutant-rest.sh"
 # Weakened: `#[cfg(not(test))]` is read as test code.
 sed 's/(?:any\\s\*\\(\\s\*)?test\\b/(?:any\\s*\\(\\s*|not\\s*\\(\\s*)?test\\b/' "$under_test" > "$tmp/mutant-not.sh"
 judge '`cfg(not(test))` read as test code' "$tmp/mutant-not.sh"
+# Weakened: a lock field's line needs no reason after the class.
+sed 's/ok = re.search(r"\[A-Za-z0-9\]", why) is not None/ok = True/' "$under_test" > "$tmp/mutant-reason.sh"
+judge "a lock field's line needs no reason" "$tmp/mutant-reason.sh"
+# Weakened: a plain comment (not a doc comment) above a field says its class.
+sed 's#if t.startswith("///"):#if t.startswith("//"):#' "$under_test" > "$tmp/mutant-plain.sh"
+judge "a plain comment above a field says its class" "$tmp/mutant-plain.sh"
+# Weakened: the doc of a tuple struct is the field's of any tuple.
+sed 's/if not named and len(fields) == 1:/if not named:/' "$under_test" > "$tmp/mutant-tuple.sh"
+judge "the doc of a tuple struct is the field's, of two as of one" "$tmp/mutant-tuple.sh"
+# Weakened: a tokio lock field is read as a std one.
+sed 's/startswith("tokio::")/startswith("never::")/g' "$under_test" > "$tmp/mutant-tokio.sh"
+judge 'a tokio lock field is read as a std lock' "$tmp/mutant-tokio.sh"
+# Weakened: a test-only field (or variant) ends only where an item does, and hides what follows.
+sed 's/ and field:$/ and False:/' "$under_test" > "$tmp/mutant-field.sh"
+judge 'a test-only field hides what follows' "$tmp/mutant-field.sh"
 # Weakened: comments and strings are read as code.
-sed 's/without_test_items(blank(open(path, encoding="utf-8").read()))/without_test_items(open(path, encoding="utf-8").read())/' "$under_test" > "$tmp/mutant-text.sh"
+sed 's/without_test_items(blank(text))/without_test_items(text)/' "$under_test" > "$tmp/mutant-text.sh"
 judge 'comments and strings read as code' "$tmp/mutant-text.sh"
 # Weakened: the files of tests are production code.
 sed 's/ or base == "tests.rs" or base.endswith("_tests.rs")//' "$under_test" > "$tmp/mutant-tests.sh"

@@ -1,0 +1,1 @@
+refuse: crates/x/src/lib.rs:6: the lock field `b` has no `Lock: recovered.` or `Lock: ending.` line

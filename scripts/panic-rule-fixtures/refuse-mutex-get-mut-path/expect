@@ -1,0 +1,1 @@
+refuse: crates/x/src/lib.rs:2: `Mutex::get_mut` or `Mutex::into_inner`
