@@ -267,7 +267,7 @@ pub struct Server {
     /// Lock: recovered. A counter and one flag.
     tasks: Mutex<HashMap<TaskId, TaskStarts>>,
     /// Why the last start failed; cleared by a start that succeeds.
-    /// Lock: recovered. One assignment of the text, or of `None`, and a clone of it; it is said to the user and decides nothing.
+    /// Lock: recovered. One assignment of the text, or of `None`, and a clone of it; it is only put in the text of the error that says the restart limit was reached.
     last_start_failure: Mutex<Option<String>>,
     /// Events produced and not yet drained (RFC 009 §1).
     /// Lock: recovered. One `push` of one whole event, and one `take` of the whole list at the drain; no step of either leaves an event half in the list.
