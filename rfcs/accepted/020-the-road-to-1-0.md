@@ -1,8 +1,8 @@
 # RFC 020 — The road to 1.0
 
-**Status.** Accepted 2026-12-26, by the owner (the scope of 0.17, `.git-exclude/reviewed/scope-0.17/README.md`, "Authorized", read as its recommendation, option A of its §3: no 0.17.0; the work below ships as 1.0.0). Amendment 1 (2026-12-27) says how decision 2 applies, after the lead's reading.
+**Status.** Accepted 2026-12-26, by the owner (the scope of 0.17, `.git-exclude/reviewed/scope-0.17/README.md`, "Authorized", read as its recommendation, option A of its §3: no 0.17.0; the work below ships as 1.0.0). Amendment 1 (2026-12-27) says how decision 2 applies, after the lead's reading. **Amendment 2 (2026-12-28, the owner): the release is 0.17.0; 1.0.0 only on the owner's explicit confirmation.**
 **Touches.** The dependencies of the six crates (`Cargo.toml`, `Cargo.lock`); the daemon's and the runtime's handling of a panic in one of their threads (`mimlys`, `mimlys-mcp`, `mimlys-exec`); tests (`daemon_model_notice` on Windows, the real rypsok on CI); external design §13 or §19.5 for the panic rule; the CHANGELOG.
-**Release.** 1.0.0, through a candidate `1.0.0-rc.1` that is walked. **No part that the contract's page covers changes** (0.16.0's promise: "1.0.0 follows with no change to any part that the contract's page covers").
+**Release.** **0.17.0** (Amendment 2), through a candidate that is walked; it was 1.0.0, through `1.0.0-rc.1`. **No part that the contract's page covers changes** (0.16.0's promise: "1.0.0 follows with no change to any part that the contract's page covers").
 
 ## Summary
 
@@ -162,3 +162,14 @@ The scope of 0.17 checked 0.16.0 as released (`41217b5`) and found:
 - The wording of the lines is not covered.
 
 The rule is written in external design §20.1, and delivered by handoff 020b-2.
+
+## Amendment 2 (2026-12-28, the release is 0.17.0)
+
+**The owner's decision, 2026-12-28:** "No v1 without my clear confirmation. Use next minor version."
+
+1. **The release of this RFC is 0.17.0, not 1.0.0.** Its candidate is walked before the tag, as 0.16.0's was: Linux in full with a real model, macOS and Windows read with CI's model jobs. It is released after the owner's Go, asked for as for every release. There is no `1.0.0-rc.1`.
+2. **1.0.0 is released only on the owner's explicit confirmation of 1.0.0 itself,** asked as its own question. A Go for a release, a scope or a candidate is not that confirmation. Until then, every release is a 0.x minor or patch.
+3. **What this RFC promises is unchanged.** 0.17.0 changes no part that the contract's page covers (decision 1 and Compatibility). It is 0.16.0's contract, and so is 1.0.0's when it comes. The CHANGELOG's 0.17.0 section says so, and the contract's page says that 0.17.0 changes nothing it covers.
+4. **What this RFC says waits for "1.1"** (toml with TOML 1.1, similar 3, any move that would change a covered part) waits for a release that may change it, as its own decision. That is not 0.17.0.
+5. **A defect found before 1.0.0** is fixed in a patch of the latest release: 0.16.x until 0.17.0, then 0.17.x.
+6. **The threat register's review** at the candidate is the review for 0.17.0.

@@ -108,7 +108,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 23 | [019g-4 After review of 019g-2 and 019g-3: the `check` job's limit is 90 minutes; one word of Getting started (on #338, before it lands)](./019g-release-0.16.0/implementation-handoff.md#after-review-of-019g-2-and-019g-3-019g-4-on-part-a-before-it-lands) | RFC 019 decision 9 | 019g-3 |
 | 24 | [019g-5 After the landing: the workspace Clippy-clean on Rust 1.101.0 (before the tag)](./019g-release-0.16.0/implementation-handoff.md#after-the-landing-019g-5-before-the-tag) | RFC 019 decision 9 | 019g-4 |
 
-## Release 1.0
+## Release 0.17 (RFC 020; planned as 1.0 until Amendment 2)
 
 | Order | Handoff | RFC | Depends on |
 |---|---|---|---|
