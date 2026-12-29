@@ -2,10 +2,11 @@
 
 [Introduction](./introduction.md)
 
-# For new users
+# Using mimlys
 
 - [Getting started](./getting-started.md)
 - [Install](./install.md)
+- [Your model](./model.md)
 - [What mimlys may do to your machine](./what-mimlys-may-do.md)
 - [How a task runs](./how-a-task-runs.md)
 - [Running several tasks](./several-tasks.md)
@@ -16,27 +17,30 @@
 - [Uninstalling](./uninstalling.md)
 - [Words used in this book](./glossary.md)
 
-# For integrators
+# Reference
 
-- [Decisions, tools and observations](./reference/decisions-and-tools.md)
+- [Command line](./reference/cli.md)
 - [Configuration](./reference/configuration.md)
+- [Decisions, tools and observations](./reference/decisions-and-tools.md)
 - [External tools: rypsok](./reference/external-tools.md)
 - [Host tools: fixing a failing test](./reference/host-tools.md)
-- [Command line](./reference/cli.md)
+- [The contract](./maintainers/contract.md)
 
-# For maintainers
+# Design
 
 - [Architecture overview](./maintainers/architecture.md)
 - [Requirements](./maintainers/requirements.md)
 - [External design](./maintainers/external-design.md)
-- [The contract](./maintainers/contract.md)
 - [Limits and defaults](./maintainers/limits-and-defaults.md)
 - [Threat register](./maintainers/threat-register.md)
+- [Repository guards](./maintainers/repository-guards.md)
+- [Glossary](./maintainers/glossary.md)
+
+# Reports
+
 - [M4 report](./maintainers/m4-report.md)
 - [M6a report](./maintainers/m6a-report.md)
 - [M6b report](./maintainers/m6b-report.md)
 - [M6c report](./maintainers/m6c-report.md)
 - [M7b report](./maintainers/m7b-report.md)
 - [M8 report](./maintainers/m8-report.md)
-- [Repository guards](./maintainers/repository-guards.md)
-- [Glossary](./maintainers/glossary.md)

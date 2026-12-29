@@ -7,7 +7,7 @@
 
 ## What it is, and is not
 
-mimlys lets a language model that runs **on your own machine** work on a task one checked step at a time. Every decision is validated against a fixed schema, the task's explicit grants and its budgets before anything runs. Generated code runs in a WebAssembly sandbox with no network; files change only in a private copy of your project, with a snapshot before every write; **nothing reaches your own files except a promotion you approve**. Every step is recorded, every stop has a reason, and a crash never replays an irreversible action.
+mimlys lets a language model that runs **on your own machine** work on a task one checked step at a time. Every decision is validated against a fixed schema, the task's explicit grants and its budgets before anything runs. Generated code runs in a WebAssembly sandbox with no network; files change only in a private copy of your project, with a snapshot before every write; **your own files change only through a promotion you approve, or the reversal of one: each asks first**. Every step is recorded, every stop has a reason, and a crash never replays an irreversible action.
 
 mimlys is **not** a model, a search engine, an installer or a window: you bring the model (llama.cpp or Ollama), and you work in a terminal. Search is served by [rypsok](https://github.com/nabbisen/rypsok), an independent project, through the Model Context Protocol.
 
@@ -16,15 +16,16 @@ mimlys is **not** a model, a search engine, an installer or a window: you bring 
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | **System** | Intel/AMD or Arm, 64-bit, glibc 2.34 or later | 11 or later (Intel: tested under Rosetta 2 only) | 64-bit Intel/AMD; nothing more to install |
-| **For a real task** | a model served on this machine by llama.cpp or Ollama; the one measured to work is a file of about 4.7 GB | the same | the same |
+| **For a real task** | a model served on this machine by llama.cpp or Ollama; the one measured on whole tasks is a file of about 4.7 GB (CI runs the first hour with Qwen3-4B-Instruct-2507 at Q6_K, 3.3 GB) | the same | the same |
 | **For the demo** | nothing: it needs no model | the same | the same |
 
 ## Four steps
 
-**1. Install.** Take the archive for your platform from the [releases](https://github.com/nabbisen/mimlys/releases) (from 0.15.0), check it against `SHA256SUMS` and with `gh attestation verify`, and put `mimlys` and `mimlys-worker` side by side on your `PATH`. macOS and Windows warn of a program that is not signed; [Install](https://nabbisen.github.io/mimlys/install.html) says what they show and how to go on. Or build it:
+**1. Install.** Take the archive for your platform from the [releases](https://github.com/nabbisen/mimlys/releases), check it against `SHA256SUMS` and with `gh attestation verify`, and put `mimlys` and `mimlys-worker` side by side on your `PATH`. macOS and Windows warn of a program that is not signed; [Install](https://nabbisen.github.io/mimlys/install.html) says what they show and how to go on. Or build it, and install the JavaScript interpreter that `run_script` uses (the archives do not hold it either: `mimlys init` in step 3 offers it):
 
 ```sh,untested=install,both-shells
 cargo install mimlys --locked
+mimlys interpreters install javascript
 ```
 
 **2. See it work, with no model.** The demo fixes a spelling mistake in a sample file of its own, from the plan to the real approval card to a promotion, and touches nothing of yours:
@@ -41,7 +42,7 @@ mimlys demo --yes
 mimlys init --engine llama-server --yes
 ```
 
-(`--yes` answers the questions for you: look at the engine, install the interpreter, measure the model. Without it, `mimlys init` asks them, and which engine you run: `llama-server` or `ollama`.)
+(`--yes` answers the questions for you: look at the engine, install the interpreter, measure the model. Without it, `mimlys init` asks them, and which engine you run: `llama-server`, `ollama`, or `other` (another server on this machine), or none yet.)
 
 **4. A first task.** In your project's folder:
 
@@ -49,15 +50,17 @@ mimlys init --engine llama-server --yes
 mimlys run "fix the failing test in this project" --scope .
 ```
 
-The task works on a private copy, prints every event and asks before a write. When it is done, `mimlys promote <task>` shows the diff, backs your files up and asks before it writes.
+The task works on a private copy and prints every event. With the configuration `init` writes, a write to the copy asks nothing: nothing reaches your project until you run `mimlys promote <task>`, which shows the diff, backs your files up and asks before it writes.
 
 ## Read on
 
 The book is published at **<https://nabbisen.github.io/mimlys/>**: the root is the book of the latest release, `/dev/` that of `main`, and every page says its version.
 
-- [Getting started](https://nabbisen.github.io/mimlys/getting-started.html): the whole path, in nine steps, for Linux, macOS and Windows.
-- [What mimlys may do to your machine](https://nabbisen.github.io/mimlys/what-mimlys-may-do.html), [When something goes wrong](https://nabbisen.github.io/mimlys/when-something-goes-wrong.html), [Upgrading](https://nabbisen.github.io/mimlys/upgrading.html), [Uninstalling](https://nabbisen.github.io/mimlys/uninstalling.html).
-- In this repository: the [book's sources](./docs/src/introduction.md), the [requirements](./docs/src/maintainers/requirements.md), the [external design](./docs/src/maintainers/external-design.md), the [threat register](./docs/src/maintainers/threat-register.md), the [RFCs](./rfcs/README.md), the [roadmap](./ROADMAP.md) and the [changelog](./CHANGELOG.md).
+- **Using mimlys:** [Getting started](https://nabbisen.github.io/mimlys/getting-started.html) (the whole path, in nine steps, for Linux, macOS and Windows), [Install](https://nabbisen.github.io/mimlys/install.html), [Your model](https://nabbisen.github.io/mimlys/model.html), [What mimlys may do to your machine](https://nabbisen.github.io/mimlys/what-mimlys-may-do.html), [When something goes wrong](https://nabbisen.github.io/mimlys/when-something-goes-wrong.html), [Upgrading](https://nabbisen.github.io/mimlys/upgrading.html) and [Uninstalling](https://nabbisen.github.io/mimlys/uninstalling.html).
+- **Reference:** the [command line](https://nabbisen.github.io/mimlys/reference/cli.html), the [configuration](https://nabbisen.github.io/mimlys/reference/configuration.html) and [the contract](https://nabbisen.github.io/mimlys/maintainers/contract.html).
+- **Design,** in this repository: the [requirements](./docs/src/maintainers/requirements.md), the [external design](./docs/src/maintainers/external-design.md) and the [threat register](./docs/src/maintainers/threat-register.md).
+- **Reports,** in this repository: [M4](./docs/src/maintainers/m4-report.md), [M6a](./docs/src/maintainers/m6a-report.md), [M6b](./docs/src/maintainers/m6b-report.md), [M6c](./docs/src/maintainers/m6c-report.md), [M7b](./docs/src/maintainers/m7b-report.md) and [M8](./docs/src/maintainers/m8-report.md): what was measured, when and on which release.
+- Also here: the [book's sources](./docs/src/introduction.md), the [RFCs](./rfcs/README.md), the [roadmap](./ROADMAP.md) and the [changelog](./CHANGELOG.md).
 - To report a vulnerability, privately: [SECURITY.md](./SECURITY.md). To report a bug or offer a change: [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Design notes
