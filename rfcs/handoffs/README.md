@@ -120,6 +120,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 6 | [020b-4 After review: the ending's two lines written whole in the daemon's log (one write; a test without a race)](./020b-the-panic-rule-and-two-paths/implementation-handoff.md#after-review-020b-4-the-endings-two-lines-written-whole) | RFC 020 decision 2, Amendment 1 | 020b-3 |
 | 7 | [020c-2 A definition change that no boundary saw (`m5_pinning_breaks_visibly` failed once on the 0.17.0 candidate's CI): reproduce, find the cause, fix it; the release of 0.17.0 waits for it](./020c-2-a-definition-change-no-boundary-saw/implementation-handoff.md) | RFC 020 decision 4; REQ-MCP-002, THR-25 | 020b-4 |
 | 8 | [020c-3 The task's pins in every process (a task resumed in a new process was shown, and could call, a changed definition; a server gone before the first boundary; `tool.unpinned` once across processes); the release of 0.17.0 waits for it](./020c-3-the-tasks-pins-in-every-process/implementation-handoff.md) | RFC 020 decision 4; REQ-MCP-002, THR-25 | 020c-2 |
+| 9 | [020d The book true to the program (the documentation audit of 0.17.0: every statement the code contradicts, the pages for users without work-process words, the reports dated, ROADMAP current; documentation only)](./020d-the-book-true-to-the-program/implementation-handoff.md) | RFC 020 Amendment 3 | — |
 
 ## Release 0.15
 
