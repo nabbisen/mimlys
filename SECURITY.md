@@ -20,7 +20,7 @@ A way past one of mimlys's boundaries. [What mimlys may do to your machine](./do
 - **Approval:** what needs your approval does not run without it, and the card you are shown is mimlys's own, never written by the model.
 - **The redaction of secrets** that you configure.
 - **The daemon's checks of who connects:** another user, and the daemon's own workers and tool servers, are refused.
-- **The release archives' tag check and attestations** (archives from 0.15.0): an archive is built only from a tag signed with the pinned key, and carries GitHub's build attestation.
+- **The release archives' tag check and attestations:** an archive is built only from a tag signed with the pinned key, and carries GitHub's build attestation.
 
 ## What does not
 
@@ -28,7 +28,7 @@ A model choosing badly within what it was granted. mimlys bounds what a model ma
 
 ## What is supported
 
-The latest release only, until 1.0.
+The latest release only.
 
 ## What happens next
 
