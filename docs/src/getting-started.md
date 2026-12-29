@@ -20,13 +20,13 @@ mimlys is a program that lets a language model work on your project one checked 
 
 You need:
 
-- **A computer:** Linux (Intel/AMD or Arm, 64-bit, glibc 2.34 or later), macOS 11 or later (Apple silicon, or Intel under Rosetta 2, which is how it is tested), or Windows (64-bit Intel/AMD). Nothing else needs installing for the ready-made archives.
+- **A computer:** Linux (Intel/AMD or Arm, 64-bit, glibc 2.34 or later), macOS 11 or later (Apple silicon; the Intel archive is tested only under Rosetta 2, which runs on Apple silicon, not on an Intel Mac), or Windows (64-bit Intel/AMD). Nothing else needs installing for the ready-made archives. [Install](./install.md) has the details.
 - **A terminal** you are at ease in: you copy commands and read what they print.
-- **For a real task, a model on this machine:** an engine that serves it over the OpenAI-compatible API (llama.cpp's `llama-server`, or Ollama), and the memory to hold the model: the one measured to work is a file of about 4.7 GB, with room for a 16 384-token context besides. mimlys never downloads a model. Step 5 says more, and the demo and the scripted try-out in step 6 need no model at all.
+- **For a real task, a model on this machine:** an engine that serves it over the OpenAI-compatible API (llama.cpp's `llama-server`, or Ollama), and the memory to hold the model: the one measured on whole tasks, Qwen2.5-7B-Instruct, is a file of about 4.7 GB, with room for a 16 384-token context besides. mimlys never downloads a model. Step 5 says more, and the demo and the scripted try-out in step 6 need no model at all.
 
 ## 2. Install
 
-Get the archive for your platform from the [releases](https://github.com/nabbisen/mimlys/releases), check it, and put `mimlys` and `mimlys-worker` side by side where your shell finds them. [Install](./install.md) has every command, the checks (a checksum, and GitHub's attestation that the file was built from this repository) and what macOS and Windows show for a program they do not know; `cargo install --locked mimlys` is the other way. Read the checks before you run the program.
+Get the archive for your platform from the [releases](https://github.com/nabbisen/mimlys/releases), check it, and put `mimlys` and `mimlys-worker` side by side where your shell finds them. [Install](./install.md) has every command, the checks (a checksum, and GitHub's attestation that the file was built from this repository) and what macOS and Windows show for a program they do not know; `cargo install --locked mimlys` is the other way. Read the checks before you run the program. Neither way installs the JavaScript interpreter: step 5's `mimlys init` offers it.
 
 ## 3. Check
 
@@ -73,7 +73,7 @@ Tool         write_file
 Effect       workspace_write · reversible: yes · idempotent: yes
 Will         create or overwrite the file "greeting.txt" in the workspace
 …
-[a]pprove   [r]eject   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
+[a]pprove   [r]eject (and halt: this profile's on_reject)   [h]alt (reject and halt)   [g]rant …   [v]iew (every argument in full)
 > a (approved by --yes)
 …
 --- a/greeting.txt
@@ -86,18 +86,20 @@ The demo removed …
 To use mimlys with your own model, run `mimlys init`.
 ```
 
-That card is the real one: every write a task asks you about is shown the same way, rendered by mimlys and never written by the model. The write went to a private workspace; `promote` brought it into the demo's own sample project; the demo then removed its folder (`--keep` keeps it, and says where). Your project, your tasks and your configuration were never touched.
+That card is the real one, with its middle lines left out: every write a task asks you about is shown the same way, rendered by mimlys and never written by the model. The demo's profile halts the task when you reject; the `[r]eject` text on a card says what it does under the profile of the task. The write went to a private workspace; `promote` brought it into the demo's own sample project; the demo then removed its folder (`--keep` keeps it, and says where). Your project, your tasks and your configuration were never touched.
 
 ## 5. Your model
 
-A real task needs a model that mimlys can ask for each decision. **The model, plainly:** mimlys asks the model for its decision through the engine's native function calling. With it, one model on one task was measured to work: Qwen2.5-7B-Instruct (Q4_K_M) repaired a failing test in a small JavaScript project in 9 of 10 runs, 4 of 5 on llama.cpp and 5 of 5 on Ollama; the run that did not finish ended by asking the user a question. A model that does not return structured calls does not act. That is one model, one task and ten runs on one machine: a result to repeat on your own, not a promise. `mimlys model probe` (below) measures it on yours.
+A real task needs a model that mimlys can ask for each decision, through the engine's native function calling. A model that does not return structured calls does not act. [Your model](./model.md) says which engines and models, what was measured, and what an engine needs; this step is the short path.
+
+**Which model.** The one measured on whole tasks is Qwen2.5-7B-Instruct (Q4_K_M), and the commands below name its files. CI runs this first hour (steps 5 and 6) on every change, on Linux, macOS and Windows, with a smaller model served by `llama-server`: Qwen3-4B-Instruct-2507 at Q6_K (3.3 GB). Either result is one to repeat on your own machine, not a promise: `mimlys model probe` (below) measures yours.
 
 **Which files, and how big.** Qwen's own [listing](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF) holds the Q4_K_M build of Qwen2.5-7B-Instruct in two parts, about 4.7 GB together: `qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf` and `qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf`. Download both, into one folder, and keep their names. `llama-server` reads the second by itself when you name the first. Count on that much memory for the model and more for the context; a 16 384-token context is what mimlys needs of the engine. Ollama has its own way to take a model, below.
 
 **One engine, on this machine.** Pick one:
 
 - **llama.cpp.** Download a release of [llama.cpp](https://github.com/ggml-org/llama.cpp) for your platform and start its server with the context mimlys needs and the chat template that carries tool calls (`--jinja`). Without `--jinja`, `llama-server` refuses the structured calls and mimlys falls back to a format no measured model acted under.
-- **Ollama.** Install [Ollama](https://ollama.com/download), then make a model with a 16 384-token context from a Modelfile that names the same two files; [Configuration](./reference/configuration.md#a-local-model) shows the Modelfile.
+- **Ollama.** Install [Ollama](https://ollama.com/download), then make a model with a 16 384-token context from a Modelfile that names the same two files; [Your model](./model.md) shows the Modelfile.
 
 On Linux and macOS:
 
@@ -117,7 +119,9 @@ Leave the engine running in its own terminal. Then in another, let mimlys write 
 mimlys init --engine llama-server --yes
 ```
 
-`mimlys init` on its own asks which engine, offers to look for one on this machine (its two usual ports only, never beyond your machine), asks which of the models it lists to use (what it writes as `model` is the name the engine lists, for `llama-server` the file's name above, so you never type it), and offers to install the JavaScript interpreter (a download checked against a pinned hash, named before it starts). `--engine llama-server` answers the first question, and `--yes` answers the rest (look at the engine, install the interpreter, measure the model); without `--yes`, `init` asks, and without a terminal it needs the flags. It writes `config.toml` in your configuration folder (`~/.config/mimlys`, `~/Library/Application Support/mimlys`, `%APPDATA%\mimlys`), **never overwrites or edits a file that is there**, and then measures the model. It never downloads a model.
+`mimlys init` on its own asks which engine you run (`llama-server`, `ollama`, or `other`: another server on this machine, whose address you give with `--url`), offers to look for it on this machine (its two usual ports only, never beyond your machine), asks which of the models it lists to use (what it writes as `model` is the name the engine lists, for `llama-server` the file's name above, so you never type it), and offers to install the JavaScript interpreter (a download checked against a pinned hash, named before it starts). `--engine llama-server` answers the first question, and `--yes` answers the rest (look at the engine, install the interpreter, measure the model); without `--yes`, `init` asks, and without a terminal it needs the flags.
+
+It writes `config.toml` in your configuration folder (`mimlys status` shows the path; [Configuration](./reference/configuration.md) says where it is on each system), **never overwrites or edits a file that is there**, and then measures the model. It never downloads a model.
 
 `mimlys model probe` is that measurement on its own: one small scripted task against your model, to learn whether it **acts** on this machine (never whether it will finish a task of yours).
 
@@ -136,7 +140,7 @@ With your model, in your own project's folder:
 mimlys run "fix the failing test in this project" --scope .
 ```
 
-mimlys copies the project (without `.git/`, `target/`, `node_modules/`, secrets and the like) into a private workspace and prints each event as it happens. **With the configuration `mimlys init` writes, a write to the private workspace asks nothing:** the workspace is private, and `promote` is where you are asked, before anything reaches your project. To be asked before each write, name the tools in your profile's `approval_tools` (for example `["write_file", "replace_in_file"]`; [Configuration](./reference/configuration.md#profiles) has the profile). The task then stops at a write with the card you saw in the demo: press `a` to approve, `r` to reject (the model proposes again), `v` to see every argument in full first. Nothing reaches your project yet.
+mimlys copies the project (without `.git/`, `target/`, `node_modules/`, secrets and the like) into a private workspace and prints each event as it happens. **With the configuration `mimlys init` writes, a write to the private workspace asks nothing:** the workspace is private, and `promote` is where you are asked, before anything reaches your project. To be asked before each write, name the tools in your profile's `approval_tools` (for example `["write_file", "replace_in_file"]`; [Configuration](./reference/configuration.md#profiles) has the profile). The task then stops at a write with the card you saw in the demo: press `a` to approve, `r` to reject (with the shipped profiles the model then proposes again; the card's `[r]eject` text says what it does), `v` to see every argument in full first. Nothing reaches your project yet.
 
 The model may also ask you a question before it acts (for example for the path of the failing test). It shows as "Question from the model", with the question under it: type your answer and press Enter. A goal that names the file avoids the question, for example `"fix the failing test in tests/sum.test.js"`.
 
@@ -217,7 +221,7 @@ task 01a238c8-9dde-…: completed (asserted by the model, no check configured)
 
 ## 7. Bringing it in
 
-`mimlys promote <task>` is the only command that writes to your project. It shows the difference between what the task started from and what it left, refuses if you changed one of the files in the meantime (it lists them), backs the targets up first, and asks before it writes. `promote <task> --patch` prints the patch and writes nothing; `mimlys rollback <task> --promotion <id>` puts the backup back.
+`mimlys promote <task>` writes the task's changes into your project. It shows the difference between what the task started from and what it left, refuses if you changed one of the files in the meantime (it lists them), backs the targets up first, and asks before it writes. `promote <task> --patch` prints the patch and writes nothing; `mimlys rollback <task> --promotion <id>` puts the backup back, and asks too. These two are the commands that write to your project ([What mimlys may do](./what-mimlys-may-do.md#what-writes-to-your-project)).
 
 `<task>` is the task's id, which the run printed and `mimlys task list` shows (a unique start of at least four characters will do). The first two lines of the block for your system find it for you, because this folder holds one task; with your own tasks, copy the id.
 
@@ -281,15 +285,7 @@ On Windows:
 Remove-Item -Recurse -Force mimlys-tryout
 ```
 
-**What mimlys keeps, and where.** All of it is yours to read and to delete; mimlys writes nothing in your projects but what you promote.
-
-- **Its data directory** (`~/.local/share/mimlys` on Linux, `~/Library/Application Support/mimlys` on macOS, `%LOCALAPPDATA%\mimlys` on Windows, or where `runtime.data_dir` points): the store, the tasks' workspaces and snapshots, the interpreters, the logs, the demo's folder while it runs.
-- **Your configuration file** (`mimlys init` writes it; the folder is yours alone).
-- **Outside the data directory**, two things, and nothing else:
-  - the **registry of running runtimes**, a few tiny files, no task content: `$XDG_RUNTIME_DIR/mimlys` on Linux (else `~/.local/share/mimlys/run`), `~/Library/Application Support/mimlys/run` on macOS, `%LOCALAPPDATA%\mimlys\run` on Windows;
-  - on **Windows**, the **sandbox's profile** that the system makes for the worker (`%LOCALAPPDATA%\Packages\mimlys-<hash>`), and the permissions that profile holds on folders. `mimlys toolchain revoke --all` removes them; [Uninstalling](./uninstalling.md) says when.
-
-The demo's promise, that it touches nothing of your project, your tasks or your configuration, is about your files and your store, and stays true; the registry and the profile are made by any runtime.
+**What mimlys keeps, and where.** All of it is yours to read and to delete. [Storage](./reference/storage.md) has the table of what lives where: the data directory, your configuration file, the registry of running runtimes and, on Windows, the sandbox's profile. [Uninstalling](./uninstalling.md) says how to remove all of it, and the programs. mimlys writes in your projects only through `promote` and `rollback --promotion`.
 
 ## 9. Next
 
