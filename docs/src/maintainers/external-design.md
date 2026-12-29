@@ -1493,17 +1493,17 @@ Anything else is refused, naming the line and the language, and so is a block wi
 
 **What is covered.** The parts that the contract's page (`docs/src/maintainers/contract.md`) marks covered, and nothing else.
 
-**What a change is, from 1.0.0.** Before 1.0.0, every change of these kinds is announced in the changelog, under "Changed" when it is not an addition.
-- **Major:**
-  - a change to a covered part that is not an addition: a command, flag, field, key, event, state, code or value removed or renamed, or its meaning changed;
+**What a change is.** The kinds below are named for what they are, each with the release it comes in.
+- **A change to a covered part that is not an addition** comes only in a minor release, and is announced in the changelog under "Changed":
+  - a command, flag, field, key, event, state, code or value removed or renamed, or its meaning changed;
   - a version of a covered part raised (§22);
   - a configuration or store version that is no longer read.
-- **Minor:**
+- **An addition** comes in a minor release, and is announced under "Added":
   - a new command, flag, `--json` field, error kind, `detail` key, event, or value that readers may ignore (REQ-MAIN-006);
   - a new covered part;
   - a raise of the minimum Rust version (`rust-version`);
   - a Rust tier covered (its items no longer hidden).
-- **Patch:** a fix that makes the program do what its pages say, and changes no covered part otherwise.
+- **A fix** comes in a patch: it makes the program do what its pages say, and changes no covered part otherwise.
 
 **Not covered:**
 - a message's wording (its kind and the keys of its `detail` are covered);
@@ -1511,7 +1511,7 @@ Anything else is refused, naming the line and the language, and so is a block wi
 - a part the page marks not covered, with its reason (the worker protocol; the daemon's frames after the hello), and the test seams (§22);
 - **every Rust item of the six crates,** and their Cargo features, each of which is for tests and is never in a release.
 
-**A configuration or store version stays readable** for at least one minor release after the release that brings its successor. A release that no longer reads it is announced in the changelog before 1.0.0, and is a major release from 1.0.0.
+**A configuration or store version stays readable** for at least one minor release after the release that brings its successor. A release that no longer reads it is announced in the changelog, and comes only in a minor release.
 
 **The crates.**
 - `mimlys`, `mimlys-core`, `mimlys-exec`, `mimlys-mcp`, `mimlys-model` and `mimlys-persist` carry the program's version, and depend on each other at exactly that version (`=`). Cargo therefore never pairs a crate with a sibling it was not tested with, `cargo install` without `--locked` included.

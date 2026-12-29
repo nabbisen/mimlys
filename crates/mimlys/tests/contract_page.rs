@@ -261,14 +261,22 @@ const NAMED_AS_READ: [&str; 11] = [
     "USERPROFILE",
 ];
 
-/// The words of the row `part` that are in backticks and look like the name of an environment
-/// variable: they start with a capital and hold letters, digits and `_`.
-fn variables_of_the_row(page: &str, part: &str) -> Vec<String> {
-    let row = page
-        .lines()
-        .find(|l| l.starts_with(&format!("| {part} |")))
-        .unwrap_or_else(|| panic!("no row for `{part}`"));
-    row.split('`')
+/// The text of the section of the page whose heading is `## <heading>`: up to the next `## `.
+fn section_of<'a>(page: &'a str, heading: &str) -> &'a str {
+    let start = page
+        .find(&format!("\n## {heading}\n"))
+        .unwrap_or_else(|| panic!("no section `{heading}`"));
+    let rest = &page[start + 1..];
+    match rest[3..].find("\n## ") {
+        Some(end) => &rest[..end + 3],
+        None => rest,
+    }
+}
+
+/// The words of `text` that are in backticks and look like the name of an environment variable:
+/// they start with a capital and hold letters, digits and `_`.
+fn variables_of(text: &str) -> Vec<String> {
+    text.split('`')
         .skip(1)
         .step_by(2)
         .filter(|w| {
@@ -279,16 +287,18 @@ fn variables_of_the_row(page: &str, part: &str) -> Vec<String> {
         .collect()
 }
 
-/// External design §22 (019e-2): every variable that the page's row "The environment variables"
-/// names is found in the sources of the six crates (as a string), or is one that a library reads;
-/// and the row says that the test seams are not covered.
+/// External design §22 (019e-2): every variable that the page's section "The environment
+/// variables" names is found in the sources of the six crates (as a string), or is one that a
+/// library reads; the section says that the test seams are not covered; and the table's row of the
+/// same name points to the section.
 #[test]
 fn req_main_002_every_environment_variable_the_page_lists_is_found_in_the_sources() {
     let page = page();
-    let names = variables_of_the_row(&page, "The environment variables");
+    let section = section_of(&page, "The environment variables");
+    let names = variables_of(section);
     assert!(
         names.len() >= 10 && names.iter().any(|n| n == "MIMLYS_CONFIG"),
-        "the row names the variables: {names:?}"
+        "the section names the variables: {names:?}"
     );
     let crates = root().join("crates");
     let mut files = Vec::new();
@@ -314,13 +324,19 @@ fn req_main_002_every_environment_variable_the_page_lists_is_found_in_the_source
         .find(|l| l.starts_with("| The environment variables |"))
         .unwrap();
     assert!(
-        row.contains("test seams") && row.contains("are not covered"),
-        "the row says that the test seams are not covered: {row}"
+        row.contains("(#the-environment-variables)")
+            && row.contains("test seams")
+            && row.contains("are not covered"),
+        "the row points to the section and says that the test seams are not covered: {row}"
+    );
+    assert!(
+        section.contains("test seams") && section.contains("are not covered"),
+        "the section says that the test seams are not covered"
     );
     // 019e-3: what the audit found is named, on the side where it belongs.
-    let (reads, sets) = row
+    let (reads, sets) = section
         .split_once("**What a release sets")
-        .expect("the row has a half for what a release sets");
+        .expect("the section has a half for what a release sets");
     let unnamed: Vec<&str> = NAMED_AS_READ
         .iter()
         .copied()
@@ -328,11 +344,11 @@ fn req_main_002_every_environment_variable_the_page_lists_is_found_in_the_source
         .collect();
     assert!(
         unnamed.is_empty(),
-        "read by a release and not named in the row's first half: {unnamed:?}"
+        "read by a release and not named in the section's first half: {unnamed:?}"
     );
     assert!(
         sets.contains("`MIMLYS_WORKER`"),
-        "the row names the marker that the runtime sets for the worker"
+        "the section names the marker that the runtime sets for the worker"
     );
     let worker_row = page
         .lines()
