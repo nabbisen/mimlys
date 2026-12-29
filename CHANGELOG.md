@@ -2,15 +2,16 @@
 
 All notable changes to mimlys are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); tags carry no `v`
-prefix. Versions follow semantic versioning over the program's contract: its
-parts, and the compatibility policy that says what a major, a minor and a patch
-release is, are on [the contract's
+prefix. Versions follow the program's contract: its parts, and what a minor
+release and a patch are, are on [the contract's
 page](https://github.com/nabbisen/mimlys/blob/main/docs/src/maintainers/contract.md)
 (the book's copy appears at the release). **The Rust items of the crates are
-not covered**: the crates are parts of the program, not a library. Before
-1.0.0, a change to the contract that is not an addition (task states, decision
-fields, tool names and schemas, effects, rejection codes, event names, CLI
-commands, JSON output fields) is announced here under "Changed".
+not covered**: the crates are parts of the program, not a library. A change to a
+covered part that is not an addition (task states, decision fields, tool names
+and schemas, effects, rejection codes, event names, CLI commands, JSON output
+fields) comes only in a minor release, and is announced here under "Changed";
+an addition comes in a minor release, under "Added"; a patch only fixes, and
+changes no covered part.
 
 ## [0.17.0] - 2026-12-29
 
@@ -149,7 +150,7 @@ What an upgrading user meets first:
 
 ### Fixed
 
-- `mimlys`, `mimlys-core` (handoff 018b-12, items 1 to 3; REQ-SCHED-001, REQ-CLI-005, REQ-CLI-008; external design §19; **a decision set a second task running beside the one that runs, a pause did not reach a task waiting in line, and a stalled task still refused `model probe`: the first is a defect of 0.14.0 and earlier**): (1) **`approve`, `reject`, `answer`, and a `grant` or `revoke` that sets a task running, now wait for the place** when another task holds it, as a `resume` does: the decision is recorded at once, the task waits in line behind the one that runs, and its step runs in its turn. The command says `task <id>: queued behind task <id>, running since …`, and `daemon status` never shows more than one task running (it showed two or three, each true of the store and not of what the specification allows). With the place free nothing changes. (2) **A task that waits in line with no step in flight** (a task a start recovered under `recovery.auto_resume`, or one a decision sets running, behind another) **is at its boundary:** `task pause` pauses it at once (`running` to `paused`) and takes it out of the line, and `daemon stop` lists it among the paused tasks, so that `daemon restart` resumes it; it was left `running` in line, named nowhere by the stop, and recovered again by the next start. (3) **A daemon's `model probe` is no longer refused while a task is stalled** (the probe's own runtime counts what LIM-X1 counts), **and a task the start found `running` and left as it is** (a record of its holds a word a newer release wrote) **holds no place** for the daemon's life.
+- `mimlys`, `mimlys-core` (handoff 018b-12, items 1 to 3; REQ-SCHED-001, REQ-CLI-005, REQ-CLI-008; external design §19; **a decision set a second task running beside the one that runs, a pause did not reach a task waiting in line, and a stalled task still refused `model probe`: the first is a defect of 0.14.0 and earlier**): (1) **`approve`, `reject`, `answer`, and a `grant` or `revoke` that sets a task running, now wait for the place** when another task holds it, as a `resume` does: the decision is recorded at once, the task waits in line behind the one that runs, and its step runs in its turn. The command says `task <id>: queued behind task <id>, running since …`, and `daemon status` never shows more than one task running (it showed two or three, each true of the store and not of what the specification allows). With the place free nothing changes. (2) **A task that waits in line with no step in flight** (a task a start recovered under `recovery.auto_resume`, or one a decision sets running, behind another) **is at its boundary:** `task pause` pauses it at once (`running` to `paused`) and takes it out of the line, and `daemon stop` lists it among the paused tasks, so that `daemon restart` resumes it; it was left `running` in line, named nowhere by the stop, and recovered again by the next start. (3) **A daemon's `model probe` is no longer refused while a task is stalled** (the probe's own runtime counts what LIM-X1 counts), **and a task the start found `running` and left as it is** (its record holds a word a newer release wrote) **holds no place** for the daemon's life.
 - `mimlys`, `mimlys-core` (handoffs 018b-11, item 2, and 018b-12, item 4; REQ-PERS-007, REQ-SCHED-001; external design §16.3, §19; **a defect of 0.14.0 and earlier; a daemon's availability, not its confinement**): **a task that the recovery set back to `running` under `recovery.auto_resume` was never driven.** In a daemon (0.14.0), nothing stepped it: it held the place for the daemon's life, and the tasks resumed after it queued behind it. In an embedded command, the recovery set the task it found running back to `running` and nothing drove it (a command drives the task it follows, and no other): it stayed `running` with no step, held the one place, was recovered again by every command that writes, and every task you started was refused `conflict` without the reason. **Now a daemon drives each such task at its start,** in the order the recovery found them; each takes the place or waits in line as a resumed task does, its step runs, and a task whose step fails stalls and the line goes on. **An embedded command's recovery halts the task `recovered`,** as with `auto_resume = false`, and you resume it as any recovered task. **The `conflict` of LIM-X1 names the task that holds the place:** `task <id> is running, and mimlys runs 1 at a time (LIM-X1): …` in place of `1 task(s) already running, …`.
 - `mimlys`, `mimlys-core` (handoff 018b-11, items 1 and 3; REQ-SCHED-001, LIM-X1; external design §19; **a stalled task held the one place**): **a stalled task now holds no place.** A task whose step failed is `running` in the store, and LIM-X1 counted it, so every task you started or resumed after it waited in line behind a task no step runs, until the daemon's next start. LIM-X1 now counts the tasks a step runs: when a task stalls the next task in line starts, and a task started or resumed later is not put behind it. The stalled task stays `running` in the store, named stalled with its failure (see Changed), and the next start recovers it.
 - `mimlys`, `mimlys-core` (handoff 018b-8, items 1 and 2; REQ-SCHED-002, REQ-CLI-005, REQ-CLI-008; external design §4, §19; **a task whose step failed, followed by more than one command, and `daemon stop` beside it**): **every command that follows a task whose step failed is now answered with the failure, and `daemon stop` names the task it could not pause.** The failure was kept once and taken by the first command that asked, so a second command already waiting was never answered, and one that attached later stepped the task again. The failure is now kept for the task until a decision hands it over, and each follower, waiting or attaching, is answered with it; a command that attaches to such a task steps nothing. **`daemon stop` lists a task that no step ran apart from the ones it paused:** its id, the failure of its step, and that the next start recovers it (`stalled: [{task_id, error}]` in `--json`, left out when there is none; an earlier client ignores it, and an earlier daemon says none). The task stays `running` in the store, and the stop does not wait for a pause no step will take.
@@ -803,3 +804,17 @@ content is recorded here under 0.7.0.
 - Cargo workspace skeleton (`mimlys-core`, `mimlys-persist`, `mimlys-exec`,
   `mimlys-model`, `mimlys-mcp`, `mimlys`) and the CI gate on Linux, Windows
   and macOS.
+
+[0.17.0]: https://github.com/nabbisen/mimlys/releases/tag/0.17.0
+[0.16.0]: https://github.com/nabbisen/mimlys/releases/tag/0.16.0
+[0.15.0]: https://github.com/nabbisen/mimlys/releases/tag/0.15.0
+[0.14.0]: https://github.com/nabbisen/mimlys/releases/tag/0.14.0
+[0.13.0]: https://github.com/nabbisen/mimlys/releases/tag/0.13.0
+[0.12.0]: https://github.com/nabbisen/mimlys/releases/tag/0.12.0
+[0.11.1]: https://github.com/nabbisen/mimlys/releases/tag/0.11.1
+[0.11.0]: https://github.com/nabbisen/mimlys/releases/tag/0.11.0
+[0.10.0]: https://github.com/nabbisen/mimlys/releases/tag/0.10.0
+[0.9.0]: https://github.com/nabbisen/mimlys/releases/tag/0.9.0
+[0.8.0]: https://github.com/nabbisen/mimlys/releases/tag/0.8.0
+[0.7.1]: https://github.com/nabbisen/mimlys/releases/tag/0.7.1
+[0.7.0]: https://github.com/nabbisen/mimlys/releases/tag/0.7.0
