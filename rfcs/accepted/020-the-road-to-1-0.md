@@ -1,6 +1,6 @@
 # RFC 020 — The road to 1.0
 
-**Status.** Accepted 2026-12-26, by the owner (the scope of 0.17, `.git-exclude/reviewed/scope-0.17/README.md`, "Authorized", read as its recommendation, option A of its §3: no 0.17.0; the work below ships as 1.0.0). Amendment 1 (2026-12-27) says how decision 2 applies, after the lead's reading. **Amendment 2 (2026-12-28, the owner): the release is 0.17.0; 1.0.0 only on the owner's explicit confirmation.**
+**Status.** Accepted 2026-12-26, by the owner (the scope of 0.17, `.git-exclude/reviewed/scope-0.17/README.md`, "Authorized", read as its recommendation, option A of its §3: no 0.17.0; the work below ships as 1.0.0). Amendment 1 (2026-12-27) says how decision 2 applies, after the lead's reading. **Amendment 2 (2026-12-28, the owner): the release is 0.17.0; 1.0.0 only on the owner's explicit confirmation.** **Complete: 0.17.0 was released on 2026-12-29** (handoffs 020a to 020c-3).
 **Touches.** The dependencies of the six crates (`Cargo.toml`, `Cargo.lock`); the daemon's and the runtime's handling of a panic in one of their threads (`mimlys`, `mimlys-mcp`, `mimlys-exec`); tests (`daemon_model_notice` on Windows, the real rypsok on CI); external design §13 or §19.5 for the panic rule; the CHANGELOG.
 **Release.** **0.17.0** (Amendment 2), through a candidate that is walked; it was 1.0.0, through `1.0.0-rc.1`. **No part that the contract's page covers changes** (0.16.0's promise: "1.0.0 follows with no change to any part that the contract's page covers").
 

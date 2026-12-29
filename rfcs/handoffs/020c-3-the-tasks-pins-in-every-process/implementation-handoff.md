@@ -1,6 +1,6 @@
 # Handoff 020c-3: the task's pins in every process (a resumed task was shown a changed definition)
 
-**Status (2026-12-29):** open.
+**Status:** done (#350, `0d66fdf`, 2026-12-29). 0.17.0 is released with it.
 **RFC.** 020 (the release of 0.17.0 waits for this handoff's report).
 **Spec.**
 - REQ-MCP-002 and THR-25: a changed definition makes the tool unavailable for that task, with `tool.unpinned`, until a new task pins it.
