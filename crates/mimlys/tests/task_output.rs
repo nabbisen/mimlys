@@ -461,9 +461,10 @@ fn req_pers_005_a_closed_pipe_is_not_an_error() {
     );
 }
 
-/// REQ-CLI-007 (handoff 004d): the command's help, the command line reference and the book say
-/// the same of it: each carries the phrases that state what the command does, so that none of
-/// them can drift from the others without this failing.
+/// REQ-CLI-007 (handoff 004d): the command's help and the command line reference say the same of
+/// it: each carries the phrases that state what the command does, so that neither can drift from
+/// the other without this failing; and the book's page for the task's course says that the command
+/// shows the whole copy and sends the reader to the reference, which is the command's one home.
 #[test]
 fn req_cli_007_the_help_the_reference_and_the_book_say_the_same_of_task_output() {
     let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/src");
@@ -503,10 +504,14 @@ fn req_cli_007_the_help_the_reference_and_the_book_say_the_same_of_task_output()
         "--stderr",
         "--result",
     ] {
-        for (name, text) in [("help", &help), ("reference", &reference), ("book", &book)] {
+        for (name, text) in [("help", &help), ("reference", &reference)] {
             assert!(text.contains(phrase), "the {name} lacks `{phrase}`");
         }
     }
+    assert!(
+        book.contains("`mimlys task output` shows it; the [command line](./reference/cli.md)"),
+        "the book says that `task output` shows the whole copy and links the reference"
+    );
 }
 
 /// What attempt 2 printed in the tests of `--attempt`.
