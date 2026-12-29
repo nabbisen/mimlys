@@ -1,6 +1,6 @@
 # Handoff 020c-2: a definition change that no boundary saw (`m5_pinning_breaks_visibly`)
 
-**Status (2026-12-29):** open.
+**Status:** done (#349, `37b12e4`, 2026-12-29). Its review found that a task resumed in a new process was shown a changed definition: handoff 020c-3.
 **RFC.** 020 (the release of 0.17.0 waits for this handoff's report). The spec is unchanged unless the report shows that it must change.
 **Spec.**
 - REQ-MCP-002 and THR-25: a changed definition is unpinned once at the next boundary, named to the model, and hidden. A proposal of it is `unknown_tool`.
