@@ -170,7 +170,13 @@ hash is compared once more on the very connection the call is sent on, so a
 server that was restarted between the check and the call, and now lists the
 tool otherwise, is not called: the model is told `definition_changed`. A
 change the server announces while it is being listed is kept for the next
-check, not lost.
+check, not lost. **The pins hold in every process the task runs in:** a task
+that you resume later, in another process or after the daemon restarted, is
+shown only what it pinned, and with the definition it pinned. If its server
+was upgraded meanwhile, the tool is unpinned at the first step, once, named to
+the model and hidden, and a call to it is not sent, whether or not the server
+is running at that moment. A tool that the task did not pin is never shown to
+it.
 
 ## What mimlys bounds in a server's answers
 
