@@ -38,12 +38,12 @@ mimlys status
   by default; `[runtime]` in the [configuration](./reference/configuration.md)).
   An execution is the stretch in which a tool runs: an idle runtime, a
   `follow`, and a task that waits for your approval cost nothing and take no
-  slot. The runtimes find each other through a small registry that mimlys keeps
-  under your own runtime directory (`$XDG_RUNTIME_DIR/mimlys` on Linux,
-  `~/Library/Application Support/mimlys/run` on macOS,
-  `%LOCALAPPDATA%\mimlys\run` on Windows); it holds one tiny file for each slot
-  taken, no task content, and nothing else on your machine, a tool a task runs
-  included, can write to it.
+  slot.
+- **The registry.** The runtimes find each other through a small registry: a
+  directory that holds a pair of small files for each slot taken, each engine gate held, each
+  runtime that waits for either, and each daemon. It holds no task content, and nothing else on
+  your machine, a tool a task runs included, can write to it. Where it is is in the `run/` row
+  of [Storage](./reference/storage.md).
 - **What `waiting` means.** When every slot is taken, the next execution
   waits for one. The task stays `running`, and `mimlys task show <id>` says why,
   for example `waiting for a free slot: 2 of 2 (admission_slots) taken by
@@ -52,6 +52,7 @@ mimlys status
   the engine gates held. Ctrl-C once ends the wait: the action never starts and the
   task pauses, as for any action that has not begun. The wait is bounded by
   nothing but the task's own deadline, which keeps counting while it waits.
+
   The words never mean anything else: `running` is a runtime that holds a slot
   or a gate, `waiting` one that waits for it, and a `slot` is one of the
   `admission_slots` executions.
@@ -61,11 +62,14 @@ mimlys status
   be in flight to one URL across all your runtimes. A llama-server started with
   several slots serves several requests in parallel by design, and `max_in_flight`
   is how you tell mimlys so; an engine that swaps models, or queues, by its own
-  rules gets one request at a time. A second runtime's request waits for the
+  rules gets one request at a time.
+
+  A second runtime's request waits for the
   gate (the task stays `running`; `task show` says `waiting for the engine
   at <url>: 1 of 1 (max_in_flight) in flight, held by runtime <pid>`,
   and `mimlys metrics` counts the wait as `engine_wait_ms`), and Ctrl-C once
-  ends the wait with nothing sent. `mimlys status` asks the engine without
+  ends the wait with nothing sent, and so does the task's deadline (the task halts
+  `budget_deadline`). `mimlys status` asks the engine without
   taking the gate, so it answers whatever is in flight. The request's own
   deadline starts when it is sent, not when it starts waiting.
 - **If the registry cannot be used,** your work goes on. A runtime that cannot
@@ -74,15 +78,20 @@ mimlys status
   `unadmitted` and the reason in the task's events (for a lock that stays
   held: `the registry's lock is held by another operation (of this runtime or
   another)`), and `mimlys status` shows
-  `admission: unavailable (<reason>)` until the registry works again. A
-  runtime that ended without returning its slot (killed, or the machine lost
+  `admission: unavailable (<reason>); executions go on unadmitted` until the registry works
+  again. When it works, `status` says `admission: ready (<taken> of <limit> slots taken)`, or, before
+  any runtime of yours has taken a slot, `admission: not yet used (no runtime of yours has taken a
+  slot)`.
+
+  A runtime that ended without returning its slot (killed, or the machine lost
   power) leaves a stale entry; the next runtime that takes a slot removes it,
   and `mimlys runtime reap` shows and removes what a crash left.
 - **Why a task waits.** A task whose execution cannot start waits for
   admission, as above. A runtime also runs at most one task at a time
-  (`LIM-X1`), so resuming a second is refused with `error (conflict): task <id> is
-  running, and mimlys runs 1 at a time (LIM-X1): …`, naming the task that runs, and the task stays as it was (a command
-  drives one task, so you rarely meet this); that is a refusal, not a wait.
+  ([LIM-X1](./maintainers/limits-and-defaults.md)). Resuming a second is refused with
+  `error (conflict): task <id> is running, and mimlys runs 1 at a time (LIM-X1): …`, naming the
+  task that runs, and the task stays as it was. That is a refusal, not a wait, and a command
+  drives one task, so you rarely meet it.
 
 The examples on this page use the scripted model, so that they run anywhere; with a model of your
 own the same commands apply. Make a folder with one file that has a spelling mistake, a script of
@@ -164,7 +173,6 @@ mimlys --config "$config" status
 mimlys --config "$config" events "$task" --follow
 ```
 
-
 `mimlys runtime reap` removes what a crash left in the registry. In a world where no runtime
 crashed, which is where these examples run, it says so, and that is what it should say:
 
@@ -174,29 +182,38 @@ mimlys --config "$config" runtime reap
 
 ## With a daemon: the line
 
-A daemon runs one task at a time and puts the next ones in line. A task whose step failed (it is `running` in the store, and `task show` says it is stalled) is not one that runs, and holds no place. `mimlys task show <id>` of a task that waits says what it waits behind, and `mimlys status` lists the line. A client that closes does not stop its task. Ctrl-C in the client that follows it pauses the task at its next boundary. `mimlys daemon stop` pauses what runs, lists it, and resumes none: nothing resumes by itself.
+A daemon runs one task at a time and puts the next ones in line.
 
-## What to look at
+- A task whose step failed (it is `running` in the store, and `task show` says it is stalled) is
+  not one that runs, and holds no place.
+- `mimlys task show <id>` of a task that waits says what it waits behind, and `mimlys status`
+  lists the line.
+- A client that closes does not stop its task. Ctrl-C in the client that follows it pauses the
+  task at its next boundary.
+- `mimlys daemon stop` pauses what runs, lists it, and resumes none: nothing resumes by itself.
 
-- `mimlys task show <id>` shows the task, its plan, its grants and any pending item.
-- `mimlys events <id>` lists every recorded event; `mimlys metrics` counts them and reports the context size, the prefix reuse and the tokens per task.
-- `mimlys status` shows the data directory, the backend with what the probe found, the engine, the tier
-  and, clause by clause, what this machine's confinement enforces.
-- `mimlys check` validates the configuration and prints it resolved.
+[Running mimlys as a daemon](./running-as-a-daemon.md) is the whole account.
 
-Without a terminal (a pipe, `--json`), a task that needs you stops with a
-message naming the command to run: `mimlys approve <id>`, `mimlys reject
-<id>`, `mimlys answer <id> <text>`. The command continues the task in its
-own process.
+## Answering, pausing and stopping from another terminal
 
-Press Ctrl-C once to pause: the step in flight starts no new action, and the task
-pauses when what is in flight has finished; twice to cancel. An action that
-cannot be undone (an external write, a host write, an external read that is not
-repeatable) is never interrupted by the first press: the process says which one
-it waits for and why, and a second press interrupts it anyway. What such an
-action did is then unknown, as it is when it reaches its deadline or a limit, or
-its connection is lost: the task halts with `unknown_outcome` and names the
-action, so that you can check what it did before you resume (see
-[Signals](./reference/cli.md#signals)).
-`mimlys task resume <id>` continues a paused or halted task; a budget halt
-takes `--extend-steps` or `--extend-deadline`.
+From any terminal you can look at a task (`mimlys task show <id>`, `mimlys events <id>`,
+`mimlys metrics`) and at the machine (`mimlys status`, which shows every backend with what its
+probe found, the runtimes and what they wait for); the [command line](./reference/cli.md) lists
+each command.
+
+Without a terminal (a pipe, `--json`), a task that needs you stops with a message naming the
+command to run: `mimlys approve <id>`, `mimlys reject <id>` or `mimlys answer <id> <text>`. The
+command continues the task, in its own process or in the daemon when there is one.
+
+Press Ctrl-C once to pause, twice to cancel. The step in flight starts no new action, and the
+task pauses when what is in flight has finished; what can be undone is interrupted if the step is
+still running 4 seconds after the signal.
+
+An action that cannot be undone (an external write, a
+host write, an external read that is not repeatable) is never interrupted by the first press: the
+process says which one it waits for and why, and a second press interrupts it anyway. What such
+an action did is then unknown, and so it is when it reaches its deadline or a limit, or its
+connection is lost: the task halts with `unknown_outcome` and names the action, so that you can
+check what it did before you resume. [Signals](./reference/cli.md#signals) has the whole account;
+[How a task runs](./how-a-task-runs.md#what-persists-and-how-to-continue) says how to continue a
+paused or halted task.
