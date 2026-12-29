@@ -1,11 +1,17 @@
 # Storage
 
-mimlys keeps everything it stores in one directory, the data directory:
-`~/.local/share/mimlys` on Linux (`$XDG_DATA_HOME/mimlys` when that variable is set, else under `HOME`),
-`~/Library/Application Support/mimlys` on macOS, `%LOCALAPPDATA%\mimlys` on
-Windows, or where `runtime.data_dir` points. Only you can read it. Nothing in
-it expires, and nothing is removed unless you ask: a task keeps its copy of
-your project until you delete the task.
+mimlys keeps what it stores in one directory, the data directory:
+
+- on Linux, `$XDG_DATA_HOME/mimlys` when that variable is set, else `~/.local/share/mimlys`;
+- on macOS, `~/Library/Application Support/mimlys`;
+- on Windows, `%LOCALAPPDATA%\mimlys`;
+- or where `runtime.data_dir` points.
+
+Only you can read it. Nothing in it expires, and mimlys removes nothing of a task unless you ask: a
+task keeps its copy of your project until you delete the task. Three things go by themselves: the
+daemon's log rotates, a piece that a crash left half written is finished or removed by the next
+command that writes, and the next `mimlys demo` removes a demo that was stopped. One thing may be kept
+outside it: the registry (see [The registry](#the-registry)).
 
 ## What lives where
 
@@ -13,20 +19,60 @@ your project until you delete the task.
 |---|---|---|
 | `workspaces/<task>/tree` | The task's working copy of your project | The project's size, once per task, and what the task writes |
 | `workspaces/<task>/tmp` | Scratch space of the task's executions | What a running tool leaves there |
+| `workspaces/<task>/workspace.json` | The record of the task's workspace | Nothing (a few bytes) |
 | `snapshots/objects/<hash>` | Every version of every file a task has snapshotted, each content stored once | Each write action adds a snapshot before and after it; identical files, across snapshots and across tasks, share one object |
-| `snapshots/manifests/<id>` | The list of files of one snapshot (small) | The number of snapshots |
+| `snapshots/manifests/<id>.json` | The list of files of one snapshot (small) | The number of snapshots |
 | `snapshots/pending/<id>` | The note of a snapshot being written; it exists only while the snapshot is written, and the next command that writes finishes or undoes one a crash left | Nothing (empty when no process is writing a snapshot) |
-| `blobs/` | The whole text of a stream that a script or a host tool printed, when the excerpt the model reads is a cut of it (the text is cleaned and redacted, as the excerpt is, so no secret is in it): one file per stream, named by the execution's record, holding what the tool printed up to `[sandbox] output_bytes` for a script's stream (1 MiB by default) and 4 MiB for a host tool's (a byte that is not text is stored as three, so a file can be up to three times that). A stream that fits its excerpt has no file. A file whose record a crash never wrote is removed by the next command that writes. [`mimlys task output`](./cli.md) shows it | What a task prints beyond 4 000 characters; it goes with the task (`task delete`, `task prune`) |
-| `interpreters/` | Installed interpreters (`mimlys interpreters install`) | Once per language |
-| `mimlys.db`, `mimlys.db-wal` | The database: tasks, steps, actions, events | Every event; it is the audit |
+| `snapshots/deleting/<task>.json` | The journal of a task's deletion: the files it is to remove, written before the rows go | Nothing (it exists until every file is gone) |
+| `blobs/<id>` | The whole text of a stream that a script or a host tool printed (see [Blobs](#blobs)) | What a task prints beyond 4 000 characters; it goes with the task |
+| `interpreters/<sha256>.wasm` | An installed interpreter (`mimlys interpreters install`) | Once per language |
+| `mimlys.db`, `mimlys.db-wal`, `mimlys.db-shm` | The database: tasks, steps, actions, events; its write-ahead log and its shared-memory index | Every event; it is the audit |
 | `tmp/` | Temporary files of the worker and of host tools | A running tool |
-| `mimlys.lock`, `mimlys.holder` | Who has the store open | Nothing (a few bytes) |
+| `mimlys.lock`, `mimlys.holder` | Who has the store open: the lock, and the holder's process and start time | Nothing (a few bytes) |
+| `logs/daemon.log` | The daemon's log, with its rotated copies `daemon.log.1` to `daemon.log.5` | At most 10 MiB for each of the six files |
+| `demo/<id>/` | A demo's store and sample project, made by `mimlys demo` | Nothing: removed at the demo's end, unless it was stopped or kept with `--keep` |
+| `probe-results.json` | The latest result of `mimlys model probe`, one entry for each backend | Nothing (a few bytes) |
+| `worker.json` | The record of the running worker, by which the next runtime ends a worker that this one left | Nothing (a few bytes) |
+| `toolchain-acls.json` | Windows only: the permissions mimlys added to folders, kept so that `toolchain revoke` can remove each | The folders you grant |
+| `run/` | The registry of your runtimes, and a daemon's socket. Here only with the default data directory (see [The registry](#the-registry)) | A few small files for each runtime |
 
 A restore (and the reversal of a promotion) briefly keeps its verified copies in a
 directory named `.mimlys-stage-<pid>-<n>` in the root of the tree (or of the project), and removes
 it when it ends. `snapshots/objects` and the other directories are not used for it.
 
 Copying the data directory while mimlys is not running is a complete backup.
+
+### Blobs
+
+A script or a host tool can print more than the model reads: the model reads an excerpt of 4 000
+characters, and a stream that fits in it has no file. For a longer one, mimlys keeps the whole text
+in a blob:
+
+- **One file for each stream**, named by its own id (the execution's record points to it).
+- **Cleaned and redacted**, as the excerpt is, so that no secret is in it.
+- **At most `[sandbox] output_bytes`** of a script's stream (1 MiB by default) and 4 MiB of a host
+  tool's. A byte that is not text is stored as three, so a file can be up to three times that.
+- **A file whose record a crash never wrote** is removed by the next command that writes.
+- [`mimlys task output`](./cli.md) shows it.
+
+### The registry
+
+The registry holds the small files by which your runtimes find each other (see [Running several
+tasks](../several-tasks.md)) and, on Linux and macOS, a daemon's socket. It is one directory for each user, not
+one for each data directory:
+
+- **On Linux, `$XDG_RUNTIME_DIR/mimlys`** when that variable names a directory. The system clears it when you
+  log out.
+- **Otherwise `run/` under the platform's default data directory:** `~/.local/share/mimlys/run`
+  (or under `$XDG_DATA_HOME`) on Linux, `~/Library/Application Support/mimlys/run` on macOS,
+  `%LOCALAPPDATA%\mimlys\run` on Windows.
+
+So the registry is inside the data directory only when the data directory is the default one. It
+does not move with `runtime.data_dir`. It holds an `.entry` file and a `.lock` file for each
+execution slot or engine gate that a runtime holds or waits for, a `.daemon` file and its `.lock`
+for each daemon, `registry.lock`, and a daemon's socket (`d-<hash>.sock`). It holds no task content.
+
+### The account an event names
 
 An event that a person's session wrote names the operating-system account (`os_user`): the
 name that the environment of the process gives, `USER`, else `USERNAME`, else `LOGNAME`, else
@@ -39,49 +85,53 @@ those variables, and the store is its own.
 mimlys status --storage
 ```
 
-The command shows, without changing anything and while another mimlys process is running:
-the data directory, the filesystem it is on and whether that filesystem can
-share the blocks of a copy; the bytes by kind (working trees, snapshot objects
-that one task uses and that several share, blobs, interpreters, the database
-and its log, temporary files); and the tasks that hold the most, with their
-state, their age (since they last changed) and what deleting each would free.
-`--json` lists every task, not only the first ten.
+The command changes nothing and can run while another mimlys process runs. It shows:
 
-The sizes of working trees, snapshot objects and blobs are taken from what
-mimlys recorded, not from walking the disk, so the command is quick on a large
-store. A working tree is counted as of its task's latest snapshot: a file
-written into it since is not in the number. Only `tmp/`, the interpreters and
-the database files are measured on disk. The sizes are bytes of content, not
-disk blocks; the disk usage your system reports for the same directory is
-larger by the unused part of each block, and a copy that shares blocks (below)
-counts once on disk but fully here.
+- the data directory, the filesystem it is on, and whether that filesystem can share the blocks of
+  a copy (see [Reflinks](#reflinks-how-a-copy-costs-nothing));
+- the bytes by kind: working trees, snapshot objects that one task uses and those that several
+  share, blobs, interpreters, the database and its log, and temporary files; and their total;
+- a line for the snapshot manifests that could not be read, and for the records that hold a word a
+  newer release wrote: their bytes are not in the sums;
+- the demos that were stopped and left, and the demos that were kept, each with its path and size,
+  outside the sums;
+- the ten tasks that hold the most, with their state, their age (since they last changed) and what
+  deleting each would free. `--json` lists every task, not only the first ten.
+
+The sizes of working trees, snapshot objects and blobs are taken from what mimlys recorded, not
+from walking the disk, so the command is quick on a large store. A working tree is counted as of
+its task's latest snapshot: a file written into it since is not in the number.
+
+Only temporary files
+(`tmp/` and each task's `workspaces/<task>/tmp`), the interpreters and the database files are
+measured on disk. The sizes are bytes of content, not disk blocks; the disk usage your system reports for
+the same directory is larger by the unused part of each block, and a copy that shares blocks counts
+once on disk but fully here. The log, the registry and the demos are not in the sums.
 
 ## Reflinks: how a copy costs nothing
 
-Each task works on a private copy of your project. Where the filesystem can
-share blocks between a file and its copy (a reflink), the copy takes no extra
-space until a file changes; elsewhere it is a full copy. mimlys asks the
-operating system for the copy (`copy_file_range` on Linux, `clonefile` on
-macOS, the system's file copy on Windows), so the sharing is the filesystem's
-doing. `status --storage` names the filesystem and says whether it can:
+Each task works on a private copy of your project. Where the filesystem can share blocks between a
+file and its copy (a reflink), the copy takes no extra space until a file changes; elsewhere it is
+a full copy. mimlys copies each file through the operating system where it can, so the sharing is
+the filesystem's doing. `status --storage` names the filesystem and says whether it can:
 
-| Filesystem | Reflinks | Note |
+| Filesystem | Can share blocks | `status --storage` says |
 |---|---|---|
-| Btrfs, bcachefs (Linux) | yes | |
-| XFS (Linux) | depends | yes when it was made with `reflink=1`, which `mkfs.xfs` does by default since xfsprogs 5.1 |
-| ZFS (Linux) | depends | on the version and its settings |
-| ext4, tmpfs, f2fs (Linux) | no | |
-| APFS (macOS) | yes | |
-| HFS+, FAT, exFAT (macOS) | no | |
-| ReFS, including a Dev Drive (Windows) | yes | |
-| NTFS (Windows) | no | |
-| Network filesystems (NFS, SMB) | no | |
-| Overlay, FUSE, anything else | unknown | |
+| Btrfs, bcachefs (Linux) | yes | `yes` |
+| XFS (Linux) | yes when it was made with `reflink=1`, which `mkfs.xfs` does by default since xfsprogs 5.1 | `unknown` |
+| ZFS (Linux) | depends on the version and its settings | `unknown` |
+| ext4, tmpfs, f2fs (Linux) | no | `no` |
+| APFS (macOS) | yes | `yes` |
+| HFS+, FAT, exFAT (macOS) | no | `no` |
+| ReFS, including a Dev Drive (Windows) | yes | `yes` |
+| NTFS (Windows) | no | `no` |
+| Network filesystems (NFS, SMB) | no | `no` |
+| Overlay, FUSE, anything else | depends | `unknown` |
 
-`status --storage` shows `yes`, `no` or `unknown` from the filesystem's type; it
-does not write a test file to find out. A place that says `no` is not a
-problem, only larger: size the disk for one copy of your project per task you
-keep.
+It judges from the filesystem's type and does not write a test file to find out; where the type
+cannot be told, it says that the filesystem is not known on this platform, with `unknown`. A place
+that says `no` is not a problem, only larger: size the disk for one copy of your project per task
+you keep.
 
 ## What grows, and what does not
 
@@ -93,14 +143,13 @@ keep.
   (the audit) unless you ask for `--audit`; and the file does not shrink when
   rows go, because the freed space is reused by later rows. mimlys does not
   compact it.
-- **Blobs** exist only for a stream that printed more than 4 000 characters, one file
-  each, holding at most `[sandbox] output_bytes` of a script's stream (1 MiB by default) and 4 MiB of a host tool's, and up to three times that for bytes that are not text; a task that runs a
-  noisy tool again and again holds one for each run. They go with the task, and
-  `status --storage` counts them. **Temporary files and interpreters** are small beside the others.
+- **Blobs** exist only for a stream that printed more than 4 000 characters ([above](#blobs)). A task
+  that runs a noisy tool again and again holds one for each run. They go with the task, and
+  `status --storage` counts them.
+- **Temporary files and interpreters** are small beside the others.
+- **The daemon's log** is bounded: 10 MiB for each of six files.
 
 ## Reclaiming space
-
-Look first, then choose how much to remove:
 
 The examples on this page use the scripted model, so that they run anywhere; with a model of your
 own the same commands apply. Make a folder with one file that has a spelling mistake, a script of
@@ -204,19 +253,15 @@ This task is a few minutes old and `completed`, so both `prune` lines find nothi
 - It keeps the audit (the tasks' events) unless you add `--audit`.
 - It also lists, with the tasks, each directory of `workspaces` that no task
   refers to, as `no task: left by a refused creation`, with what it holds,
-  and removes it under the same confirmation. Releases before 0.11 left such a
-  copy of the project when a task was refused after its workspace was made (the
-  tools' provider, the store or the clock failed, or the project could not be read); 0.11 removes the workspace
-  of a refused creation itself, so these are the remains of an earlier release.
-  A creation that was killed before it was recorded (from 0.16, a task is
-  recorded whole, with the snapshot it starts from, in one write) leaves the
-  same copy, which this lists too; it stays until you run `task prune`.
+  and removes it under the same confirmation. A creation that was killed before it was
+  recorded leaves such a copy of your project (a task is recorded whole, with the snapshot it
+  starts from, in one write); it stays until you run `task prune`.
   The filters (`--state`, `--older-than`) do not apply to them; a directory
   whose name is not a task's, and a link, are left alone.
 - If one deletion fails, prune stops there, says which task failed and why, and
   names the tasks it did not touch.
-- A deletion lists its files in a journal before the rows go and then tries
-  every removal (a read-only directory, such as a Go module cache, is made
+- A deletion lists its files in a journal (`snapshots/deleting/<task>.json`) before the rows go and
+  then tries every removal (a read-only directory, such as a Go module cache, is made
   writable first). A file that cannot be removed is named by its path, and the
   message says that the task is deleted all the same: `task <id> is deleted; N
   path(s) could not be removed and are left to the next start: …`. The exit
@@ -228,17 +273,17 @@ This task is a few minutes old and `completed`, so both `prune` lines find nothi
 
 ## Going back to an older release
 
-A newer mimlys can write words that an older one does not have: a kind of wait, a
-reason for a halt, an event. What each release does with the same store:
+A newer mimlys can write words that an older one does not have: a kind of wait, a reason for a
+halt, an event. A mimlys that has the rule below handles such a word as follows:
 
-- **0.13 and later read it.** A command that only reads (`events`, `task show`,
+- **It reads it.** A command that only reads (`events`, `task show`,
   `task list`, `metrics`, `status`, `task output`, `status --storage`) shows such a
   word as it was written, by its name and with the fields of its record, marked
   `(unknown to this release)`, and goes on: a listing never fails for it, and neither
   does `task show` of the task that holds it. `--json` keeps the record as written
   and adds the key `unknown_to_this_release` to the object that holds the word (see
   [Command line](./cli.md#words-a-newer-release-wrote)).
-- **They refuse to act on it.** A command that would change or run such a task
+- **It refuses to act on it.** A command that would change or run such a task
   (`task resume`, `pause`, `cancel`, `delete`, `approve`, `reject`, `answer`,
   `grant`, `revoke`, `rollback`, `promote`, and `--from-task` of a new task) is
   refused with error kind `state`, naming the word and saying that the release of
@@ -250,27 +295,9 @@ reason for a halt, an event. What each release does with the same store:
   word, and says so once for each task, on standard error. It never halts, rewrites or
   recovers it, and the start does not fail. Run the release that wrote the word to
   go on with the task; nothing is lost by waiting.
-- **0.12.0 and earlier fail as before.** They do not read what a later release wrote:
-  `events` of 0.11.1 stopped at `storage failure: deserialize` on 0.12's
-  `task.admission_changed`, and 0.12.0 does the same at a word of 0.13: the wait kind
-  `plan` and the events `plan.approval_requested` and `plan.approval_decided` of a
-  plan-first task. A task that waits for its plan makes 0.12.0's `status`, `task show`
-  and `events` fail, and every command of 0.12.0 that writes at its start; `events` of
-  a task that went through a plan wait fails in 0.12.0 even when it is over; a store
-  with no task that waits or waited for a plan is read whole. Before you go back to 0.12.0, approve, reject or
-  cancel every plan wait with 0.13. That is a release that is already out, and it is
-  not changed. To read a store that a newer
-  release wrote, use 0.13 or later; to go on with its tasks, the release that wrote
-  them.
-
-- **0.13.0 reads a store 0.14.0 wrote.** The events `task.line_changed` (a task's wait
-  in a daemon's line) and `daemon.refused` are shown by their names, marked `(unknown to
-  this release)`, and counted in `metrics` under their names; the fields 0.14 added to
-  other events (`request_id`, `error_kind`, `error_detail`) are not shown. Checked with
-  the real 0.13.0 binary. What 0.13.0 does not do is share the store with a running
-  daemon: a command of 0.13.0 that writes is refused while a 0.14 daemon holds the
-  store, naming it, and 0.13.0 has no `daemon` command, so stop the daemon with 0.14
-  (`mimlys daemon stop`) before you go back. A configuration that sets `daemon_idle`
-  or `serve` is refused by 0.13.0 as unknown: remove both keys.
 
 A store that holds no such word reads exactly as it did: no marker appears anywhere.
+
+**Which releases have the rule, and what each one does with the store that the release after it
+wrote,** is in [Upgrading](../upgrading.md): each release's "Going back" says what to do first.
+To read a store that a newer release wrote, use the release that wrote it, or a later one.
