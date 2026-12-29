@@ -18,7 +18,7 @@ authors = ["nabbisen"]
 repository = "https://github.com/nabbisen/mimlys"
 description = "A local AI-agent execution and safety runtime: the model proposes, mimlys decides."
 keywords = ["agent", "sandbox", "wasm", "safety", "runtime"]
-categories = ["development-tools"]
+categories = ["development-tools", "command-line-utilities"]
 
 # REQ-ENG-001: unsafe code is forbidden in every crate; `mimlys-exec` lowers
 # this to `deny` for its operating-system confinement modules only.

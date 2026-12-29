@@ -1,6 +1,9 @@
 [package]
 name = "mimlys"
-description = "mimlys command line and runtime host."
+description.workspace = true
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
