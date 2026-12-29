@@ -43,7 +43,7 @@ impl SegmentLabel {
 /// Writes one delimited segment:
 ///
 /// ```text
-/// <<observation tool="run_script" action="…">>
+/// <<observation tool="run_script" status="failed">>
 /// { … }
 /// <</observation>>
 /// ```
