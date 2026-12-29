@@ -234,6 +234,13 @@ pub struct McpTools {
     servers: Arc<Servers>,
     /// Imported at creation, by full name.
     imported: BTreeMap<String, Imported>,
+    /// The task's pins, as the step's boundary last gave them; `None` until the first boundary
+    /// (the provider of a task being made judges by its import, which is what the task pins). A
+    /// provider is made in every process the task runs in, with an import of its own, so **what it
+    /// shows and what its calls are checked against is this, never the import** (handoff 020c-3,
+    /// external design §11.1).
+    /// Lock: recovered. One assignment of the whole map, and a clone of what is read from it.
+    pins: Mutex<Option<BTreeMap<String, ImportRecord>>>,
     /// Tools unpinned for this task (RFC 009 §7).
     /// Lock: ending. `set.insert` and the append of `tool.unpinned` are two steps under one lock: a panic between them leaves the set changed and the event not written.
     unpinned: Mutex<BTreeSet<String>>,
@@ -261,6 +268,7 @@ impl McpTools {
             task_id,
             servers,
             imported,
+            pins: Mutex::new(None),
             unpinned: Mutex::new(BTreeSet::new()),
             boundary_failures: Mutex::new(BTreeMap::new()),
             handle: tokio::runtime::Handle::current(),
@@ -485,7 +493,39 @@ impl McpTools {
     }
 }
 
+/// What the task pinned a tool with (handoff 020c-3).
+enum Pin {
+    /// This definition's hash.
+    Hash(mimlys_core::hash::Hash),
+    /// The task did not pin it: no pin, or a pin that says the tool was unavailable. It is never
+    /// shown to the task, and a call to it is not sent.
+    None,
+    /// No boundary has given the pins yet, and the provider did not import the tool: nothing is
+    /// known, and nothing was checked before either.
+    Unknown,
+}
+
 impl McpTools {
+    /// What the task pinned `name` with.
+    fn pin_of(&self, name: &str) -> Pin {
+        match self.pins.recovered().as_ref() {
+            Some(pins) => match pins.get(name) {
+                Some(record) if record.unavailable.is_none() => Pin::Hash(record.hash.clone()),
+                _ => Pin::None,
+            },
+            // The task is being made: what it pins is what was imported.
+            None => match self.imported.get(name) {
+                Some(imported) => Pin::Hash(imported.record.hash.clone()),
+                None => Pin::Unknown,
+            },
+        }
+    }
+
+    /// Whether the task is shown `imported`: it pinned the tool, and with this definition.
+    fn is_pinned_as_imported(&self, imported: &Imported) -> bool {
+        matches!(self.pin_of(&imported.name), Pin::Hash(hash) if hash == imported.record.hash)
+    }
+
     /// Adds to `changed` each tool of `server` that is pinned (and available) with a hash other
     /// than the one in `current`, or that `current` does not list.
     fn compare(
@@ -539,6 +579,8 @@ impl ToolProvider for McpTools {
         self.imported
             .values()
             .filter(|i| !unpinned.contains(&i.name))
+            // What the model is shown is what the task pinned, in every process it runs in.
+            .filter(|i| self.is_pinned_as_imported(i))
             .filter_map(|i| i.definition.clone())
             .collect()
     }
@@ -558,6 +600,20 @@ impl ToolProvider for McpTools {
         let mut changed = Vec::new();
         // A new boundary: what the last one found is forgotten.
         self.boundary_failures.recovered().clear();
+        // The task's pins are what it is shown and what its calls are held to, whatever process
+        // it runs in and whether or not a server runs now (handoff 020c-3): the import this
+        // provider made when it was opened is compared with them first. A tool whose definition
+        // differs is unpinned, a tool the task did not pin is not shown (`pin_of`), with no wait
+        // and no relisting: nothing here asks a server.
+        *self.pins.recovered() = Some(pinned.clone());
+        for (name, imported) in &self.imported {
+            if let Some(record) = pinned.get(name)
+                && record.unavailable.is_none()
+                && record.hash != imported.record.hash
+            {
+                changed.push(name.clone());
+            }
+        }
         for server in self.servers.all() {
             // A list that is not marked stale is compared too, with what the running process
             // last listed and with no wait (handoff 020c-2): the mark is cleared by whoever
@@ -593,6 +649,9 @@ impl ToolProvider for McpTools {
             };
             self.compare(pinned, server.name(), &current, &mut changed);
         }
+        // Once each, in the order they were found.
+        let mut seen = BTreeSet::new();
+        changed.retain(|c| seen.insert(c.clone()));
         if !changed.is_empty() {
             let mut unpinned = self.unpinned.ending();
             for c in &changed {
@@ -631,11 +690,17 @@ impl ToolProvider for McpTools {
                 };
                 return unavailable(&reason, metrics);
             }
-            // Second line of pinning (RFC 009 §7): the hash at call time.
-            // The listing is made for this task: a restart it makes counts
-            // against the task (LIM-X3).
-            let pinned = self.imported.get(&name).map(|i| i.record.hash.clone());
-            if let Some(record) = self.imported.get(&name).map(|i| &i.record) {
+            // Second line of pinning (RFC 009 §7): the hash at call time, against **the task's
+            // pin**, not against what this process imported (handoff 020c-3): a task resumed in
+            // another process pinned its definitions in the first. The listing is made for this
+            // task: a restart it makes counts against the task (LIM-X3).
+            let pinned = match self.pin_of(&name) {
+                // A tool the task did not pin is not sent, whatever the server lists.
+                Pin::None => return self.definition_changed(&name, started),
+                Pin::Hash(hash) => Some(hash),
+                Pin::Unknown => None,
+            };
+            if let Some(pin) = &pinned {
                 // Nothing has been sent yet, so this wait observes the first stop
                 // request (`start_gate`), not the token of a call in flight: the
                 // second signal's token, for an action that cannot be undone.
@@ -668,7 +733,7 @@ impl ToolProvider for McpTools {
                         return map_server_error(error, started.elapsed().as_millis() as i64);
                     }
                 };
-                if current.as_ref() != Some(&record.hash) {
+                if current.as_ref() != Some(pin) {
                     return self.definition_changed(&name, started);
                 }
             }

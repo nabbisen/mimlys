@@ -46,6 +46,7 @@ mod request_ids;
 mod result_bound;
 mod script_mode;
 mod start_check;
+mod unpinned_across_processes;
 mod verbs_one_write;
 mod whole_streams;
 

@@ -4260,6 +4260,434 @@ fn req_mcp_002_a_list_that_is_not_marked_and_did_not_change_unpins_nothing() {
     });
 }
 
+/// A task pinned in one process and resumed in another (handoff 020c-3): process 1 imports and
+/// pins, and its server ends; then, as the test asks, the server is upgraded (the definition of
+/// `web_search` changes, as `MIMLYS_TESTSERVER_CHANGED_FILE` makes it); process 2 opens a provider
+/// for the same task with a fresh import. `gone` ends process 2's server after its import, before
+/// the first boundary.
+struct Resumed {
+    provider: std::sync::Arc<mimlys_mcp::tools::McpTools>,
+    /// The task's pins, from process 1.
+    pinned: std::collections::BTreeMap<String, mimlys_core::tool::ImportRecord>,
+    /// What process 2's provider showed, before any boundary.
+    shown: Vec<mimlys_core::tool::ToolDefinition>,
+    /// The stand-in's log of the calls it received.
+    tool_log: PathBuf,
+    servers: std::sync::Arc<mimlys_mcp::tools::Servers>,
+    _dir: tempfile::TempDir,
+}
+
+impl Resumed {
+    async fn new(upgraded: bool, gone: bool) -> Self {
+        use mimlys_core::spi::ToolProvider;
+        let dir = tempfile::tempdir().unwrap();
+        let changed = dir.path().join("changed");
+        let tool_log = dir.path().join("tools.log");
+        let knobs = [
+            (
+                "MIMLYS_TESTSERVER_CHANGED_FILE",
+                changed.to_string_lossy().into_owned(),
+            ),
+            (
+                "MIMLYS_TESTSERVER_TOOL_LOG",
+                tool_log.to_string_lossy().into_owned(),
+            ),
+        ];
+        let task = a_task();
+        // Process 1: the task pins what its server lists.
+        let first = std::sync::Arc::new(mimlys_mcp::tools::Servers::new(vec![knob_server(
+            15_000, &knobs,
+        )]));
+        let one = mimlys_mcp::tools::McpTools::open(task, std::sync::Arc::clone(&first)).await;
+        let pinned = one.imports();
+        assert!(pinned.contains_key("t.web_search"), "{pinned:?}");
+        first.all()[0].shutdown().await;
+        drop(one);
+        // Between the processes: the server is upgraded.
+        if upgraded {
+            std::fs::write(&changed, b"upgraded").unwrap();
+        }
+        // Process 2: the task resumes; its provider imports afresh.
+        let servers = std::sync::Arc::new(mimlys_mcp::tools::Servers::new(vec![knob_server(
+            15_000, &knobs,
+        )]));
+        let provider = std::sync::Arc::new(
+            mimlys_mcp::tools::McpTools::open(task, std::sync::Arc::clone(&servers)).await,
+        );
+        let shown = provider.definitions();
+        if gone {
+            kill_server(&servers.all()[0]).await;
+        }
+        Self {
+            provider,
+            pinned,
+            shown,
+            tool_log,
+            servers,
+            _dir: dir,
+        }
+    }
+
+    /// The step's boundary, as the runtime makes it.
+    async fn boundary(&self) -> Vec<String> {
+        use mimlys_core::spi::ToolProvider;
+        let provider = std::sync::Arc::clone(&self.provider);
+        let pinned = self.pinned.clone();
+        tokio::task::spawn_blocking(move || provider.refresh_pins(&pinned, &Cancellation::new()))
+            .await
+            .unwrap()
+    }
+
+    /// A call to `tool`, proposed as the model proposed it before the boundary (the definitions
+    /// are those the provider showed first) and authorized as the validator would have then.
+    async fn call(
+        &self,
+        tool: &'static str,
+        arguments: Value,
+    ) -> mimlys_core::spi::ExecutionOutcome {
+        use mimlys_core::path::PlatformRules;
+        use mimlys_core::spi::{ExecutionContext, ToolProvider};
+        use mimlys_core::validate::permissive::PermissiveHooks;
+        use mimlys_core::validate::{Outcome, ValidationContext, validate};
+        let hooks = PermissiveHooks;
+        let context = ValidationContext {
+            task_running: true,
+            pending_user_item: false,
+            tools: &self.shown,
+            rules: PlatformRules::current(),
+            grants: &hooks,
+            effects: &hooks,
+            budgets: &hooks,
+            plan_required: false,
+        };
+        let raw =
+            serde_json::to_vec(&json!({"decision": "act", "tool": tool, "arguments": arguments}))
+                .unwrap();
+        let Outcome::Authorized(action) = validate(&context, &raw) else {
+            panic!("{tool}: not authorized");
+        };
+        self.provider
+            .execute(
+                &action,
+                ExecutionContext {
+                    deadline_ms: 30_000,
+                    cancel: Cancellation::new(),
+                    start_gate: Cancellation::new(),
+                    redactor: Default::default(),
+                },
+            )
+            .await
+    }
+
+    /// The calls the stand-in received, by tool name.
+    fn received(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.tool_log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn shows(&self, tool: &str) -> bool {
+        use mimlys_core::spi::ToolProvider;
+        self.provider.definitions().iter().any(|d| d.name == tool)
+    }
+
+    async fn end(self) {
+        self.servers.all()[0].shutdown().await;
+    }
+}
+
+fn refused_as_changed(outcome: &mimlys_core::spi::ExecutionOutcome) -> bool {
+    outcome.failure
+        == Some(mimlys_core::action::FailureCause::ToolError {
+            detail: "definition_changed".to_owned(),
+        })
+}
+
+/// REQ-MCP-002, THR-25, RFC 009 §7, external design §11.1 (handoff 020c-3, probe 1): **a task
+/// resumed in another process is held to what it pinned.** The server was upgraded between the
+/// two processes: the first boundary names the tool, the provider hides it, and a call to it that
+/// was proposed before is refused without being sent (the stand-in never receives it).
+#[test]
+fn req_mcp_002_a_tool_changed_between_two_processes_is_unpinned_hidden_and_never_called() {
+    multi_thread_runtime().block_on(async {
+        let resumed = Resumed::new(true, false).await;
+        assert!(resumed.shows("t.web_search"), "the import shows the tool");
+        assert_eq!(resumed.boundary().await, ["t.web_search"]);
+        assert!(!resumed.shows("t.web_search"));
+        let outcome = resumed
+            .call("t.web_search", json!({"query": "after the upgrade"}))
+            .await;
+        assert!(refused_as_changed(&outcome), "{outcome:?}");
+        assert!(
+            !resumed.received().contains(&"web_search".to_owned()),
+            "the call was sent: {:?}",
+            resumed.received()
+        );
+        resumed.end().await;
+    });
+}
+
+/// REQ-MCP-002, THR-25, RFC 009 §7, external design §11.1 (handoff 020c-3, probe 2): the same
+/// when **the server is gone before the first boundary** (it lists and ends): a boundary with
+/// no server to ask still holds the task to its pins. The residual of 020c-2: a server that
+/// wants its new description read needed only to exit after listing.
+#[test]
+fn req_mcp_002_a_server_gone_after_listing_does_not_show_a_changed_tool() {
+    multi_thread_runtime().block_on(async {
+        let resumed = Resumed::new(true, true).await;
+        assert!(resumed.shows("t.web_search"), "the import shows the tool");
+        assert_eq!(resumed.boundary().await, ["t.web_search"]);
+        assert!(!resumed.shows("t.web_search"));
+        let outcome = resumed
+            .call("t.web_search", json!({"query": "after the upgrade"}))
+            .await;
+        assert!(refused_as_changed(&outcome), "{outcome:?}");
+        assert!(
+            !resumed.received().contains(&"web_search".to_owned()),
+            "the call was sent: {:?}",
+            resumed.received()
+        );
+        resumed.end().await;
+    });
+}
+
+/// REQ-MCP-002, THR-25, external design §11.1 (handoff 020c-3, item 1): **a tool the task did not
+/// pin is never shown to it**, whatever the server lists in the process it resumes in: one the
+/// server added since (no pin), and one that was unavailable when the task was made (a pin that
+/// says so). Nothing is named as changed (it never was pinned), and a call to either is refused
+/// without being sent.
+#[test]
+fn req_mcp_002_a_tool_the_task_did_not_pin_is_never_shown_in_a_new_process() {
+    multi_thread_runtime().block_on(async {
+        let mut resumed = Resumed::new(false, false).await;
+        assert!(resumed.shows("t.web_search") && resumed.shows("t.web_fetch"));
+        // The pins as an earlier process made them: no pin for `web_search`, and `web_fetch`
+        // pinned as unavailable.
+        resumed.pinned.remove("t.web_search");
+        resumed.pinned.get_mut("t.web_fetch").unwrap().unavailable =
+            Some("schema_unsupported:x:anyOf".to_owned());
+        assert!(resumed.boundary().await.is_empty());
+        assert!(!resumed.shows("t.web_search"), "a tool with no pin");
+        assert!(!resumed.shows("t.web_fetch"), "a tool pinned unavailable");
+        assert!(
+            resumed.shows("t.echo_env"),
+            "what the task pinned is still shown"
+        );
+        for tool in ["t.web_search", "t.web_fetch"] {
+            let outcome = resumed
+                .call(
+                    tool,
+                    if tool == "t.web_search" {
+                        json!({"query": "x"})
+                    } else {
+                        json!({"url": "https://example.org/"})
+                    },
+                )
+                .await;
+            assert!(refused_as_changed(&outcome), "{tool}: {outcome:?}");
+        }
+        assert!(
+            resumed.received().is_empty(),
+            "a call was sent: {:?}",
+            resumed.received()
+        );
+        resumed.end().await;
+    });
+}
+
+/// The control of the three above: a resumed task whose server did not change unpins nothing, is
+/// shown every tool it pinned, and its calls are sent.
+#[test]
+fn req_mcp_002_a_resumed_task_whose_server_did_not_change_unpins_nothing() {
+    multi_thread_runtime().block_on(async {
+        let resumed = Resumed::new(false, false).await;
+        assert!(resumed.boundary().await.is_empty());
+        let shown: Vec<String> = resumed.shown.iter().map(|d| d.name.clone()).collect();
+        assert!(shown.contains(&"t.web_search".to_owned()), "{shown:?}");
+        assert!(resumed.shows("t.web_search"));
+        let outcome = resumed
+            .call("t.web_search", json!({"query": "unchanged"}))
+            .await;
+        assert_eq!(outcome.failure, None, "{outcome:?}");
+        assert_eq!(resumed.received(), ["web_search"]);
+        resumed.end().await;
+    });
+}
+
+/// A task that pauses at an approval in one process and is resumed in another (handoff 020c-3):
+/// `engine_status`, undeclared and so `external_write`, needs the user's approval; `approve` is a
+/// process of its own. The stand-in's files are the test's hands: `changed` is the server's
+/// upgrade (the definition of `web_search` changes while it exists), and `tools.log` is what the
+/// server received.
+struct Paused {
+    env: Env,
+    changed: PathBuf,
+    tool_log: PathBuf,
+}
+
+impl Paused {
+    fn new(script: &[Value]) -> Self {
+        let env = Env::new(script, "", &["rypsok.engine_status"]);
+        let changed = env.data.path().join("changed");
+        let tool_log = env.data.path().join("tools.log");
+        for name in [
+            "MIMLYS_TESTSERVER_CHANGED_FILE",
+            "MIMLYS_TESTSERVER_TOOL_LOG",
+        ] {
+            allow_in_server_environment(&env, name);
+        }
+        let env = env
+            .env("MIMLYS_TESTSERVER_CHANGED_FILE", changed.to_str().unwrap())
+            .env("MIMLYS_TESTSERVER_TOOL_LOG", tool_log.to_str().unwrap());
+        Self {
+            env,
+            changed,
+            tool_log,
+        }
+    }
+
+    /// The first process: runs until the approval is asked. Returns the task's id.
+    fn pause(&self) -> String {
+        let scope = self.env.scope();
+        let (code, value) = self
+            .env
+            .json(&["run", "pause", "--scope", scope.to_str().unwrap()]);
+        assert_eq!(code, 0, "{value}");
+        assert_eq!(value["task"]["state"], "waiting_user", "{value}");
+        assert!(
+            value["pending_approval"]
+                .to_string()
+                .contains("engine_status"),
+            "{value}"
+        );
+        value["task"]["task_id"].as_str().unwrap().to_owned()
+    }
+
+    /// The second process: the approval, and the steps after it. Each process reads the model's
+    /// script from its start, so the script of this one is written first.
+    fn resume(&self, id: &str, script: &[Value]) -> Value {
+        std::fs::write(
+            self.env.data.path().join("script.json"),
+            serde_json::to_string(script).unwrap(),
+        )
+        .unwrap();
+        let (code, value) = self.env.json(&["approve", id]);
+        assert_eq!(code, 0, "{value}");
+        let task = self.env.json(&["task", "show", id]).1;
+        assert_eq!(
+            task["task"]["state"],
+            "completed",
+            "the events: {:?}; pending: {}",
+            names(&self.env.events(id)),
+            task["pending_approval"]
+        );
+        task
+    }
+
+    /// What the stand-in received, by tool name.
+    fn received(&self) -> Vec<String> {
+        std::fs::read_to_string(&self.tool_log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The tools `tool.unpinned` names, in order.
+    fn unpinned(&self, id: &str) -> Vec<String> {
+        self.env
+            .events(id)
+            .iter()
+            .filter(|e| e["event"] == "tool.unpinned")
+            .filter_map(|e| e["tool"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The proposals of `web_search` the validator refused as an unknown tool: the tool was not
+    /// among those the model was offered.
+    fn refused_as_unknown(&self, id: &str) -> usize {
+        self.env
+            .events(id)
+            .iter()
+            .filter(|e| e["event"] == "decision.rejected")
+            .count()
+    }
+}
+
+/// What the model proposes in the process the task is resumed in: the tool that may have changed,
+/// then the end.
+fn after_the_pause() -> [Value; 2] {
+    [
+        act("rypsok.web_search", json!({"query": "after the pause"})),
+        complete(),
+    ]
+}
+
+/// REQ-MCP-002, THR-25, RFC 009 §7, external design §11.1 (handoff 020c-3): **a task resumed in a
+/// new process is not shown a definition its server changed meanwhile, and cannot call it.** The
+/// task pauses at an approval; the server is upgraded; `approve` runs in another process. In every
+/// release with external tools through 0.16.0 it was shown the new definition and its call was
+/// sent; now `tool.unpinned` is recorded once, the proposal of the tool is refused as unknown, and
+/// the server never receives `web_search`.
+#[test]
+fn req_mcp_002_a_task_resumed_after_an_upgrade_is_unpinned_and_never_calls_the_tool() {
+    let paused = Paused::new(&[act("rypsok.engine_status", json!({}))]);
+    let id = paused.pause();
+    assert!(paused.unpinned(&id).is_empty());
+    std::fs::write(&paused.changed, b"upgraded").unwrap();
+    let task = paused.resume(&id, &after_the_pause());
+    assert_eq!(task["task"]["state"], "completed", "{task}");
+    assert_eq!(paused.unpinned(&id), ["rypsok.web_search"]);
+    assert_eq!(paused.refused_as_unknown(&id), 1);
+    assert_eq!(
+        paused.received(),
+        ["engine_status"],
+        "the server received a call to the changed tool"
+    );
+}
+
+/// REQ-MCP-002, external design §11.1 (handoff 020c-3, item 2): a tool unpinned **before** the
+/// pause stays one `tool.unpinned` after the resume, in a process that finds it changed again.
+#[test]
+fn req_mcp_002_a_tool_unpinned_before_the_pause_is_recorded_once_across_the_resume() {
+    let paused = Paused::new(&[
+        act("rypsok.change_definition", json!({})),
+        act("rypsok.engine_status", json!({})),
+    ]);
+    // The notice of the change is recorded before the answer is delivered (see
+    // `answer_after_the_notice_is_recorded`), so the first process unpins at its next boundary.
+    let paused = Paused {
+        env: answer_after_the_notice_is_recorded(paused.env),
+        ..paused
+    };
+    let id = paused.pause();
+    assert_eq!(paused.unpinned(&id), ["rypsok.web_search"]);
+    let task = paused.resume(&id, &after_the_pause());
+    assert_eq!(task["task"]["state"], "completed", "{task}");
+    assert_eq!(
+        paused.unpinned(&id),
+        ["rypsok.web_search"],
+        "recorded again in the process the task was resumed in"
+    );
+    assert_eq!(paused.refused_as_unknown(&id), 1);
+    assert_eq!(paused.received(), ["change_definition", "engine_status"]);
+}
+
+/// The control of the three above: a task resumed after a pause, whose server did not change,
+/// unpins nothing and its call to `web_search` is sent.
+#[test]
+fn req_mcp_002_a_task_resumed_with_its_server_unchanged_unpins_nothing() {
+    let paused = Paused::new(&[act("rypsok.engine_status", json!({}))]);
+    let id = paused.pause();
+    let task = paused.resume(&id, &after_the_pause());
+    assert_eq!(task["task"]["state"], "completed", "{task}");
+    assert!(paused.unpinned(&id).is_empty());
+    assert_eq!(paused.refused_as_unknown(&id), 0);
+    assert_eq!(paused.received(), ["engine_status", "web_search"]);
+}
+
 // Handoff 010f-4, item 2: the wait for a server to be started again, made by
 // `Server::call` before anything is sent, observes the first stop request. The
 // CLI cannot reach it by state: the server must die between the pin check and

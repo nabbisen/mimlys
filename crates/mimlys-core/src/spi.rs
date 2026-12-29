@@ -1174,6 +1174,10 @@ pub mod fake {
         definitions: Vec<ToolDefinition>,
         outcomes: Mutex<std::collections::HashMap<String, VecDeque<ExecutionOutcome>>>,
         calls: Mutex<Vec<(String, Value)>>,
+        /// The tools the provider says it found changed at each boundary, and hides.
+        changed: Mutex<Vec<String>>,
+        /// Whether `imports` gives a record for each tool whose name has a `.` in it.
+        imports_external: std::sync::atomic::AtomicBool,
     }
 
     impl FakeToolProvider {
@@ -1205,6 +1209,20 @@ pub mod fake {
             self.panicking_methods.lock().expect("fake lock").clear();
         }
 
+        /// From now on, every boundary reports these tools as changed, and the provider hides them
+        /// (what a provider that found a pin broken does).
+        pub fn set_changed(&self, tools: &[&str]) {
+            *self.changed.lock().expect("fake lock") =
+                tools.iter().map(|t| (*t).to_owned()).collect();
+        }
+
+        /// From now on, `imports` gives a record, pinned with the definition's hash, for each tool
+        /// whose name has a `.` in it (the external ones): a task made after this pins them.
+        pub fn import_external(&self) {
+            self.imports_external
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+
         /// Queues an outcome for `tool`.
         pub fn script(&self, tool: &str, outcome: ExecutionOutcome) {
             self.outcomes
@@ -1224,12 +1242,41 @@ pub mod fake {
     impl ToolProvider for FakeToolProvider {
         fn definitions(&self) -> Vec<ToolDefinition> {
             panic_if_set(&self.panicking_methods, "definitions");
-            self.definitions.clone()
+            let changed = self.changed.lock().expect("fake lock").clone();
+            self.definitions
+                .iter()
+                .filter(|d| !changed.contains(&d.name))
+                .cloned()
+                .collect()
         }
 
         fn imports(&self) -> std::collections::BTreeMap<String, crate::tool::ImportRecord> {
             panic_if_set(&self.panicking_methods, "imports");
-            Default::default()
+            if !self
+                .imports_external
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Default::default();
+            }
+            self.definitions
+                .iter()
+                .filter_map(|d| {
+                    let (server, _) = d.name.split_once('.')?;
+                    Some((
+                        d.name.clone(),
+                        crate::tool::ImportRecord {
+                            server: server.to_owned(),
+                            hash: crate::hash::hash_canonical(
+                                &serde_json::to_value(d).expect("serializes"),
+                            ),
+                            annotations: None,
+                            description_truncated: false,
+                            declared: true,
+                            unavailable: None,
+                        },
+                    ))
+                })
+                .collect()
         }
 
         fn refresh_pins(
@@ -1238,7 +1285,7 @@ pub mod fake {
             _interruption: &Cancellation,
         ) -> Vec<String> {
             panic_if_set(&self.panicking_methods, "refresh_pins");
-            Vec::new()
+            self.changed.lock().expect("fake lock").clone()
         }
 
         fn drain_events(&self) -> Vec<crate::event::Event> {

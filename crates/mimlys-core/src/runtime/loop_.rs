@@ -426,6 +426,9 @@ impl Runtime {
             .guard(PROVIDER, || tools.definitions())?
             .into_iter()
             .filter(|d| names.contains(&d.name))
+            // A tool unpinned for the task stays hidden whatever the provider of this process
+            // finds: it was unpinned in this process or in an earlier one (handoff 020c-3).
+            .filter(|d| !unavailable.iter().any(|(name, _)| name == &d.name))
             .collect();
         let definitions = match render_definitions(&visible) {
             Ok(definitions) => definitions,
@@ -455,12 +458,25 @@ impl Runtime {
         // At a step boundary no action is in flight: the weakest request, which
         // every stronger one implies, ends the wait for a listing.
         let interruption = self.boundary_interruption(task.task_id);
+        // The first step of the task in this process: what was unpinned in an earlier one is
+        // read from the events, once, so that `tool.unpinned` stays one per tool and task and
+        // the model is named every tool unpinned for the task (handoff 020c-3). A task with no
+        // pins has none to read.
+        let recorded = if task.versions.tool_imports.is_empty()
+            || self.unpinned.ending().contains_key(&task.task_id)
+        {
+            None
+        } else {
+            Some(self.recorded_unpinned(task.task_id)?)
+        };
         let changed = self.guard(PROVIDER, || {
             tools.refresh_pins(&task.versions.tool_imports, &interruption)
         })?;
         self.record_provider_events(tools)?;
         let mut unpinned = self.unpinned.ending();
-        let set = unpinned.entry(task.task_id).or_default();
+        let set = unpinned
+            .entry(task.task_id)
+            .or_insert_with(|| recorded.unwrap_or_default());
         for tool in changed {
             if set.insert(tool.clone()) {
                 self.deps.persistence.append_event(&self.event(
@@ -476,6 +492,34 @@ impl Runtime {
             .iter()
             .map(|t| (t.clone(), "definition_changed".to_owned()))
             .collect())
+    }
+
+    /// The tools whose `tool.unpinned` the task has recorded, in this process or in an earlier
+    /// one (handoff 020c-3).
+    fn recorded_unpinned(
+        &self,
+        task_id: TaskId,
+    ) -> Result<std::collections::BTreeSet<String>, RuntimeError> {
+        let mut found = std::collections::BTreeSet::new();
+        let mut position = 0;
+        loop {
+            let page = self
+                .deps
+                .persistence
+                .read_events_since(position, Some(task_id), 1_000)?;
+            let Some(last) = page.last() else {
+                return Ok(found);
+            };
+            position = last.position;
+            for read in &page {
+                // An event a newer release wrote is none of these.
+                if let crate::newer::Read::Known(record) = &read.record
+                    && let Event::ToolUnpinned { tool } = &record.event
+                {
+                    found.insert(tool.clone());
+                }
+            }
+        }
     }
 
     /// Appends the server events a provider produced (RFC 009 §1). The
