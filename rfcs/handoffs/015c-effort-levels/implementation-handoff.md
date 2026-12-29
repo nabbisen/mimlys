@@ -2,7 +2,7 @@
 
 **Status (2026-11-26): done.** Items 1 to 5 and the acceptance landed at `439c4b1`, 015c-6 at `cda5eb5` and 015c-7 at `b1fc3da` (`.git-exclude/reviewed/handoff-015c/README.md`, `.git-exclude/reviewed/handoff-015c-6/README.md`, `.git-exclude/reviewed/handoff-015c-7/README.md`).
 
-**RFC.** [RFC 015](../../accepted/015-adaptive-effort.md), decisions 1, 4 and 7, read with its **Amendment 1** (items 1 to 4) and the decisions at the review of handoff 015-0. **From.** The scope of 0.13 (`ROADMAP.md`, "Release 0.13", phase 3) and the [M8 report](../../../docs/src/maintainers/m8-report.md).
+**RFC.** [RFC 015](../../done/015-adaptive-effort.md), decisions 1, 4 and 7, read with its **Amendment 1** (items 1 to 4) and the decisions at the review of handoff 015-0. **From.** The scope of 0.13 (`ROADMAP.md`, "Release 0.13", phase 3) and the [M8 report](../../../docs/src/maintainers/m8-report.md).
 
 **Specification** (amended before this handoff):
 - REQ-TASK-013, REQ-CFG-007, REQ-OBS-010 and REQ-PERS-015;

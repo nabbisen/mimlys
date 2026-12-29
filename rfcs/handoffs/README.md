@@ -108,11 +108,19 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 23 | [019g-4 After review of 019g-2 and 019g-3: the `check` job's limit is 90 minutes; one word of Getting started (on #338, before it lands)](./019g-release-0.16.0/implementation-handoff.md#after-review-of-019g-2-and-019g-3-019g-4-on-part-a-before-it-lands) | RFC 019 decision 9 | 019g-3 |
 | 24 | [019g-5 After the landing: the workspace Clippy-clean on Rust 1.101.0 (before the tag)](./019g-release-0.16.0/implementation-handoff.md#after-the-landing-019g-5-before-the-tag) | RFC 019 decision 9 | 019g-4 |
 
-## Release 0.17 (RFC 020; planned as 1.0 until Amendment 2)
+## The documentation (RFC 021; no release decided)
 
 | Order | Handoff | RFC | Depends on |
 |---|---|---|---|
-| 1 | [020a The dependencies, moved unless a covered part would change (toml stays; similar only with its diffs unchanged; reqwest 0.13 keeps ring, the built-in roots and today's proxies)](./020a-the-dependencies/implementation-handoff.md) | [RFC 020](../accepted/020-the-road-to-1-0.md) | — |
+| 1 | [021a The pages for users and the reference (the book in four parts; the command line and the configuration reshaped; a page for your model; history and the words of the work out; one home per fact; every finding of the audit's slices A to E settled by the code)](./021a-the-pages-for-users-and-the-reference/implementation-handoff.md) | [RFC 021](../accepted/021-the-documentation.md) decisions 1 to 6 and 10 | none |
+| 2 | [021c The root files, the policy's words and the packages (ROADMAP in one screen; the CHANGELOG's links; CONTRIBUTING's rules of writing; the policy as it holds now, with no "from 1.0.0"; a README and the license files in the crates; three code comments and one help text)](./021c-the-root-files-and-the-packages/implementation-handoff.md) | RFC 021 decisions 2, 10 to 13 | none (beside 021a) |
+| 3 | 021b The design pages and the reports: written while 021a is reviewed | RFC 021 decisions 7, 8 and 10 | 021a, 021c |
+
+## Release 0.17 (RFC 020)
+
+| Order | Handoff | RFC | Depends on |
+|---|---|---|---|
+| 1 | [020a The dependencies, moved unless a covered part would change (toml stays; similar only with its diffs unchanged; reqwest 0.13 keeps ring, the built-in roots and today's proxies)](./020a-the-dependencies/implementation-handoff.md) | [RFC 020](../done/020-current-dependencies-and-the-panic-rule.md) | — |
 | 2 | [020a-2 After review: jiff with the range of an instant held by mimlys; reqwest 0.13 with mimlys's own TLS configuration (ring, the built-in roots, HTTP/1.1); the CHANGELOG's line](./020a-the-dependencies/implementation-handoff.md#after-review-020a-2-jiff-with-a-guard-reqwest-013-the-changelogs-line) | RFC 020 decision 1 | 020a |
 | 3 | [020b One rule for a panic (the reading first), `daemon_model_notice` on Windows, the real rypsok on CI](./020b-the-panic-rule-and-two-paths/implementation-handoff.md) | RFC 020 decisions 2 and 3 | 020a |
 | 4 | [020b-2 After review: the panic rule delivered (two lock helpers and one containment, the hook ends any other panic, a check script), RFC 020 Amendment 1, external design §20.1](./020b-the-panic-rule-and-two-paths/implementation-handoff.md#after-review-020b-2-the-panic-rule-delivered) | RFC 020 decision 2, Amendment 1 | 020b |
@@ -120,7 +128,6 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 6 | [020b-4 After review: the ending's two lines written whole in the daemon's log (one write; a test without a race)](./020b-the-panic-rule-and-two-paths/implementation-handoff.md#after-review-020b-4-the-endings-two-lines-written-whole) | RFC 020 decision 2, Amendment 1 | 020b-3 |
 | 7 | [020c-2 A definition change that no boundary saw (`m5_pinning_breaks_visibly` failed once on the 0.17.0 candidate's CI): reproduce, find the cause, fix it; the release of 0.17.0 waits for it](./020c-2-a-definition-change-no-boundary-saw/implementation-handoff.md) | RFC 020 decision 4; REQ-MCP-002, THR-25 | 020b-4 |
 | 8 | [020c-3 The task's pins in every process (a task resumed in a new process was shown, and could call, a changed definition; a server gone before the first boundary; `tool.unpinned` once across processes); the release of 0.17.0 waits for it](./020c-3-the-tasks-pins-in-every-process/implementation-handoff.md) | RFC 020 decision 4; REQ-MCP-002, THR-25 | 020c-2 |
-| 9 | [020d The book true to the program (the documentation audit of 0.17.0: every statement the code contradicts, the pages for users without work-process words, the reports dated, ROADMAP current; documentation only)](./020d-the-book-true-to-the-program/implementation-handoff.md) | RFC 020 Amendment 3 | — |
 
 ## Release 0.15
 

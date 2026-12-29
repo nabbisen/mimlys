@@ -21,8 +21,7 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 
 | ID | Title | Accepted on |
 |----|-------|-------------|
-| 015 | [Adaptive effort, part one](./accepted/015-adaptive-effort.md) | 2026-11-10 (M8, after 0.10) |
-| 020 | [The road to 1.0](./accepted/020-the-road-to-1-0.md) | 2026-12-26 (0.17.0, Amendment 2) |
+| 021 | [The documentation: true, plain, one home per fact](./accepted/021-the-documentation.md) | 2026-12-30 (the owner's request; no release decided) |
 
 ## Implemented
 
@@ -43,10 +42,12 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 | 012 | [Decisions as native tool calls](./done/012-decisions-as-native-tool-calls.md) | 0.9.0 |
 | 013 | [Operation on one machine](./done/013-operation-on-one-machine.md) | 0.10.0 (part one, M7a) and 0.12.0 (part two, M7b) |
 | 014 | [The local daemon](./done/014-local-daemon.md) | 0.14.0 (M9) |
+| 015 | [Adaptive effort, part one](./done/015-adaptive-effort.md) | 0.13.0 (M8) |
 | 016 | [Formal proofs with Verus, kept narrow](./done/016-formal-proofs-with-verus.md) | 0.10.0 (the permission-lock decision proved; the rules for any other proof) |
 | 017 | [Admit the worker and the interpreter modules by their files, not their directories](./done/017-admit-files-not-their-directories.md) | 0.10.0 |
 | 018 | [The first hour](./done/018-the-first-hour.md) | 0.15.0 (M10) |
 | 019 | [The contract kept](./done/019-the-contract-kept.md) | 0.16.0 (M11) |
+| 020 | [Current dependencies, and one rule for a panic](./done/020-current-dependencies-and-the-panic-rule.md) | 0.17.0 |
 
 ## Archive
 
