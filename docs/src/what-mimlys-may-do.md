@@ -1,13 +1,25 @@
 # What mimlys may do to your machine
 
-mimlys lets a model act, so the question is fair: what can it touch? This page answers it in plain terms. The short answer: **the model proposes, mimlys decides, and nothing reaches your own files except a promotion you approve.**
+mimlys lets a model act, so the question is fair: what can it touch? This page answers it in plain terms. The short answer: **the model proposes, mimlys decides, and your own files change only through a promotion you approve, or the reversal of one.**
 
 ## Your files
 
 - **A task works on a copy.** `mimlys run … --scope <dir>` copies the project (without `.git/`, `target/`, `node_modules/`, secrets and the like) into a private workspace under mimlys's data directory. The model's reads and writes happen there.
 - **Every write is a transaction:** a snapshot before, a snapshot after, and a rollback when it fails. A failed attempt is undone, not accumulated.
-- **Only `mimlys promote <task>` writes to your project.** It shows the difference, refuses if you changed a file in the meantime, backs up what it will overwrite, and asks. `mimlys rollback <task> --promotion <id>` puts the backup back. mimlys never deletes or changes your files in any other way.
-- **Nothing leaves the disk except `mimlys task delete`** (and `task prune`), which show what will go and ask.
+- **Nothing is deleted unless you ask.** `mimlys task delete` and `mimlys task prune` show what will go and ask. Nothing expires.
+
+### What writes to your project
+
+Two commands write to your project, and each asks first:
+
+| Command | What it writes |
+|---|---|
+| `mimlys promote <task>` | The task's changes. It shows the difference, refuses if you changed a file in the meantime, backs up what it will overwrite, and asks. |
+| `mimlys rollback <task> --promotion <id>` | What that promotion replaced, from its backup. It asks, and refuses a path you edited since, unless you add `--overwrite-edited`. |
+
+A host tool you declared writes only inside its own task's private workspace and temporary directory, never in your project. The grants `host_read` and `host_write` are reserved: `mimlys grant` refuses them. mimlys changes your files in no other way.
+
+`--yes` answers either question for you; without a terminal, it is the only way to answer. [How a task runs](./how-a-task-runs.md) walks through a promotion.
 
 ## What the model can do
 
@@ -19,14 +31,21 @@ mimlys lets a model act, so the question is fair: what can it touch? This page a
 
 ## The model's engine
 
-The model runs wherever you start it. By default mimlys talks only to an engine **on this machine** (`localhost`, `127.x.x.x`, `::1`): an engine elsewhere is refused unless you declare `locality = "remote"` and allow it in the policy. What a task's context contains is sent to that engine; for a remote one, that is data leaving your machine, and the configuration asks you to say so first. `mimlys init` looks only at this machine and never downloads a model.
+The model runs wherever you start it. By default mimlys talks only to an engine **on this machine** (`localhost`, `127.x.x.x`, `::1`). An engine elsewhere is refused unless all three hold:
+
+- the backend declares `locality = "remote"`;
+- the policy allows it: `policy.remote_backend_allowed = true`;
+- the task's profile has `external = true`. None of the shipped profiles has.
+
+[Configuration](./reference/configuration.md) has the rules. What a task's context contains is sent to that engine; for a remote one, that is data leaving your machine, and the configuration asks you to say so first. `mimlys init` looks only at this machine and never downloads a model.
 
 ## What mimlys writes
 
-- **Its data directory:** the store, workspaces, snapshots, interpreters, logs. `mimlys status --storage` shows it all.
-- **Your configuration file**, only when you run `mimlys init`; never again.
-- **Outside the data directory:** the registry of running runtimes (a few tiny files, no task content), and, on Windows, the sandbox's profile and its permissions on folders. [Getting started](./getting-started.md#8-tidying-up) lists them with their paths, and [Uninstalling](./uninstalling.md) says how to remove them.
-- **Nothing else:** no installer, no service, no automatic update, no `curl | sh`; mimlys sends nothing anywhere on its own but what you configure (your model engine, the tools you grant) and the one download `init` or `interpreters install` names before it starts. The `demo` makes and removes a folder of its own in the data directory.
+- **Its data directory:** the store, workspaces, snapshots, interpreters, logs. [Storage](./reference/storage.md) lists what lives where; `mimlys status --storage` shows what is stored.
+- **Your configuration file**, only when you run `mimlys init`, which never overwrites a file.
+- **The registry of running runtimes:** a few small files, no task content. [Storage](./reference/storage.md) says where it is (its `run/` row).
+- **On Windows, the sandbox's profile and its permissions on folders.** [Uninstalling](./uninstalling.md) says how to remove them.
+- **Nothing else:** no installer, no service, no automatic update, no `curl | sh`. mimlys sends nothing anywhere on its own but what you configure (your model engine, the tools you grant) and the one download `init` or `interpreters install` names before it starts. The `demo` makes a folder of its own in the data directory, and removes it when it ends (`--keep` keeps it).
 
 ## What the confinement is, on each platform
 
@@ -34,9 +53,9 @@ An action that runs code or a host tool runs in a separate worker process that t
 
 - **Linux:** Landlock for files, seccomp for system calls, and termination of the whole process tree. `cargo test` as a host tool is the demonstration.
 - **macOS:** a Seatbelt profile that the worker applies to itself, every mandatory clause enforced; `cargo test` is the demonstration.
-- **Windows:** an AppContainer and a Job Object for the worker. The clause suite passes, **but `cargo` itself cannot run inside the container yet**: current Windows refuses an AppContainer the `NUL` device that `cargo`'s child processes open. Host tools that are not `cargo` can run. The container needs read permission on the toolchain folders you declare (`mimlys toolchain grant`), recorded so that `mimlys toolchain revoke --all` removes every one: do that before you uninstall.
+- **Windows:** an AppContainer and a Job Object for the worker. The clause suite passes, **but `cargo` itself cannot run inside the container**: Windows refuses an AppContainer the `NUL` device that `cargo`'s child processes open. Host tools that are not `cargo` can run. The container needs read permission on the toolchain folders you declare (`mimlys toolchain grant`), recorded so that `mimlys toolchain revoke --all` removes every one: do that before you uninstall.
 
-Where a platform cannot enforce a clause, `status` says so and mimlys does not pretend: the tier it shows (`full` or less) is true.
+Where a platform cannot enforce a clause, `status` says so and mimlys does not pretend: the tier it shows (`full` or `core`) is true. [Host tools](./reference/host-tools.md) has each platform's confinement and the Windows limit in full.
 
 ## What mimlys does not protect against
 
