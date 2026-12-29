@@ -2,7 +2,13 @@
 
 mimlys is two programs that live side by side: `mimlys`, which you run, and `mimlys-worker`, which `mimlys` starts to run a task's actions. Install both in the same folder. Nothing else is installed: no service, no installer, no update by itself.
 
-There are two ways: a ready-made archive (from release 0.15.0), or building it with `cargo`. Whichever you take, check what you got before you run it.
+There are two ways: a ready-made archive, or building it with `cargo`. Whichever you take, check what you got before you run it.
+
+## What you need
+
+- **A computer** of one of the platforms in the table below. Nothing else needs installing for the archives.
+- **A terminal** you are at ease in: you copy commands and read what they print.
+- **For a real task, a model on this machine,** served by an engine such as llama.cpp's `llama-server` or Ollama. mimlys never downloads a model; [Your model](./model.md) says what it needs. The demo needs no model.
 
 ## The archives
 
@@ -13,7 +19,7 @@ Each release on [GitHub](https://github.com/nabbisen/mimlys/releases) has one ar
 | Linux, Intel or AMD (64-bit) | `mimlys-<version>-x86_64-unknown-linux-gnu.tar.gz` | glibc 2.34 or later (Ubuntu 22.04, Debian 12 and newer) |
 | Linux, Arm (64-bit) | `mimlys-<version>-aarch64-unknown-linux-gnu.tar.gz` | glibc 2.34 or later |
 | macOS, Apple silicon | `mimlys-<version>-aarch64-apple-darwin.tar.gz` | macOS 11 or later |
-| macOS, Intel | `mimlys-<version>-x86_64-apple-darwin.tar.gz` | macOS 11 or later; **tested under Rosetta 2 only**, not on an Intel Mac |
+| macOS, Intel | `mimlys-<version>-x86_64-apple-darwin.tar.gz` | macOS 11 or later; **tested under Rosetta 2 only** (the archive was run on Apple silicon, which translates it), not on an Intel Mac |
 | Windows, Intel or AMD (64-bit) | `mimlys-<version>-x86_64-pc-windows-msvc.zip` | nothing more: no Visual C++ Redistributable |
 
 Each archive holds one folder of the same name, with `mimlys`, `mimlys-worker`, `LICENSE`, `NOTICE` and `README.md`. CI unpacks each archive on the machine that built it and runs `mimlys demo --yes` from it before the release is made, so that the archive you get has already shown a task through, with no model.
@@ -59,7 +65,7 @@ Expand-Archive $archive -DestinationPath .
 ```
 
 - **The checksum** (`sha256sum -c SHA256SUMS --ignore-missing` does the same on Linux when the file lists archives you did not download) tells you that the file is the one the release lists. It does not tell you who made the release: both files come from the same place.
-- **The attestation** is the check that matters. `gh attestation verify` (the [GitHub command line](https://cli.github.com/), signed in once with `gh auth login`) confirms that GitHub recorded this very file, by its digest, as built from this repository's release workflow at the commit of the tag that the project's owner signed. It prints what it verified; it exits non-zero if it cannot. **Do not run a program whose attestation fails.**
+- **The attestation** is the check that matters. `gh attestation verify` (the [GitHub command line](https://cli.github.com/), signed in once with `gh auth login`) confirms that GitHub recorded this very file, by its digest, as built from this repository's release workflow at the commit of the release's signed tag. It prints what it verified; it exits non-zero if it cannot. **Do not run a program whose attestation fails.**
 - **Without `gh`,** the checksum is what you have. Take the same two files from the release page in your browser, and weigh that accordingly.
 
 Then put the two programs where your shell finds them, together:
@@ -77,7 +83,7 @@ On Windows:
 $dir = "$env:LOCALAPPDATA\Programs\mimlys"
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item "mimlys-$version-$target\mimlys.exe", "mimlys-$version-$target\mimlys-worker.exe" $dir
-# add the folder to your user's PATH (this changes your user's environment, see "Tidying up" in Getting started)
+# add the folder to your user's PATH (this changes your user's environment; the Uninstalling page says how to take it out)
 [Environment]::SetEnvironmentVariable('Path', "$([Environment]::GetEnvironmentVariable('Path', 'User'));$dir", 'User')
 ```
 
@@ -92,6 +98,10 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 ```
 
+The archives do not hold the JavaScript interpreter that `run_script` uses. `mimlys init` offers to install it, or you install it yourself: [The JavaScript interpreter](#the-javascript-interpreter) below says where it comes from and how.
+
+To take the programs and their folders off your machine again, see [Uninstalling](./uninstalling.md): it names what to remove, including the `PATH` entry.
+
 Open a new terminal, and go on with [Getting started](./getting-started.md#3-check).
 
 ## If your system warns you
@@ -100,7 +110,11 @@ mimlys is **not signed** with a paid developer identity: the project does not bu
 
 **macOS.** Apple's page [Safely open apps on your Mac](https://support.apple.com/en-us/102445) (published 2026-05-27; it speaks of macOS Catalina and later, and its screenshots are macOS Sequoia's) says: try to open the app first so the warning appears; then open System Settings, click Privacy & Security, scroll down, and click **Open Anyway** to confirm you want to open it; when the warning appears again, click Open. Apple's [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac) adds that the button is available for about an hour after you try to open the app, and that you enter your login password. Neither page gives the dialog's own words.
 
-**Windows.** Microsoft's page [SmartScreen reputation for Windows app developers](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) (dated 2026-05-04, updated 2026-08-17) says that for a file with no signature the warning is "Windows protected your PC", and that "User must choose 'Run anyway' before the app can run. Enterprise policy can prevent continuation entirely." So on a computer your employer manages, you may not be able to go on at all. The same page says: "On Windows 11 devices, the Smart App Control feature may supersede SmartScreen Application Reputation. Smart App Control will block execution of unsigned files unless the file has a positive reputation." If Smart App Control is on, it can block mimlys with no way to go on from the warning; whether to change that setting is your decision about your machine, and the book does not make it for you. Microsoft's [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/) page (2026-11-03) adds that SmartScreen "doesn't protect against malicious files on internal locations or network shares": it is a check of downloads, not a proof of anything.
+**Windows.** Microsoft's page [SmartScreen reputation for Windows app developers](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) (dated 2026-05-04, updated 2026-08-17) says that for a file with no signature the warning is "Windows protected your PC", and that "User must choose 'Run anyway' before the app can run. Enterprise policy can prevent continuation entirely." So on a computer your employer manages, you may not be able to go on at all.
+
+The same page says: "On Windows 11 devices, the Smart App Control feature may supersede SmartScreen Application Reputation. Smart App Control will block execution of unsigned files unless the file has a positive reputation." If Smart App Control is on, it can block mimlys with no way to go on from the warning; whether to change that setting is your decision about your machine, and the book does not make it for you.
+
+Microsoft's [Microsoft Defender SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/) page (2026-11-03) adds that SmartScreen "doesn't protect against malicious files on internal locations or network shares": it is a check of downloads, not a proof of anything.
 
 On Linux there is nothing to do here.
 
@@ -108,18 +122,29 @@ On Linux there is nothing to do here.
 
 ```sh,untested=install,both-shells
 cargo install mimlys --locked
+```
+
+You need a Rust toolchain (version 1.97 or later, from [rustup.rs](https://rustup.rs)) and a C compiler (on Windows, the Visual Studio Build Tools), and the build takes a while: Wasmtime is large. `--locked` builds with the dependency versions this release was tested with; without it every dependency is resolved to whatever is newest on the day you install. `cargo` puts both programs in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin`), together. It does not install the JavaScript interpreter either: the next section does.
+
+## The JavaScript interpreter
+
+`run_script` runs JavaScript in a WebAssembly sandbox. Neither way of installing holds the interpreter, so that nothing is downloaded behind your back; `mimlys init` offers it, and this command installs it:
+
+```sh,untested=install,both-shells
 mimlys interpreters install javascript
 ```
 
-You need a Rust toolchain (version 1.97 or later, from [rustup.rs](https://rustup.rs)) and a C compiler (on Windows, the Visual Studio Build Tools), and the build takes a while: Wasmtime is large. `--locked` builds with the dependency versions this release was tested with; without it every dependency is resolved to whatever is newest on the day you install. `cargo` puts both programs in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin`), together.
+It is a pinned QuickJS build, downloaded and checked against its SHA-256 before it is stored under your data directory. `mimlys interpreters list` shows what is installed.
 
-The second command installs the JavaScript interpreter that `run_script` uses: a pinned QuickJS build, downloaded and checked against its SHA-256 before it is stored under your data directory. (The archives do not hold it, so that nothing is downloaded behind your back; the demo does not need it.) `mimlys interpreters list` shows what is installed; offline, give the file with `--from FILE`. The file is the module that `interpreters install` downloads, `qjs-wasi.wasm`, and the command prints the address it takes it from as it downloads: `downloading https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-wasi.wasm`. On a machine that has the network, fetch the file from that address (a browser will do), and bring it to the machine that has none. `--from` checks the file against the same SHA-256 as a download, and refuses one that differs. Here the file is in the folder you run the commands in:
+Offline, give the file with `--from FILE`. The file is the module that `interpreters install` downloads, `qjs-wasi.wasm`, and the command prints the address it takes it from as it downloads: `downloading https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-wasi.wasm`. On a machine that has the network, fetch the file from that address (a browser will do), and bring it to the machine that has none. `--from` checks the file against the same SHA-256 as a download, and refuses one that differs. Here the file is in the folder you run the commands in:
 
 ```sh,tested,both-shells
 mimlys interpreters list
 mimlys interpreters install javascript --from qjs-wasi.wasm
 mimlys interpreters list
 ```
+
+[Configuration](./reference/configuration.md) says which interpreters mimlys knows and how a language is configured.
 
 ## What next
 
