@@ -206,3 +206,12 @@ What `cargo publish` uploads is a redistribution, and crates.io is where a perso
 - The contract page's "a fix that must change a covered part is announced in the changelog" (021c) says that such a fix comes in a minor release, as the page's own kinds say. The architect's commit after the landing.
 - **Handoff 020e** (under RFC 020): a test of 0.17.0's panic rule that decides by the order of the daemon's threads (it failed once on 021c's CI) is made to decide by state. It is not part of this RFC, and it changes no page.
 
+## Amendment 2 (2026-12-30, a partner's measurement)
+
+A partner copied `mimlys` without `mimlys-worker`. `status` said `core`, every clause `unavailable: cannot spawn the worker: …`, and a `write_file` was approved and ran. The partner read that as a run that had lost its confinement, and suggested a line on the card, or a refusal to run, when the tier is not `full`. The architect read the code (handoff 021d gives the lines).
+
+- **Nothing loses its confinement.** The built-in file tools run in `mimlys`, through a handle rooted at the task's copy, in either tier. The worker runs only `run_script`, `run_wasm` and host tools. Without it, host tools are not offered and the other two end as `host_fault`.
+- **Two pages misled:** the glossary and Install say the worker runs "a task's actions". They say what it runs (handoff 021d, item 1).
+- **The reason did not say what to do.** It repeated the system's spawn error, five times, without the missing file. It names the file and the remedy (handoff 021d, item 2). Text only; nothing covered changes.
+- **No card line, no refusal.** The card describes the action, which is the same in either tier, so a tier line would suggest a risk that is not there. `core` is a supported tier, and an unreachable worker is an execution's outcome by design (external design §18).
+
