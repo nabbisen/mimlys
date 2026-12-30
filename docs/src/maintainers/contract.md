@@ -18,7 +18,7 @@ The value of each version is the one in the code, in the form `` `NAME` = N ``.
 
 | Part | What it is | Defined in | Version | Covered |
 |---|---|---|---|---|
-| Commands, flags and exit codes | The `mimlys` command line: every command and flag, and the exit codes 0 (success), 1 (a runtime or configuration error) and 2 (a usage error). A defect of mimlys's own ends the process with 101, which is not covered | [External design §19.2](./external-design.md), [Command line](../reference/cli.md) | none | covered |
+| Commands, flags and exit codes | The `mimlys` command line: every command and flag, and the exit codes 0 (success), 1 (a runtime or configuration error) and 2 (a usage error). A defect of mimlys's own ends the process with 101, or by `SIGABRT` when its ending is held up for more than five seconds; neither is covered | [External design §19.2](./external-design.md), [Command line](../reference/cli.md) | none | covered |
 | Each command's `--json` document | The one value a command prints with `--json`, field by field | [Command line](../reference/cli.md), the table "JSON output" | none | covered: the table gives each command one row, and a test holds it |
 | The error object | `{"error": {"kind", "message", "detail"}}`: its kinds (`invalid_request`, `not_found`, `state`, `denied`, `conflict`, `unavailable`, `interrupted`, `internal`) and the keys of `detail` (`paths`, `holder_pid`, `with`, `component`, `reason`, `state`, `pending`, `approval_id`, `plan_version`, `request`, ...) | [External design §18](./external-design.md), [Command line](../reference/cli.md), the row "any error" | none | covered: the kind and the keys of `detail`. A message's wording is not |
 | Events | The events a task's history holds, their fields and the words of the fields that hold a vocabulary | [External design §17.1](./external-design.md) | `EVENT_SCHEMA_VERSION` = 2 | covered |
@@ -53,7 +53,7 @@ The value of each version is the one in the code, in the form `` `NAME` = N ``.
 
 **What a release sets for a process it starts:**
 
-- for the worker, `MIMLYS_WORKER` (set to `1`: a marker of this release's worker, passed on to no host tool and no other process) and, on Windows, `SystemRoot`
+- for the worker, `MIMLYS_WORKER` (set to `1`: a marker of this release's worker, passed on to no host tool and no other process) and, on Windows, `SystemRoot`, and `TEMP`, `TMP`, `USERPROFILE`, `LOCALAPPDATA` and `APPDATA`, each pointing into the `tmp` directory of the data directory
 - for a host tool, `PATH`, `HOME`, `TMPDIR`, `TMP` and, on Windows, `TEMP`, `USERPROFILE`, `LOCALAPPDATA`, `APPDATA` and `SystemRoot`, then the variables of the declaration's `env`
 - for an MCP server, its `env_allow` variables and its `env_secrets`
 - on macOS, `PATH` for the `xcrun` that warms its cache
