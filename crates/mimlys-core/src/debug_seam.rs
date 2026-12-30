@@ -18,6 +18,15 @@
 //! store's connection), `slots_held` (inside the claims lock of the steps, which is of the ending
 //! class), `store_lock` (the store's lock, before the transaction), `runtime_step`,
 //! `daemon_idle_watch`.
+//!
+//! A transaction is also named by its point (handoff 020e): `store_lock:<point>` panics at the
+//! first transaction of that point (`store_lock:step_started`, the driver's first), and
+//! `store_lock_after_answer:<point>` panics at it **once the daemon has written the answer of a
+//! request that changed state** ([`answered`]): the thread that reaches the point waits for that
+//! (at most [`ANSWER_WAIT`]), so that a test that wants the client to be following when the daemon
+//! ends does not depend on which thread is faster. Counting transactions (`store_lock#3`) names
+//! the third whichever thread takes it, and the third is the driver's first or the request's
+//! answer, by chance.
 
 /// The variable that names the place.
 pub const PLACE_ENV: &str = "MIMLYS_DEBUG_PANIC_AT";
@@ -30,6 +39,40 @@ pub fn arm() {
 
 #[cfg(debug_assertions)]
 static ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Says that the daemon has written the answer of a request that changed state: what
+/// [`panic_at_when_armed_after_answer`] waits for.
+#[cfg(debug_assertions)]
+pub fn answered() {
+    ANSWERED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(debug_assertions)]
+static ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long [`panic_at_when_armed_after_answer`] waits for an answer at most: a test that never
+/// gets one ends by itself (and sees the other outcome, which it judges).
+#[cfg(debug_assertions)]
+pub const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// [`panic_at_when_armed_kind`] for a place that panics only after an answer: the variable names
+/// `place_after_answer:kind`, and the thread that reaches it waits until [`answered`] was called.
+#[cfg(debug_assertions)]
+pub fn panic_at_when_armed_after_answer(place: &str, kind: &str) {
+    if !ARMED.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let named = format!("{place}_after_answer:{kind}");
+    if reached(&named) {
+        let until = std::time::Instant::now() + ANSWER_WAIT;
+        while !ANSWERED.load(std::sync::atomic::Ordering::SeqCst)
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("{PLACE_ENV}: a panic at {named}");
+    }
+}
 
 /// [`panic_at`], for a place that only counts once [`arm`] was called.
 #[cfg(debug_assertions)]
@@ -116,3 +159,13 @@ pub fn reached_when_armed(_place: &str) -> bool {
 #[cfg(not(debug_assertions))]
 #[inline(always)]
 pub fn panic_at_when_armed_kind(_place: &str, _kind: &str) {}
+
+/// A release build: nothing.
+#[cfg(not(debug_assertions))]
+#[inline(always)]
+pub fn panic_at_when_armed_after_answer(_place: &str, _kind: &str) {}
+
+/// A release build: nothing.
+#[cfg(not(debug_assertions))]
+#[inline(always)]
+pub fn answered() {}

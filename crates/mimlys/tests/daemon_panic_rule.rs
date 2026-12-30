@@ -115,6 +115,20 @@ impl Env {
         assert_eq!(started.code(), 0, "{}\n{}", started.stdout, started.stderr);
     }
 
+    /// Starts a daemon that has the seam at `place` and **holds the answer** of a request that
+    /// changes state (`MIMLYS_DAEMON_HOLD_THE_ANSWER=<dir>`): once it has applied the request it
+    /// writes `<dir>/<the request's name>` and waits for `<dir>/go-<name>`, which this test never
+    /// makes. What the daemon does meanwhile happens **with no answer written**, whichever
+    /// thread is faster.
+    fn start_daemon_holding_the_answer(&self, place: &str, dir: &Path) {
+        let mut cmd = self.command(&["daemon", "start"]);
+        cmd.env("MIMLYS_DEBUG_PANIC_AT", place)
+            .env("MIMLYS_DAEMON_IDLE_MS", "300000")
+            .env("MIMLYS_DAEMON_HOLD_THE_ANSWER", dir);
+        let started = run_bounded_for(&mut cmd, self.data.path(), BOUND);
+        assert_eq!(started.code(), 0, "{}\n{}", started.stdout, started.stderr);
+    }
+
     fn json(&self, args: &[&str]) -> (i32, Value) {
         let mut all = vec!["--json"];
         all.extend_from_slice(args);
@@ -473,16 +487,23 @@ fn a_panic_in_the_idle_watch_ends_the_daemon_at_once_with_its_two_lines() {
 }
 
 /// (e) The hang met while probing: a panic **in a running task's own transaction** in the daemon
-/// (the store's lock, on a later transaction: `store_lock#3`, which the driver takes, outside
-/// every containment) while a client follows the task. The daemon ends at once with its two lines
-/// (the connection's lock is not what ends it: the panic is outside a containment); the following
-/// client **ends within its bound** with `unavailable`, `component: "daemon"`, naming the task and
-/// what to do; the task is still `running` in the store, and **the next start recovers it**:
-/// `halted`, its reason `recovered`.
+/// (the store's lock, in the transaction `step_started`, which the driver takes, outside every
+/// containment) **after the daemon has written the answer of the request that created the task**,
+/// while a client follows the task. The daemon ends at once with its two lines (the connection's
+/// lock is not what ends it: the panic is outside a containment); the following client **ends
+/// within its bound** with `unavailable`, `component: "daemon"`, naming the task and what to do;
+/// the task is still `running` in the store, and **the next start recovers it**: `halted`, its
+/// reason `recovered`.
+///
+/// The test decides by state: the seam `store_lock_after_answer:step_started` makes the driver's
+/// first transaction wait until the answer is written, so the client is following whichever
+/// thread is faster. (The seam it used first, `store_lock#3`, named the third transaction of the
+/// process, which is the driver's first or the request's own by chance; the other order is test
+/// (e2).)
 #[test]
 fn a_panic_in_a_running_tasks_own_transaction_ends_the_follower_and_the_next_start_recovers_it() {
     let env = Env::new();
-    env.start_daemon("store_lock#3", None);
+    env.start_daemon("store_lock_after_answer:step_started", None);
 
     let started = Instant::now();
     let (code, followed) = env.json(&["run", "the task that panics", "--scope", &env.scope()]);
@@ -500,7 +521,10 @@ fn a_panic_in_a_running_tasks_own_transaction_ends_the_follower_and_the_next_sta
     env.wait_until_no_daemon();
     assert_two_lines(
         &env.log(),
-        &[NOT_CONTAINED, "a panic at store_lock"],
+        &[
+            NOT_CONTAINED,
+            "a panic at store_lock_after_answer:step_started",
+        ],
         DAEMON,
     );
     let ids = env.task_ids();
@@ -511,6 +535,66 @@ fn a_panic_in_a_running_tasks_own_transaction_ends_the_follower_and_the_next_sta
     assert_eq!(listed[0]["state"], "running", "nobody runs it: {listed}");
 
     // The next start (a daemon's, or any command that starts a runtime) recovers it.
+    env.start_daemon("none", None);
+    let (code, shown) = env.json(&["task", "show", &ids[0]]);
+    assert_eq!(code, 0, "{shown}");
+    assert_eq!(shown["task"]["state"], "halted", "{shown}");
+    assert_eq!(shown["task"]["halt_reason"], "recovered", "{shown}");
+}
+
+/// (e2) The other order of (e), as a test of its own: the daemon ends **before the answer of the
+/// request that created the task is written**. The answer is held (the request is applied: the
+/// task is in the store, and the driver has it), and the driver's first transaction panics. The
+/// client, which has no answer and whose connection broke, **ends within its bound** with
+/// `unavailable`, `component: "daemon"`, reason `answer_lost`, in the words of a lost answer (it
+/// may have taken effect; `mimlys task list` shows whether it did); the task is `running` in the
+/// store and **the next start recovers it**.
+///
+/// The test decides by state: the hold never ends (no `go-create_task` is made), so no answer can
+/// have been written when the daemon ends.
+#[test]
+fn a_panic_in_a_running_tasks_own_transaction_before_the_answer_gives_an_answer_lost_error_and_the_next_start_recovers_it()
+ {
+    let env = Env::new();
+    let hold = env.data.path().join("hold");
+    std::fs::create_dir_all(&hold).unwrap();
+    env.start_daemon_holding_the_answer("store_lock:step_started", &hold);
+
+    let started = Instant::now();
+    let (code, run) = env.json(&["run", "the task that panics", "--scope", &env.scope()]);
+    assert_daemon_unavailable(code, &run);
+    assert!(
+        started.elapsed() < BOUND,
+        "the client ended within its bound"
+    );
+    assert_eq!(run["error"]["detail"]["reason"], "answer_lost", "{run}");
+    let message = run["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("its answer was lost")
+            && message.contains("mimlys task list")
+            && message.contains("mimlys daemon restart"),
+        "the error says that the answer was lost and what to do: {message}"
+    );
+    // The request was applied and held, and its answer was never released.
+    assert!(
+        hold.join("create_task").is_file(),
+        "the daemon held the answer of create_task"
+    );
+    assert!(!hold.join("go-create_task").exists());
+
+    env.wait_until_no_daemon();
+    assert_two_lines(
+        &env.log(),
+        &[NOT_CONTAINED, "a panic at store_lock:step_started"],
+        DAEMON,
+    );
+    let ids = env.task_ids();
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let (code, listed) = env.json(&["task", "list"]);
+    assert_eq!(code, 0, "{listed}");
+    assert_eq!(listed[0]["state"], "running", "nobody runs it: {listed}");
+
+    // The next start recovers it.
     env.start_daemon("none", None);
     let (code, shown) = env.json(&["task", "show", &ids[0]]);
     assert_eq!(code, 0, "{shown}");

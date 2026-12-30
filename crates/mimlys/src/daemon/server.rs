@@ -591,6 +591,10 @@ impl Served {
                             answer: Box::new(answer),
                         },
                     )?;
+                    // The seam (debug builds): what a seam that waits for an answer waits for.
+                    if changes {
+                        mimlys_core::debug_seam::answered();
+                    }
                 }
                 Request::Attach { task_id } => {
                     crate::client::Transport::attach(&*self.transport, task_id);

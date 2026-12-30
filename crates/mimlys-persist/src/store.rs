@@ -92,6 +92,8 @@ impl Store {
     ) -> Result<R, PersistenceError> {
         let mut conn = connection(&self.conn);
         mimlys_core::debug_seam::panic_at_when_armed("store_lock");
+        mimlys_core::debug_seam::panic_at_when_armed_kind("store_lock", point);
+        mimlys_core::debug_seam::panic_at_when_armed_after_answer("store_lock", point);
         if mimlys_core::debug_seam::reached_when_armed("store_open_transaction") {
             // A test seam (debug builds): a panic that leaves a transaction open on the connection.
             let _ = conn.execute_batch("BEGIN");
