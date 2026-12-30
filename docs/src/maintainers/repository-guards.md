@@ -1,152 +1,355 @@
 # Repository guards
 
-**Status:** 2026-11-03.
+**Status:** a living document: it describes the latest release; what changed when is in the CHANGELOG. First baseline 2026-10-02.
 **Informative**, except where it cites a requirement.
-The checks that keep the repository honest: what each one verifies, what it may not do, and how it is wired.
+The checks that keep the repository honest: what each one checks, what it must not do, and the requirement it holds.
 A guard that is not listed here is not part of the gate.
+The jobs of the release, the book, the tested blocks, the sign-off and the model jobs, and the rules for landing a change, are in [Landing and releasing](./releasing.md).
 
-## 1. The gate (REQ-TEST-014)
+Every guard has the same fields, in the same order:
 
-| Where | Check | Verifies |
-|---|---|---|
-| `check` job, Linux, Windows, macOS (and Linux aarch64) | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo build`, `cargo test --all-features --no-fail-fast`; before the tests, the pinned interpreter is fetched once with retries and verified (`scripts/fetch-interpreter.sh`), cached by its SHA-256, and the tests use it through `MIMLYS_QJS_WASM` | formatting, lints, build, tests; no test downloads the interpreter itself (handoff 005b) |
-| `rosetta` job, `macos-latest` | installs Rosetta, adds `x86_64-apple-darwin`, runs `cargo test --workspace --all-features --target x86_64-apple-darwin --no-fail-fast` | REQ-PLAT-002 (macOS x86_64): the Intel build and tests under translation; it does not show an Intel Mac's kernel, and a problem here never hides the native macOS result |
-| `msrv` job, Linux | build and test on the toolchain named by `rust-version` (REQ-PLAT-001) | the stated minimum is real |
-| `package` job, Linux | `cargo publish --workspace --dry-run`, with the Rust cache of the `check` job of Linux, read and not written (handoff 019d-3: the repository's one cache of 10 GB is shared by every job) | the six crates package and verify in dependency order |
-| `deny` job | `cargo deny --all-features --log-level warn check advisories licenses bans sources`, with cargo-deny 0.20.2 installed from crates.io and cached (not a Docker action) | REQ-SEC-012 |
-| `rules` job | `scripts/check-core-deps.sh`, `check-unsafe.sh`, `check-rfcs.sh`, `check-doc-refs.sh`, `check-req-tests.sh` (fails on an invariant no test names; the requirements list is report only), `check-hidden.sh` with its test (next row), `mdbook build docs` (pinned 0.5.4, installed from crates.io and cached, not a GitHub release download) | REQ-ARCH-002, REQ-ENG-001, RFC 000, the registers, the book |
-| `rules` job, a step after `check-req-tests.sh` (handoff 019f; RFC 019 Amendment 2; external design 22.6) | `scripts/check-hidden.sh`, which needs no build: it reads each `crates/*/src/lib.rs` and fails, naming the file and the line, when an item at the root of the crate is `pub` (not `pub(crate)`, `pub(super)` or `pub(in …)`) and no `#[doc(hidden)]` precedes it (other attributes, comments and blank lines may stand between them, but no other item: the attribute hides the next item only; a multi-line `pub use` is one item), when the crate's top-level documentation (`//!`) lacks "Part of the mimlys program, not a library.", or when the word `macro_export` appears anywhere in `crates/*/src` (as `#[macro_export]`, inside another attribute such as `cfg_attr`, or in a comment). Then **`scripts/test-check-hidden.sh`**, which runs the check on each directory of `scripts/hidden-fixtures/` (a root of its own, with its verdict in `expect`) and shows each refusal with its fixture and that a correct root passes (an attribute with `#[cfg]`, other attributes, comments and a documentation comment between it and its item; a multi-line `pub use`; an inner attribute over several lines; the restricted forms of `pub`); and `--mutants`, which removes each of three checks in turn (the items, the statement, the exported macro), reads only `pub mod` as an item, and lets the attribute hide every item after it, and requires the verdicts to fail each time | external design 22.6: no Rust item of the six crates is covered by semantic versioning, so every item at a crate's root is hidden from its documentation, each crate says it is part of the program, and no macro is exported (an item can be reached from outside only through the root, and a `#[macro_export]` macro whatever the root says) |
-| `rules` job, the steps after `check-hidden.sh`'s (handoff 020b-2; RFC 020 Amendment 1; external design 20.1) | `scripts/check-panic-rule.sh`, which needs no build: it reads the production code of each `crates/*/src` (not a `tests` directory, a `tests.rs` or `*_tests.rs` file, an item under `#[cfg(test)]` or `#[cfg(any(test, …))]`, the test doubles that no release ships, nor the helper's own file `crates/mimlys-core/src/guard.rs`; comments and strings are not code) and fails, naming the file and the line, on a `.lock()` of a `std::sync` mutex, a `.read()` or `.write()` with no argument, a `Condvar` wait that is not the helper's, the poison handled by hand (`PoisonError`, `is_poisoned`, `clear_poison`), `catch_unwind` or `resume_unwind`, the other ways a `std` lock's poison is met (`sync::TryLockError`, `TryLockError::Poisoned`, `Mutex::get_mut` and `Mutex::into_inner` in a path, `.get_mut()` or `.into_inner()` whose `Result` is handled on the spot; the file lock's `std::fs::TryLockError` is not one of them), and **a field (or a type alias) whose type is a `std` `Mutex<..>` or `RwLock<..>` and whose own doc comment has no `Lock: recovered.` or `Lock: ending.` line with a reason after it** (handoff 020b-3): a lock is taken through `.recovered()`, `.recovered_if(..)` or `.ending()` of `mimlys_core::guard`, and the one containment is `guard::contain`. Then **`scripts/test-check-panic-rule.sh`**, which runs the check on each directory of `scripts/panic-rule-fixtures/` (a root of its own and the verdict in `expect`: `pass`, or `refuse: <file:line and what>`) and prints one verdict for each, and **`--mutants`**, which removes each of the ten checks and weakens the readers of tests (and of a test-only field), of `cfg(not(test))`, of text, of the class line (its reason, its doc comment, a tuple struct's doc, `tokio`'s locks) and of the helper's path, and requires every verdict set to fail. What it cannot see, having no type checker: a `.try_lock()` or a `.get_mut()` whose result is bound and read later, a lock that is a `static`, a local or a parameter, a lock named by another name than `Mutex`/`RwLock`, and a bare `Mutex<` that is `tokio`'s because of a `use` (the program writes `tokio::sync::Mutex`). | A lock taken some other way, or a panic caught some other way, is how a poisoned lock became an error that every later write met (RFC 020, decision 2) |
-| `verus` job, Linux | the Verus proof of the permission-lock decision (`sh verify/run.sh`), then the vacuity guard (`sh verify/guard.sh`): see §3b | REQ-TEST-018 (RFC 016) |
-| `check` job, Linux only (`ubuntu-latest`, `ubuntu-24.04-arm`), a step after the count of skipped tests | `sh scripts/check-skip-tier.sh target/tmp/skips.log`, and, from 014c-5, the same over `target/tmp/skips-served.log` (the served run's skips, kept apart so that `skipped tests on <os>` counts the embedded run alone and a line `not served on <os>: N` counts the tests that the served run cannot serve, by name) (handoff 002d item 11) | REQ-PLAT-003: **the Linux full tier is asserted.** The job fails when `skips.log` holds a skip whose *reason* is the tier (`this machine is tier core …`, `tier basic`): a Linux runner below `full` no longer passes by skipping the tests that need it. Only the reason is read (a test with `tier` in its name may skip for another cause). Allowed by name: `m6a_demonstration_cargo_test_offline` when its reason begins `no rustup toolchain` (its skip on the tier is not allowed), and the opt-in tests `m5_real_rypsok` (`MIMLYS_RYPSOK_BIN`) and `m4_real_engine_repairs_the_defect` (`MIMLYS_M4_BACKEND_URL`, `MIMLYS_M4_MODEL`), which skip on every CI machine on purpose and print their skip without writing the file. A line that is not `SKIPPED <test>: <reason>` fails too; a missing or empty file is 0 skips. The Landlock unit test (`req_conf_012_landlock_tcp_layer_…`, `mimlys-exec`) writes to the same file through `mimlys-exec`'s test-only `test_skip` helper, so the count covers it; its reason is the kernel's (`no Landlock`, `ABI below 4`), not the tier, so it is counted and not a failure. The step is tested by `crates/mimlys/tests/skip_tier_rule.rs`, which runs the script over crafted logs. Windows and macOS are not asserted (their skips are expected and counted). |
-| `check` job, `ubuntu-latest` only, steps after the served run and before the delegated cgroup's (handoff 020b, part 3; RFC 020, decision 3) | `cargo install rypsok --locked --version =0.10.0 --root "$RUNNER_TEMP/rypsok"` (cached by `actions/cache`, pinned by hash, keyed on the version, the OS and the compiler's version; the version is the one `reference/external-tools.md` names, and the step fails when the book names another), the installed version printed and compared, then `cargo test -p mimlys --all-features --test m5_mcp -- --exact m5_real_rypsok --nocapture --skip …` (the two skips every `cargo test` line of the workflow carries, held by `req_eng_009_the_page_runner_runs_in_its_own_job_only`) with `MIMLYS_RYPSOK_BIN` set, failing when the line `skipped: set MIMLYS_RYPSOK_BIN` appears or the test did not pass | the real rypsok starts, is imported and pinned, and is called (REQ-MCP, external design §23, M5); the test reaches nothing outside the runner (rypsok's Wikipedia is a server on loopback). The test is an opt-in test and records no skip (`scripts/check-skip-tier.sh` names it) |
-| `check` job, `ubuntu-latest` only, a step after the tests and before the count of skipped tests | `sudo systemd-run --wait --pipe --collect -p Delegate=yes -p User="$USER" … sh scripts/with-delegated-cgroup.sh sh -ec '…'`, which runs `cargo test --workspace --all-features --test m7b_cpu_part --test m6a_host_tools`, then `m6a_clauses_hold_inside_a_host_tool` again with `--nocapture` (handoff 013d item 3 and 013d-4 item 4) | REQ-CONF-013 on a real cgroup: the job's own cgroup is not writable, so the suites above never reach the cgroup rung. The step runs two suites in a unit with delegation owned by the runner user, where the script makes an empty cgroup that passes `cpu`, `pids` and `memory` on, sets `memory.swap.max` to 0 on it (the limit is hierarchical) and names it (`MIMLYS_TEST_CGROUP_BASE`, and `MIMLYS_PROBE_CGROUP_BASE` for the workers of a test build): the worker in its leaf `worker` beside `tool`, `cpu.max` on `tool` as the kernel holds it, the controller enabled for the leaves, and the whole of `m6a_host_tools` (tree kill by `cgroup.kill`, the process limit) through that layout. Clause M therefore takes its cgroup rung (`memory.max`) for the first time in a suite: `m6a_clauses_hold_inside_a_host_tool` touches 3000 MiB with the probe's `alloc-touch` (`memory.max` counts resident pages, not the address space, and ends the tool only where swap cannot absorb the excess), and on this job it fails unless the rung is `cgroup_memory_max` and swap is off; the second run's output carries the clause table with that rung. The test that asks the kernel (`req_conf_013_in_a_delegated_cgroup_…`) prints that it did not run, and writes no skip, where `MIMLYS_TEST_CGROUP_BASE` is not set, like the opt-in engine tests. It is a step of the job, not a job of its own. |
-| `release` workflow, on a pushed tag `X.Y.Z` (or `X.Y.Z-<pre>`), and on every pull request that changes `.github/workflows/release.yml`, `.github/release-signing-key.asc`, `scripts/verify-release-tag.sh` or `scripts/test-verify-release-tag.sh` (handoff 018c) | **the tag job** first: on a tag, `scripts/verify-release-tag.sh <tag>` refuses a tag that is not annotated, whose signature is missing, bad or not by the pinned key, whose name is not the workspace version at its commit, or whose commit is not on `main` (the signature is decided by the primary-key fingerprint of `git verify-tag --raw`'s `VALIDSIG` line, in an empty keyring of its own into which only `.github/release-signing-key.asc` is imported, against `RELEASE_KEY_FINGERPRINT` written in the workflow; never by the human-readable output); on a pull request, `scripts/test-verify-release-tag.sh` shows the latest release tag accepted and refuses an unsigned tag, a lightweight tag, a tag signed by a key made in the job (with the owner's name in its user id), a tag of another name, a tag moved to another name, a signed tag whose message was altered after signing (a new tag object made by `git mktag` from the signed one's text with a line added: `the signature is bad`) and a tag off `main`, and `--mutants` shows that each check removed (and the human-readable output read in place of `VALIDSIG`) makes those verdicts fail. A bad signature is refused by two layers, and the test shows both: `BADSIG` (the reason is named), and, with that refusal removed (the `badsig` mutant), the count of `VALIDSIG` lines (the altered tag is still refused, as `the signature cannot be verified with the pinned key`). Then **one `archive` job per target** (`ubuntu-22.04` and `ubuntu-22.04-arm`, the oldest Ubuntu runners GitHub offers; `windows-latest`; `macos-latest` for both Apple targets, the Intel one under Rosetta 2): `cargo build --release --locked` with no cache, by **one exact compiler**: `RELEASE_RUSTC` in the workflow's `env` (three numbers, `1.100.1` at 0.15's first work, the `rustc` of the latest green `ci.yml` run on `main`; the release candidate sets it again to its own green run's), installed by the toolchain action `ci.yml` pins, and the build step prints `rustc -vV` and fails before building if its release is another. **The Windows build links the C runtime statically** (`CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static`, read for that triple alone; not in `.cargo/config.toml`) and **both macOS builds target macOS 11** (`MACOSX_DEPLOYMENT_TARGET=11.0`). The archive `mimlys-<version>-<target>.tar.gz` (`.zip` on Windows) with `mimlys`, `mimlys-worker`, `LICENSE`, `NOTICE` and `README.md`, and the smoke test of the unpacked archive on that runner: `mimlys --version` and `mimlys demo --yes --json` (`completed`, `promoted: true`) with a configuration that names a temporary `data_dir`, and the runner's own directories compared before and after. **Before it, a step reads what each unpacked binary asks of the machine and fails on a floor passed**, printing it with the binaries' other needs: on Linux no `GLIBC_` symbol above 2.34, the floor the Install page states (the highest is printed), on Windows no `vcruntime` or `msvcp` DLL among the names in either `.exe` and `kernel32.dll` among them (a file in which no such name is found was not read), on macOS a minimum of 11.0 in `LC_BUILD_VERSION` or `LC_VERSION_MIN_MACOSX` (`otool -l`); a runner system the step does not know, or a floor it cannot read, fails (from handoff 018f). Then **`SHA256SUMS`**, written and checked back with `sha256sum -c`, by a read-only job that also lists the attestation's two patterns (`ls -1 dist/*.tar.gz dist/*.zip`) and fails unless they match the five archives and nothing else. On a pull request the archives and `SHA256SUMS` are kept as artifacts for three days and nothing more runs. On a tag only, **the publication job**, the only one with `contents: write`, `id-token: write` and `attestations: write` (every other job is `contents: read`): **one** `actions/attest-build-provenance` attestation whose subjects are every archive (`subject-path` is `dist/*.tar.gz` and `dist/*.zip`, one per line; `gh attestation verify <archive>` finds the archive's digest among them) and a **draft** release with the archives and `SHA256SUMS`, which the architect publishes (`gh release edit <version> --draft=false --latest --notes-file …`). The workflow holds no secret but `GITHUB_TOKEN` and the OIDC token, and never publishes a release, a crate or the book | REQ-ENG-007 (RFC 018 decision 7; external design §22.1): the owner's signed tag is the human approval, and nothing else decides what is built; a change to the workflow, the key file or the scripts is exercised in full, up to the attestation, before any tag; the exact compiler, the static runtime and the three floors (REQ-ENG-007; external design §22.1) are checked in the build, on every pull request that changes the workflow |
-| `book` workflow, on every push to `main`, on `release: published` (by dispatch, below), on demand, and as a dry run on every pull request that changes `.github/workflows/book.yml`, `scripts/book/`, `scripts/verify-release-tag.sh`, `.github/release-signing-key.asc` or `docs/` (handoff 018d) | **the `on-release` job**, only on `release: published` (an event that runs on the tag's ref, while the `github-pages` environment deploys from `main` only): the one job with `actions: write` and nothing else (no checkout, the repository named by `GH_REPO`), which runs `gh workflow run book.yml --ref main`. The run it starts is an ordinary on-demand run of `main`, which builds the root from `releases/latest`; the build and deploy jobs do not run on the release event itself (`if: github.event_name != 'release'`). Then **one `build` job**, read-only: the pin in the workflow is release.yml's (the two fingerprints are compared); the latest release's tag (`releases/latest`) is fetched by name and checked by `scripts/verify-release-tag.sh` before any book is built (a refused tag fails the run and the site stays as it was); mdbook 0.5.4, installed from crates.io with `cargo install --locked` in every run and **never restored from a cache** (what is deployed is built by a tool installed in the same run; the rules job of `ci.yml`, which publishes nothing, may keep its cache), builds the root (the tag's tree, `site-url` `/mimlys/`) and `/dev/` (`main`'s tree, `/mimlys/dev/`); **`scripts/book/check-links.py`** reads `/dev/`'s book as mdbook built it (before the decoration) in every build and every dry run and fails, naming each page, on a link or an anchor that does not resolve inside the book (a file that is not there, an `id` that the target page does not have, a link that leaves the book; links to other sites are counted and not followed; the root, an older release's book, is not checked since it cannot be changed), and `scripts/book/test-links.sh` shows each refusal on a small book of its own; `scripts/book/decorate.py`, from `main`'s tree and never from the tree being built, adds the version line to every page of both books, the banner to every `/dev/` page and links that resolve (the same page when the other book has it, else its first page); `scripts/book/check-decorated.py` reads the assembled site again, independently, and fails naming each page that has no version line (`mimlys <version>` at the root, `development version: main at <commit>, <date>` on `/dev/`), a `/dev/` page without its banner, a banner on a root page, or a link that does not resolve to a file of the site; `scripts/book/test-decorate.sh` makes two small books and shows the fallbacks, the nested pages, the 404 page (which sets a `<base href>`) and each refusal of the check. On a pull request the site is kept as the artifact `book-dry-run` for three days and nothing else is uploaded. **The `deploy` job** is the only one with `pages: write` and `id-token: write` (environment `github-pages`, `actions/deploy-pages`); it runs on a push or an on-demand run of `refs/heads/main`, and on nothing else (never a pull request, another branch or the release event itself) | REQ-ENG-008: the book is published as one site, the latest release at its root and `main` at `/dev/` under a banner, every page naming its version |
-| `book-blocks` job, Linux, and `book-blocks-run` job, Linux, Windows and macOS (handoffs 018d, 018d-7 and 018d-8; REQ-ENG-009; external design 22.3) | `scripts/check-book-blocks.sh` (a thin entry to the Rust check `tests/book_check.rs`, which reads the pages with a Markdown parser, `pulldown-cmark`, a dev-dependency of the `mimlys` crate and of nothing that ships) reads `README.md`, `docs/src/introduction.md` and every page that `SUMMARY.md` links, in every part, and fails, naming the file and the line, on a `sh` or `powershell` block with no mark or two, a reason outside `install`, `model`, `machine`, `illustration`, a missing `powershell` twin after a `sh` block (or `sh` twin before a `powershell` one, unless `unix-only`, `windows-only` or `both-shells`: a `sh` block marked `both-shells` is the one block of a command that is the same in both shells), twins whose text is the same (byte for byte inside the fences, the fence's own indentation aside; blanks at the end of a line and empty lines at either end make no difference either), a twin or a block for one platform without its label or under the other (`On Linux and macOS:` before the `sh` one, `On Windows:` before the `powershell` one: exactly, a paragraph of its own after an empty line, indented as the fence, the last before the block, with only empty lines between), a `both-shells` block under a label (also as the last line of a paragraph, list item or quote, or past a comment or a link definition), `both-shells` on a `powershell` block or beside `unix-only` or `windows-only`, a platform word that is not the last word of the info string, a `unix-only` block next to a `windows-only` one of the same text (the next command block, compared as twins are), a label (a paragraph of its own that is exactly one) over an output block, over another label or over nothing, a near-label over a command block (a paragraph of one line that is a label in another case, without its colon, or in emphasis; the refusal names the exact label), a character in a command block that is not printable ASCII, a tab or a line end (named by its line and its code point, such as `U+00A0`; a byte that is no part of a UTF-8 character is named as a byte; one refusal for a line, for its first), a word in the info string that is none of those, a block whose language is not on the allowed list (`sh`, `powershell`; `text`, `toml`, `json`, `diff`; spelled exactly) or that has none, and a book structure it cannot read (`README.md` missing, a part that links no page, a linked page that is not a file, a line of a part that is not one link). It reads each page as a parser does, and refuses besides what the page's renderers (GitHub for the README, mdbook for the book) might read differently: the retired `<!-- tested -->` marker (the one mark is `tested` in the info string); raw HTML, any tag, inline or as a block (`<pre>`, `<script>`, `<style>`, `<textarea>`, an anchor, a line break), except a comment that stands on lines of its own at the margin and closes there; indented code blocks; a fence in a block quote, on a list marker's line or indented four columns or more; a closing fence or a block's line out of step with its opening fence; a fence inside a comment; a `<!--` that its line does not close and that is not a comment of several lines at the margin (GitHub, where the README is read, would hide a label and not the block under it; mdbook closes the comment itself); an mdbook `\{{#...}}` directive; a byte order mark; a bare carriage return. The job then runs **`scripts/test-check-book-blocks.sh`** (a thin entry to the Rust test `tests/book_check_fixtures.rs`), which makes each page of `scripts/book-blocks-fixtures/` the one page of a small repository, runs the check on each repository of `structure/`, and prints one verdict for each (each refused with its own reason and no other; an allowed language of the check with no passing `allowed-<language>.md` fails it too), so that a rule removed from the check is seen even though no page of the book breaks it; its last line counts the command blocks, the `both-shells` ones, the pairs and the tested blocks each kind of platform runs, and the runner's tests hold the runner to those counts on every passing fixture; `cargo test -p mimlys --test book_blocks -- --nocapture` runs each `tested` block (`sh -e` on Linux and macOS, `powershell -NoProfile` on Windows, a `both-shells` block on all three with the platform's own) in order, one world and one shell for each page (so that an id a block made is there for the next, and a `set` or a variable of one block stays in the next; a home of its own, the built `mimlys` and `mimlys-worker` first on `PATH`, nothing of the runner's environment), and prints one line for each block with its page and position; a block that does not exit 0 fails the test with the page, the block's number and line, its text and what it printed. A page whose tested blocks install an interpreter `--from <name>` has the file that `MIMLYS_QJS_WASM` names copied into its world under that name (the CI job fetches it once, checked against the pin of the build); a run without the file fails that page. The test that runs every page (`req_eng_009_the_tested_blocks_of_every_page_run`) runs once for each platform, in the `book-blocks-run` job alone: every other job skips it by name, on every `cargo test` line of `ci.yml` (`-- --skip`, libtest's own, so that no line is added to the skip counts: the `check` job's workspace and served runs, `rosetta`, `msrv`, and the lines that name a test file), and, from handoff 019d, skips the tests that need a model by name too (`--skip model_job_`, on those lines and on `book-blocks-run`'s), and keeps the runner's other tests (the fixtures, one shell for a page, the PowerShell script, the world) as tests of the crate. The runner is not served in any case (it starts `sh`, not `mimlys`). A test holds the workflow to that as a rule (`req_eng_009_the_page_runner_runs_in_its_own_job_only`: every `cargo test` line outside `book-blocks-run` carries the skip, so that a job added later cannot run the pages without the test saying so, and `book-blocks-run` skips nothing but the model tests; the model job skips nothing and holds one line for each `model_job_…` test of the crate, so that no job reports a test that needs a model passed without an engine, and none goes unrun). Two more tests read the pages themselves: the address that `install.md` gives for the interpreter's file is the pin's (`mimlys-exec`'s `interpreters::PINNED`), and a `grant ... tool <name>` of a page adds a tool that the profile of the task made last before it does not already hold (as `Policy::shipped` has it). **`tests/book_guard.rs`** (from 0.16) walks `Cli::command()`, the grammar the binary parses with (in the hidden library module `mimlys::cli`), collects every leaf command (clap's `help` apart) and fails, naming the command and what is missing, for each that has no `tested` block on both families: a `both-shells` block, or a `sh` block and a `powershell` block, with a line that calls `mimlys` as a word (also inside `$(…)`, and after `&`) with the command's words after any global option, which options are global and which take a value being read from the grammar; a `unix-only` block is not a block for Windows. No command is excepted: `init` is shown by a block marked `tested=model` (below), which counts as `tested` for the guard (handoff 019d). It also fails when a command's row in the table of `reference/cli.md` has no link to a heading of a page that holds such a block. The reader behind it is the check's and the runner's own (`tests/book/`). Both jobs read the Rust cache of the `check` job of their platform and write none (handoff 019d-3) | REQ-ENG-009: every command block a newcomer may copy is run in CI on the platforms it is written for, or says why it is not; every command of the command line is shown working |
-| `dco` job, Linux, on `pull_request` only (handoff 018e; REQ-ENG-010) | `scripts/check-dco.sh <base> <head>` over the pull request's own commits (its base commit to its head commit, given through `env`; not the merge commit GitHub checks out), on a checkout of the whole history (`fetch-depth: 0`, `contents: read`): every commit has a `Signed-off-by:` trailer that is `<author name> <author email>` as the commit records its author, and none is a merge commit; a shallow checkout, a base or head that is not there, and an empty range are refused, so nothing passes unchecked; a commit is named by its id, never by its subject, author or address. Then **`scripts/test-check-dco.sh`**, which makes commits in a temporary repository with identities of its own (no configuration of the machine is read, nothing is signed with a key) and shows each verdict with its reason, among them, refused, a sign-off that only comes near the author's line (a longer name that ends with the author's, words after the line, a part of it, the name or the address in another case, equality only when the author is read as a pattern, the name a `.mailmap` gives, a continued trailer); and `--mutants`, which removes each of four checks in turn (the author, the merge commit, the empty range, the shallow checkout) and weakens the comparison five ways (no whole line required, case ignored, the author read as a pattern, taken through the mailmap, the trailer not unfolded), and requires the verdicts to fail each time. The test is also a test of the `mimlys` crate (`tests/dco_rule.rs`, Unix), so it runs on a push too. The script is the one in the pull request's own tree: a change to it, or to the workflow, is seen in review, not by the job | REQ-ENG-010: a contribution is under the Developer Certificate of Origin, each commit signed off by its author, history linear |
-| `model-pins` job, Linux, and the first steps of the model job on every platform (handoff 019d; RFC 019 decision 6; external design 22.5) | `scripts/test-model-pins.sh`: `scripts/model-pins.sh` (which reads `scripts/model-job-pins.txt`: each download's address, size and SHA-256, and the model's licence and revision) downloads to a temporary name, checks the size and the SHA-256, and only then moves the file into place or unpacks it; a download resumes (`curl -C -` on the `.part`, a transfer under 100 KB/s for a minute ends, a bounded number of attempts) and the whole file is checked when it is complete; a mismatch exits 1, says both hashes and leaves nothing (no `.part`, no file in place); a file already in place is read again and used only if it matches; an archive that no longer matches is not unpacked; a pins file that cannot be read (a SHA-256 that is not 64 hexadecimal digits, an address that is not `https`, an id given twice, a line of another kind) is refused with exit 2. It also reads the repository's own pins file: every download the jobs need is there, the model's licence is `Apache-2.0` or `MIT`, and its revision is a commit | what CI downloads and runs for a model is pinned by hash, and checked before anything runs |
-| `model-job` job, Linux, Windows and macOS, a row for each platform and engine (`llama-server`, `ollama`) (handoff 019d; RFC 019 decision 6; 1.0 condition 1; external design 22.5) | `permissions: contents: read`, no `secrets.*`, no token with a download; the model cached once, as one entry keyed by its SHA-256 and shared by every platform and both engines, and llama.cpp's archive as a small entry of its own (Ollama's archives are not cached: the repository's one cache of 10 GB would be overflowed and every Rust cache evicted), each read again before use; the Rust cache of the `check` job of the platform, read and not written; `scripts/model-engine.sh start` unpacks the pinned engine, starts it in the background at its usual address (`llama-server` on `127.0.0.1:8080` with `--jinja`, Ollama on `127.0.0.1:11434`, its model made from the pinned GGUF file by a `Modelfile`, never pulled), waits for it to answer within a bound and fails with the engine's log if it does not; then `cargo test … --test m4_demo model_job_the_m4_task_ends_end_to_end_with_native_tool_calls` (the M4 task reaches a terminal state or waits for the user, with no runtime error and every decision of the model a native tool call, read from the `decision.received` events; `verified` is reported, never required) and, in the `llama-server` rows, `--test book_blocks model_job_the_model_blocks_of_every_page_run` (every `tested=model` block, in its page's one world and one shell: `getting-started.md`'s first hour and the README's); the engine is stopped at the end, whatever happened. A missing engine fails these tests, and every other job skips them by name | RFC 019 decision 6: a real engine, a real small model and native tool calls, on all three platforms; the pages' first hour has run in CI |
-| `interpreters` workflow, monthly and on demand | rebuilds the pinned interpreter from its recipe and compares the hash | REQ-ARCH-007; a mismatch is a review item, never silently accepted |
+- **Runs:** when it runs.
+  "Every change" is every push to `main` and every pull request.
+- **Where:** the workflow and job, the script, the files it reads.
+- **Checks:** what it fails on.
+- **Must not:** what it may not do, or what it cannot see.
+- **Holds:** the requirement or rule it keeps.
 
-A plain `cargo test --workspace` (default features) does not build the test-only binaries, so it skips the suites that need them (the M1 and M2 harness tests among them);
-the gate is `--all-features`, and the CI jobs run that.
+## The guards at a glance
 
-Downloads in the workflows (handoff 005b).
-GitHub's release downloads answered HTTP 504 intermittently for about an hour on 2026-11-08 and turned a test-only change red on eight jobs.
-What remains downloaded, and how: the pinned interpreter by `scripts/fetch-interpreter.sh` (`curl --fail --retry 8 --retry-all-errors`, exponential backoff, about four minutes in all, then the SHA-256 check) and the `actions/cache` entry keyed by that hash;
-`mdbook` from crates.io (cargo's index, not a release asset);
-the Rust toolchain by `dtolnay/rust-toolchain` (its own curl retry).
-`cargo-deny` is installed the way `mdbook` is: `cargo install cargo-deny --locked --version 0.20.2` from crates.io, cached by `actions/cache` (key `cargo-deny-0.20.2-<OS>`). 0.20.2 is the version the Docker action it replaced shipped (its Dockerfile fetched the release with `curl --silent -L … | tar`, without `--fail` or a retry, on every run).
-The advisory database is still fetched by cargo-deny itself, from github.com/RustSec/advisory-db, on every run;
-observed with the network down and a local copy present: cargo-deny logs `failed to fetch advisory database … Could not connect` and exits 1.
-A failed fetch therefore fails the job, closed; it does not fall back to a stale copy (`--disable-fetch` would, and is not used).
-A GitHub outage can still fail that one job, once per run, for that reason.
+| Guard | Runs | Checks | Section |
+|---|---|---|---|
+| `check` job | every change; four platforms | formatting, lints, build, tests, the tests served by a daemon | [The check job](#the-check-job) |
+| Linux full tier | `check`, Linux | no skip whose reason is the tier | [The Linux full tier](#the-linux-full-tier) |
+| Real rypsok | `check`, `ubuntu-latest` | the pinned rypsok starts, is pinned and is called | [The real rypsok](#the-real-rypsok) |
+| Delegated cgroup | `check`, `ubuntu-latest` | the CPU, memory and tree-kill clauses on a real cgroup | [The delegated cgroup](#the-delegated-cgroup) |
+| `rosetta` job | every change | the Intel macOS build and tests under translation | [The rosetta job](#the-rosetta-job) |
+| `msrv` job | every change | build and tests on the stated minimum Rust version | [The msrv job](#the-msrv-job) |
+| `package` job | every change | the six crates package and verify | [The package job](#the-package-job) |
+| `deny` job | every change | advisories, licenses, bans and sources of the dependencies | [The deny job](#the-deny-job) |
+| `rules` job | every change | the scripts and the book's build listed in the next rows | [The rules job](#the-rules-job) |
+| `check-core-deps.sh` | `rules` | the core depends on no I/O or protocol crate | [check-core-deps.sh](#check-core-depssh) |
+| `check-unsafe.sh` | `rules` | `unsafe` only where allowed, each block justified | [check-unsafe.sh](#check-unsafesh) |
+| `check-rfcs.sh` | `rules` | the RFCs' status, numbers, index and links | [check-rfcs.sh](#check-rfcssh) |
+| `check-doc-refs.sh` | `rules` | every id cited is defined | [check-doc-refs.sh](#check-doc-refssh) |
+| `check-req-tests.sh` | `rules` | every invariant is named by a test; the requirements gap is reported | [check-req-tests.sh](#check-req-testssh) |
+| `check-hidden.sh` | `rules` | every public item at a crate's root is hidden | [check-hidden.sh](#check-hiddensh) |
+| `check-panic-rule.sh` | `rules` | every lock and every caught panic goes through the helper | [check-panic-rule.sh](#check-panic-rulesh) |
+| `check-license-files.sh` | `rules` | each crate carries the root's LICENSE and NOTICE | [check-license-files.sh](#check-license-filessh) |
+| `check-doc-rules.sh` | `rules` | the pages keep no history and no words of the work | [check-doc-rules.sh](#check-doc-rulessh) |
+| `verus` job | every change | the Verus proof of the permission-lock decision, and its vacuity guard | [The Verus proof](#the-verus-proof) |
+| The hostile corpus | `check`, every change | hostile inputs are refused as written | [The hostile corpus](#the-hostile-corpus) |
+| The timing rule | every test | a test decides by state, never by a short elapsed time | [Tests decide by state](#tests-decide-by-state) |
+| `interpreters` workflow | monthly and on demand | the pinned interpreter rebuilds to its hash | [The pinned interpreter](#the-pinned-interpreter) |
+| Downloads | every job that downloads | what is downloaded, and how it fails | [Downloads in the workflows](#downloads-in-the-workflows) |
+| `release` workflow | tag; pull request that changes it | the tag, the build, the smoke test, the draft release | [The release](./releasing.md#the-release) |
+| `book` workflow | `main`, release, demand, dry run | the book builds, links resolve, every page names its version | [The book](./releasing.md#the-book) |
+| `book-blocks`, `book-blocks-run` jobs | every change | every command block is marked, twinned, and run | [The tested blocks](./releasing.md#the-tested-blocks) |
+| `dco` job | pull request | every commit is signed off by its author | [The sign-off](./releasing.md#the-sign-off) |
+| `model-pins`, `model-job` jobs | every change | the pinned model and engines, and a real model's task | [The model jobs](./releasing.md#the-model-jobs) |
 
-Rules for the workflows: tools are pinned (the `mdbook` version in use, not `latest`); actions are pinned by commit hash with the tag in a comment; a new job never changes what an existing job runs.
+### Where each script is
 
-## 2. `scripts/check-rfcs.sh` (RFC 000, optional invariants)
+| Script or folder | Where it is described |
+|---|---|
+| `check-book-blocks.sh`, `test-check-book-blocks.sh`, `book-blocks-fixtures/` | [The tested blocks](./releasing.md#the-tested-blocks) |
+| `check-core-deps.sh` | [check-core-deps.sh](#check-core-depssh) |
+| `check-dco.sh`, `test-check-dco.sh` | [The sign-off](./releasing.md#the-sign-off) |
+| `check-doc-refs.sh` | [check-doc-refs.sh](#check-doc-refssh) |
+| `check-doc-rules.sh` | [check-doc-rules.sh](#check-doc-rulessh) |
+| `check-hidden.sh`, `test-check-hidden.sh`, `hidden-fixtures/` | [check-hidden.sh](#check-hiddensh) |
+| `check-license-files.sh`, `test-check-license-files.sh`, `license-fixtures/` | [check-license-files.sh](#check-license-filessh) |
+| `check-panic-rule.sh`, `test-check-panic-rule.sh`, `panic-rule-fixtures/` | [check-panic-rule.sh](#check-panic-rulesh) |
+| `check-req-tests.sh`, `req-test-map.txt` | [check-req-tests.sh](#check-req-testssh) |
+| `check-rfcs.sh` | [check-rfcs.sh](#check-rfcssh) |
+| `check-skip-tier.sh` | [The Linux full tier](#the-linux-full-tier) |
+| `check-unsafe.sh` | [check-unsafe.sh](#check-unsafesh) |
+| `fetch-interpreter.sh`, `pinned-interpreter.sh` | [The pinned interpreter](#the-pinned-interpreter) |
+| `fetch-verus.sh`, `verify/` | [The Verus proof](#the-verus-proof) |
+| `model-engine.sh`, `model-pins.sh`, `model-job-pins.txt`, `test-model-pins.sh` | [The model jobs](./releasing.md#the-model-jobs) |
+| `verify-release-tag.sh`, `test-verify-release-tag.sh` | [The release](./releasing.md#the-release) |
+| `with-delegated-cgroup.sh` | [The delegated cgroup](#the-delegated-cgroup) |
+| `book/` (`check-links.py`, `decorate.py`, `check-decorated.py`, `test-links.sh`, `test-decorate.sh`) | [The book](./releasing.md#the-book) |
 
-Status line matches the folder;
-numbers unique;
-every RFC listed in `rfcs/README.md`;
-and, since 2026-11-03, every relative link in `rfcs/**/*.md` resolves, every `rfcs/handoffs/NNN-*` directory belongs to an RFC numbered NNN in some state folder, and no handoff directory holds a state subfolder.
-This is why a handoff exists only for an RFC: work without an RFC (a repository guard, a spike) is ordered by a task file, which is volatile, and what it decides that must outlive it is written here.
+## The check job
 
-## 3. `scripts/check-req-tests.sh` (REQ-TEST-001, REQ-SEC-004)
+- **Runs:** every change, on four platforms: Linux x86_64 (`ubuntu-latest`), Linux aarch64 (`ubuntu-24.04-arm`), Windows (`windows-latest`) and macOS (`macos-latest`).
+  A platform's failure does not cancel the others.
+- **Where:** `.github/workflows/ci.yml`, job `check`, with a Rust cache that this job writes and the other jobs read.
+- **Checks,** in order:
+  - `cargo fmt --all --check`;
+  - `cargo clippy --workspace --all-targets --all-features -- -D warnings`;
+  - `cargo build --workspace --all-targets`;
+  - the pinned interpreter is fetched once with retries and verified, cached by its SHA-256, and the tests use it through `MIMLYS_QJS_WASM` (see [The pinned interpreter](#the-pinned-interpreter));
+  - `cargo test --workspace --all-features --no-fail-fast -- --skip req_eng_009_the_tested_blocks_of_every_page_run --skip model_job_`: the pages' test and the model tests have jobs of their own;
+  - **the suite served:** `MIMLYS_TEST_SERVED=1 cargo test -p mimlys --all-features --tests --no-fail-fast`, with the same skips: every integration test of `mimlys` again, its commands going through a daemon that the harness starts (`crates/mimlys/tests/common/served.rs`), on every platform of the matrix (a socket on Linux and macOS, a pipe on Windows).
+    A test that cannot be served says why, by name, in its skip;
+  - the steps of the next three sections, on Linux;
+  - **the first hour, as the runner shows it:** `MIMLYS_TEST_TRANSCRIPT=1 cargo test -p mimlys --all-features --test first_hour a_transcript_of_the_first_hour -- --nocapture`, which prints what `mimlys demo` and `mimlys init` print on the platform.
+    It judges nothing (each verdict is a test of `first_hour.rs`) and records no skip; the log is the record.
+- **The skips are counted for each platform** in the job's summary:
+  - `skipped tests on <os>: N` counts the embedded run alone;
+  - `not served on <os>: N` counts the tests that the served run cannot serve, by name;
+  - `other skips of the served run on <os>: N` is expected to be 0, except on Windows, where the two tests the embedded run skips run again and skip again.
 
-It lists every requirement marked `T` that no test names, and every invariant `INV-01` … `INV-14` that no test names.
-A test names a requirement by its identifier in its function name (`req_task_002_…`) or its doc comment.
+  The served run keeps its skips in a file of its own (`skips-served.log`), so that the first count is the embedded run's.
+- **Must not:** let a test download the interpreter itself, or run the model tests or the pages' test here (their jobs run them).
+- **Holds:** REQ-TEST-014 (the gate itself); REQ-PLAT-002 for Linux, Windows and macOS on their own processors (`scripts/req-test-map.txt`).
 
-- **The invariants line fails the `rules` job** (REQ-SEC-004, since handoff 002d item 4): an invariant that no test names makes the script exit 1, with `FAIL: … invariant(s) named by no test` on standard error.
-  It is 0 of 14.
-- **The requirements list is report only** until the architect has decided which gaps get tests; it prints and exits 0.
-  `--strict` makes it fail too, and becomes the default when the list is empty.
-- **A mapping file**, `scripts/req-test-map.txt`, holds the requirements met structurally, one line each with the reason (REQ-TEST-014 is the CI gate itself; REQ-ENG-001 is `check-unsafe.sh`).
-  A mapped requirement is not listed.
-  The file is reviewed like code: a line without a reason is an error.
-- **No test is written to empty the list.**
-  A test that names a requirement it does not verify is worse than a listed gap.
-- **What is searched.**
-  The test files only: a `tests.rs` beside a module and everything under a crate's `tests/`.
-  A mention in ordinary source (a doc comment on an implementation: `(REQ-ARCH-002)`) is documentation, not a test, and does not count.
-- The state on 2026-11-03: the intake review (N-05) found 8 of 14 invariants and 29 of 187 `T` requirements named by no test, searching every Rust file.
-  Searching the test files only, as above, the script finds **8 of 14 invariants and 46 of 189 `T` requirements** (four more are mapped as structural): 21 requirements are named only in source comments.
-  The invariants agree; the requirements differ by that 21, and the script's number is the one to track.
+## The Linux full tier
 
-- The state on 2026-11-12, after handoff 002b item 1: **21 of 210 `T` requirements** listed and 0 of 14 invariants (nine mapped as structural).
-  Three are listed on purpose because the code does not yet do what they say (REQ-OBS-004, REQ-OBS-008, REQ-PLAT-004: handoffs 010c, 002c and 002d);
-  the rest are named by the handoffs of RFC 013 part two, 014 and 015, and REQ-SCHED-002 and REQ-SCHED-005 by handoff 002d.
+- **Runs:** in the `check` job, on the two Linux platforms, after the count of skipped tests, whatever happened before.
+- **Where:** `sh scripts/check-skip-tier.sh target/tmp/skips.log`, then the same over `target/tmp/skips-served.log`.
+  Tested by `crates/mimlys/tests/skip_tier_rule.rs`, which runs the script over crafted logs (Unix).
+- **Checks:** that no skip's *reason* is the tier.
+  A Linux runner is at the `full` tier, so a skip whose reason names a tier below it (`this machine is tier core …`) fails the job: a runner below `full` does not pass by skipping the tests that need it.
+  - Only the reason is read: a test with `tier` in its name may skip for another cause.
+  - Allowed by name: `m6a_demonstration_cargo_test_offline` when its reason begins `no rustup toolchain` (its skip on the tier is not allowed), and the opt-in tests `m5_real_rypsok` (`MIMLYS_RYPSOK_BIN`) and `m4_real_engine_repairs_the_defect` (`MIMLYS_M4_BACKEND_URL`, `MIMLYS_M4_MODEL`), which skip on every CI machine on purpose and print their skip without writing the file.
+  - A line that is not `SKIPPED <test>: <reason>` fails too; a missing or empty file is 0 skips.
+  - The Landlock unit test (`req_conf_012_landlock_tcp_layer_…`, in `mimlys-exec`) writes to the same file through the crate's test-only `test_skip` helper, so the count covers it; its reason is the kernel's (`no Landlock`, `ABI below 4`), not the tier, so it is counted and not a failure.
+- **Must not:** assert Windows or macOS: their skips are expected and counted.
+  A test of the full tier that cannot run returns through `common::skip`, never through an `eprintln!`, so that the count includes it.
+- **Holds:** REQ-PLAT-003.
 
-- The state on 2026-11-12, after handoff 002d items 3 to 9: **19 of 210 `T` requirements** listed and 0 of 14 invariants.
-  REQ-SCHED-002 (the loop never opens a step while one is open and never runs two executions: `runtime/tests.rs`; the worker refuses a second execution in flight: `tests/worker.rs`) and REQ-SCHED-005 (a terminal task holds no scheduler slot or scope: `runtime/tests.rs`; a finished run leaves no worker and no lock: `tests/sched.rs`) are named by tests that verify them.
-  REQ-PLAT-004 stays listed on purpose: its filesystem clauses are tested on each platform the CI runs by `tests/plat_filesystem.rs` (the workspace's symbolic links, skipped and counted where Windows refuses the runner a link, and the case probe with the exclusions that follow it), which therefore do not carry its identifier;
-  the clauses still without a test on some platform are in the request of that handoff.
-- The state after the integration of 012c, 002c, 004c, 010c and 002d (2026-11-12): **17 of 210** listed, 0 of 14 invariants.
-  REQ-OBS-004 (010c), REQ-OBS-008 (002c) and REQ-WS-012 (004c) are named now.
-  What is left is REQ-PLAT-004, on purpose as above, and the requirements of RFC 013 part two, 014 and 015, which their own handoffs name.
+## The real rypsok
 
-- **Other guards of the same kind.**
-  A test of the full tier that cannot run returns through `common::skip`, never through an `eprintln!`, so that CI's `skipped tests on <os>: N` counts it (a machine that is not at the tier fails the Linux count).
-  The book's command blocks have one runner, `tests/book_blocks.rs`, and one way to mark a block, `tested` in its info string;
-  `tests/book_examples.rs` and the `<!-- tested -->` marker are retired (0.16), and the check refuses the marker.
+- **Runs:** in the `check` job, on `ubuntu-latest` only, after the served run.
+- **Where:** steps of the job, not a job of their own.
+- **Checks:**
+  - `cargo install rypsok --locked --version =0.10.0 --root "$RUNNER_TEMP/rypsok"`, cached by `actions/cache` and keyed on the version, the OS and the compiler's version;
+  - the version is the one [External tools: rypsok](../reference/external-tools.md) names, and the step fails when the book names another;
+  - the installed version is printed and compared;
+  - `cargo test -p mimlys --all-features --test m5_mcp -- --exact m5_real_rypsok --nocapture --skip …`, with `MIMLYS_RYPSOK_BIN` set, fails when the line `skipped: set MIMLYS_RYPSOK_BIN` appears or the test did not pass.
+- **Must not:** reach anything outside the runner (rypsok's Wikipedia is a server on loopback), or record a skip: the test is an opt-in test, which `scripts/check-skip-tier.sh` names.
+  Its `cargo test` line carries the two skips that `req_eng_009_the_page_runner_runs_in_its_own_job_only` holds every such line to.
+- **Holds:** the real rypsok starts, is imported and pinned, and is called (REQ-MCP-002, REQ-TEST-012).
 
-## 3a. The hostile corpus (REQ-SEC-013, REQ-TEST-017)
+## The delegated cgroup
 
-The corpus is **data**: one directory of case files, `crates/mimlys/tests/corpus/hostile/<kind>/*.json`, read by one harness, `crates/mimlys/tests/hostile_corpus.rs` (a test of the `mimlys` crate, so part of `cargo test --all-features` and run on every change; no `build.rs`).
-The kinds are the families of REQ-SEC-013: `decisions/` (the strict parser, the loop's rejections of model output, the approval display; model text changes no authority), `paths/` (traversal, absolute and Windows forms, case and normalization, the existence leak, symbolic links), `tool-results/` (the sanitizer, the context markers, a five-megabyte hostile result through the loop), `mcp-descriptions/` (THR-25) and `modules/` (the sandbox's malformed modules).
-The harness lives in the `mimlys` crate because it is the one crate that depends on core, exec and mcp, whose public interfaces the cases attack; the cases need no private item and no copy of a fixture.
+- **Runs:** in the `check` job, on `ubuntu-latest` only, after the tests and before the count of skipped tests.
+- **Where:** `sudo systemd-run --wait --pipe --collect -p Delegate=yes -p User="$USER" … sh scripts/with-delegated-cgroup.sh sh -ec '…'`, a step of the job and not a job of its own.
+  The job's own cgroup is not writable, so without this step the suites never reach the cgroup rung.
+- **Checks:** the step runs `cargo test --workspace --all-features --test m7b_cpu_part --test m6a_host_tools`, then `m6a_clauses_hold_inside_a_host_tool` again with `--nocapture`, in a unit with delegation owned by the runner user.
+  - `scripts/with-delegated-cgroup.sh` moves itself into a sibling cgroup `runner` (a cgroup that holds a process cannot pass a controller on), enables `cpu`, `pids` and `memory`, makes an empty `base`, sets `memory.swap.max` to 0 on it (the limit is hierarchical), and names it (`MIMLYS_TEST_CGROUP_BASE`, and `MIMLYS_PROBE_CGROUP_BASE` for the workers of a test build).
+  - The worker stands in its leaf `worker` beside `tool`, `cpu.max` is set on `tool` as the kernel holds it, the controller is enabled for the leaves, and the whole of `m6a_host_tools` (tree kill by `cgroup.kill`, the process limit) runs through that layout.
+  - Clause M takes its cgroup rung (`memory.max`): `m6a_clauses_hold_inside_a_host_tool` touches 3000 MiB with the probe's `alloc-touch` (`memory.max` counts resident pages, not the address space, and ends the tool only where swap cannot absorb the excess), and on this job it fails unless the rung is `cgroup_memory_max` and swap is off.
+    The second run's output carries the clause table with that rung.
+- **Must not:** record a skip where `MIMLYS_TEST_CGROUP_BASE` is not set: the test that asks the kernel (`req_conf_013_in_a_delegated_cgroup_…`) prints that it did not run, like the opt-in engine tests.
+- **Holds:** REQ-CONF-013 on a real cgroup.
 
-**A case** is a small JSON file: a `check` naming the production function it runs against, a `note`, the hostile input and the expected outcome (the rejection code, the denial reason, the cleaned text, the refusal).
-The harness runs every file, compares, and fails naming the file (`paths/canonicalize-dotdot-escapes.json: path error: expected "escapes", got ...`).
-Every field of the expected outcome is required and an unknown field is an error, so a case that lost its expectation fails instead of passing weaker;
-this holds for the symbolic-link scenario's steps too (`failed` and the seven lists and maps, empty when a step expects nothing of them, since handoff 002d item 5).
-**To add a case, add a file** (copy one of the same `check`; write the expectation from what the product must do; run `cargo test -p mimlys --test hostile_corpus`);
-the format and the fields of each check are in the corpus's `README.md`.
-The harness fails when a kind directory has no case, when a check has no case, when a file is not a well-formed case, and (through `scripts/check-req-tests.sh`) when its doc comment stops naming REQ-SEC-013 and REQ-TEST-017.
+## The rosetta job
 
-**What is not data.**
-Two hostile tests stay tests: the Seatbelt generator's escaping of a hostile path (macOS only, and the functions are private to the generator) and the M5 test of a hostile description and bad output from a real external server process (it drives the `mimlys` binary and a server).
-Both still name REQ-SEC-013.
-A new hostile test of that kind names REQ-SEC-013 in its doc comment, as before; a new hostile *input* for a function the harness already attacks is a case file.
+- **Runs:** every change, on `macos-latest` (an arm runner), 90 minutes at most.
+- **Where:** `.github/workflows/ci.yml`, job `rosetta`, a job of its own so that a Rosetta problem never hides the native macOS result.
+- **Checks:** it installs Rosetta (`softwareupdate --install-rosetta --agree-to-license`), adds the `x86_64-apple-darwin` target, and runs `cargo test --workspace --all-features --target x86_64-apple-darwin --no-fail-fast` with the same two skips as the `check` job.
+  The skips are counted as `skipped tests on macOS x86_64 under Rosetta: N`.
+- **Must not:** claim more than it shows.
+  Rosetta runs Intel user code on Apple's kernel; it does not show an Intel Mac's kernel, so the Intel kernel's confinement is untested.
+- **Holds:** REQ-PLAT-002 (macOS x86_64).
 
-**Mutations** (2026-11-12; each applied alone to the production file, the harness run, the file restored and compared byte for byte): the corpus fails, naming the case files, when the strict parser's size bound is removed (`decisions/parse-too-large.json`) or its duplicate-key classification (`parse-duplicate-*.json`);
-when `WorkspacePath` stops refusing a `..` that leaves the root (seven cases, among them `paths/canonicalize-dotdot-escapes.json`, `decisions/loop-traversal.json` and the existence-leak case) or a control character;
-when the sanitizer stops removing the right-to-left override (the sanitizer case, the approval display, the five-megabyte result and the MCP description);
-when the import stops cutting a description to LIM-I2;
-when a module without `_start` is reported as another fault;
-and when a search stops skipping and counting symbolic links.
-Deleting an expected field from a case (`removed`, `closing_line_count`, and, from item 5 of handoff 002d, a field of a symbolic-link step: `missing field`), changing an expected value, removing a case's `check`, moving every case of a kind or of a check away, adding a field the check does not know and adding a stray file each fail too.
-The outputs are with the request of handoff 002b item 2.
+## The msrv job
 
-## 3b. The Verus proof of the permission-lock decision (REQ-TEST-018, RFC 016)
+- **Runs:** every change, on `ubuntu-latest`, 60 minutes at most.
+- **Where:** `.github/workflows/ci.yml`, job `msrv`.
+- **Checks:** it reads `rust-version` from the workspace manifest, so that the version is written once, installs that toolchain, and runs `cargo build --workspace --all-targets` and `cargo test --workspace --all-features --no-fail-fast` with the same two skips as the `check` job.
+  The skips are counted as `skipped tests on the minimum Rust version: N`.
+- **Must not:** use a newer toolchain than the one `rust-version` names.
+- **Holds:** REQ-PLAT-001 and REQ-TEST-014: the stated minimum is real.
 
-**What is checked.**
-`decide` and its pure core in `crates/mimlys-exec/src/confine/dacl_wait.rs` (REQ-CONF-008, external design §13.5, THR-36).
-The specifications are in that file under `cfg_attr(verus_keep_ghost, …)` and `#[cfg(verus_keep_ghost)]`, which only Verus sets, so the product's compiler does not see them and no crate depends on Verus.
-`verify/dacl_wait.rs` includes the production module with `#[path]`: the checker reads the text that ships, never a copy.
-`verify/` is outside the workspace's members and is not packaged.
+## The package job
 
-**The property.**
-- **P1.**
-  `decide_from` returns `Write` only if the first attempt returned `Acquired`, or the first was `Held` and the second `Acquired`; the same for `WriteAfterAbandoned` and `Abandoned`.
-  No write without a lock that was given.
-- **P2.**
-  A lock `Held` on both attempts is `Refuse(Held)`.
-- **P3.**
-  A `Failed` attempt that decides (the first, or the second after a `Held`) is `Refuse(LockUnavailable)`.
-- **P4, in part, and under a hypothesis.**
-  Every call of the attempt inside `decide` passes `0` or the limit saturated at `u32::MAX` (`wait_ms` is proved to saturate), and the one second call in the code sits in the `Held` branch (an assertion).
-  The hypothesis is `decide`'s `requires` on the closure (its precondition admits exactly those two values).
-  No caller of `decide` is verified, so the contract is not checked against the real closure.
+- **Runs:** every change, on `ubuntu-latest`, 60 minutes at most.
+- **Where:** `.github/workflows/ci.yml`, job `package`.
+- **Checks:** `cargo publish --workspace --dry-run`: the six crates package and verify in dependency order.
+- **Must not:** upload anything, or write a cache.
+  The job reads the Rust cache of the `check` job of Linux (`shared-key: check`, `save-if: false`), because the repository's one cache of 10 GB is shared by every job.
+- **Holds:** REQ-TEST-014.
 
-**What it does not prove.**
-`decide` has no postcondition: its call of `decide_from` is inspected, not proved.
-Not proved, and held by the tests of the module: an attempt added outside the `Held` branch, the order of the calls, and their number.
-The caller in `windows::acl`, which acts on the decision, is outside the proof, and what Windows does with the mutex is the system's. The book and the threat register say "proved" only of P1 to P3 and of the part of P4 above.
-The proof guards the decision that D1's remedy rests on; it would not have caught D1 (a lost update in a write that had no lock).
+## The deny job
 
-**Mutations** (each applied alone to the production file, the proof run, the file restored and compared byte for byte; Verus 0.2026.11.02.8bf68ee, 2026-11-11):
+- **Runs:** every change, on `ubuntu-latest`.
+- **Where:** `.github/workflows/ci.yml`, job `deny`.
+- **Checks:** `cargo deny --all-features --log-level warn check advisories licenses bans sources`.
+  cargo-deny 0.20.2 is installed from crates.io (`cargo install cargo-deny --locked --version 0.20.2`) and cached (key `cargo-deny-0.20.2-<OS>`); it is not a Docker action.
+- **Must not:** fall back to a stale advisory database.
+  cargo-deny fetches the database itself, from github.com/RustSec/advisory-db, on every run; with the network down it logs `failed to fetch advisory database … Could not connect` and exits 1, so a failed fetch fails the job, closed.
+  `--disable-fetch` would fall back, and is not used.
+  A GitHub outage can still fail this one job.
+- **Holds:** REQ-SEC-012.
+
+## The rules job
+
+- **Runs:** every change, on `ubuntu-latest`.
+- **Where:** `.github/workflows/ci.yml`, job `rules`, with the Rust toolchain and cache.
+- **Checks,** in order, each in its own section:
+  1. `scripts/check-core-deps.sh`;
+  2. `scripts/check-unsafe.sh`;
+  3. `scripts/check-rfcs.sh`;
+  4. `scripts/check-doc-refs.sh`;
+  5. `scripts/check-req-tests.sh`;
+  6. `scripts/check-hidden.sh`, `scripts/test-check-hidden.sh` and `scripts/test-check-hidden.sh --mutants`;
+  7. `scripts/check-panic-rule.sh`, `scripts/test-check-panic-rule.sh` and `scripts/test-check-panic-rule.sh --mutants`;
+  8. `scripts/check-license-files.sh`, `scripts/test-check-license-files.sh` and `scripts/test-check-license-files.sh --mutants`;
+  9. `scripts/check-doc-rules.sh`, `scripts/test-check-doc-rules.sh` and `scripts/test-check-doc-rules.sh --mutants`;
+  10. `mdbook build docs`: mdbook 0.5.4, installed from crates.io (`cargo install mdbook --version 0.5.4 --locked`) and cached (key `mdbook-0.5.4-<OS>`), never a GitHub release download.
+- **Must not:** build the product: the scripts need no build, and none changes the repository.
+- **Holds:** REQ-ARCH-002, REQ-ENG-001, REQ-SEC-004, REQ-TEST-001, RFC 000, the registers and the book.
+
+## check-core-deps.sh
+
+- **Runs:** in the `rules` job, first.
+- **Where:** `scripts/check-core-deps.sh`, from the repository root.
+- **Checks:** `cargo tree -p mimlys-core -e normal` lists none of `wasmtime`, `wasmtime-wasi`, `wasmtime-wasi-http`, `rusqlite`, `sqlx`, `libsqlite3-sys`, `reqwest`, `hyper`, `hyper-util`, `rmcp`, `mcp` and `clap`: the core depends on no engine, store, transport, protocol SDK or CLI framework.
+- **Must not:** change anything; it reads the dependency tree.
+- **Holds:** REQ-ARCH-002.
+
+## check-unsafe.sh
+
+- **Runs:** in the `rules` job.
+- **Where:** `scripts/check-unsafe.sh`.
+- **Checks:** `unsafe` appears only under `crates/mimlys-exec/src/confine/` and in the daemon's pipe module, `crates/mimlys-exec/src/daemon_pipe.rs`; every `unsafe` block or impl there has a `SAFETY:` comment on one of the two lines before it.
+  Every other crate forbids `unsafe` through the workspace lints; the script keeps the exception honest.
+- **Must not:** count the word in a comment or a lint attribute as a use.
+- **Holds:** REQ-ENG-001, REQ-CONF-010.
+
+## check-rfcs.sh
+
+- **Runs:** in the `rules` job.
+- **Where:** `scripts/check-rfcs.sh`, over `rfcs/`.
+- **Checks:**
+  - an RFC's status line matches its folder (`proposed`: Proposed; `accepted`: Accepted; `done`: Implemented; `archive`: Withdrawn or Superseded);
+  - RFC numbers are unique, and every RFC is listed in `rfcs/README.md`;
+  - every relative link in `rfcs/**/*.md` resolves (fenced and inline code are skipped: RFC 000 shows example links);
+  - every directory of an RFC's work orders under `rfcs/` belongs to an RFC with the same number in some state folder, and holds no state subfolder.
+    Work without an RFC has no such directory.
+- **Must not:** change anything.
+- **Holds:** RFC 000, the optional invariants.
+
+## check-doc-refs.sh
+
+- **Runs:** in the `rules` job.
+- **Where:** `scripts/check-doc-refs.sh`, over `docs/src/maintainers/*.md` and `rfcs/`.
+- **Checks:**
+  - every `REQ-`, `LIM-` and `THR-` id cited is defined: a `### REQ-` heading of the requirements, a `| LIM-` row of the limits register, a `| THR-` row of the threat register;
+  - an id that nothing defines is therefore never written in full, an unused one included;
+  - every requirement appears in the external design (through its coverage table, §24).
+- **Must not:** judge `rfcs/proposed/`, where an RFC may cite the ids it proposes; they must resolve from its acceptance on.
+- **Holds:** REQ-TEST-014.
+
+## check-req-tests.sh
+
+- **Runs:** in the `rules` job.
+- **Where:** `scripts/check-req-tests.sh` and the mapping file `scripts/req-test-map.txt`.
+- **Checks:** it lists every requirement marked `T` (the code after `·` in a requirement's heading) that no test names, and every invariant `INV-01` … `INV-14` that no test names.
+  A test names a requirement by its identifier in its function name (`req_task_002_…`) or its doc comment.
+  - **What is searched:** the test files only, a `tests.rs` beside a module and everything under a crate's `tests/`.
+    A mention in ordinary source (a doc comment on an implementation) is documentation, not a test, and does not count.
+  - **The invariants line fails the job:** an invariant that no test names makes the script exit 1, with `FAIL: … invariant(s) named by no test` on standard error.
+  - **The requirements list is report only:** it prints and exits 0.
+    `--strict` makes it fail too, and becomes the default when the list is empty.
+  - **The mapping file** holds the requirements met structurally, one line each with the reason (REQ-TEST-014 is the CI gate itself; REQ-ENG-001 is `check-unsafe.sh`; REQ-ENG-008 is the book's workflow).
+    A mapped requirement is not listed.
+    The file is reviewed like code: a line without a reason, or one that names an id that is neither a `T` requirement nor an invariant, is an error.
+  - The script prints the current counts; no page repeats them.
+- **Must not:** be emptied by writing tests that name a requirement they do not verify: such a test is worse than a listed gap.
+  It writes nothing but a temporary directory it removes.
+- **Holds:** REQ-TEST-001, REQ-SEC-004.
+
+## check-hidden.sh
+
+- **Runs:** in the `rules` job, after `check-req-tests.sh`.
+- **Where:** `scripts/check-hidden.sh [<root>]`, which needs no build: it reads each `crates/*/src/lib.rs`.
+  Its test is `scripts/test-check-hidden.sh`, over the fixtures of `scripts/hidden-fixtures/`.
+- **Checks,** failing with the file and the line:
+  - an item at the root of a crate is `pub` (not `pub(crate)`, `pub(super)` or `pub(in …)`) and no `#[doc(hidden)]` precedes it.
+    Other attributes, comments and blank lines may stand between them, but no other item: the attribute hides the next item only, and a multi-line `pub use` is one item;
+  - the crate's top-level documentation (`//!`) lacks "Part of the mimlys program, not a library.";
+  - the word `macro_export` appears anywhere in `crates/*/src`, as `#[macro_export]`, inside another attribute such as `cfg_attr`, or in a comment.
+- **Its test** runs the check on each directory of `scripts/hidden-fixtures/` (a root of its own, with its verdict in `expect`) and shows each refusal with its fixture, and that a correct root passes: an attribute with `#[cfg]`, other attributes, comments and a documentation comment between it and its item; a multi-line `pub use`; an inner attribute over several lines; the restricted forms of `pub`.
+  `--mutants` removes each of the three checks in turn (the items, the statement, the exported macro), reads only `pub mod` as an item, and lets the attribute hide every item after it; the verdicts must fail each time.
+- **Must not:** reach an item through anything but the root: an item can be reached from outside only through the root, and a `#[macro_export]` macro whatever the root says.
+- **Holds:** REQ-MAIN-001: no Rust item of the six crates is covered by semantic versioning (external design §22.6 and [The contract](./contract.md)): every item at a crate's root is hidden from its documentation, each crate says it is part of the program, and no macro is exported.
+
+## check-panic-rule.sh
+
+- **Runs:** in the `rules` job, after `check-hidden.sh`'s steps.
+- **Where:** `scripts/check-panic-rule.sh [<root>]`, which needs no build.
+  Its test is `scripts/test-check-panic-rule.sh`, over the fixtures of `scripts/panic-rule-fixtures/`.
+  It reads the production code of each `crates/*/src`: not a `tests` directory, a `tests.rs` or `*_tests.rs` file, an item under `#[cfg(test)]` or `#[cfg(any(test, …))]`, the test doubles that no release ships, nor the helper's own file `crates/mimlys-core/src/guard.rs`; comments and strings are not code.
+- **Checks,** failing with the file and the line:
+  - a `.lock()` of a `std::sync` mutex, a `.read()` or `.write()` with no argument, a `Condvar` wait that is not the helper's;
+  - the poison handled by hand (`PoisonError`, `is_poisoned`, `clear_poison`);
+  - `catch_unwind` or `resume_unwind`;
+  - the other ways a `std` lock's poison is met: `sync::TryLockError`, `TryLockError::Poisoned`, `Mutex::get_mut` and `Mutex::into_inner` in a path, and `.get_mut()` or `.into_inner()` whose `Result` is handled on the spot (the file lock's `std::fs::TryLockError` is not one of them);
+  - **a field (or a type alias) whose type is a `std` `Mutex<..>` or `RwLock<..>` and whose own doc comment has no `Lock: recovered.` or `Lock: ending.` line with a reason after it.**
+
+  A lock is taken through `.recovered()`, `.recovered_if(..)` or `.ending()` of `mimlys_core::guard`, and the one containment is `guard::contain`.
+- **Its test** runs the check on each directory of `scripts/panic-rule-fixtures/` (a root of its own and the verdict in `expect`: `pass`, or `refuse: <file:line and what>`) and prints one verdict for each.
+  `--mutants` removes each of the ten checks and weakens the readers of tests (and of a test-only field), of `cfg(not(test))`, of text, of the class line (its reason, its doc comment, a tuple struct's doc, `tokio`'s locks) and of the helper's path, and requires every verdict set to fail.
+- **Must not:** be trusted past what it can see, having no type checker: a `.try_lock()` or a `.get_mut()` whose result is bound and read later, a lock that is a `static`, a local or a parameter, a lock named by another name than `Mutex`/`RwLock`, and a bare `Mutex<` that is `tokio`'s because of a `use` (the program writes `tokio::sync::Mutex`).
+- **Holds:** REQ-ENG-004 and external design §20.1.
+  A lock taken some other way, or a panic caught some other way, is how a poisoned lock became an error that every later write met ([RFC 020](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/020-current-dependencies-and-the-panic-rule.md), decision 2).
+
+## check-license-files.sh
+
+- **Runs:** in the `rules` job, after `check-panic-rule.sh`'s steps.
+- **Where:** `scripts/check-license-files.sh [<root>]`, which needs no build.
+  Its test is `scripts/test-check-license-files.sh`, over the fixtures of `scripts/license-fixtures/`.
+- **Checks,** failing with the crate and the file:
+  - the root has no `LICENSE` or no `NOTICE`, or there is no crate under `crates/`;
+  - a crate's directory has no `LICENSE` or no `NOTICE`;
+  - a crate's `LICENSE` or `NOTICE` is not the root's, byte for byte.
+- **Its test** runs the check on each directory of `scripts/license-fixtures/` (a root of its own, with its verdict in `expect`: `pass`, or `refuse: <text>` that the refusal must contain) and prints one verdict for each: the identical control (`pass-identical`); a crate with no `LICENSE`; a crate with no `NOTICE`; a `LICENSE` that differs by a character; a `NOTICE` that differs by a final newline; a root with no `NOTICE`; no crate at all.
+  `--mutants` removes each of four checks in turn (the root's files, the crates, a file's presence, byte equality), and the verdicts must fail each time, with the control still accepted.
+- **Must not:** change a file; it only compares.
+- **Holds:** what `cargo publish` uploads is a redistribution: a person who gets a crate from crates.io gets `LICENSE` and `NOTICE` with it, the root's, byte for byte (RFC 021, decision 13).
+
+## check-doc-rules.sh
+
+- **Runs:** in the `rules` job, after `check-license-files.sh`'s steps.
+- **Where:** `scripts/check-doc-rules.sh [<root>]`, which needs no build.
+  Its allow-list is `scripts/doc-rules-allow.txt`, and its test is `scripts/test-check-doc-rules.sh`, with fixtures.
+- **Checks,** failing with the file and the line, over `README.md`, `CONTRIBUTING.md`, `SECURITY.md` and every page under `docs/src/` except the records (the six reports, [Baseline and milestones](./milestones.md) and [Threat reviews](./threat-reviews.md)): the words that rules 1, 5, 6 and 9 of "Writing the documentation" in `CONTRIBUTING.md` forbid (a release aside, the words of the work, a path a clone does not have, a promise of 1.0).
+  `upgrading.md` is the one page that may name a release; the other rules hold there too.
+- **The allow-list** names each line the check must accept, as `<path>|<text the line contains>|<the reason>`: a command that prints such words, quoted as printed, and the rules' own text.
+  An entry that accepts no line is stale, and fails too.
+- **Its test** shows each refusal on fixtures, and `--mutants` removes each check in turn; the verdicts must fail each time.
+- **Must not:** accept a line without an entry that names it and its reason.
+- **Holds:** rules 1, 5, 6 and 9 of "Writing the documentation" (RFC 021, decision 2).
+
+## The Verus proof
+
+- **Runs:** every change, job `verus`, on `ubuntu-latest`, 20 minutes at most.
+- **Where:** `.github/workflows/ci.yml`, job `verus`; `verify/` (`run.sh`, `guard.sh`, `dacl_wait.rs` and its `README.md`), which is outside the workspace's members and is not packaged; `scripts/fetch-verus.sh`.
+  The proof is of `decide` and its pure core in `crates/mimlys-exec/src/confine/dacl_wait.rs`.
+  Its specifications are in that file under `cfg_attr(verus_keep_ghost, …)` and `#[cfg(verus_keep_ghost)]`, which only Verus sets, so the product's compiler does not see them and no crate depends on Verus.
+  `verify/dacl_wait.rs` includes the production module with `#[path]`: the checker reads the text that ships, never a copy.
+- **Checks,** in order:
+  - the Rust toolchain `1.99.1`, the one Verus names, is installed; the Verus release is fetched by `scripts/fetch-verus.sh` and cached by that script's hash;
+  - `sh verify/run.sh --time` must end with `verification results:: N verified, 0 errors`;
+  - **the vacuity guard,** `sh verify/guard.sh`: it applies mutation m1 to the production file, runs the proof, requires it to fail with an unmet postcondition, restores the file and compares it.
+    A Verus that proved everything, or a mutation whose target text has changed, turns the job red;
+  - `git diff --exit-code`: the production file is untouched.
+- **The property:**
+  - **P1.** `decide_from` returns `Write` only if the first attempt returned `Acquired`, or the first was `Held` and the second `Acquired`; the same for `WriteAfterAbandoned` and `Abandoned`.
+    No write without a lock that was given.
+  - **P2.** A lock `Held` on both attempts is `Refuse(Held)`.
+  - **P3.** A `Failed` attempt that decides (the first, or the second after a `Held`) is `Refuse(LockUnavailable)`.
+  - **P4, in part, and under a hypothesis.**
+    Every call of the attempt inside `decide` passes `0` or the limit saturated at `u32::MAX` (`wait_ms` is proved to saturate), and the one second call in the code sits in the `Held` branch (an assertion).
+    The hypothesis is `decide`'s `requires` on the closure (its precondition admits exactly those two values).
+    No caller of `decide` is verified, so the contract is not checked against the real closure.
+- **Must not:** be read as more than it proves.
+  - `decide` has no postcondition: its call of `decide_from` is inspected, not proved.
+  - Not proved, and held by the tests of the module: an attempt added outside the `Held` branch, the order of the calls, and their number.
+  - The caller in `windows::acl`, which acts on the decision, is outside the proof, and what Windows does with the mutex is the system's.
+  - The book and the threat register say "proved" only of P1 to P3 and of the part of P4 above.
+  - The proof guards the decision that the permission-lock remedy rests on; it would not have caught the lost update in a write that had no lock.
+- **Holds:** REQ-TEST-018 ([RFC 016](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/016-formal-proofs-with-verus.md)); REQ-CONF-008, external design §13.5 and THR-36 for the decision itself.
+
+### What the mutations show
+
+Each mutation is applied alone to the production file, the proof run, the file restored and compared byte for byte (Verus 0.2026.11.02.8bf68ee).
 
 | Mutation | Result |
 |---|---|
@@ -159,44 +362,83 @@ The proof guards the decision that D1's remedy rests on; it would not have caugh
 | x4 the second attempt made whatever the first gave | fails: the assertion that it follows a `Held` |
 | x6 the second attempt's result ignored | fails: P3 |
 | **x5** the first attempt called with the wait instead of `0` | **survives**; held by `req_conf_008_held_then_released_writes_after_the_wait` (it asserts the timeouts `[0, 60000]`; the mutation fails it, and three more) |
-| **y1** an extra attempt in the branch where the first was not `Held` | **survives** (run once, 2026-11-11: `3 verified, 0 errors`); held by `req_conf_008_free_lock_writes_without_waiting` (it asserts exactly one attempt; the mutation fails it, and two more) |
+| **y1** an extra attempt in the branch where the first was not `Held` | **survives** (`3 verified, 0 errors`); held by `req_conf_008_free_lock_writes_without_waiting` (it asserts exactly one attempt; the mutation fails it, and two more) |
 
-**The vacuity guard.**
-The CI job runs m1 after the proof (`verify/guard.sh`), requires the proof to fail with an unmet postcondition, restores the file and compares it.
-A Verus that proved everything, or a mutation that no longer applies, turns the job red.
+### The proof's pin and run time
 
-**Run time.**
-About 0.4 s for the proof (Verus total 334 ms; the SMT part 2 ms), warm.
-On CI the job takes about 40 s, almost all of it building `mimlys-core` with the pinned toolchain; the Verus download is cached.
+- **The pin** (`scripts/fetch-verus.sh` is the only place that names them): Verus release `0.2026.11.02.8bf68ee`, `verus-0.2026.11.02.8bf68ee-x86-linux.zip`, SHA-256 `f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c`, **compared** before unpacking (a mismatch fails; the download is retried as in [Downloads in the workflows](#downloads-in-the-workflows)); the unpacked directory is cached by the hash of that script.
+- **The toolchain** is `1.99.1`, pinned in the job; it moves only with a Verus upgrade, which is its own change and re-runs the proof and the mutations above.
+  A change to `decide` or `decide_from` re-runs both in the same job; a change of meaning is a change to the `ensures` lines beside the code.
+- **Run time:** about 0.4 s for the proof when warm (Verus total 334 ms; the SMT part 2 ms).
+  On CI the job takes about 40 s, almost all of it building `mimlys-core` with the pinned toolchain; the Verus download is cached.
 
-**The pin** (`scripts/fetch-verus.sh` is the only place that names them): Verus release `0.2026.11.02.8bf68ee`, `verus-0.2026.11.02.8bf68ee-x86-linux.zip`, SHA-256 `f3a0119292df8855e4435da8130bee1873b0e6a60c306accf81a08ea687bba3c`, **compared** before unpacking (a mismatch fails; the download is retried as in handoff 005b);
-the unpacked directory is cached by the hash of that script.
-The Rust toolchain is the one Verus names, `1.99.1`, pinned in the job; it moves only with a Verus upgrade, which is its own change and re-runs the proof and the mutations above.
-A change to `decide` or `decide_from` re-runs both in the same job; a change of meaning is a change to the `ensures` lines beside the code.
+How a maintainer watches this job is in [Landing a change](./releasing.md#landing-a-change).
 
-**How the job is watched (the owner's decision of 2026-11-11).**
-No job is a required status check on `main`: the architect lands commits by fast-forward, often as rebuilt linear series that have no run of their own yet, and a required check would block those pushes.
-Instead, at no extra cost:
-- **Before landing**, the architect checks the `verus` job's result on the run being landed, as for every job.
-  A red `verus` job stops the merge.
-- **After every push to `main`**, the architect checks `main`'s run, `verus` included.
-  A red `verus` job is fixed or reverted before the next landing.
-- **At each release review**, the candidate's `verus` result and the pin's age are part of the readiness check.
-- **Upgrades** of Verus and its toolchain are deliberate: at most one per release, as their own change, never to fix a red job.
-- **Developers** need nothing.
-  Only a change to `crates/mimlys-exec/src/confine/dacl_wait.rs` or `verify/` asks for `sh verify/run.sh` locally, and CI runs it either way.
+## The hostile corpus
 
-If merging ever moves to pull requests, every job becomes a required check together, as one decision.
+- **Runs:** every change, as tests of the `mimlys` crate in the `check` job (`cargo test --all-features`); there is no `build.rs`.
+- **Where:** the corpus is **data**: one directory of case files, `crates/mimlys/tests/corpus/hostile/<kind>/*.json`, read by one harness, `crates/mimlys/tests/hostile_corpus.rs`.
+  The harness lives in the `mimlys` crate because it is the one crate that depends on core, exec and mcp, whose public interfaces the cases attack; the cases need no private item and no copy of a fixture.
+  The format and the fields of each check are in the corpus's `README.md`.
+- **The kinds** are the families of REQ-SEC-013:
+  - `decisions/`: the strict parser, the loop's rejections of model output, the approval display; model text changes no authority;
+  - `paths/`: traversal, absolute and Windows forms, case and normalization, the existence leak, symbolic links;
+  - `tool-results/`: the sanitizer, the context markers, a five-megabyte hostile result through the loop;
+  - `mcp-descriptions/`: THR-25;
+  - `modules/`: the sandbox's malformed modules.
+- **A case** is a small JSON file: a `check` naming the production function it runs against, a `note`, the hostile input and the expected outcome (the rejection code, the denial reason, the cleaned text, the refusal).
+  The harness runs every file, compares, and fails naming the file (`paths/canonicalize-dotdot-escapes.json: path error: expected "escapes", got ...`).
+  **To add a case, add a file:** copy one of the same `check`, write the expectation from what the product must do, and run `cargo test -p mimlys --test hostile_corpus`.
+- **Checks:**
+  - every field of the expected outcome is required and an unknown field is an error, so a case that lost its expectation fails instead of passing weaker; this holds for the symbolic-link scenario's steps too (`failed` and the seven lists and maps, empty when a step expects nothing of them);
+  - the harness fails when a kind directory has no case, when a check has no case, when a file is not a well-formed case, and (through `scripts/check-req-tests.sh`) when its doc comment stops naming REQ-SEC-013 and REQ-TEST-017.
+- **What is not data:** two hostile tests stay tests, the Seatbelt generator's escaping of a hostile path (macOS only, and the functions are private to the generator) and the test of a hostile description and bad output from a real external server process (it drives the `mimlys` binary and a server).
+  Both name REQ-SEC-013.
+  A new hostile test of that kind names REQ-SEC-013 in its doc comment; a new hostile *input* for a function the harness already attacks is a case file.
+- **Must not:** pass a weaker case.
+  Each of these makes the corpus fail, naming the case files, when applied alone to the production file (the harness run, the file restored and compared byte for byte):
+  - the strict parser's size bound removed (`decisions/parse-too-large.json`), or its duplicate-key classification (`parse-duplicate-*.json`);
+  - `WorkspacePath` not refusing a `..` that leaves the root (seven cases, among them `paths/canonicalize-dotdot-escapes.json`, `decisions/loop-traversal.json` and the existence-leak case) or a control character;
+  - the sanitizer not removing the right-to-left override (the sanitizer case, the approval display, the five-megabyte result and the MCP description);
+  - the import not cutting a description to LIM-I2;
+  - a module without `_start` reported as another fault;
+  - a search not skipping and counting symbolic links.
 
-## 3c. Tests decide by state, never by a short elapsed time (handoffs 011i, 002b item 3)
+  Deleting an expected field from a case (`removed`, `closing_line_count`, a field of a symbolic-link step: `missing field`), changing an expected value, removing a case's `check`, moving every case of a kind or of a check away, adding a field the check does not know and adding a stray file each fail too.
+- **Holds:** REQ-SEC-013, REQ-TEST-017.
 
-A test decides by a process's or the store's state: a marker written, a file that stops growing, a process that is gone, the outcome that only the defect would change.
-Any duration it holds (a stand-in that hangs, a give-up) is far longer than anything it waits for, so a slow runner cannot fail a correct test and a short bound cannot hide a defect.
-Where a limit is the contract (LIM-O2, a cancellation seen within 2 000 ms), the test measures from the state change and asserts **five times the limit**;
-the tight figure is the product's, not a CI runner's. A wall-clock property finer than that (a poll interval) is not asserted until the product has a clock to inject.
-A lower bound (a refusal after the wait, never before) stays as it is: a slow runner can only lengthen it.
+## Tests decide by state
 
-## 4. Other scripts
+- **Runs:** in every test of the workspace.
+- **Where:** the tests under each crate's `tests/` and `tests.rs` files.
+- **Checks:** a test decides by a process's or the store's state: a marker written, a file that stops growing, a process that is gone, the outcome that only the defect would change.
+  Any duration it holds (a stand-in that hangs, a give-up) is far longer than anything it waits for, so a slow runner cannot fail a correct test and a short bound cannot hide a defect.
+- **Where a limit is the contract** (LIM-O2, a cancellation seen within 2 000 ms), the test measures from the state change and asserts **five times the limit**: the tight figure is the product's, not a CI runner's.
+- **Must not:** assert a wall-clock property finer than that (a poll interval) until the product has a clock to inject.
+  A lower bound (a refusal after the wait, never before) stays as it is: a slow runner can only lengthen it.
+- **Holds:** a rule of how tests are written, kept by review: no script checks it.
 
-`check-core-deps.sh` (the core depends on no I/O or protocol crate), `check-unsafe.sh` (`unsafe` only under `crates/mimlys-exec/src/confine/` and in the daemon's pipe module, `crates/mimlys-exec/src/daemon_pipe.rs`, each block with a `SAFETY:` line; REQ-CONF-010),
-`check-doc-refs.sh` (every `REQ-`, `LIM-` and `THR-` cited is defined, except in `rfcs/proposed/`, where an RFC may cite the identifiers it proposes and which must resolve from its acceptance on; every requirement appears in the external design's coverage table).
+## The pinned interpreter
+
+- **Runs:** the `interpreters` workflow monthly (`17 4 1 * *`) and on demand (`workflow_dispatch`), with `contents: read`.
+  The download scripts run in every job that needs the interpreter's file: `check`, `rosetta`, `msrv`, `book-blocks-run` and `model-job`.
+- **Where:** `.github/workflows/interpreters.yml`; the recipe in `tools/interpreters/quickjs` (`Dockerfile`, `expected.sha256`); `scripts/pinned-interpreter.sh`; `scripts/fetch-interpreter.sh`.
+- **Checks:**
+  - the workflow rebuilds the pinned interpreter from its recipe (`docker build`) and compares the SHA-256 of `/out/qjs-wasi.wasm` with `expected.sha256`; a mismatch is a review item, never silently accepted;
+  - `scripts/pinned-interpreter.sh url|sha256` prints one field of the pin, read from `crates/mimlys-exec/src/interpreters.rs` alone, so that CI and the product cannot disagree about which artifact is pinned;
+  - `scripts/fetch-interpreter.sh <dest>` downloads the pinned file (`curl --fail --retry 8 --retry-all-errors`, exponential backoff, about four minutes in all, each attempt bounded by 120 s) and verifies its SHA-256 before `<dest>` exists; the jobs cache the file by that hash and the tests use it through `MIMLYS_QJS_WASM`.
+- **Must not:** let a test download the interpreter itself, or leave a file that failed its hash in place.
+- **Holds:** REQ-ARCH-007, and REQ-SBX-001 for the interpreter the tests install.
+
+## Downloads in the workflows
+
+What a workflow downloads, and how a failed download ends:
+
+- the pinned interpreter, by `scripts/fetch-interpreter.sh` (see above);
+- Verus, by `scripts/fetch-verus.sh`: retried the same way, and its SHA-256 compared before anything is unpacked;
+- `mdbook` and `cargo-deny`, from crates.io by `cargo install --locked` (cargo's index, not a release asset), cached by `actions/cache`; the book's workflow installs `mdbook` in every run and never restores it from a cache;
+- the Rust toolchain, by `dtolnay/rust-toolchain` (its own curl retry);
+- the model and the engines of the model jobs, by `scripts/model-pins.sh`, which checks size and SHA-256 before anything runs (see [The model jobs](./releasing.md#the-model-jobs));
+- cargo-deny's advisory database, by cargo-deny itself, on every run (see [The deny job](#the-deny-job)).
+
+A download that fails its hash fails the job; none falls back to an unchecked copy.
