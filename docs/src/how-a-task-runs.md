@@ -186,7 +186,7 @@ says how each form works.
 
 Where this is written: [Your model](./model.md), [Profiles](./reference/configuration.md#profiles),
 [One decision per step](./reference/decisions-and-tools.md#one-decision-per-step),
-[the `tool_calls` transport](./maintainers/external-design.md#154-the-tool_calls-transport-req-mdl-009-rfc-012-09).
+[the `tool_calls` transport](./maintainers/external-design.md#154-the-tool_calls-transport-req-mdl-009).
 
 ## `plan`: a stored decision
 
