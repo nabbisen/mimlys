@@ -1,10 +1,13 @@
 # Architecture Overview
 
-**Status:** Baseline 1.0 (2026-10-02). **Informative.** The normative sources are the [requirements](./requirements.md) and the [external design](./external-design.md); where this chapter and those disagree, they win.
+**Status:** Baseline 1.0 (2026-10-02).
+**Informative.**
+The normative sources are the [requirements](./requirements.md) and the [external design](./external-design.md); where this chapter and those disagree, they win.
 
 ## 1. Purpose
 
-mimlys sits between an uncertain model and the environment the agent works in. The model proposes; the runtime decides whether a proposal is well formed, permitted, bounded and recoverable, and only then executes it.
+mimlys sits between an uncertain model and the environment the agent works in.
+The model proposes; the runtime decides whether a proposal is well formed, permitted, bounded and recoverable, and only then executes it.
 
 ```text
       model                       mimlys runtime                         environment
@@ -42,7 +45,10 @@ The dependency rule is one-directional toward the core and is checked in CI.
 
 ## 3. Process model
 
-Two processes: the runtime (inside the CLI in v1) and the worker. The worker performs every execution and is confined by the operating system where the platform allows; its death is an execution failure, never a runtime failure. MCP servers are further child processes with scrubbed environments. The model backend is a separate service the user runs.
+Two processes: the runtime (inside the CLI in v1) and the worker.
+The worker performs every execution and is confined by the operating system where the platform allows; its death is an execution failure, never a runtime failure.
+MCP servers are further child processes with scrubbed environments.
+The model backend is a separate service the user runs.
 
 ## 4. One step
 
@@ -64,7 +70,9 @@ Every arrow that changes state is a durable transaction before the next arrow st
 
 ## 5. Recovery
 
-At startup the runtime checks the database, finds tasks that were running, marks their in-flight actions `unknown`, and disposes of each by effect: reversible effects are rolled back and the task halts as `recovered`; non-reversible effects halt the task as `unknown_outcome` with the action listed for the user. Nothing is re-executed automatically.
+At startup the runtime checks the database, finds tasks that were running, marks their in-flight actions `unknown`, and disposes of each by effect: reversible effects are rolled back and the task halts as `recovered`;
+non-reversible effects halt the task as `unknown_outcome` with the action listed for the user.
+Nothing is re-executed automatically.
 
 ## 6. Security layers
 
@@ -73,12 +81,22 @@ user authority ─ control API session ─ policy ceiling ─ grants ─ schema 
  ─ effects and approvals ─ budgets ─ worker process ─ OS confinement ─ WASI sandbox ─ triple guard ─ audit
 ```
 
-Each layer assumes the others may fail. The approval screen is rendered by the runtime, never by the model; the only path into the user's tree is promotion.
+Each layer assumes the others may fail.
+The approval screen is rendered by the runtime, never by the model; the only path into the user's tree is promotion.
 
 ## 7. What remains stable
 
-Model output is untrusted; execution is validated and effect-classified; grants are explicit and never widen; every bound comes from one register; every transition is durable; unknown outcomes are states; data carries provenance into the prompt; backends, engines, storage and transports are adapters. These anchors outlive any technology choice.
+Model output is untrusted;
+execution is validated and effect-classified;
+grants are explicit and never widen;
+every bound comes from one register;
+every transition is durable;
+unknown outcomes are states;
+data carries provenance into the prompt;
+backends, engines, storage and transports are adapters.
+These anchors outlive any technology choice.
 
 ## 8. Later directions
 
-The deferred requirements (requirements §25) name them: plan nodes with dependencies, authenticated sessions beyond the operating system's user (the daemon itself is RFC 014, in 0.14), an MCP server surface, a model-based summarizer adapter, compiled-language adapters in the confined worker, a vector-memory adapter, audit integrity, policy simulation, metrics export. None of them changes the anchors above.
+The deferred requirements (requirements §25) name them: plan nodes with dependencies, authenticated sessions beyond the operating system's user (the daemon itself is RFC 014, in 0.14), an MCP server surface, a model-based summarizer adapter, compiled-language adapters in the confined worker, a vector-memory adapter, audit integrity, policy simulation, metrics export.
+None of them changes the anchors above.

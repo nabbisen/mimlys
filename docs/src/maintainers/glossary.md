@@ -2,8 +2,10 @@
 
 **Status:** Baseline 1.0 (2026-10-02).
 
-One name for each thing, one meaning for each name. Every mimlys document uses
-these words only in the sense given here. Where MCP or rypsok uses a word
+One name for each thing, one meaning for each name.
+Every mimlys document uses
+these words only in the sense given here.
+Where MCP or rypsok uses a word
 differently, the difference is stated at the end.
 
 | Term | Meaning in mimlys |

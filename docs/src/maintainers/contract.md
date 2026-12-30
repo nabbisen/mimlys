@@ -1,12 +1,18 @@
 # The contract
 
-This page lists every part of mimlys that is a contract: what the part is, where it is defined, its version where it has one, and whether semantic versioning covers it. It is the page that REQ-MAIN-001 and REQ-MAIN-002 and [external design §22](./external-design.md) name (RFC 019, decision 7). It lists the program's contract: the Rust items of the six crates are on it in one row, as not covered.
+This page lists every part of mimlys that is a contract: what the part is, where it is defined, its version where it has one, and whether semantic versioning covers it.
+It is the page that REQ-MAIN-001 and REQ-MAIN-002 and [external design §22](./external-design.md) name (RFC 019, decision 7).
+It lists the program's contract: the Rust items of the six crates are on it in one row, as not covered.
 
-**Frozen at 0.16.0.** 0.17.0 changes no part this page covers. A defect is fixed in a patch of the latest release; a fix that must change a covered part comes only in a minor release, and is announced in the changelog.
+**Frozen at 0.16.0.** 0.17.0 changes no part this page covers.
+A defect is fixed in a patch of the latest release; a fix that must change a covered part comes only in a minor release, and is announced in the changelog.
 
-A part is **covered** when a change to it that a user or a script can see is announced in the changelog and raises its version, as §22 says. A part is **not covered** when only two processes of one release ever exchange it, or when it is the program's own parts (the Rust items of its crates); the reason is in its row.
+A part is **covered** when a change to it that a user or a script can see is announced in the changelog and raises its version, as §22 says.
+A part is **not covered** when only two processes of one release ever exchange it, or when it is the program's own parts (the Rust items of its crates); the reason is in its row.
 
-A test (`crates/mimlys/tests/contract_page.rs`) reads this page. It fails when a version constant of the code is missing from it, or is given another value here. The value of each version is the one in the code, in the form `` `NAME` = N ``.
+A test (`crates/mimlys/tests/contract_page.rs`) reads this page.
+It fails when a version constant of the code is missing from it, or is given another value here.
+The value of each version is the one in the code, in the form `` `NAME` = N ``.
 
 ## The parts
 
@@ -56,11 +62,14 @@ The test seams (`MIMLYS_RUN_DIR`, `MIMLYS_PRETEND_VERSION`, `MIMLYS_WORKER_BIN` 
 
 ## The compatibility policy
 
-This section is [external design §22.6](./external-design.md) in a reader's words. Where the two could disagree, §22.6 decides.
+This section is [external design §22.6](./external-design.md) in a reader's words.
+Where the two could disagree, §22.6 decides.
 
-**What is covered.** The parts that the table above marks covered, and nothing else.
+**What is covered.**
+The parts that the table above marks covered, and nothing else.
 
-**What a change is.** The kinds below are named for what they are, each with the release it comes in.
+**What a change is.**
+The kinds below are named for what they are, each with the release it comes in.
 
 - **A change to a covered part that is not an addition** comes only in a minor release, and is announced in the changelog under "Changed":
   - a command, flag, field, key, event, state, code or value removed or renamed, or its meaning changed;
@@ -75,14 +84,20 @@ This section is [external design §22.6](./external-design.md) in a reader's wor
 
 **What is not covered.**
 
-- A message's wording. Its kind and the keys of its `detail` are covered.
+- A message's wording.
+  Its kind and the keys of its `detail` are covered.
 - A limit's default, within the limit's range ([Limits and defaults](./limits-and-defaults.md)).
 - A part that the table marks not covered, with its reason in its row (the worker protocol; the daemon's frames after the hello), and the test seams (the variables that only a debug build, a test or an unshipped binary reads).
 - **Every Rust item of the six crates**, and their Cargo features, each of which is for tests and is never in a release.
 
-**How long a version stays readable.** A configuration or store version stays readable for at least one minor release after the release that brings its successor. A release that no longer reads it is announced in the changelog, and comes only in a minor release.
+**How long a version stays readable.**
+A configuration or store version stays readable for at least one minor release after the release that brings its successor.
+A release that no longer reads it is announced in the changelog, and comes only in a minor release.
 
 **The crates.**
 
-- The six crates carry the program's version and depend on each other at exactly that version, so that Cargo never pairs a crate with a sibling it was not tested with, `cargo install` without `--locked` included. Their version says which program they belong to. It says nothing about the compatibility of their Rust items.
-- Every public item is hidden from the documentation, and each crate's documentation and crates.io description say that it is part of the program and not a library. A check keeps this whole ([Repository guards](./repository-guards.md)): it refuses a public item at a crate's root that is not hidden, an exported macro, and a crate without the statement.
+- The six crates carry the program's version and depend on each other at exactly that version, so that Cargo never pairs a crate with a sibling it was not tested with, `cargo install` without `--locked` included.
+  Their version says which program they belong to.
+  It says nothing about the compatibility of their Rust items.
+- Every public item is hidden from the documentation, and each crate's documentation and crates.io description say that it is part of the program and not a library.
+  A check keeps this whole ([Repository guards](./repository-guards.md)): it refuses a public item at a crate's root that is not hidden, an exported macro, and a crate without the statement.

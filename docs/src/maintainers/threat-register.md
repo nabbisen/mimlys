@@ -1,8 +1,11 @@
 # Threat Register
 
-**Status:** Baseline 1.0 (2026-10-02). A living document: reviewed at every milestone and whenever a data flow, an external integration or an authority mechanism changes (REQ-SEC-001; project rule "Release Deliverables").
+**Status:** Baseline 1.0 (2026-10-02).
+A living document: reviewed at every milestone and whenever a data flow, an external integration or an authority mechanism changes (REQ-SEC-001; project rule "Release Deliverables").
 
-Boundaries B1 to B9 are defined in requirements §3. Every threat names its controls as requirements and the tests that verify them. "Tests of REQ-x" means the tests that requirement carries itself.
+Boundaries B1 to B9 are defined in requirements §3.
+Every threat names its controls as requirements and the tests that verify them.
+"Tests of REQ-x" means the tests that requirement carries itself.
 
 | ID | Threat | Boundary | Impact | Controls | Verified by |
 |---|---|---|---|---|---|
