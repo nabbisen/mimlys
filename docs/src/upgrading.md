@@ -22,6 +22,24 @@ mimlys daemon restart
 
 Each section is a release, with what to do when you move to it from the release before it. The newest comes first. Each has the same three parts: **Read first**, **If you script mimlys** and **Going back**. The [changelog](https://github.com/nabbisen/mimlys/blob/main/CHANGELOG.md) has everything else each release changed.
 
+### 0.17.1, from 0.17.0
+
+0.17.1 changes no part that [the contract's page](./maintainers/contract.md) covers, and nothing a task does. It corrects what three things say.
+
+**Read first.**
+
+- **A missing worker is named.** When `mimlys-worker` is not beside `mimlys`, `mimlys status` says so for each clause: `` `mimlys-worker` is not at `<path>`: put it beside `mimlys` (Install) ``, where it printed the system's error. The tier (`core`) and what it allows are as they were. The built-in file tools never run in the worker, so they work without it; `run_script`, `run_wasm` and host tools need it.
+- **Two messages name the page [Your model](./model.md)** when they send you to set up a local model.
+- **If you install from crates.io:** each crate now carries its license files, and `mimlys` has a README on its page.
+
+**If you script mimlys.**
+
+- Nothing changes: no command, field, error kind, event or exit code. Only the text of a clause's reason in `status` differs, and no script should match that text.
+
+**Going back.**
+
+- 0.17.0 and 0.17.1 read and write the same store and configuration, and their daemons answer each other's `daemon stop` and `daemon restart`.
+
 ### 0.17.0, from 0.16.0
 
 0.17.0 changes no part that [the contract's page](./maintainers/contract.md) covers: the contract is 0.16.0's. It moves the program's dependencies to their current major versions, gives one rule for a defect of mimlys's own that panics, and holds a resumed task to the definitions of the external tools that it pinned.

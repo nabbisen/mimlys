@@ -1,6 +1,6 @@
 # Handoff 021b: the design pages and the reports
 
-**Status.** Open (2026-12-30). [RFC 021](../../accepted/021-the-documentation.md), decisions 2 (rules 10 to 12, and the check of rule 11), 7, 8 and 10's design items, read with its Amendment 1. **Documentation only**, but for item 8's code text: what the program does does not change.
+**Status:** done (#353, `0ad869b`, 2026-12-31). 0.17.1 is released with it. Opened 2026-12-30. [RFC 021](../../done/021-the-documentation.md), decisions 2 (rules 10 to 12, and the check of rule 11), 7, 8 and 10's design items, read with its Amendment 1. **Documentation only**, but for item 8's code text: what the program does does not change.
 **Input.**
 - The dev team's audit, `findings/F.md`, `G.md`, `H1.md`, `H2.md` and `I.md`, under `.git-exclude/review-requests/documentation-audit/`.
 - The map of facts with more than one home, `.git-exclude/reviewed/documentation-restructure/duplicates.md` (`dup A…`, `dup B…`), and the reading of the design pages, `design-pages.md` beside it.

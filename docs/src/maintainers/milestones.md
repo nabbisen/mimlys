@@ -1,6 +1,6 @@
 # Baseline and milestones
 
-**Record:** as of release 0.17.0 (2026-12-29).
+**Record:** as of release 0.17.1 (2026-12-31).
 It holds the baseline of 2026-10-02 and what each milestone from M0 to M11 had to show to be accepted; the last of them, M11, was released as 0.16.0.
 It is not kept up to date.
 What holds today is in the [requirements](./requirements.md) and the [external design](./external-design.md); what changed when is in the [CHANGELOG](https://github.com/nabbisen/mimlys/blob/main/CHANGELOG.md).
@@ -25,7 +25,7 @@ The milestones M1 to M11 were delivered by these releases, as the CHANGELOG and 
 | M10 | 0.15.0 | 2026-12-14 |
 | M11 | 0.16.0 | 2026-12-26 |
 
-The releases 0.7.1, 0.11.0, 0.11.1 and 0.17.0 carry no milestone.
+The releases 0.7.1, 0.11.0, 0.11.1, 0.17.0 and 0.17.1 carry no milestone.
 
 ## Acceptance demonstrations
 

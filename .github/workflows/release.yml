@@ -42,10 +42,10 @@ env:
   # The compiler is exact (external design 22.1): one `rustc` release, written as three numbers
   # (the toolchain action reads `1.100` as the Nth release of its own count). The toolchain step
   # installs exactly it and the build step fails if `rustc -vV` names another. It is the `rustc` of
-  # the green run of ci.yml of the release candidate's pull request (1.101.0: for 0.17.0, run
-  # 52313366208 of #348, the candidate, and run 52448906420 of #350, the last fix before the
-  # release, whose logs say `rustc 1.101.0 (4fe83d837 2026-12-22)`), so the release is built by the
-  # compiler that tested it.
+  # the green run of ci.yml of the release candidate's pull request (1.101.0: for 0.17.1, run
+  # 52886885459 of #357, the head that holds every change of the release, whose logs say
+  # `rustc 1.101.0 (4fe83d837 2026-12-22)`; 0.17.0 was built by the same), so the release is built
+  # by the compiler that tested it.
   RELEASE_RUSTC: 1.101.0
 
 jobs:

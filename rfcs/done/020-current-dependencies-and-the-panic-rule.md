@@ -176,4 +176,4 @@ The rule is written in external design §20.1, and delivered by handoff 020b-2.
 
 ## Amendment 3 (2026-12-29; moved to RFC 021 on 2026-12-30)
 
-The documentation work this amendment carried, and its decisions on the audit's findings, are [RFC 021](../accepted/021-the-documentation.md)'s. Its handoff 020d became 021a before any work on it began. None of it was part of 0.17.0.
+The documentation work this amendment carried, and its decisions on the audit's findings, are [RFC 021](./021-the-documentation.md)'s. Its handoff 020d became 021a before any work on it began. None of it was part of 0.17.0.

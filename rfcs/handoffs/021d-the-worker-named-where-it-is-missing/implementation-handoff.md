@@ -1,6 +1,6 @@
 # Handoff 021d: the worker named where it is missing
 
-**Status.** Open (2026-12-30). [RFC 021](../../accepted/021-the-documentation.md) Amendment 2: two pages say the worker runs "a task's actions"; and a missing worker's reason does not say what is missing or what to do. **No change to what the program decides:** the tier's rule, the tools offered, the card, and every word and field of the contract stay as they are.
+**Status:** done (#355, `7669d6d`, 2026-12-31). 0.17.1 is released with it. Opened 2026-12-30. [RFC 021](../../done/021-the-documentation.md) Amendment 2: two pages say the worker runs "a task's actions"; and a missing worker's reason does not say what is missing or what to do. **No change to what the program decides:** the tier's rule, the tools offered, the card, and every word and field of the contract stay as they are.
 **Input.** A partner's letter (`.git-exclude/upstream/tekstide/receive/tekstide-to-mimlys-a-run-without-its-worker-2026-12-30.md`). With `mimlys` copied without `mimlys-worker`, `status` says `core`, with every clause `unavailable: cannot spawn the worker: …`. The partner then read a `write_file` that ran as having lost its confinement. It had not, as the architect's reading below shows.
 **Base.** `main` at the commit that carries this handoff. 021b and 020e are in progress; this touches none of their files (021b item 8 owns `readiness.rs` and `messages/first_hour.rs`: leave them).
 

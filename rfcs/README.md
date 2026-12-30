@@ -21,7 +21,6 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 
 | ID | Title | Accepted on |
 |----|-------|-------------|
-| 021 | [The documentation: true, plain, one home per fact](./accepted/021-the-documentation.md) | 2026-12-30 (the owner's request; no release decided) |
 
 ## Implemented
 
@@ -48,6 +47,7 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 | 018 | [The first hour](./done/018-the-first-hour.md) | 0.15.0 (M10) |
 | 019 | [The contract kept](./done/019-the-contract-kept.md) | 0.16.0 (M11) |
 | 020 | [Current dependencies, and one rule for a panic](./done/020-current-dependencies-and-the-panic-rule.md) | 0.17.0 |
+| 021 | [The documentation: true, plain, one home per fact](./done/021-the-documentation.md) | 0.17.1 |
 
 ## Archive
 

@@ -1,6 +1,6 @@
 # Handoff 020f: two panic-rule tests without a race on Windows
 
-**Status.** Open (2026-12-31). [RFC 020](../../done/020-current-dependencies-and-the-panic-rule.md), decision 2 as its Amendment 1 says; the tests of [020e](../020e-the-follower-test-without-a-race/implementation-handoff.md) and 020b-2. Tests' defects, found on the 0.17.1 release PR's CI. **The program is not changed.** If item 1 or item 3 finds that the program must change, stop and say so in the request.
+**Status:** done (#357, `bc4eac4`, 2026-12-31). 0.17.1 is released with it. Opened 2026-12-31. [RFC 020](../../done/020-current-dependencies-and-the-panic-rule.md), decision 2 as its Amendment 1 says; the tests of [020e](../020e-the-follower-test-without-a-race/implementation-handoff.md) and 020b-2. Tests' defects, found on the 0.17.1 release PR's CI. **The program is not changed.** If item 1 or item 3 finds that the program must change, stop and say so in the request.
 **Base.** `main` at the commit that carries this handoff.
 
 ## What failed

@@ -1,6 +1,6 @@
 # Handoff 020e: the follower test without a race
 
-**Status.** Open (2026-12-30). [RFC 020](../../done/020-current-dependencies-and-the-panic-rule.md), decision 2 as its Amendment 1 says (a daemon's client gets the error a lost answer gives, never a hang). A test's defect, found on 021c's CI; **the program is not changed** unless item 1 finds that it must be, and then you stop and say so.
+**Status:** done (#354, `84dfdcc`, 2026-12-31). 0.17.1 is released with it. Opened 2026-12-30. [RFC 020](../../done/020-current-dependencies-and-the-panic-rule.md), decision 2 as its Amendment 1 says (a daemon's client gets the error a lost answer gives, never a hang). A test's defect, found on 021c's CI; **the program is not changed** unless item 1 finds that it must be, and then you stop and say so.
 **Base.** `main` at the commit that carries this handoff.
 
 ## What failed

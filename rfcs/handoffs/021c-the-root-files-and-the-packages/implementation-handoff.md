@@ -1,6 +1,6 @@
 # Handoff 021c: the root files, the policy's words and the packages
 
-**Status.** Open (2026-12-30). [RFC 021](../../accepted/021-the-documentation.md), decisions 2 (its home in `CONTRIBUTING.md`), 11 (but `README.md`, which is 021a's), 12 and 13, and decision 10's code text. **What the program does does not change.**
+**Status:** done (#351, `a0c62c2`, 2026-12-30). 0.17.1 is released with it. Opened 2026-12-30. [RFC 021](../../done/021-the-documentation.md), decisions 2 (its home in `CONTRIBUTING.md`), 11 (but `README.md`, which is 021a's), 12 and 13, and decision 10's code text. **What the program does does not change.**
 **Input.** The dev team's audit, `findings/F.md` (F-41 to F-48 for ROADMAP and the CHANGELOG; F-9, F-11 for the contract page) and `findings/A.md` (A-17 for CONTRIBUTING), under `.git-exclude/review-requests/documentation-audit/`.
 **Base.** `main` at the commit that carries this handoff.
 **Runs beside 021a:** the files do not overlap. It must land before 021b begins, since 021b reflows the external design that item 4 changes.

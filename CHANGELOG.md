@@ -13,6 +13,17 @@ fields) comes only in a minor release, and is announced here under "Changed";
 an addition comes in a minor release, under "Added"; a patch only fixes, and
 changes no covered part.
 
+## [0.17.1] - 2026-12-31
+
+**0.17.1 changes no part that [the contract's page](https://github.com/nabbisen/mimlys/blob/main/docs/src/maintainers/contract.md) covers, and nothing a task does.** It corrects a reason, two messages, one help text and the packages, and its book is the one made true to the code ([RFC 021](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/021-the-documentation.md)): every page read against the program, in four parts, with one home per fact.
+
+### Fixed
+
+- `mimlys-exec` (handoff 021d; RFC 021 Amendment 2): **a missing `mimlys-worker` is named.** With `mimlys-worker` not beside `mimlys`, `status` showed every clause `unavailable: cannot spawn the worker: …` with the system's error. Each clause, and the log line of a failed spawn, now says `` `mimlys-worker` is not at `<path>`: put it beside `mimlys` (Install) ``. The tier, the tools offered and the observation (`sandbox_fault`, `unavailable`) are unchanged. The built-in file tools never ran in the worker.
+- `mimlys` (handoff 021b, item 8): **the messages that send you to set up a local model name the book's page "Your model"**, where the text is now, instead of "Configuration, A local model".
+- `mimlys` (handoff 021c): `mimlys model probe --help` said which classes carry how a probe ended wrongly. They are `incomplete` and `plans_only`.
+- All six crates (handoff 021c): **each package carries `LICENSE` and `NOTICE`.** `mimlys` has its README on crates.io, and the crates share one description, keywords and categories (`command-line-utilities` added).
+
 ## [0.17.0] - 2026-12-29
 
 **0.17.0 changes no part that [the contract's page](https://github.com/nabbisen/mimlys/blob/main/docs/src/maintainers/contract.md) covers: the contract is 0.16.0's, and 1.0.0, when it comes, follows with no change to it. A defect found before 1.0.0 is fixed in a patch of the latest release (0.17.x). What changes is under the contract: the dependencies, at their current major versions, one rule for a defect of mimlys's own that panics, and a task's pins on an MCP server's tools, which now hold when the task is resumed (a fix of every earlier release with external tools; see Fixed).**
@@ -805,6 +816,7 @@ content is recorded here under 0.7.0.
   `mimlys-model`, `mimlys-mcp`, `mimlys`) and the CI gate on Linux, Windows
   and macOS.
 
+[0.17.1]: https://github.com/nabbisen/mimlys/releases/tag/0.17.1
 [0.17.0]: https://github.com/nabbisen/mimlys/releases/tag/0.17.0
 [0.16.0]: https://github.com/nabbisen/mimlys/releases/tag/0.16.0
 [0.15.0]: https://github.com/nabbisen/mimlys/releases/tag/0.15.0

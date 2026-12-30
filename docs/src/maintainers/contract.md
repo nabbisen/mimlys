@@ -4,7 +4,7 @@ This page lists every part of mimlys that is a contract: what the part is, where
 It is the page that REQ-MAIN-001 and REQ-MAIN-002 and [external design §22](./external-design.md) name (RFC 019, decision 7).
 It lists the program's contract: the Rust items of the six crates are on it in one row, as not covered.
 
-**Frozen at 0.16.0.** 0.17.0 changes no part this page covers.
+**Frozen at 0.16.0.** Neither 0.17.0 nor 0.17.1 changes a part this page covers.
 A defect is fixed in a patch of the latest release; a fix that must change a covered part comes only in a minor release, and is announced in the changelog.
 
 A part is **covered** when a change to it that a user or a script can see is announced in the changelog and raises its version, as §22 says.

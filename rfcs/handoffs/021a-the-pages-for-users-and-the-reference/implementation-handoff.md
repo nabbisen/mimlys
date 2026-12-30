@@ -1,6 +1,6 @@
 # Handoff 021a: the pages for users and the reference
 
-**Status.** Open (2026-12-30). [RFC 021](../../accepted/021-the-documentation.md), decisions 1 to 6 and 10, and decision 11's `README.md`. It was handoff 020d (RFC 020 Amendment 3), never begun; the restructure is new. **Documentation only:** what the program does does not change.
+**Status:** done (#352, `9c9aa9a`, 2026-12-30). 0.17.1 is released with it. Opened 2026-12-30. [RFC 021](../../done/021-the-documentation.md), decisions 1 to 6 and 10, and decision 11's `README.md`. It was handoff 020d (RFC 020 Amendment 3), never begun; the restructure is new. **Documentation only:** what the program does does not change.
 **Input.**
 - The dev team's audit, `.git-exclude/review-requests/documentation-audit/` (its README and `findings/A.md` … `findings/E.md`). The ids `A-7`, `D-22` are that audit's.
 - The map of facts with more than one home, `.git-exclude/reviewed/documentation-restructure/duplicates.md`. Its ids are `dup A1` … `dup A11` (contradictions between pages) and `dup B1` … `dup B38` (duplicates).

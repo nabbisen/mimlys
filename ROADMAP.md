@@ -1,6 +1,6 @@
 # mimlys — Roadmap
 
-**Status:** the latest release is 0.17.0 (2026-12-29). No release is scoped.
+**Status:** the latest release is 0.17.1 (2026-12-31). No release is scoped.
 
 ## 1.0.0: not planned
 
@@ -37,6 +37,7 @@ Each version links to its GitHub release; the CHANGELOG says what each changed.
 
 | Version | Date | What it brought | RFC |
 |---|---|---|---|
+| [0.17.1](https://github.com/nabbisen/mimlys/releases/tag/0.17.1) | 2026-12-31 | A missing worker named; two messages and the packages corrected; the book made true to the code |
 | [0.17.0](https://github.com/nabbisen/mimlys/releases/tag/0.17.0) | 2026-12-29 | The dependencies at their current major versions; one rule for a panic of mimlys's own; a resumed task held to the tool definitions it pinned | 020 |
 | [0.16.0](https://github.com/nabbisen/mimlys/releases/tag/0.16.0) | 2026-12-26 | The contract written and frozen; one write per transition; every command with a tested example; a real model on CI on three platforms | 019 |
 | [0.15.0](https://github.com/nabbisen/mimlys/releases/tag/0.15.0) | 2026-12-14 | The first hour: true messages, `mimlys demo`, `mimlys init`, ready-made binaries, the published book | 018 |
