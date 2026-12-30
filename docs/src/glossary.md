@@ -60,7 +60,7 @@ The words mimlys uses for what it does, in the order a newcomer meets them. The 
 
 **sandbox.** Where code a task runs is kept: a WebAssembly sandbox with no network, inside a **worker** process that the operating system confines.
 
-**worker.** The program `mimlys-worker`, which runs a task's actions apart from `mimlys` itself. It must sit beside `mimlys`.
+**worker.** The program `mimlys-worker`, which runs `run_script`, `run_wasm` and host tools apart from `mimlys` itself. The built-in file tools do not run in it: they run in `mimlys`, through a handle that reaches only the task's copy of the project. It must sit beside `mimlys`; without it those three cannot run, and `status` says why.
 
 **confinement** and **tier.** Confinement is the limits the operating system puts on the worker and on host tools. The tier is what this machine can enforce: `core` (the sandbox only) or `full` (confined host tools too). `mimlys status` shows both.
 

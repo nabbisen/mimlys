@@ -1,6 +1,6 @@
 # Install
 
-mimlys is two programs that live side by side: `mimlys`, which you run, and `mimlys-worker`, which `mimlys` starts to run a task's actions. Install both in the same folder. Nothing else is installed: no service, no installer, no update by itself.
+mimlys is two programs that live side by side: `mimlys`, which you run, and `mimlys-worker`, which `mimlys` starts to run `run_script`, `run_wasm` and host tools. The built-in file tools run in `mimlys` itself, through a handle that reaches only the task's copy of the project. Install both in the same folder: without the worker those three cannot run, and `status` says why. Nothing else is installed: no service, no installer, no update by itself.
 
 There are two ways: a ready-made archive, or building it with `cargo`. Whichever you take, check what you got before you run it.
 
