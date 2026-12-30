@@ -186,7 +186,7 @@ fn configure_a_model(place: &ConfigPlace) -> String {
             "run `mimlys init --config FILE`: it writes a configuration for your model (this user has no configuration directory, so say where)".to_owned()
         }
         ConfigPlace::File(_) => format!(
-            "configure a model: put `[backends.default]` with `kind = \"openai_compatible\"`, `url` and `model` in {} (the book: Configuration, \"A local model\")",
+            "configure a model: put `[backends.default]` with `kind = \"openai_compatible\"`, `url` and `model` in {} (the book: Your model, \"A local model\")",
             where_to_write(place)
         ),
     }

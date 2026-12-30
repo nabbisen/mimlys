@@ -62,7 +62,7 @@ Nothing is broken. mimlys has no model to ask. Run `mimlys init` ([Getting start
 If a configuration file exists already, `init` never edits it, so the `next` line names the file and what to put in it:
 
 ```text
-next: configure a model: put `[backends.default]` with `kind = "openai_compatible"`, `url` and `model` in <path> (the book: Configuration, "A local model")
+next: configure a model: put `[backends.default]` with `kind = "openai_compatible"`, `url` and `model` in <path> (the book: Your model, "A local model")
 ```
 
 [Your model](./model.md) shows the section. Two other lines of `ready: no` are of the same kind: `` no backend named `default` is configured ``, and `the default backend cannot be used: <why>`, whose `next` says to fix `[backends.default]` as the backend line below it says.

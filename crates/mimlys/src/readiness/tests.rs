@@ -115,7 +115,7 @@ fn req_cli_010_each_reason_says_why_and_the_next_step() {
         assert_eq!(h.reason, Some(Reason::NoBackend));
         assert!(
             h.next.contains("/home/u/.config/mimlys/config.toml")
-                && h.next.contains("A local model")
+                && h.next.contains("Your model")
                 && h.next.contains("configure a model")
                 && !h.next.contains("mimlys init"),
             "{h:?}"

@@ -20,8 +20,8 @@ pub enum RejectionCode {
     UnknownTool,
     /// An argument is out of bounds or invalid.
     InvalidArgument,
-    /// Outside the workspace or the grants, an excluded path, an ungranted
-    /// destination, or an effect the profile does not allow.
+    /// Outside the workspace or the grants, an excluded path, or an ungranted
+    /// destination.
     Denied,
     /// The decision is not allowed in the current state.
     State,

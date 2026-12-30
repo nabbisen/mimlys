@@ -339,15 +339,14 @@ pub const INIT_NEXT_STATUS: &str =
 pub const INIT_NEXT_NOT_LOOKED: &str =
     "next: `mimlys status` looks at the engine and says whether a task can run";
 /// After a context warning: where it is explained.
-pub const INIT_CONTEXT_BOOK: &str =
-    "          the book's page \"A local model\" (Configuration) explains the context";
+pub const INIT_CONTEXT_BOOK: &str = "          the book's page \"Your model\" explains the context";
 /// The engine answered and lists no model.
 pub const INIT_LISTS_NONE: &str = "The engine answered and lists no model.";
 /// "None yet": what to fill in, after "wrote <path>".
 pub fn init_none_yet() -> Vec<String> {
     vec![
         "The engine's section is commented out. To fill it in, remove the # before [backends.default] and its keys (`kind`, `url`, `model`), then run `mimlys check`.".to_owned(),
-        "The book's page \"A local model\" (Configuration) tells how to start an engine and which model to name.".to_owned(),
+        "The book's page \"Your model\" tells how to start an engine and which model to name.".to_owned(),
         "next: edit the file, then run `mimlys status`".to_owned(),
     ]
 }
