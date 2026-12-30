@@ -1,5 +1,7 @@
 # M8 report: effort levels, the swap and the fitness probe
 
+**Record:** measured on 2026-11-25 on one machine: §§1 to 8 with `mimlys` 0.12.0 built from `main` at `32f4ae4`, and §9 (the shipped levels) with a later build, the head of the last pull request of the handoff that landed the levels, which became 0.13.0 (2026-11-26); §6 holds proposals, and the values shipped are in §9; it is a record and is not kept up to date; what holds today is written in [Configuration](../reference/configuration.md#effort-levels), [Your model](../model.md), [How a task runs](../how-a-task-runs.md) and [Limits and defaults](./limits-and-defaults.md).
+
 Milestone M8 (RFC 015 with its Amendment 1; handoff 015-0) names three
 things that its defaults wait for: the `quick` and `deep` envelopes (decision
 1, REQ-TASK-013), what a swap between a smaller and a larger model costs, and
@@ -244,7 +246,7 @@ fully dropped without `sudo`, so cold is a lower bound):
 | 7B resident, then 14B, cold | 5 290 (4 970-5 822) | 4 716 (4 596-4 881) | 3 931 (3 744-4 477) |
 | 14B resident, then 7B, cold | 3 447 (3 289-3 527) | 3 432 (3 198-3 566) | 2 967 (2 947-2 972) |
 
-So **a swap costs 2.4 to 3.4 seconds when the files are cached and 3.3 to 5.8
+So **a swap costs 2.4 to 3.4 seconds when the files are cached and 2.9 to 5.8
 when they are not, against 0.02 to 0.03 s when the model is resident**: a
 level that names the other model pays it once, at the task's first request.
 Through the product: `mimlys status` reads `resident yes` for the backend
@@ -330,8 +332,8 @@ Not registered by this report; the architect registers them.
 **`quick`.** Q1 completed 5 of 5 on Ollama and 6 of 8 on `llama-server`
 (S: 5 of 5 and 8 of 9), so it is **not shown to be as reliable as S, nor
 less**: its failures are runs that wandered past the budget, as S's own failure
-did (21 steps, `convergence`), and every completion of any 7B run took at most
-11 steps. The two values that the measurement does support are the steps and
+did (21 steps, `convergence`), and every completion of a 7B run on `llama-server` took at most
+11 steps (one of run B's on Ollama took 16: M4 report, §7). The two values that the measurement does support are the steps and
 the deadline: **`steps` = 12** (the least that holds the longest completion,
 11, and cuts runs at the point where none completed: the budget of 8 in Q2
 would have stopped completed runs, 1 of 5 completed), and **`deadline` = 10

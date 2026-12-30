@@ -1,5 +1,7 @@
 # M7b report: the operation theme's measurements
 
+**Record:** measured on 2026-11-19 on GitHub's three runners (CI run `44521312268`, with a pilot and a replication) and on a Linux machine, in the development of 0.12.0, after 0.11.0; its "proposed" defaults were adopted and the CPU share, the slots and the registry it calls "not built" shipped in 0.12.0 (2026-11-21), so "today" and "yet" below read as of the measurement; it is a record and is not kept up to date; what holds today is written in [Host tools: fixing a failing test](../reference/host-tools.md#the-cpu-share), [Running several tasks](../several-tasks.md), [Configuration](../reference/configuration.md) and [Limits and defaults](./limits-and-defaults.md).
+
 Milestone M7b (RFC 013, part two, with its Amendment 1; handoff 013d-0) names
 three numbers that its defaults wait for: how many executions of one user may
 run at once (LIM-X5), how much of the machine one host tool's tree may take
@@ -161,7 +163,7 @@ for four on L-ci), the cost of the same work sharing the cores.
   1.5 times the single run, and whose peak memory is within half the
   machine's) gives, on the three runners: **1** for a build and for `burn_n`,
   **2** for `burn_2`, `wasm` and `js`, and for the demonstration on M-ci in
-  run 2 (x1.23; x1.58 on the other macOS instance, and x1.59 on both Linux
+  run 2 (the main run of §2; run 3 is the replication of §7; x1.23; x1.58 on the other macOS instance, and x1.59 on both Linux
   ones, which is 1 by 0.09); `wasm` reached 3 on M-ci in run 2 (x1.50, at the
   line). Memory never decides. On L-32 the same rule gives 3 for the
   demonstration, 4 for `burn_2`, `wasm` and `js`, 2 for the build and 1 for
@@ -423,7 +425,7 @@ shapes above (they are in the review request).
 
 **The pilot**, run `44517226777` (one round of each phase; Linux an AMD EPYC
 7763 on kernel 7.0.0-1019, Windows build 26100.33828): the ratios agreed
-within 0.1 (for example `burn_n` x1.99, x2.96, x3.93 against x2.00, x2.95,
+within 0.3 (for example `burn_n` x1.99, x2.96, x3.93 against x2.00, x2.95,
 x3.92; the demonstration x1.68, x2.46, x3.17 against x1.59, x2.25, x2.92);
 the processor was slower (the single `burn_n` 4.66 s against 4.02 s, `wide`
 11.65 s against 10.23 s).

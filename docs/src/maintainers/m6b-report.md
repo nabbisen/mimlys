@@ -1,5 +1,7 @@
 # M6b report: the Windows backend
 
+**Record:** measured on GitHub's `windows-latest` runner on 2026-11-03, with notes to 2026-11-07, in the development of 0.7.0; row F of §1 and one bullet of §4 carry later changes (0.10, 0.11) where they say so; it is a record and is not kept up to date; what holds today is written in [Host tools: fixing a failing test](../reference/host-tools.md#windows), [What mimlys may do to your machine](../what-mimlys-may-do.md), [External design](./external-design.md) (§13) and [Limits and defaults](./limits-and-defaults.md).
+
 Milestone M6b (RFC 011 §3, §7; handoff 011b) was implemented on 2026-10-31
 on a Linux machine against the platform's documentation, type-checked for
 `x86_64-pc-windows-gnu`, and is gated by the Windows runner of CI
@@ -114,6 +116,8 @@ the seven clause tests included, passes on all three platforms.
   `revoke --all` for a file entry. The product's entry is unchanged; it is the
   measured basis of the replanning candidate "entries without propagation",
   which would make mimlys's own write independent of the directory's contents.
+  (Superseded, see §1, row F: the container's entry is on the worker's file and
+  the modules' files, not on their directories, as that row says.)
 - The epoch ticker owes ticks after a stretched sleep and delivers them at
   once (a 100 ms deadline ended at 76 ms on `macos-latest`); a deadline is
   armed past the owed ticks, so an execution never ends before its deadline.

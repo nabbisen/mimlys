@@ -1,8 +1,13 @@
 # M4 report: context size, compression, prefix reuse and the backend
 
+**Record:** measured from 2026-10-29 to 2026-12-20 (run A with a mock engine in CI; run B with a 7B model on llama.cpp and Ollama on 2026-11-10, in the development of 0.9.0; the choice of the model for the model job on 2026-12-20, on `main` at the release commit of 0.16.0, `41217b5`); it is a record and is not kept up to date; what holds today is written in [Your model](../model.md), [Configuration](../reference/configuration.md), [External design](./external-design.md) (§15, context assembly) and [Limits and defaults](./limits-and-defaults.md).
+
 Milestone M4 (RFCs 007 and 008) was accepted on 2026-10-29. This report
 records the measurements that the limits register's context values rest on
 (REQ-CTX-010), and the state of the demonstration of external design §23.
+The demonstration against a real model was met by run B on 2026-11-10 (§1,
+§7); §6 holds the attempts before it, and §8 the choice of the model that the
+model job runs (2026-12-20).
 
 ## 1. What was measured
 
@@ -64,7 +69,7 @@ that run exceeds 1 and the history segment changes in batches.
 
 | Limit | Register | Decision |
 |---|---|---|
-| LIM-C1 (context budget) | 32 000 characters | **fixed** by run B (§7); the reasoning kept below was run A's: With the stable prefix at about 5 700 characters and about 450 characters per step on this workload, 32 000 characters hold the prefix plus roughly fifty steps before any rule applies, which exceeds LIM-T1 (40 steps). At the mock's four characters per token this is about 8 000 tokens; a model with a 32k window could take `context_chars = 100000`. The final value waits for run B's `chars_per_prompt_token`. |
+| LIM-C1 (context budget) | 32 000 characters | **fixed** by run B (§7); the reasoning kept below was run A's: with the stable prefix at about 5 700 characters and about 450 characters per step on this workload, 32 000 characters hold the prefix plus roughly fifty steps before any rule applies, which exceeds LIM-T1 (40 steps). At the mock's four characters per token this is about 8 000 tokens; a model with a 32k window could take `context_chars = 100000`. Run A left the final value to run B's `chars_per_prompt_token`; run B fixed it at 32 000 (§7). |
 | LIM-C3 (recent steps in full) | 6 | **kept.** Six full steps cover a read, a run, an edit and a re-run with their observations; the batch size keeps the history segment stable across six steps at a time. |
 | LIM-C4 (summary size) | 300 characters | **kept.** Every summary of the test runs rendered within it with the first line present. |
 | LIM-M2 (completion bound) | 4 096 tokens | **kept.** Decisions are short; the bound exists for runaway output. |

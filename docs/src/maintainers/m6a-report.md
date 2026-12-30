@@ -1,5 +1,7 @@
 # M6a report: the Linux backend and host tools
 
+**Record:** measured on the reference machine (Linux kernel 7.3) on 2026-10-29 and 2026-10-31, in the development of 0.7.0, and again for 0.7.1 (2026-11-04) in §5; the "design review of 0.6" below is the review of a milestone that was never tagged as a release; cells that say "since 0.10" or "since 0.11" note a later change; it is a record and is not kept up to date; what holds today is written in [Host tools: fixing a failing test](../reference/host-tools.md), [What mimlys may do to your machine](../what-mimlys-may-do.md), [External design](./external-design.md) (§13) and [Limits and defaults](./limits-and-defaults.md).
+
 Milestone M6a (RFC 011, handoff 011a) was implemented on 2026-10-29 and
 amended by the design review of 0.6 on 2026-10-31 (handoff 011a §8). This
 report records what the Linux backend enforces on the reference machine and
@@ -58,8 +60,8 @@ Inside a declared host tool (the probe tool, `tests/m6a_host_tools.rs`):
 
 A Cargo workspace with a path dependency (`arith`) and a failing test in
 `src/lib.rs`; declarations `cargo_test` (`~/.cargo/bin/cargo test
---offline`, `workspace_write`, read paths `~/.cargo` and `~/.rustup`,
-`RUSTUP_HOME` and `RUSTUP_TOOLCHAIN` in the environment); the scripted
+--offline`, `workspace_write`, read paths `~/.cargo` and `~/.rustup` (superseded, see §5:
+the read paths are `~/.cargo/bin` and `~/.rustup`), `RUSTUP_HOME` and `RUSTUP_TOOLCHAIN` in the environment); the scripted
 model runs the test (fails), replaces the off-by-one, runs the test again
 (passes), completes; the completion check runs `cargo_test` once more.
 
@@ -69,14 +71,14 @@ model runs the test (fails), replaces the off-by-one, runs the test again
 | Actions | failed, succeeded, succeeded, succeeded (the check) |
 | Wall time of the task | 0.82 s on the reference machine (the toolchain warm) |
 | Where the build went | `tree/target` inside the workspace; skipped by snapshots and promotion |
-| What the toolchain could see | `~/.cargo`, `~/.rustup`, the system directories; not the home directory |
+| What the toolchain could see | `~/.cargo`, `~/.rustup` (superseded, see §5: `~/.cargo/bin`, `~/.rustup`), the system directories; not the home directory |
 
 ## 4. Limits
 
 LIM-H1 … LIM-H4 are kept as registered. LIM-O2 (2 s) was enough for every
 tree kill observed; the subreaper walk ended within one pass in the tests.
 
-## 5. Release 0.7.1 (2026-11-03): the clause table after the hardening
+## 5. Release 0.7.1 (2026-11-04): the clause table after the hardening
 
 Handoff 011d (RFC 011 Amendment 1). On the reference machine (kernel 7.3,
 Landlock ABI 4 or later, a session that delegates a cgroup but not the `memory` and

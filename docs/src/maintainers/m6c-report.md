@@ -1,5 +1,7 @@
 # M6c report: the macOS backend
 
+**Record:** measured on GitHub's `macos-latest` runner (Apple silicon, macOS 26.7.2, Xcode 26.6) on 2026-11-07 and 2026-11-08, for 0.8.0; the sweeper (§1, §6) is the design of 0.8.0 and was overtaken by 0.11.0 where it says so; it is a record and is not kept up to date; what holds today is written in [Host tools: fixing a failing test](../reference/host-tools.md#on-macos), [What mimlys may do to your machine](../what-mimlys-may-do.md), [External design](./external-design.md) (§13.3), [Threat register](./threat-register.md) and [Limits and defaults](./limits-and-defaults.md).
+
 Milestone M6c (RFC 011 §4 and Amendment 2, settled; handoff 011c) was
 implemented on 2026-11-07 and is gated by the macOS runner of CI
 (`macos-latest`, Apple silicon, macOS 26.7.2, Xcode 26.6), where the clause
@@ -30,7 +32,7 @@ otherwise all three read `unavailable: membership_unverified: …`. The kill
 loop and the watchdogs also refuse to act in a process that did not verify:
 outside the profile, "every pid I can inspect" is every process of the user.
 
-**The sweeper.** The runtime is outside the sandbox and cannot list its
+**The sweeper.** *(Superseded in part, see [External design](./external-design.md) §13.3 and [Threat register](./threat-register.md): since 0.11.0 the runtime, outside the sandbox, sweeps the worker's members itself whenever a worker ends and at the next start, so that "cannot list its members" below no longer holds; the sweeper stays as the first layer, for a runtime that dies before its worker. The text is 0.8.0's.)* The runtime is outside the sandbox and cannot list its
 members, so a worker that is killed or crashes would leave its tools alive
 (confined, but able to write the workspace after their execution ended); Linux
 kills the worker's cgroup and Windows closes its job in that case. Right after
@@ -227,7 +229,7 @@ outputs are in the review records).
   (external design §7.4), mapped to `resource_exhausted{processes}`; where the
   kernel refuses the extra process instead (Linux, Windows) the tool sees a
   failed `fork` and its own ending is reported.
-- **The sweeper's residual.** A tool can kill the sweeper (members of one
+- **The sweeper's residual.** *(Superseded, see [External design](./external-design.md) §13.3 and [Threat register](./threat-register.md): since 0.11.0 the runtime's own sweep from outside the sandbox ends the tool's processes when the worker dies, and the window left is a crash of the runtime itself, closed at the next start. The text is 0.8.0's.)* A tool can kill the sweeper (members of one
   sandbox may signal one another); the worker then no longer has a safety net
   and a worker that dies without an orderly end leaves the tool's processes
   alive, still confined. An orderly end (a cancel, a deadline, the end of a
