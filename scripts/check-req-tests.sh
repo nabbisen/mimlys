@@ -5,7 +5,7 @@
 # in its doc comment (`REQ-TASK-002`); the search covers the test files only
 # (`tests.rs` beside a module, and everything under a crate's `tests/`).
 #
-# The invariants line FAILS (docs/src/maintainers/repository-guards.md §3): an
+# The invariants line FAILS (docs/src/maintainers/repository-guards.md, check-req-tests.sh): an
 # invariant that no test names exits 1 (REQ-SEC-004; the `rules` job). The
 # requirements list is REPORT ONLY: it prints and exits 0; with `--strict` it
 # also fails when that list is not empty (the switch for the day it is). A

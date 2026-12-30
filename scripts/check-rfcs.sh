@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # RFC 000 invariants: Status matches the folder, numbers are unique, the index
 # lists every RFC, and links resolve; every handoff directory belongs to an RFC
-# of the same number and holds no lifecycle state of its own (repository-guards.md §2).
+# of the same number and holds no lifecycle state of its own (repository-guards.md, check-rfcs.sh).
 # Run from the repository root.
 set -euo pipefail
 fail=0

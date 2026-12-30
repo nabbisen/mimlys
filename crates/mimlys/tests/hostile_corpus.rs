@@ -1,7 +1,7 @@
 //! The hostile corpus of REQ-SEC-013, run on every change (REQ-TEST-017): one
 //! harness over one directory of case files, `tests/corpus/hostile/<kind>/*.json`
 //! (format and how to add a case: `tests/corpus/hostile/README.md`; the
-//! guard: `docs/src/maintainers/repository-guards.md` §3a).
+//! guard: `docs/src/maintainers/repository-guards.md`, The hostile corpus).
 //!
 //! Each case holds a hostile input and its expected outcome; this file runs
 //! it against the production function the `check` field names (the strict

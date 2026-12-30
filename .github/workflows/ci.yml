@@ -196,7 +196,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       # The Linux full tier is asserted (REQ-PLAT-003, handoff 002d item 11): a
       # Linux job fails when a skip's reason is the tier. The rule, and what it
-      # allows by name, is scripts/check-skip-tier.sh (repository-guards.md §1).
+      # allows by name, is scripts/check-skip-tier.sh (repository-guards.md, The Linux full tier).
       # The served run's skips are held to it too.
       - name: the Linux full tier holds (no skip on the tier)
         if: always() && runner.os == 'Linux'
@@ -215,7 +215,7 @@ jobs:
   # REQ-PLAT-002 (macOS x86_64): the Intel build and tests under Rosetta on the
   # arm runner. A job of its own, so a Rosetta problem never hides the native
   # macOS result. Rosetta runs Intel user code on Apple's kernel: it does not
-  # show an Intel Mac's kernel (repository-guards.md §1).
+  # show an Intel Mac's kernel (repository-guards.md, The rosetta job).
   rosetta:
     name: macOS x86_64 under Rosetta
     runs-on: macos-latest
@@ -377,7 +377,7 @@ jobs:
       - run: scripts/check-unsafe.sh
       - run: scripts/check-rfcs.sh
       - run: scripts/check-doc-refs.sh
-      # Report only (repository-guards.md §3): lists the requirements and
+      # Report only (repository-guards.md, check-req-tests.sh): lists the requirements and
       # invariants no test names; it fails the job only on a malformed map.
       - run: scripts/check-req-tests.sh
       # External design 22.6 (handoff 019f): every public item at the root of a

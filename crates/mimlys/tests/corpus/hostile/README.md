@@ -57,7 +57,7 @@ Hostile characters are written as JSON escapes (`​`, `‮`, `\u0000`, `󠁁`),
 1. Choose the kind directory and copy a case of the same check.
 2. Change the input and the expectation; write the expectation from what the product must do, not from what it does now. A case that was written from the output of the code it tests proves nothing.
 3. Run `cargo test -p mimlys --test hostile_corpus`. A failing case prints `<kind>/<file>.json: <what differed>`.
-4. To see that the case can fail, weaken the production check it targets and run it again (repository guards §3a lists how this was done for each kind).
+4. To see that the case can fail, weaken the production check it targets and run it again (repository guards, The hostile corpus lists how this was done for each kind).
 
 ## Not in the corpus
 
