@@ -1,0 +1,1 @@
+docs/src/cli.md|made by a release before 0.16|a message of the program, quoted as printed
