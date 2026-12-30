@@ -2,7 +2,7 @@
 
 **Status.** Accepted 2026-12-30, on the owner's requests: 2026-12-29, "refinement and housekeeping" of the documentation; 2026-12-30, "Audit the documentation carefully for refinement plus housekeeping. Restructuring partially or wholly is allowed." It takes over RFC 020 Amendment 3 (the decisions on the dev team's audit) and its handoff 020d, which became 021a before any work on it began. The architect's audit is `.git-exclude/reviewed/documentation-restructure/README.md`; the dev team's is `.git-exclude/review-requests/documentation-audit/README.md`.
 **Touches.** Every page of the book (`docs/src/`, five pages added), `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `ROADMAP.md`, `CHANGELOG.md`, `rfcs/README.md`; the tests and scripts that read a page, only in what they parse; one new check (decision 2, rule 11); the crates' packages (a README for `mimlys`, the license files in each); three code comments and one help text. **What the program does does not change.**
-**Release.** None decided. The book's root is the latest release's book, so the changes reach it with the next release, and `/dev/` shows them as each lands. Whether a 0.17.1 carries them sooner is asked when 021a to 021c have landed, with its cost.
+**Release.** None decided. The book's root is the latest release's book, so the changes reach it with the next release, and `/dev/` shows them as each lands. Whether a 0.17.1 carries them sooner is asked when 021a to 021c have landed, with its cost. **Amendment 1** (2026-12-30, at the review of 021a and 021c): one sentence of decision 10 corrected by the code; five points 021a found settled.
 
 ## Summary
 
@@ -126,7 +126,7 @@ What fixes their structure, and stays: **external design's section numbers are c
 
 ### 10. The decisions on the audit's findings (RFC 020 Amendment 3, item 7, unchanged)
 
-- **What writes to your project** (A-5, B-7). Two commands write to your project, `promote` and `rollback --promotion` (which puts back what a promotion replaced), and each asks first. A host tool writes only the paths a `host_write` grant names. "The only command" goes.
+- **What writes to your project** (A-5, B-7). Two commands write to your project, `promote` and `rollback --promotion` (which puts back what a promotion replaced), and each asks first. A host tool writes only its task's workspace and temporary directory (Amendment 1). "The only command" goes.
 - **Where the registry is** (A-6, B-16, C-13). One rule, stated in the storage page's table as a `run/` row, and linked from the other pages: `$XDG_RUNTIME_DIR/mimlys` on Linux when that variable is set; otherwise `run/` under the platform's default data directory. It is inside the data directory only when the default data directory is used.
 - **The model named in the first-contact pages** (A-4). The 7B stays the one measured on whole tasks, and the commands keep its file names. The pages add that CI runs this first hour on every change with Qwen3-4B-Instruct-2507 at Q6_K (3.3 GB).
 - **INV-14** (H2-17) reads: "Secrets never appear in prompts, observations or logs, nor in the environment of the worker or of a tool; an MCP server receives in its environment only the secrets its own `env_secrets` declares." This is what REQ-PRIV-003 and the code already do.
@@ -190,3 +190,19 @@ What `cargo publish` uploads is a redistribution, and crates.io is where a perso
 - **New content beyond what a fact needs to be true and found.** No new guide, tutorial or translation.
 - **The RFCs and handoffs as texts.** They are records of the work; only their folders, their index and two titles change (decision 9).
 - **The released entries of the CHANGELOG.**
+
+## Amendment 1 (2026-12-30, at the review of 021a and 021c)
+
+021a wrote the pages from the code and found six points where the code and a text of the design, or this RFC, differ (`.git-exclude/review-requests/021a-the-pages-for-users-and-the-reference/carried-to-021b.md`). The architect read the deciding lines.
+
+1. **Decision 10 was wrong about host tools.** It said a host tool writes only the paths a `host_write` grant names. In the code, `host_read` and `host_write` grants are reserved and refused (`config.rs:308`, `prompt.rs:186`), and a host tool writes only its task's workspace and temporary directory (external design §13.3). Decision 10 now says so; 021a's pages already did.
+2. **Rollback's coverage.** The requirement and external design §7.2 say that paths LIM-W4 and LIM-W5 exclude are neither snapshotted nor restored. 021a read the snapshot's walks as taking no exclusion (`snapshot.rs:513, 640, 747, 924`); the exclusions apply when a workspace is made and when it is promoted. If 021b's reading confirms it, the requirement and §7.2 say what the code does: the snapshots cover the whole workspace, so a write there is undone. The code does more than the text promised, not less, so the text changes (handoff 021b, item 6).
+3. **A wait for you does not expire.** `LIM_A1_EXPIRY_MS` is `None`; the halt reasons `approval_expired` and `question_expired` stay in the covered vocabulary, and the register says that this release gives no expiry. The pages already say so.
+4. **`promote_not_allowed`** is a covered `denied` reason that this release produces nowhere. It stays in the vocabulary (a removal would change a covered part); external design §6.4 says that no stage produces it. `rejection.rs:24`'s comment loses "an effect the profile does not allow" (no stage does that).
+5. **LIM-W3's range with a fixed value** is what decision 10's "Range" means for a row with no key: the bound within which a later release may move the default. No change.
+6. **Two messages name the book's old place** for a local model (`readiness.rs:93`, `messages/first_hour.rs:149`): they name "Your model" (handoff 021b, item 8). The old heading keeps a line and a link meanwhile, so the messages lead to the text.
+
+**Also decided at this review:**
+- The contract page's "a fix that must change a covered part is announced in the changelog" (021c) says that such a fix comes in a minor release, as the page's own kinds say. The architect's commit after the landing.
+- **Handoff 020e** (under RFC 020): a test of 0.17.0's panic rule that decides by the order of the daemon's threads (it failed once on 021c's CI) is made to decide by state. It is not part of this RFC, and it changes no page.
+

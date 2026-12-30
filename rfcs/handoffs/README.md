@@ -114,7 +114,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 |---|---|---|---|
 | 1 | [021a The pages for users and the reference (the book in four parts; the command line and the configuration reshaped; a page for your model; history and the words of the work out; one home per fact; every finding of the audit's slices A to E settled by the code)](./021a-the-pages-for-users-and-the-reference/implementation-handoff.md) | [RFC 021](../accepted/021-the-documentation.md) decisions 1 to 6 and 10 | none |
 | 2 | [021c The root files, the policy's words and the packages (ROADMAP in one screen; the CHANGELOG's links; CONTRIBUTING's rules of writing; the policy as it holds now, with no "from 1.0.0"; a README and the license files in the crates; three code comments and one help text)](./021c-the-root-files-and-the-packages/implementation-handoff.md) | RFC 021 decisions 2, 10 to 13 | none (beside 021a) |
-| 3 | 021b The design pages and the reports: written while 021a is reviewed | RFC 021 decisions 7, 8 and 10 | 021a, 021c |
+| 3 | [021b The design pages and the reports (semantic line breaks first, the rendered text unchanged; external design cut to its rules, its section numbers kept; requirements without milestones or history, with a feature index; architecture as the entry; Landing and releasing; the threat register's log on its own page; repository guards one section per job; the reports dated, with an index and Baseline and milestones; the check of rule 11)](./021b-the-design-pages-and-the-reports/implementation-handoff.md) | RFC 021 decisions 2, 7, 8 and 10, Amendment 1 | 021a, 021c |
 
 ## Release 0.17 (RFC 020)
 
@@ -128,6 +128,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 6 | [020b-4 After review: the ending's two lines written whole in the daemon's log (one write; a test without a race)](./020b-the-panic-rule-and-two-paths/implementation-handoff.md#after-review-020b-4-the-endings-two-lines-written-whole) | RFC 020 decision 2, Amendment 1 | 020b-3 |
 | 7 | [020c-2 A definition change that no boundary saw (`m5_pinning_breaks_visibly` failed once on the 0.17.0 candidate's CI): reproduce, find the cause, fix it; the release of 0.17.0 waits for it](./020c-2-a-definition-change-no-boundary-saw/implementation-handoff.md) | RFC 020 decision 4; REQ-MCP-002, THR-25 | 020b-4 |
 | 8 | [020c-3 The task's pins in every process (a task resumed in a new process was shown, and could call, a changed definition; a server gone before the first boundary; `tool.unpinned` once across processes); the release of 0.17.0 waits for it](./020c-3-the-tasks-pins-in-every-process/implementation-handoff.md) | RFC 020 decision 4; REQ-MCP-002, THR-25 | 020c-2 |
+| 9 | [020e The follower test without a race (test (e) of the panic rule decides by state, not by the order of the daemon's threads; both of the client's true outcomes covered)](./020e-the-follower-test-without-a-race/implementation-handoff.md) | [RFC 020](../done/020-current-dependencies-and-the-panic-rule.md) decision 2, Amendment 1 | none |
 
 ## Release 0.15
 
