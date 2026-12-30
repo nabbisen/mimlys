@@ -327,7 +327,35 @@ impl Worker {
         probe
     }
 
+    /// What to say when the worker's program is not a file (RFC 021 Amendment 2): that it is
+    /// missing, where it was looked for and what to do, in place of the operating system's
+    /// error, which says neither. `None` when it is there, and for a program named without a
+    /// directory (found on the search path, which is not looked at here). At most LIM-I5
+    /// characters: a long path is cut at its start.
+    fn missing_program(&self) -> Option<String> {
+        let program = &self.config.program;
+        if program.is_file() || program.parent().is_none_or(|d| d.as_os_str().is_empty()) {
+            return None;
+        }
+        let name = program.file_name()?.to_string_lossy().into_owned();
+        let tail = ": put it beside `mimlys` (Install)";
+        let head = format!("`{name}` is not at `");
+        let room = mimlys_core::limits::LIM_I5_MESSAGE_CHARS
+            .saturating_sub(head.chars().count() + "`".len() + tail.chars().count());
+        let path = program.to_string_lossy();
+        let shown = if path.chars().count() > room {
+            let kept: String = path.chars().rev().take(room.saturating_sub(1)).collect();
+            format!("…{}", kept.chars().rev().collect::<String>())
+        } else {
+            path.into_owned()
+        };
+        Some(format!("{head}{shown}`{tail}"))
+    }
+
     fn run_probe(&self) -> Result<Probe, String> {
+        if let Some(missing) = self.missing_program() {
+            return Err(missing);
+        }
         let spec = self.with_marker(self.config.spec.clone())?;
         let spec = spec
             .as_ref()
@@ -480,6 +508,9 @@ impl Worker {
     }
 
     fn spawn(&self, task: Option<&Execution>) -> Result<Live, String> {
+        if let Some(missing) = self.missing_program() {
+            return Err(missing);
+        }
         // The specification the worker confines itself with: narrowed to the task of
         // the execution that makes it, where workers are made per task.
         let spec = match task {

@@ -1,0 +1,5 @@
+[
+  {"decision": "act", "tool": "write_file", "arguments": {"path": "note.txt", "content": "written without the worker\n"}, "reason": "a built-in file tool runs in mimlys itself"},
+  {"decision": "act", "tool": "run_wasm", "arguments": {"module": "tools/hello.wasm", "mode": "read_only"}, "reason": "this one needs the worker"},
+  {"decision": "complete", "summary": "the file was written; the module could not run"}
+]
