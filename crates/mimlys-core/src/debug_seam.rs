@@ -23,7 +23,7 @@
 //! first transaction of that point (`store_lock:step_started`, the driver's first), and
 //! `store_lock_after_answer:<point>` panics at it **once the daemon has written the answer of a
 //! request that changed state** ([`answered`]): the thread that reaches the point waits for that
-//! (at most [`ANSWER_WAIT`]), so that a test that wants the client to be following when the daemon
+//! (at most [`ANSWER_WAIT_TICKS`]), so that a test that wants the client to be following when the daemon
 //! ends does not depend on which thread is faster. Counting transactions (`store_lock#3`) names
 //! the third whichever thread takes it, and the third is the driver's first or the request's
 //! answer, by chance.
@@ -50,10 +50,11 @@ pub fn answered() {
 #[cfg(debug_assertions)]
 static ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// How long [`panic_at_when_armed_after_answer`] waits for an answer at most: a test that never
-/// gets one ends by itself (and sees the other outcome, which it judges).
+/// How long [`panic_at_when_armed_after_answer`] waits for an answer at most, in ticks of a
+/// millisecond (about 30 s; a count, because this crate reads no clock of its own): a test that
+/// never gets one ends by itself (and sees the other outcome, which it judges).
 #[cfg(debug_assertions)]
-pub const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+pub const ANSWER_WAIT_TICKS: u32 = 30_000;
 
 /// [`panic_at_when_armed_kind`] for a place that panics only after an answer: the variable names
 /// `place_after_answer:kind`, and the thread that reaches it waits until [`answered`] was called.
@@ -64,10 +65,10 @@ pub fn panic_at_when_armed_after_answer(place: &str, kind: &str) {
     }
     let named = format!("{place}_after_answer:{kind}");
     if reached(&named) {
-        let until = std::time::Instant::now() + ANSWER_WAIT;
-        while !ANSWERED.load(std::sync::atomic::Ordering::SeqCst)
-            && std::time::Instant::now() < until
-        {
+        for _ in 0..ANSWER_WAIT_TICKS {
+            if ANSWERED.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("{PLACE_ENV}: a panic at {named}");
