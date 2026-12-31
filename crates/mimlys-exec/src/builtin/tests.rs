@@ -277,6 +277,82 @@ async fn req_tool_003_replace_in_file() {
     assert_eq!(o.payload["replaced"], 2);
 }
 
+/// What the model reads of a built-in tool's outcome (REQ-CTX-008; CLR-11): the observation's payload.
+fn read_by_the_model(outcome: &ExecutionOutcome, tool: &str) -> serde_json::Value {
+    use mimlys_core::clock::{Clock, FakeClock};
+    use mimlys_core::ids::{ActionId, ObservationId, ScriptedIds};
+    use mimlys_core::observation::{Observation, ObservationStatus, Verdict};
+    let ids = ScriptedIds::default();
+    Observation::from_outcome(
+        ObservationId::new(&ids),
+        ActionId::new(&ids),
+        tool,
+        outcome,
+        Verdict {
+            status: ObservationStatus::Succeeded,
+            cause: None,
+            rolled_back: false,
+        },
+        FakeClock::default().now(),
+        &Default::default(),
+    )
+    .payload
+}
+
+/// REQ-CTX-008 (RFC 022 decision 17): the text a model reads through `read_file` is the file's but
+/// for the tag characters, so `replace_in_file` given a line as the model read it finds that line
+/// in the file: the Persian word with its zero-width non-joiner and the Japanese name with its
+/// ideographic variation selector. A line that held a tag character is read without it and is not
+/// found as the model has it; a path that held one is listed without it and is not found either.
+#[tokio::test]
+async fn req_ctx_008_what_the_model_read_is_found_again_by_replace_in_file() {
+    let f = Fixture::new();
+    let persian = "می\u{200C}خواهم";
+    let japanese = "齋\u{E0100}藤";
+    let tagged = "plain\u{E0041}text";
+    fs::write(
+        f.root.path().join("notes.txt"),
+        format!("{persian}\n{japanese}\n{tagged}\n"),
+    )
+    .unwrap();
+    let read = f.call("read_file", json!({"path": "notes.txt"})).await;
+    let seen = read_by_the_model(&read, "read_file");
+    let content = seen["content"].as_str().unwrap().to_owned();
+    let lines: Vec<&str> = content.lines().collect();
+    assert_eq!(lines, [persian, japanese, "plaintext"], "{content:?}");
+    // The lines as read are found in the file, and replaced.
+    for (line, with) in [(persian, "persian"), (japanese, "japanese")] {
+        let o = f
+            .call(
+                "replace_in_file",
+                json!({"path": "notes.txt", "find": line, "replace": with}),
+            )
+            .await;
+        assert_eq!(o.payload["replaced"], 1, "{line:?}: {:?}", o.failure);
+    }
+    let text = fs::read_to_string(f.root.path().join("notes.txt")).unwrap();
+    assert!(text.starts_with("persian\njapanese\n"), "{text:?}");
+    // The line that held a tag character: the model's copy does not match the file.
+    let o = f
+        .call(
+            "replace_in_file",
+            json!({"path": "notes.txt", "find": "plaintext", "replace": "x"}),
+        )
+        .await;
+    assert_eq!(detail(&o), "no_match");
+    // A path that held a tag character is listed without it, and is not found by that name.
+    fs::write(f.root.path().join("tag\u{E0041}ged.txt"), "x").unwrap();
+    let listed = f.call("list_dir", json!({"path": "."})).await;
+    let seen = read_by_the_model(&listed, "list_dir");
+    let names = seen.to_string();
+    assert!(
+        names.contains("tagged.txt") && !names.contains('\u{E0041}'),
+        "{names}"
+    );
+    let o = f.call("read_file", json!({"path": "tagged.txt"})).await;
+    assert_eq!(detail(&o), "not_found");
+}
+
 /// REQ-TOOL-003 / ED §11: `list_dir` lists sorted entries to the requested depth; `search_files` finds lines.
 #[tokio::test]
 async fn req_tool_003_list_dir_and_search_files() {
