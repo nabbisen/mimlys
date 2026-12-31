@@ -167,11 +167,30 @@ impl Env {
         }))
     }
 
+    /// Whether no daemon runs, as `daemon status` says it **while a daemon may be ending**: a
+    /// look that meets the daemon as it closes fails `unavailable`, `component: "daemon"` (on
+    /// Windows a pipe has no file whose removal says that its daemon ended, so the look cannot
+    /// tell the closing from a refusal; `status` looks once, external design §19.5). That is "not
+    /// ended yet", and the wait looks again within its bound. Any other failure fails the test.
+    fn no_daemon_runs_yet_maybe_ending(&self) -> bool {
+        let (code, status) = self.json(&["daemon", "status"]);
+        if code != 0 {
+            let error = &status["error"];
+            assert!(
+                error["kind"] == "unavailable" && error["detail"]["component"] == "daemon",
+                "a look that fails while a daemon ends is `unavailable` of the daemon: {status}"
+            );
+            return false;
+        }
+        status["daemon"]["running"] == false
+    }
+
     /// Waits, within a bound, until no daemon runs (and, where there is a socket file, none is
-    /// left): a daemon that ended after a defect.
+    /// left): a daemon that ended after a defect. A look that meets it as it closes is looked at
+    /// again ([`Env::no_daemon_runs_yet_maybe_ending`]).
     fn wait_until_no_daemon(&self) {
         wait_for("the daemon to end", || {
-            self.daemon_pid().is_none() && self.sockets().is_empty()
+            self.no_daemon_runs_yet_maybe_ending() && self.sockets().is_empty()
         });
     }
 
@@ -550,8 +569,14 @@ fn a_panic_in_a_running_tasks_own_transaction_ends_the_follower_and_the_next_sta
 /// may have taken effect; `mimlys task list` shows whether it did); the task is `running` in the
 /// store and **the next start recovers it**.
 ///
-/// The test decides by state: the hold never ends (no `go-create_task` is made), so no answer can
-/// have been written when the daemon ends.
+/// **Both orders give this outcome, so the test does not choose one.** `create_task` hands the task
+/// to the driver inside the request, and only then does the seam write its marker (a write and a
+/// rename). The driver's first transaction panics and ends the daemon at once. If the driver is
+/// faster than the marker's write, which on Windows' file system it often is, the daemon ends with
+/// no marker; if it is slower, the daemon ends held, with one. In both the request was applied
+/// (the task is in the store) and no answer was ever written (held, or the process gone), so the
+/// client's outcome is the same. The test asserts only what holds on both: the error, the task in
+/// the store, and, if the marker is there, that the hold was never released.
 #[test]
 fn a_panic_in_a_running_tasks_own_transaction_before_the_answer_gives_an_answer_lost_error_and_the_next_start_recovers_it()
  {
@@ -575,11 +600,7 @@ fn a_panic_in_a_running_tasks_own_transaction_before_the_answer_gives_an_answer_
             && message.contains("mimlys daemon restart"),
         "the error says that the answer was lost and what to do: {message}"
     );
-    // The request was applied and held, and its answer was never released.
-    assert!(
-        hold.join("create_task").is_file(),
-        "the daemon held the answer of create_task"
-    );
+    // The answer was never released: if the daemon got as far as holding it, nothing let it go.
     assert!(!hold.join("go-create_task").exists());
 
     env.wait_until_no_daemon();
