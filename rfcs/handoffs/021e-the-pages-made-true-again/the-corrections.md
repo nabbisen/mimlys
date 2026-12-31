@@ -1829,7 +1829,7 @@ An item that says a part is "written elsewhere" touches a point that has its own
 2. The ceiling is one: the handoff, item 2.
 3. A tool server runs with your rights: the handoff, item 3; the measurement, 022d item 2.
 4. A written `secrets` or `materialize` list replaces the shipped one: 022b item 2 (the note and the configuration page).
-5. The approval card's notice of what it removed: 022a item 1. What the model reads from a file (REQ-CTX-008): waits for the owner (RFC 022, "Not in this RFC"); leave REQ-CTX-008 as it is.
+5. The approval card's notice of what it removed: 022a item 1. What the model reads from your project's files (REQ-CTX-008): 022b item 11.
 6. The dependency step's card and network: 022a item 2; its snapshot: 022d item 3.
 7. The resumption notice: 022b item 3.
 8. The model's time limit: 022b item 4.
@@ -1838,7 +1838,7 @@ An item that says a part is "written elsewhere" touches a point that has its own
 11. The JSON shapes of a pending approval and question, and the four commands without a row: the handoff, item 33.
 12. How a release is cut and published: the handoff, item 8.
 13. The workspace's limits at the boundary, a newer store's error kind, omitted links: 022b items 5 to 7. Windows profiles, a host tool's tree, clause F: 022c items 2 to 4.
-14. Whether an edited profile reaches running tasks (REQ-CAP-010): waits for the owner; leave REQ-CAP-010 as it is.
+14. An edited profile and a running task (REQ-CAP-010): 022b item 12.
 15. The sentences the code has outgrown (REQ-TASK-005's cancel, REQ-MDL-011 under a daemon, REQ-TOOL-006's cap, the failure reasons): the handoff, item 5.
 16. The threat reviews' 0.17 row and the contract's default: the handoff, items 6, 7 and 28.
 17. The new checks: [021f](../021f-the-checks-that-would-have-caught-it/implementation-handoff.md).

@@ -2,7 +2,7 @@
 
 **Status.** Accepted 2026-12-31, on the owner's word: "Accepted as recommended. However, verify carefully each of them matches the concept(s) and the goal(s) of the project. Also, verify carefully each of them matches my fundamental philosophy." and, on the plan, "Authorized." It follows the owner's audit of the whole documentation at 0.17.1 (2026-12-31), which found places where the program does less than an accepted decision says. [RFC 021](../done/021-the-documentation.md) Amendment 3 takes what that audit found in the pages; this RFC takes the program.
 **Touches.** `mimlys-core` (the approval card, the context, the policy's profile, the quota at the step boundary, the store's consistency check, a promotion's reversal), `mimlys-model` (the request's deadline), `mimlys` (`check`, `status`, the start, the demo's clean-up on Windows), `mimlys-exec` (the worker's end on Linux, the clause states on Linux); the pages each change describes.
-**Release.** 0.17.2, a patch, for every decision that changes no part the contract covers. A decision that would change one is held for 0.18 and says so. Handoffs 022a to 022d.
+**Release.** 0.17.2, a patch, for every decision that changes no part the contract covers. A decision that would change one is held for 0.18 and says so. Handoffs 022a to 022d. **Amendment 1** (2026-12-31, the owner's answers): what the model reads from your project's files, and a running task under an edited profile (022b items 11 and 12).
 
 ## Summary
 
@@ -141,8 +141,48 @@ Four questions have a right answer that depends on a cost not yet known. Each is
 
 ## Not in this RFC
 
-- **A change the owner has not decided.** The measurements of decision 16 come back as questions. Two more points wait for the owner's answer, and come as an amendment:
-  - what the model reads from a file in the workspace: REQ-CTX-008 removes every invisible character, which includes some that belong in ordinary text in several scripts;
-  - whether an edited profile reaches running tasks (REQ-CAP-010).
+- **A change the owner has not decided.** The measurements of decision 16 come back as questions.
 - **The pages that need no change of the program.** They are RFC 021 Amendment 3's.
 - **1.0.** No release is planned as 1.0; the owner decides when.
+
+## Amendment 1 (2026-12-31, the owner's answers)
+
+The two points this RFC left open were reviewed against the owner's philosophy (clean, safe, secure, robust, no user confusion) and decided: "Accepted as recommended."
+
+### 17. What the model reads from your project's files (REQ-CTX-008)
+
+What a built-in tool reads from the workspace (`read_file`, `list_dir`, `search_files`) reaches the model without any cleaning today. Results from a tool server and the streams of scripts and host tools are cleaned (`observation.rs`, `mimlys-mcp`).
+
+REQ-CTX-008 removes every control, zero-width, bidirectional, tag and other default-ignorable character from external text. Applied to your own files, that would damage ordinary text:
+- the zero-width joiner and non-joiner of Persian, Arabic and the Indic scripts;
+- the variation selectors of emoji;
+- the ideographic variation selectors (U+E0100 to U+E01EF) that Japanese uses for the variants of names;
+- the byte-order mark and the form feed.
+
+A model that writes such a file back would carry the loss into your project, and an exact `replace_in_file` would stop matching.
+
+**Decision:**
+- From your project's files, the model's copy loses **only the tag characters** (U+E0000 to U+E007F), with the notice CLR-11 asks for (`characters_removed`).
+- Tag characters are the one invisible channel that carries text to a model which a person cannot see. They have no place in ordinary text; their one standard use, three subdivision flags, becomes a plain flag.
+- Every other character reaches the model exactly as it is in the file. Nothing is changed for those characters, so no notice is given for them.
+- The other external text (a tool server's results, a script's or a host tool's streams, the reason and arguments on a card) keeps REQ-CTX-008's full rule.
+- REQ-CTX-008 gains one sentence for workspace content.
+
+Handoff 022b, item 11.
+
+### 18. A running task under an edited profile (REQ-CAP-010)
+
+An edited configuration takes effect when the runtime starts again: a daemon refuses a client whose configuration differs (`daemon/server.rs:408`; REQ-CFG-005). A running task then follows its profile as it is now (`loop_.rs:2774`). REQ-CAP-010 says "a changed policy applies to new tasks".
+
+**Considered:**
+- **Pinning the profile at creation** would stop a profile you tighten (an `approval_tools` entry added, `external` turned off) from reaching the task already running, when it matters most.
+- **Applying only what tightens** would run a task under a mix of two profiles that nobody wrote, and would need a judgement of "tighter" for every key.
+
+**Decision:**
+- A running task follows its profile as configured when it resumes, in both directions. A loosening reaches it only after you edited the file and started again, which is your own act.
+- A task records the policy hash it began under (`task.rs:375`). When a task resumes and the policy differs, `run`, `resume` and `status` say, in one line of text, that it now follows the configuration as it is, and under which profile.
+- REQ-CAP-010 says so. Its "a reduced ceiling applies to running tasks at their next step boundary by revoking the excess" stands.
+- Text output only, so no covered part changes.
+
+Handoff 022b, item 12.
+

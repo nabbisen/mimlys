@@ -1,6 +1,6 @@
 # Handoff 022b: the runtime held to its decisions
 
-**Status.** Open (2026-12-31). [RFC 022](../../accepted/022-the-program-held-to-its-decisions.md) decisions 3 to 11.
+**Status.** Open (2026-12-31). [RFC 022](../../accepted/022-the-program-held-to-its-decisions.md) decisions 3 to 11, and Amendment 1's decisions 17 and 18 (items 11 and 12, added 2026-12-31).
 **Base.** `main` at the commit that carries this handoff.
 **After 022a,** or beside it: they touch different files, except the CHANGELOG.
 
@@ -78,6 +78,36 @@ Each item is its own commit, with its test named by its requirement.
 10. **The pages and the record.**
     - Each item's page changes with it: the configuration page for 1 and 2; external design §15 for 3; the register for 4; §18 and §22 for 6; §21.3 for 8.
     - The CHANGELOG, under the next release's section, gets one line for each item: "Fixed" for 4 to 9, "Changed" for 1 (the key accepted and without effect, as it always was), "Added" for 2's note.
+
+## After the owner's answers (RFC 022 Amendment 1)
+
+11. **What the model reads from your project's files loses only the tag characters** (decision 17; REQ-CTX-008, CLR-11).
+    - Today a built-in tool's payload (`read_file`, `list_dir`, `search_files`) is redacted for secrets (`observation.rs:394-411`), and no character is removed. Results from a tool server are cleaned by `bound::clean` (`mimlys-mcp/src/tools.rs:418`), and the streams of scripts and host tools by `normalize_stream` (`observation.rs:436-452`), each with the full rule of `sanitize` (`observation.rs:485-530`).
+    - For a built-in tool's payload, remove the tag characters U+E0000 to U+E007F from every string, with one `characters_removed` notice giving the count. Use the notice the streams already give.
+    - Leave every other character as it is. Note that `sanitize`'s range U+E0000 to U+E0FFF also holds the ideographic variation selectors (U+E0100 to U+E01EF), which stay.
+    - It is one function beside `sanitize`, applied where the built-in payload is made into an observation, before the bound. Read where that is, and say.
+    - A path in `list_dir` or `search_files` that held tag characters reaches the model without them. A later call with it then finds nothing, which is refused as for any path that is not there. Say if you find otherwise.
+    - REQ-CTX-008 gains one sentence: text from the task's workspace loses only the tag characters, with the notice; every other character reaches the model as it is in the file. External design §8 (the observation) and `reference/decisions-and-tools.md` (what the model sees) say the same.
+    - **Tests:**
+      - a file holding a tag sequence, a Persian word with a zero-width non-joiner, a Japanese name with an ideographic variation selector (U+E0100), an emoji with U+FE0F, a byte-order mark, a form feed and a bidirectional control: `read_file` gives the model every character but the tags, and one notice with the tags' count;
+      - a file with none of them gives no notice;
+      - `replace_in_file` with the text the model read matches the Persian and Japanese lines.
+
+      Name REQ-CTX-008.
+12. **A running task under an edited profile** (decision 18; REQ-CAP-010).
+    - A task records the policy hash it began under (`crates/mimlys-core/src/task.rs:375`; set at `runtime/control.rs:553`). A running task follows its profile as it is now (`loop_.rs:2774`).
+    - When a task resumes and the policy's hash differs from the task's, `run`, `resume` and `status` print one line: for example, `task t-3 began under another configuration; it now follows the configuration as it is, under the profile "workspace"`.
+      - `run` and `resume` print it when the task starts again.
+      - `status` prints it for each task that is running, paused or halted under a changed policy.
+      - Read where the runtime's policy hash is known to each command.
+    - Text only: no `--json` field (it would be an addition to a covered document; say where it would go in 0.18).
+    - REQ-CAP-010's second sentence becomes: "A running task follows its profile as configured when it resumes, and a changed policy is said; a reduced ceiling applies to running tasks at their next step boundary by revoking the excess, audited." The configuration page says what an edit does to a task already running.
+    - **Tests:**
+      - a task created, the configuration edited (a tool added to `approval_tools`), the runtime started again: the task resumes under the edited profile (the tool now asks), and the line is printed;
+      - with no edit, no line.
+
+      Name REQ-CAP-010.
+    - CHANGELOG, under the next release: "Fixed" for 11, "Added" for 12's line.
 
 ## Checks
 
