@@ -72,6 +72,20 @@ impl Env {
         }
     }
 
+    /// Points the configuration at another script, written as `new` writes it (a path with
+    /// backslashes is escaped in the file, so the file's text cannot be searched for it).
+    fn use_script(&self, script_path: &std::path::Path) {
+        std::fs::write(
+            &self.config,
+            format!(
+                "config_version = 2\n[runtime]\ndata_dir = {:?}\n[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
+                self.data.path().join("data").to_string_lossy(),
+                script_path.to_string_lossy()
+            ),
+        )
+        .unwrap();
+    }
+
     fn run(&self, args: &[&str]) -> (i32, String, String) {
         let mut cmd = common::mimlys_in(&self.registry);
         cmd.arg("--config")
@@ -1188,10 +1202,8 @@ fn req_pers_006_a_store_written_with_every_kind_of_task_passes_the_check() {
     assert_eq!(code, 0, "{value}");
     opens(&env);
     // A completed write, promoted and reversed, and a rollback of the workspace by the user.
-    let edit = script("edit.json").to_string_lossy().into_owned();
-    let config = std::fs::read_to_string(&env.config).unwrap();
-    let failed = script("failed_write.json").to_string_lossy().into_owned();
-    std::fs::write(&env.config, config.replace(&failed, &edit)).unwrap();
+    let edit = script("edit.json");
+    env.use_script(&edit);
     let (code, value) = env.json(&["run", "edit", "--scope", scope_arg]);
     assert_eq!(code, 0, "{value}");
     let id = value["task"]["task_id"].as_str().unwrap().to_owned();
@@ -1214,8 +1226,7 @@ fn req_pers_006_a_store_written_with_every_kind_of_task_passes_the_check() {
     // A task that halts (the backend has nothing to say) and one that is cancelled.
     let empty = scope.path().join("empty.json");
     std::fs::write(&empty, "[]").unwrap();
-    let config = std::fs::read_to_string(&env.config).unwrap();
-    std::fs::write(&env.config, config.replace(&edit, &empty.to_string_lossy())).unwrap();
+    env.use_script(&empty);
     let (code, value) = env.json(&["run", "nothing", "--scope", scope_arg]);
     assert_eq!(code, 0, "{value}");
     assert_eq!(value["task"]["state"], "halted");
