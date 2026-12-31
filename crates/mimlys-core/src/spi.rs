@@ -766,6 +766,17 @@ pub struct WorkspaceInfo {
     pub symlinks_omitted: u64,
 }
 
+/// A limit of the workspace that its tree has reached (REQ-WS-008).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuotaLimit {
+    /// LIM-W1: the bytes of the tree are the limit or above it.
+    Bytes,
+    /// LIM-W2: the tree holds more files than the limit.
+    Files,
+    /// LIM-W3: a file of the tree is larger than the limit.
+    FileSize,
+}
+
 /// The reading half of the workspace interface (external design §14.6;
 /// REQ-PERS-013, RFC 013): what a read command needs to show a task's
 /// footprint and a promotion's plan. It changes nothing on disk. A read
@@ -812,6 +823,13 @@ pub trait WorkspaceProvider: WorkspaceRead {
 
     /// Bytes the workspace may still grow by, when tracked.
     fn remaining_bytes(&self, task_id: TaskId) -> Result<Option<u64>, WorkspaceError>;
+
+    /// The first of the workspace's limits that its tree has reached or passed, measured by one
+    /// walk of the tree, at a step boundary (REQ-WS-008: LIM-W1, LIM-W2 and LIM-W3 hold as the task
+    /// runs, and a breach halts it with `workspace_quota`). The default measures nothing.
+    fn quota_breach(&self, _task_id: TaskId) -> Result<Option<QuotaLimit>, WorkspaceError> {
+        Ok(None)
+    }
 
     /// The task has ended, or was deleted: whatever the provider counts for it in memory goes
     /// with it (the restarts of the worker and of the MCP servers, LIM-X3). A runtime that
@@ -1521,6 +1539,7 @@ pub mod fake {
     pub struct FakeWorkspaces {
         tools: Arc<dyn ToolProvider>,
         remaining: Mutex<Option<u64>>,
+        breach: Mutex<Option<QuotaLimit>>,
         snapshots: Mutex<Vec<SnapshotRecord>>,
         restores: Mutex<Vec<SnapshotId>>,
         fail_restores: Mutex<bool>,
@@ -1555,6 +1574,7 @@ pub mod fake {
             Self {
                 tools,
                 remaining: Mutex::new(None),
+                breach: Mutex::new(None),
                 snapshots: Mutex::new(Vec::new()),
                 restores: Mutex::new(Vec::new()),
                 fail_restores: Mutex::new(false),
@@ -1589,6 +1609,11 @@ pub mod fake {
         /// From now on every restore fails with a storage error.
         pub fn fail_restores(&self) {
             *self.fail_restores.lock().expect("fake lock") = true;
+        }
+
+        /// From now on the tree has reached (or passed) this limit at the step's boundary.
+        pub fn set_breach(&self, limit: Option<QuotaLimit>) {
+            *self.breach.lock().expect("fake lock") = limit;
         }
 
         /// Sets the remaining workspace bytes reported.
@@ -1710,6 +1735,14 @@ pub mod fake {
         fn remaining_bytes(&self, _task_id: TaskId) -> Result<Option<u64>, WorkspaceError> {
             self.readable(true)?;
             Ok(*self.remaining.lock().expect("fake lock"))
+        }
+
+        fn quota_breach(&self, _task_id: TaskId) -> Result<Option<QuotaLimit>, WorkspaceError> {
+            self.readable(true)?;
+            let set = *self.breach.lock().expect("fake lock");
+            Ok(set.or_else(|| {
+                (*self.remaining.lock().expect("fake lock") == Some(0)).then_some(QuotaLimit::Bytes)
+            }))
         }
 
         fn snapshot(

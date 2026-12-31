@@ -2715,11 +2715,13 @@ impl Runtime {
         // REQ-WS-008: the quota is measured at the boundary. A tree that cannot be read
         // halts the task naming the path; it does not leave the step open.
         if after.state == TaskState::Running {
-            match self.deps.workspaces.remaining_bytes(after.task_id) {
-                Ok(Some(0)) => {
+            // One walk measures the three limits (LIM-W1 to LIM-W3); a breach of any halts the
+            // task with the one reason.
+            match self.deps.workspaces.quota_breach(after.task_id) {
+                Ok(Some(_)) => {
                     after = after.transition(TaskInput::Halt(HaltReason::WorkspaceQuota), now)?;
                 }
-                Ok(_) => {}
+                Ok(None) => {}
                 Err(
                     error @ (crate::spi::WorkspaceError::Unreadable { .. }
                     | crate::spi::WorkspaceError::ReadFailed { .. }),

@@ -529,6 +529,64 @@ mod snapshots {
         }
     }
 
+    /// REQ-WS-008 (RFC 022 decision 7): one walk of the tree at the step's boundary checks LIM-W1,
+    /// LIM-W2 and LIM-W3 alike: a tree within all three has no breach, and one past any of them
+    /// names it.
+    #[test]
+    fn req_ws_008_the_boundary_checks_the_bytes_the_files_and_the_size_of_a_file() {
+        use mimlys_core::spi::QuotaLimit;
+        let breach = |max_bytes: u64, max_files: u64, edit: &dyn Fn(&Path)| {
+            let data = tempfile::tempdir().unwrap();
+            let scope = scope();
+            let ids = ScriptedIds::default();
+            let task = TaskId::new(&ids);
+            let p =
+                LocalWorkspaces::new(data.path().to_path_buf(), patterns(), max_bytes, max_files)
+                    .unwrap();
+            p.materialize(
+                task,
+                &ScopeSpec {
+                    root: scope.path().to_string_lossy().into_owned(),
+                    include: vec![],
+                },
+            )
+            .unwrap();
+            edit(&p.tree_path(task));
+            p.quota_breach(task).unwrap()
+        };
+        let nothing: &dyn Fn(&Path) = &|_| {};
+        // The scope holds two files that are kept (the rest is left out).
+        assert_eq!(breach(1_000_000_000, 100, nothing), None);
+        // LIM-W2: one more file than the limit.
+        assert_eq!(
+            breach(1_000_000_000, 2, &|tree| std::fs::write(
+                tree.join("third.txt"),
+                "x"
+            )
+            .unwrap()),
+            Some(QuotaLimit::Files)
+        );
+        // LIM-W1: the bytes reach the limit.
+        assert_eq!(
+            breach(1_000, 100, &|tree| std::fs::write(
+                tree.join("big.bin"),
+                vec![0u8; 2_000]
+            )
+            .unwrap()),
+            Some(QuotaLimit::Bytes)
+        );
+        // LIM-W3: one file larger than the limit, the bytes and the count within theirs.
+        let over = mimlys_core::limits::LIM_W3_FILE_BYTES + 1;
+        assert_eq!(
+            breach(1_000_000_000, 100, &|tree| std::fs::write(
+                tree.join("huge.bin"),
+                vec![0u8; over]
+            )
+            .unwrap()),
+            Some(QuotaLimit::FileSize)
+        );
+    }
+
     /// REQ-WS-004 / REQ-WS-006 / REQ-TEST-009: snapshot, change, restore: the
     /// tree's hashes equal the manifest's; extras are deleted; a second
     /// snapshot of an unchanged tree reuses the first.

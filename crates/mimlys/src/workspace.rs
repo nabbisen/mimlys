@@ -186,6 +186,17 @@ struct Measured {
     files: u64,
 }
 
+/// What the walk of a task's tree found at a step boundary (REQ-WS-008).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct TreeMeasure {
+    /// The bytes of the regular files.
+    bytes: u64,
+    /// Their number.
+    files: u64,
+    /// The size of the largest.
+    largest: u64,
+}
+
 impl LocalWorkspaces {
     /// Test only: how many tasks have a provider of tools held, and how many ended tasks are
     /// remembered.
@@ -399,14 +410,22 @@ impl LocalWorkspaces {
 
     /// The bytes of the regular files of the tree, by the one walk (REQ-WS-008).
     fn tree_size(dir: &Dir) -> Result<u64, WorkspaceError> {
-        let mut total = 0;
+        Ok(Self::tree_measure(dir)?.bytes)
+    }
+
+    /// What the tree holds, by the one walk: the bytes of its regular files, their number, and the
+    /// size of the largest (LIM-W1, LIM-W2 and LIM-W3 at a step boundary, REQ-WS-008).
+    fn tree_measure(dir: &Dir) -> Result<TreeMeasure, WorkspaceError> {
+        let mut measure = TreeMeasure::default();
         walk(dir, "", None, |entry| {
             if let Node::File { len, .. } = entry.node {
-                total += len;
+                measure.bytes += len;
+                measure.files += 1;
+                measure.largest = measure.largest.max(len);
             }
             Ok(Flow::Descend)
         })?;
-        Ok(total)
+        Ok(measure)
     }
 }
 
@@ -735,6 +754,25 @@ impl WorkspaceProvider for LocalWorkspaces {
                 fetch.forget_task(task_id);
             }
         }
+    }
+
+    fn quota_breach(
+        &self,
+        task_id: TaskId,
+    ) -> Result<Option<mimlys_core::spi::QuotaLimit>, WorkspaceError> {
+        use mimlys_core::spi::QuotaLimit;
+        let dir = Dir::open_ambient_dir(self.tree_path(task_id), ambient_authority())
+            .map_err(|_| WorkspaceError::Missing)?;
+        let measure = Self::tree_measure(&dir)?;
+        Ok(if measure.bytes >= self.max_bytes {
+            Some(QuotaLimit::Bytes)
+        } else if measure.files > self.max_files {
+            Some(QuotaLimit::Files)
+        } else if measure.largest > mimlys_core::limits::LIM_W3_FILE_BYTES as u64 {
+            Some(QuotaLimit::FileSize)
+        } else {
+            None
+        })
     }
 
     fn remaining_bytes(&self, task_id: TaskId) -> Result<Option<u64>, WorkspaceError> {

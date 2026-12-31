@@ -40,6 +40,7 @@ mod newer_records;
 mod no_base;
 mod plan_first;
 mod profile_gone;
+mod quota_boundary;
 mod refused_creation;
 mod rejection_feedback;
 mod request_ids;
