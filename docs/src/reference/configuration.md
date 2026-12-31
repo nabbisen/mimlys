@@ -78,7 +78,6 @@ executions_per_action = 2       # 1–5
 approval_tools = []             # tools that always need approval in this profile; `run_host_tool` covers every host tool
 on_reject = "continue"          # continue | halt; what the approval card's [r]eject does (the card says which); [h]alt always halts
 on_cancel = "rollback"          # rollback | keep: what happens to a running write action when the task is cancelled
-promote = false                 # the `project` profile sets true: `promote` is available
 external = false                # may the task communicate outside the host (a remote backend); false in every shipped profile
 # effort_max = "standard"       # the highest effort level this profile allows, at most the ceiling's
 
@@ -220,7 +219,7 @@ lowercase letters, digits, `_` and `-`, at most 32 characters, starting with a l
 | `locality` | `"local"` or `"remote"` | `"local"` | Whether the model runs on this machine; checked against the URL (see [Where a backend is](#where-a-backend-is-locality)). `remote` needs `policy.remote_backend_allowed = true`. | |
 | `decision_transport` | `"auto"`, `"tool_calls"` or `"envelope"` | `"auto"` | How the model's decision reaches mimlys (see [The decision transport](../model.md#the-decision-transport)). `fake` refuses `tool_calls`. | |
 | `structured_output` | `"auto"`, `"schema"` or `"none"` | `"auto"` | For the `envelope` transport only: ask for the decision schema, for plain JSON mode, or for nothing. `auto` is settled at the probe, and `status` shows it. | |
-| `timeout_ms` | integer, milliseconds | 600000 | The deadline of one model request. | 10 000 – 3 600 000, [LIM-M1][limits] |
+| `timeout_ms` | integer, milliseconds | 600000 | The deadline of one model request, whatever the value up to the range's top; a request never outlasts the time the task has left. | 10 000 – 3 600 000, [LIM-M1][limits] |
 | `max_in_flight` | integer | 1 | Model requests of yours in flight to this URL at once across all runtimes. More only for an engine that serves requests in parallel (`llama-server` with several slots). | 1–16, [LIM-O12][limits] |
 | `max_tokens` | integer | 4096 | The most tokens the model may write in one answer. | 256 – 65 536, [LIM-M2][limits] |
 | `context_chars` | integer, characters | 32000 | The characters of context sent in a request. `mimlys metrics` shows characters per prompt token, so you can set it from the model's window. | 4 000 – 1 000 000, [LIM-C1][limits] |
@@ -453,6 +452,23 @@ If you take that profile out of the file, a task that waits at its card or for i
   its next step, with a line that names the profile, and nothing is sent. Its `halt_detail` is
   `{"rule": "profile_not_in_policy", "profile": "scribe"}`. `resume` it once the profile is back.
 
+## A task under a profile that you edited
+
+A task is made under a profile by its name, and the profile is read from the file at each step. If you edit the
+profile, or the ceiling, while a task is paused, halted or waiting, the task follows the file as it is when it
+starts again: a tool you added to `approval_tools` asks from its next call, and a tool you took out is no longer
+offered. A ceiling you lowered applies at the next step, and takes away what is above it, in the audit.
+
+mimlys says so. A task records the policy it was made under, and when it starts again under another one,
+`task resume`, `status` and the start that sets a recovered task running print one line, in the text and not in the
+JSON:
+
+```text
+task t-3 began under another configuration; it now follows the configuration as it is, under the profile "workspace"
+```
+
+A task that began under the policy you have now, or a configuration you did not edit, gets no line.
+
 ## A redirect is never followed
 
 A backend that answers a request with a redirect (`301`, `302`, `303`, `307` or `308`) is treated as a backend
@@ -521,6 +537,11 @@ so `mimlys grant` refuses them and the two roots are refused when non-empty, eac
 of promotion. A pattern ending in `/` is a directory and everything below it, at any depth; `*.ext` and plain
 names match at any depth. A pattern that does not compile is refused.
 
+A list that you write **replaces** the shipped list for that key; it does not add to it. `mimlys check` and the
+text of `mimlys status` name each shipped pattern that your list leaves out, so that a pattern dropped by
+accident is seen. A key you do not write keeps its shipped list, and no command says anything. The note is text only:
+the JSON of `check` and `status` carries no field for it.
+
 | Key | Type | Default | What it means | Range |
 |---|---|---|---|---|
 | `materialize` | list of patterns | `.git/`, `.hg/`, `.svn/`, `target/`, `node_modules/` | Left out of the workspace copy ([LIM-W4][limits]). | |
@@ -563,7 +584,7 @@ section has the keys below; a new profile has the default shown for each key it 
 | `approval_tools` | list of strings | `[]` | Tools that always need approval in this profile. `run_host_tool` covers every host tool. | within the ceiling's `tools` |
 | `on_reject` | `"continue"` or `"halt"` | `"continue"` | What the approval card's `[r]eject` does (the card says which). `[h]alt` always halts. | |
 | `on_cancel` | `"rollback"` or `"keep"` | `"rollback"` | What happens to a running write action when the task is cancelled: restore the snapshot taken before it, or keep the partial state and say so. | |
-| `promote` | bool | `false` | Whether `promote` is available. `true` in `project`. | |
+| `promote` | bool | | Retired: it has no effect, and `check` says so when it is set. `promote` is your command under every profile: it is always shown and always asked, and no profile decides whether you may use it. | |
 | `external` | bool | `false` | Whether the task may communicate outside the host: it is what lets a task use a remote backend. | |
 | `effort_max` | `"quick"`, `"standard"` or `"deep"` | the ceiling's | The highest effort level this profile allows. | at most the ceiling's |
 

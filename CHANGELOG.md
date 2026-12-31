@@ -13,6 +13,27 @@ fields) comes only in a minor release, and is announced here under "Changed";
 an addition comes in a minor release, under "Added"; a patch only fixes, and
 changes no covered part.
 
+## [Unreleased]
+
+### Changed
+
+- `mimlys` (handoff 022b, item 1; RFC 022 decision 3): **the profile key `promote` is retired.** It never decided anything: `promote` is your own command under every profile, always shown and always asked. A configuration that sets it still loads, and `mimlys check` says in one line that it has no effect. A task's recorded configuration hash does not change for it.
+
+### Added
+
+- `mimlys` (handoff 022b, item 2; RFC 022 decision 4): **a list you write for `[policy.exclusions] secrets` or `materialize` replaces the shipped list, and `check` and `status` now say which shipped patterns it leaves out.** The note is text only; the JSON of both is as it was.
+- `mimlys-core` (handoff 022b, item 3; REQ-TASK-005): **a resumed task's model is told.** When a task starts again after a pause, a halt, a restart or a rollback of its workspace that you made, the next request holds one runtime segment, `feedback kind="resumed"`, that says so in plain sentences, once. A task that was never stopped has none. It is a context segment, which the contract does not cover.
+- `mimlys` (handoff 022b, item 12; REQ-CAP-010): **a task that began under another configuration says so when it starts again.** `task resume`, `status` and a start that sets a recovered task running print one line (text only): `task t-3 began under another configuration; it now follows the configuration as it is, under the profile "workspace"`.
+
+### Fixed
+
+- `mimlys-model` (handoff 022b, item 4; RFC 022 decision 6): **a model request's time limit is honoured to its range.** A `timeout_ms` above 600000 (up to 3600000) was cut to 600000 by the runtime; the request now takes the backend's `timeout_ms`, bounded by the time the task has left.
+- `mimlys` (handoff 022b, item 5; REQ-WS-008): **the file count (LIM-W2) and the size of one file (LIM-W3) are checked at the step's boundary** as the bytes (LIM-W1) are, in one walk of the tree, with the same halt, `workspace_quota`.
+- `mimlys` (handoff 022b, item 6; REQ-PERS-002): **a store that a newer release wrote is `unavailable`, not `internal`.** The message says that a newer release wrote it and that it is read with that release or a later one.
+- `mimlys-persist` (handoff 022b, item 8; REQ-PERS-006): **the store's consistency check keeps the rows of 0.17.0's specification:** every execution belongs to an action that was authorized, and every rollback names a recorded snapshot.
+- `mimlys` (handoff 022b, item 9; REQ-WS-005): **the reversal of a promotion follows the chain of links,** as a restore and a promotion do: a link of the backup whose chain leaves the project is refused and named.
+- `mimlys-core` (handoff 022b, item 11; REQ-CTX-008): **what the model reads from your project's files loses only the tag characters.** `read_file`, `list_dir` and `search_files` removed no character before; they now remove the tag characters (U+E0000 to U+E007F) with one `characters_removed` notice, and every other character, the joiners and variation selectors of Persian, Indic scripts, emoji and Japanese names included, reaches the model as it is in the file.
+
 ## [0.17.1] - 2026-12-31
 
 **0.17.1 changes no part that [the contract's page](https://github.com/nabbisen/mimlys/blob/main/docs/src/maintainers/contract.md) covers, and nothing a task does.** It corrects a reason, two messages, one help text and the packages, and its book is the one made true to the code ([RFC 021](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/021-the-documentation.md)): every page read against the program, in four parts, with one home per fact.

@@ -256,6 +256,12 @@ removed from external text with a `characters_removed` notice. Symbols that are
 drawn stay, even those whose name sounds blank (the braille blank, the object
 replacement character).
 
+What a tool reads from your project's files is treated differently: the files are yours, and
+Persian, Arabic, Indic and Japanese text, and emoji, need the joiners and variation selectors.
+`read_file`, `list_dir` and `search_files` give the model every character of the file as it is, and
+remove only the tag characters (U+E0000 to U+E007F), with one `characters_removed` notice that
+counts them. The ideographic variation selectors (U+E0100 to U+E01EF) stay.
+
 ## Observations
 
 An observation is the runtime's envelope around a tool's result. The model

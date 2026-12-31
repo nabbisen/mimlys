@@ -163,7 +163,7 @@ Budgets a user may set per task are bounded by the administrator's ceiling, whic
 
 | ID | Parameter | Default | Range | Basis |
 |---|---|---:|---|---|
-| LIM-M1 | Deadline of one model request | 600000 ms | 10000 – 3600000 | Local inference runs at 3 to 8 tokens a second |
+| LIM-M1 | Deadline of one model request: the default of a backend's `timeout_ms`, which may be set up to the range's top; the task's remaining time bounds a request whatever the key says | 600000 ms | 10000 – 3600000 | Local inference runs at 3 to 8 tokens a second |
 | LIM-M2 | Maximum completion tokens | 4096 | 256 – 65536 | Decisions are short; the bound exists for runaway output, and leaves room for a decision plus a written file ([the M4 report](./m4-report.md)) |
 | LIM-M3 | Transport retries of a model request | 2 | 0–5, no key | Identical request; never a different one |
 | LIM-M4 | Backend health probe timeout | 5000 ms | fixed | The probe is a model listing and up to two one-token completions ([the M4 report](./m4-report.md)); with several backends, one bound for all of them, probed at once |

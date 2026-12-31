@@ -485,6 +485,11 @@ Every code carries at most the keys named here.
 
 Only the workspace and the granted host paths can enter an observation; the goal and the user's answers are the user's own text (REQ-PRIV-001).
 
+What a built-in tool (`read_file`, `list_dir`, `search_files`) reads from the workspace is the user's project: its `payload` loses only the tag characters (U+E0000 to U+E007F), from every string, and says so in one `characters_removed{count}` (REQ-CTX-008, CLR-11).
+Every other character reaches the model as it is in the file: the joiners and variation selectors that Persian, Indic scripts, emoji and Japanese names need, a byte-order mark, a form feed, a direction control.
+The removal is made where the outcome becomes an observation (`Observation::from_outcome_with_streams`), before the redaction and the bound; the streams of scripts and host tools and the results of tool servers keep the whole rule of `sanitize`.
+A path in `list_dir` or `search_files` that held a tag character reaches the model without it; a later call with that path finds no such path, and is refused as for any path that is not there.
+
 ---
 
 ## 9. Capabilities and policy
@@ -971,7 +976,7 @@ LIM-W4 paths and LIM-W5 patterns are never promoted: a path of that kind that th
 
 ### 14.6 Quotas and lifecycle (REQ-WS-008, REQ-WS-009)
 
-LIM-W1 (read from the latest snapshot at the step boundary), LIM-W2, LIM-W3.
+LIM-W1, LIM-W2 and LIM-W3 are checked at the step boundary by one walk of the task's tree: the bytes reach LIM-W1, the files exceed LIM-W2, or a file exceeds LIM-W3. A breach of any of the three halts the task `workspace_quota` (the same halt, which has no `halt_detail`: that is for `policy` and the backend); a tree that cannot be read halts it `workspace_unreadable`, naming the path.
 `allocated → active → archived → deleted`: `archived` is the task's terminal state (nothing removed);
 `deleted` is the user's `task delete`, valid for a terminal task only, which removes the workspace, the snapshots, the objects no remaining manifest references (reference counts in the same transactions as the rows), the blobs and the promotion backups, after showing what will go;
 the audit stays unless `--audit`.
@@ -1003,8 +1008,15 @@ A directory not removed completely ends the command with exit 1.
 | 5 | Plan (current version; for a plan-first task, the approved one, with the user's approval note as `<<user kind="approval_note">>` after it) | model; user | on `plan`; at an approval |
 | 6 | Compressed history (steps older than LIM-C3, as `feedback kind="history"` with `summarized` and `dropped` counts) | runtime | when a step is compressed or dropped |
 | 7 | Recent steps in full (decisions, observations, rejections, answers) | mixed, each labelled | every step |
-| 8 | Latest observation or feedback | tool or runtime | every step |
+| 8 | Latest observation or feedback; after a resumption, `feedback kind="resumed"` (below) | tool or runtime | every step |
 | 9 | Decision request and schema reminder | runtime | never |
+
+**A resumed task's notice (REQ-TASK-005; RFC 022 decision 5).**
+A runtime notice never goes inside an observation: an observation is the envelope of one tool's result (§8), and what happened to the task is not a result.
+It is segment 8's own message, `<<feedback kind="resumed">>`, a JSON array of the runtime's sentences, placed with the other feedback before the decision request, and it adds no word to a covered vocabulary: the context's segments are not covered, and the decision schema, the actions, the observations and the events are as they were.
+It says what happened since the model last acted, from the task's own events after its last finished step: the task was paused and resumed; halted (`reason: …`) and resumed; the runtime stopped while it ran and recovered it, with what became of the action in flight (none, rolled back, an unknown outcome); the workspace was rolled back by the user to a snapshot (named by its id).
+It is given in the one context after the resumption and not again; a task never stopped, or whose model has not yet acted, has none.
+The fixed instructions of segment 1 do not mention it, so that no task's first segment changes by a byte.
 
 **A plan-first task's instructions (REQ-TASK-015).**
 Segment 1 of a task created with `--plan-first` ends with one sentence more, for the life of the task (the gate's end included, so that the prefix stays byte-stable): *"This task is plan first: decide `plan` before you act or complete;
@@ -1241,7 +1253,7 @@ The one residual error is a line written during one call and read only during th
 | `state` | the verb is not valid in the current state | `state`, `pending`, `approval_id`, `plan_version` (a decision that names what is not pending, §10.4) |
 | `denied` | a refusal that mimlys makes on purpose, for safety: a grant or budget beyond the ceiling, a place or a peer it will not trust, a daemon's refusal of a request | `reason`, `path` |
 | `conflict` | overlapping project scope; promotion conflicts; the store held by another process | `paths`, `holder_pid`, `with` |
-| `unavailable` | a component that cannot be used: the model backend, the tools' provider, a directory's permissions, a download, a daemon | `component`, `reason`, `url`, `last_status` |
+| `unavailable` | a component that cannot be used: the model backend, the tools' provider, a directory's permissions, a download, a daemon; a store that a newer release wrote | `component`, `reason`, `url`, `last_status` |
 | `interrupted` | a stop signal ended the command before its work was done (§19.2) | `request` (only when a request was left in flight) |
 | `internal` | a defect of mimlys, or a failure of this machine that mimlys did not expect (a write that failed, a resource the system refused) | none; a promotion that failed while applying carries `paths` and `kept` |
 
@@ -1451,7 +1463,7 @@ A model request takes the gate of its backend's URL for the user before it is se
 - **The wait** is the metric `engine_wait_ms` and a log line.
 - **It ends at the first stop request, at once,** since nothing has been sent; a request in flight is interrupted at the grace.
   The task's deadline ends it too, and the task halts `budget_deadline`, as for the slot: never `backend_unavailable`, since the engine never received the request.
-- **The request's own deadline (LIM-M1) starts when the request is sent,** not when it starts waiting.
+- **The request's own deadline starts when the request is sent,** not when it starts waiting. It is the backend's `timeout_ms` (LIM-M1 when the key is not set, up to the top of its range), bounded by the time the task has left: the runtime sets no cap of its own, and each adapter takes the lesser of the two.
   The probe in `status` takes no gate.
 
 **Fail-open, visible.**
@@ -1924,8 +1936,8 @@ Any error in validation, policy, confinement, sandbox setup or persistence resul
 |---|---|
 | CONS-01 | A `completed` task has no step, action, approval or question that is not terminal |
 | CONS-02 | No action is `running` under a task in a terminal state |
-| CONS-03 | Every `succeeded` action that required approval has a `consumed` approval |
-| CONS-04 | Every snapshot row has its manifest, with the recorded hash; every object's reference count is the number of manifests that name it; every promotion's backup is a recorded snapshot |
+| CONS-03 | Every `succeeded` action that required approval has a `consumed` approval; every execution belongs to an action that was authorized (a `proposed`, `waiting_approval` or `rejected` action has none) |
+| CONS-04 | Every snapshot row has its manifest, with the recorded hash; every object's reference count is the number of manifests that name it; every promotion's backup is a recorded snapshot; every rollback names a recorded snapshot (unless its task's workspace was deleted, which removes the snapshots and leaves the events) |
 | CONS-05 | Every approval's action hash is the hash of the action it names |
 | CONS-06 | Every open approval (`pending` or `approved`) was made under the task's present grant set: its grant-set hash is that set's hash |
 | CONS-07 | Every action's status and every task's state is a word of its vocabulary (a word that a newer release wrote is not a violation, REQ-MAIN-006) |
@@ -1956,6 +1968,10 @@ A variable that only a debug build, a test or a binary no release ships reads is
 
 Every task records the decision, event and action schema versions, the policy hash, the tool-definition hashes and the runtime version in force at creation (`task.versions`).
 A task record that lacks the event and action versions reads with the values of the release that wrote it, taken from its `runtime_version`.
+
+**A store from a newer release is refused, and it is not a defect of mimlys (REQ-PERS-002, REQ-CLI-010).**
+A store whose persistence schema is newer than the release's is refused by every command, without a change to it, with the kind `unavailable`: the message names both versions and says that a newer release wrote the store and that it reads with that release or a later one.
+The store records its schema version, not the release that wrote it, so the message names no release.
 
 **When a version changes.**
 An additive field, or a value a reader may ignore, raises nothing.

@@ -365,7 +365,7 @@ Administrators may define further profiles within the ceiling.
 
 ### REQ-CAP-010 Policy versioning · T
 The policy carries `config_version` and a content hash recorded on every task at creation.
-A changed policy applies to new tasks; a reduced ceiling applies to running tasks at their next step boundary by revoking the excess, audited.
+A running task follows its profile as configured when it resumes, and a changed policy is said; a reduced ceiling applies to running tasks at their next step boundary by revoking the excess, audited.
 
 ---
 
@@ -718,6 +718,7 @@ Configured secret values and LIM-W5 content shall be redacted from observations 
 ### REQ-CTX-008 Invisible characters · T
 Control, zero-width, tag and bidirectional characters, and the other default-ignorable characters (soft hyphen, variation selectors, fillers, invisible format characters), shall be removed from external text before it enters the context or a display, with a notice;
 visible symbols are kept.
+Text from the task's workspace (what a built-in tool reads from your project's files) loses only the tag characters (U+E0000 to U+E007F), with the notice; every other character reaches the model as it is in the file.
 (THR-21)
 
 ### REQ-CTX-009 Structured results preserved · T
