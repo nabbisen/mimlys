@@ -938,6 +938,31 @@ fn req_pers_006_integrity_rules() {
         violate("UPDATE tasks SET record = json_set(record, '$.counters.steps', 999);"),
         "CONS-08"
     );
+    // CONS-03: an execution belongs to an action that was authorized.
+    assert_eq!(
+        violate("UPDATE actions SET status = 'proposed';"),
+        "CONS-03"
+    );
+    // CONS-04: a rollback names a recorded snapshot.
+    let rollback = "INSERT INTO events (event_id, at, name, task_id, record) VALUES \
+        ('00000000-0000-0000-0000-0000000000e1', '2026-01-01T00:00:00+00:00', 'workspace.rollback', \
+         (SELECT task_id FROM tasks LIMIT 1), '{\"snapshot_id\":\"00000000-0000-0000-0000-0000000000f1\"}');";
+    assert_eq!(violate(rollback), "CONS-04");
+    // A task whose workspace was deleted has no snapshots left: its rollbacks stay as events.
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("data")).unwrap();
+    sequence(&store, &fx, 8, true);
+    store
+        .with_conn(|c| {
+            c.execute_batch(rollback).unwrap();
+            c.execute_batch(
+                "INSERT OR REPLACE INTO workspaces (task_id, state, changed_at) \
+                 SELECT task_id, 'deleted', '2026-01-01T00:00:00+00:00' FROM tasks LIMIT 1;",
+            )
+            .unwrap();
+        })
+        .unwrap();
+    integrity::check(&store, fx.now()).unwrap();
 }
 
 /// REQ-PERS-007 / REQ-PERS-008: recovery of a running task per effect, and expiry of waiting items.

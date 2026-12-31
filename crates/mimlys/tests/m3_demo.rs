@@ -1168,3 +1168,69 @@ fn req_ws_012_task_delete_names_at_most_ten_paths_and_the_report_all_of_them() {
         }
     }
 }
+
+/// REQ-PERS-006 (RFC 022 decision 10): the consistency check keeps its rows (an execution belongs
+/// to an action that was authorized; a rollback names a recorded snapshot), and a store written
+/// with every kind of task passes it: a task that completed after a failed write was rolled back,
+/// a promoted and reversed one, one the user rolled back, one that halted, one that was cancelled.
+/// Every writer here is the one 0.17.1 has; the check opens the store at each start.
+#[test]
+fn req_pers_006_a_store_written_with_every_kind_of_task_passes_the_check() {
+    let env = Env::new("failed_write.json");
+    let scope = scope();
+    let scope_arg = scope.path().to_str().unwrap();
+    let opens = |env: &Env| {
+        let (code, stdout, stderr) = env.run(&["interpreters", "list"]);
+        assert_eq!(code, 0, "the check refuses the store: {stdout}{stderr}");
+    };
+    // A failed write execution, rolled back by the runtime.
+    let (code, value) = env.json(&["run", "edit", "--scope", scope_arg]);
+    assert_eq!(code, 0, "{value}");
+    opens(&env);
+    // A completed write, promoted and reversed, and a rollback of the workspace by the user.
+    let edit = script("edit.json").to_string_lossy().into_owned();
+    let config = std::fs::read_to_string(&env.config).unwrap();
+    let failed = script("failed_write.json").to_string_lossy().into_owned();
+    std::fs::write(&env.config, config.replace(&failed, &edit)).unwrap();
+    let (code, value) = env.json(&["run", "edit", "--scope", scope_arg]);
+    assert_eq!(code, 0, "{value}");
+    let id = value["task"]["task_id"].as_str().unwrap().to_owned();
+    let (code, value) = env.json(&["promote", &id, "--yes"]);
+    assert_eq!(code, 0, "{value}");
+    let promotion = value["promotion"]["promotion_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (code, value) = env.json(&["rollback", &id, "--promotion", &promotion, "--yes"]);
+    assert_eq!(code, 0, "{value}");
+    let (_, view) = env.json(&["task", "show", &id]);
+    let base = view["snapshots"][0]["snapshot_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (code, value) = env.json(&["rollback", &id, "--snapshot", &base]);
+    assert_eq!(code, 0, "{value}");
+    opens(&env);
+    // A task that halts (the backend has nothing to say) and one that is cancelled.
+    let empty = scope.path().join("empty.json");
+    std::fs::write(&empty, "[]").unwrap();
+    let config = std::fs::read_to_string(&env.config).unwrap();
+    std::fs::write(&env.config, config.replace(&edit, &empty.to_string_lossy())).unwrap();
+    let (code, value) = env.json(&["run", "nothing", "--scope", scope_arg]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["task"]["state"], "halted");
+    let other = self::scope();
+    let (code, held) = env.json(&[
+        "task",
+        "new",
+        "held",
+        "--scope",
+        other.path().to_str().unwrap(),
+        "--hold",
+    ]);
+    assert_eq!(code, 0, "{held}");
+    let held = held["task"]["task_id"].as_str().unwrap().to_owned();
+    let (code, value) = env.json(&["task", "cancel", &held]);
+    assert_eq!(code, 0, "{value}");
+    opens(&env);
+}

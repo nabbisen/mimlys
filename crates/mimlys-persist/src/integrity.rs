@@ -107,7 +107,10 @@ pub fn check(store: &Store, now: Instant) -> Result<(), PersistenceError> {
                 return Err(violation("CONS-01", format!("{count} {what}(s) under a completed task")));
             }
         }
-        // CONS-03: a succeeded action that required approval has a consumed approval.
+        // CONS-03: a succeeded action that required approval has a consumed approval; and an
+        // execution belongs to an action that was authorized (an action that is still `proposed`,
+        // `waiting_approval` or `rejected` was never started). A retried action is `authorized`
+        // again, with its earlier executions.
         let count: i64 = conn
             .query_row(
                 "SELECT count(*) FROM actions a WHERE a.status = 'succeeded' AND a.approval_required = 1
@@ -118,6 +121,17 @@ pub fn check(store: &Store, now: Instant) -> Result<(), PersistenceError> {
             .map_err(storage("query"))?;
         if count > 0 {
             return Err(violation("CONS-03", format!("{count} succeeded action(s) without a consumed approval")));
+        }
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM executions e JOIN actions a ON a.action_id = e.action_id
+                 WHERE a.status IN ('proposed', 'waiting_approval', 'rejected')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(storage("query"))?;
+        if count > 0 {
+            return Err(violation("CONS-03", format!("{count} execution(s) of an action that was never authorized")));
         }
         // CONS-05: every approval matches its action's hash.
         let count: i64 = conn
@@ -248,6 +262,20 @@ pub fn check(store: &Store, now: Instant) -> Result<(), PersistenceError> {
             if !known.contains(&backup) {
                 return Err(violation("CONS-04", format!("promotion {id} references an unknown backup snapshot")));
             }
+        }
+        // Every rollback names a recorded snapshot (its manifest was verified above). A task whose
+        // workspace was deleted has no snapshots left, and its events say what they said.
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM events e WHERE e.name = 'workspace.rollback'
+                 AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.snapshot_id = json_extract(e.record, '$.snapshot_id'))
+                 AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = e.task_id AND w.state = 'deleted')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(storage("query"))?;
+        if count > 0 {
+            return Err(violation("CONS-04", format!("{count} rollback(s) name a snapshot that is not recorded")));
         }
         let _ = TERMINAL_TASK_STATES;
         let _: Option<Action> = None;
