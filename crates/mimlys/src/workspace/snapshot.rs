@@ -19,7 +19,7 @@ use mimlys_core::policy::ExclusionMatcher;
 use mimlys_core::snapshot::{
     Change, ChangeKind, Entry, Manifest, Promotion, PromotionPlan, PromotionState, RestoreReport,
     RevertAction, RevertEntry, RevertPlan, SnapshotReason, SnapshotRecord, diff, links_of,
-    modes_agree, target_inside_root, target_resolves_inside_root,
+    modes_agree, target_resolves_inside_root,
 };
 use mimlys_core::spi::{
     DeletedRows, EditedPaths, PreparedSnapshot, PromotionRequest, WorkspaceError, WorkspaceInfo,
@@ -1238,6 +1238,16 @@ impl LocalWorkspaces {
                 }
             }
         }
+        // The links this makes, by path: a link is judged through them (REQ-WS-005), as a restore
+        // and a plan judge one, so that a chain whose last link leaves the project is refused
+        // whichever of its links is written first.
+        let links: std::collections::BTreeMap<&str, &str> = wants
+            .iter()
+            .filter_map(|w| match w.entry {
+                Some(Entry::Symlink { target, .. }) => Some((w.path, target.as_str())),
+                _ => None,
+            })
+            .collect();
         // Writes, parents first.
         let mut writes: Vec<(&str, &Entry)> = wants
             .iter()
@@ -1286,7 +1296,7 @@ impl LocalWorkspaces {
                     report.written += 1;
                 }
                 Entry::Symlink { target, .. } => {
-                    if !target_inside_root(path, target) {
+                    if !target_resolves_inside_root(path, target, &links) {
                         report.links_omitted.push(path.to_owned());
                         continue;
                     }
@@ -1914,5 +1924,63 @@ fn recheck<'a>(
         Err(WorkspaceError::Conflict {
             paths: vec![path.to_owned()],
         })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod reversal_tests {
+    use super::*;
+
+    /// REQ-WS-005 (RFC 022 decision 11): the reversal of a promotion judges a link of its backup
+    /// by the chain of links it follows, as a restore and a promotion do: `mid/up -> ..` stays
+    /// inside the project and is restored, and `out -> mid/up/..` leaves it through that link
+    /// and is refused and named, though its own target reads as inside.
+    #[test]
+    fn req_ws_005_the_reversal_of_a_promotion_follows_the_chain_of_links() {
+        let data = tempfile::tempdir().unwrap();
+        let provider =
+            LocalWorkspaces::new(data.path().to_path_buf(), Vec::new(), 1_000_000, 100).unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let project = Dir::open_ambient_dir(&root, ambient_authority()).unwrap();
+        let entries = [
+            Entry::Dir { path: "mid".into() },
+            Entry::Symlink {
+                path: "mid/up".into(),
+                target: "..".into(),
+            },
+            Entry::Symlink {
+                path: "out".into(),
+                target: "mid/up/..".into(),
+            },
+        ];
+        let wants: Vec<Want<'_>> = entries
+            .iter()
+            .map(|entry| Want {
+                path: entry.path(),
+                entry: Some(entry),
+            })
+            .collect();
+        let mut report = RestoreReport::default();
+        provider
+            .converge(
+                &project,
+                Source::Objects,
+                &wants,
+                Expect::Nothing,
+                Mode::Revert,
+                &mut report,
+            )
+            .unwrap();
+        assert_eq!(report.links_omitted, ["out"], "{report:?}");
+        assert_eq!(
+            std::fs::read_link(root.join("mid/up")).unwrap(),
+            Path::new("..")
+        );
+        assert!(
+            std::fs::symlink_metadata(root.join("out")).is_err(),
+            "nothing is written for it"
+        );
     }
 }
