@@ -183,6 +183,18 @@ pub fn list(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     Ok(())
 }
 
+/// The line that says a task began under another configuration, when it did (REQ-CAP-010): the
+/// policy it recorded when it was created is not the one in force now. A task follows its profile
+/// as configured; the line says so, once, where the task starts again.
+pub fn another_configuration(
+    task: &mimlys_core::task::Task,
+    current: &mimlys_core::hash::Hash,
+) -> Option<String> {
+    (task.versions.policy_hash != *current).then(|| {
+        messages::began_under_another_configuration(&task.task_id.to_string(), &task.profile)
+    })
+}
+
 /// `task resume`, with optional extensions from `halted`.
 pub async fn resume(
     app: &App,
@@ -213,6 +225,9 @@ pub async fn resume(
     } else {
         None
     };
+    if let Some(line) = another_configuration(&app.reader.get_task(id)?.task, &app.policy.hash()) {
+        out.line(line);
+    }
     // The stop signals first: the request starts the task (handoff 014e-5).
     let signals = follow::listen(app, interaction);
     signals.requesting(follow::InRequest::other(app, out, !app.detach), |request| {

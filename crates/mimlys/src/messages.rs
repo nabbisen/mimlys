@@ -25,6 +25,13 @@ pub fn exclusions_list_replaces(key: &str, left_out: &[&str]) -> String {
         left_out.join(", ")
     )
 }
+/// `task resume`, `status` and the start of a task found running again: the task began under a
+/// policy that is not the one now in force, and follows the one now in force (REQ-CAP-010).
+pub fn began_under_another_configuration(task_id: &str, profile: &str) -> String {
+    format!(
+        "task {task_id} began under another configuration; it now follows the configuration as it is, under the profile \"{profile}\""
+    )
+}
 /// `mimlys check`: the configuration is valid.
 pub const CHECK_OK: &str = "configuration ok";
 /// The data directory in use.

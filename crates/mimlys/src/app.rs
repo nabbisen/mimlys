@@ -1044,6 +1044,16 @@ impl App {
             &*workspaces,
         )?;
         let recovered = pass.recovered;
+        // A task that recovery set running again and that began under another configuration
+        // follows the one in force now, and the start says so (REQ-CAP-010).
+        for r in recovered.iter().filter(|r| r.state == "running") {
+            if let Ok(Some(task)) = mimlys_core::spi::PersistenceRead::load_task(&store, r.task_id)
+                && let Some(line) =
+                    crate::commands::task::another_configuration(&task, &policy.hash())
+            {
+                tracing::warn!("{line}");
+            }
+        }
         // A task that holds a word of a newer release was left exactly as it is, and the start
         // said so, once per task (REQ-MAIN-006): the release that wrote the word acts on it.
         for left in &pass.left {

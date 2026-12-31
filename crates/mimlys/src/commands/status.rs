@@ -5,6 +5,7 @@ use crate::backends::Backend;
 use crate::messages;
 use crate::output::Output;
 use crate::readiness::{DefaultBackend, Inputs};
+use mimlys_core::spi::PersistenceRead;
 use serde::Serialize;
 
 /// The status object: the runtime's status plus the process's view.
@@ -445,6 +446,21 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     }
     for (key, left_out) in app.loaded.config.shipped_exclusions_left_out() {
         out.line(messages::exclusions_list_replaces(key, &left_out));
+    }
+    // A task that is running, paused or halted and began under another configuration follows the
+    // one in force now; one line each (REQ-CAP-010). Text only: the JSON has no field for it.
+    if let Ok(tasks) = app.store.list_tasks() {
+        let current = policy.hash();
+        for summary in tasks
+            .iter()
+            .filter(|t| matches!(t.state.as_str(), "running" | "paused" | "halted"))
+        {
+            if let Ok(Some(task)) = app.store.load_task(summary.task_id)
+                && let Some(line) = crate::commands::task::another_configuration(&task, &current)
+            {
+                out.line(line);
+            }
+        }
     }
     out.line(messages::config_source(&app.loaded.place()));
     out.line(messages::status_engine(

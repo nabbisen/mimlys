@@ -997,3 +997,67 @@ fn req_cfg_004_a_written_exclusions_list_says_what_it_replaces() {
     let (_, stdout, _) = Env::new("").run(&["check"], "");
     assert!(!stdout.contains("replaces the shipped one"), "{stdout}");
 }
+
+/// REQ-CAP-010 (RFC 022 decision 18): a task that began under another configuration follows the
+/// configuration as it is, and `status` and `task resume` say so in one line; with no edit there
+/// is no line, and no JSON carries one.
+#[test]
+fn req_cap_010_a_task_under_an_edited_configuration_is_told_so() {
+    let scope = scope();
+    let empty = scope.path().join("empty.json");
+    std::fs::write(&empty, "[]").unwrap();
+    let text = format!(
+        "[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
+        empty.to_string_lossy()
+    );
+    let env = Env::new(&text);
+    let (code, value) = env.json(&[
+        "task",
+        "new",
+        "fix it",
+        "--scope",
+        scope.path().to_str().unwrap(),
+        "--hold",
+    ]);
+    assert_eq!(code, 0, "{value}");
+    let id = value["task"]["task_id"].as_str().unwrap().to_owned();
+    // The backend runs out at once and the task halts: it is a task `status` lists.
+    let (code, value) = env.json(&["task", "resume", &id]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["task"]["state"], "halted");
+    let line = "began under another configuration; it now follows the configuration as it is, under the profile \"workspace\"";
+    // No edit: no line.
+    let (code, stdout, stderr) = env.bounded(&["status"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stdout.contains("another configuration"), "{stdout}");
+    let (_, stdout, _) = env.bounded(&["task", "resume", &id]);
+    assert!(!stdout.contains("another configuration"), "{stdout}");
+    // The configuration is edited: a tool of the profile now asks.
+    let mut edited = std::fs::read_to_string(&env.config).unwrap();
+    edited.push_str("\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n");
+    std::fs::write(&env.config, edited).unwrap();
+    let (code, stdout, stderr) = env.bounded(&["status"]);
+    assert_eq!(code, 0, "{stderr}");
+    let said: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.contains("another configuration"))
+        .collect();
+    assert_eq!(said.len(), 1, "one line: {stdout}");
+    assert!(
+        said[0].contains(&id) && said[0].contains(line),
+        "{}",
+        said[0]
+    );
+    let (_, stdout, _) = env.bounded(&["task", "resume", &id]);
+    assert_eq!(
+        stdout.lines().filter(|l| l.contains(line)).count(),
+        1,
+        "`task resume` says it once: {stdout}"
+    );
+    // Text only: the JSON has no field for it.
+    let (_, value) = env.bounded_json(&["status"]);
+    assert!(
+        !value.to_string().contains("another configuration"),
+        "{value}"
+    );
+}
