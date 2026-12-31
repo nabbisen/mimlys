@@ -17,6 +17,14 @@ pub fn promote_key_without_effect(profile: &str, value: bool) -> String {
         "note: `[policy.profiles.{profile}] promote = {value}` has no effect: promotion is your command under any profile, always shown and asked"
     )
 }
+/// `check` and `status`: a list of `[policy.exclusions]` that is written replaces the shipped one
+/// (RFC 022 decision 4), so the shipped patterns it does not hold no longer apply.
+pub fn exclusions_list_replaces(key: &str, left_out: &[&str]) -> String {
+    format!(
+        "note: your `[policy.exclusions] {key}` list replaces the shipped one; these shipped patterns no longer apply: {} (add them to your list to keep them)",
+        left_out.join(", ")
+    )
+}
 /// `mimlys check`: the configuration is valid.
 pub const CHECK_OK: &str = "configuration ok";
 /// The data directory in use.

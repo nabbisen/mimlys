@@ -485,6 +485,38 @@ impl Config {
             .collect()
     }
 
+    /// The shipped patterns that a list of `[policy.exclusions]` written in the file leaves out,
+    /// for each of the two lists that is written, as `(key, patterns)` (RFC 022 decision 4): a
+    /// written list replaces the shipped one whole, so these no longer apply. A list that is not
+    /// written, or that holds every shipped pattern, is not named.
+    pub fn shipped_exclusions_left_out(&self) -> Vec<(&'static str, Vec<&'static str>)> {
+        use mimlys_core::limits::{LIM_W4_MATERIALIZE_EXCLUSIONS, LIM_W5_SECRET_PATTERNS};
+        let mut named = Vec::new();
+        for (key, written, shipped) in [
+            (
+                "secrets",
+                &self.policy.exclusions.secrets,
+                &LIM_W5_SECRET_PATTERNS[..],
+            ),
+            (
+                "materialize",
+                &self.policy.exclusions.materialize,
+                &LIM_W4_MATERIALIZE_EXCLUSIONS[..],
+            ),
+        ] {
+            let Some(written) = written else { continue };
+            let left_out: Vec<&'static str> = shipped
+                .iter()
+                .copied()
+                .filter(|pattern| !written.iter().any(|w| w == pattern))
+                .collect();
+            if !left_out.is_empty() {
+                named.push((key, left_out));
+            }
+        }
+        named
+    }
+
     /// The external tools the declarations admit to the ceiling (RFC 009 §4),
     /// as `server.tool`, with the server that declares each.
     pub fn declared_external_tools(&self) -> Vec<(String, String)> {

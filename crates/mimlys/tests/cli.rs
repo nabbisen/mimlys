@@ -949,3 +949,51 @@ fn req_cfg_004_the_profile_key_promote_is_retired() {
     let (_, stdout, _) = Env::new("").run(&["check"], "");
     assert!(!stdout.contains("has no effect"), "{stdout}");
 }
+
+/// REQ-CFG-004 (RFC 022 decision 4): a list written for `[policy.exclusions]` replaces the shipped
+/// one, and `check` and the text of `status` name the shipped patterns it leaves out; another
+/// command says nothing, and the JSON has no field for it.
+#[test]
+fn req_cfg_004_a_written_exclusions_list_says_what_it_replaces() {
+    let env = Env::new("[policy.exclusions]\nsecrets = [\".env\", \"*.pem\"]\n");
+    let (code, stdout, stderr) = env.run(&["check"], "");
+    assert_eq!(code, 0, "{stderr}");
+    let notes: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.contains("replaces the shipped one"))
+        .collect();
+    assert_eq!(notes.len(), 1, "{stdout}");
+    for left_out in ["*.key", "id_*", ".ssh/", ".aws/", ".gnupg/", ".env.*"] {
+        assert!(
+            notes[0].contains(left_out),
+            "{left_out} is named: {}",
+            notes[0]
+        );
+    }
+    assert!(
+        !notes[0].contains("*.pem"),
+        "a pattern the list keeps is not named: {}",
+        notes[0]
+    );
+    assert!(notes[0].contains("secrets"), "{}", notes[0]);
+    let (code, stdout, stderr) = env.bounded(&["status"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|l| l.contains("replaces the shipped one"))
+            .count(),
+        1,
+        "{stdout}"
+    );
+    let (_, stdout, _) = env.run(&["task", "list"], "");
+    assert!(!stdout.contains("replaces the shipped one"), "{stdout}");
+    let (_, value) = env.json(&["check"]);
+    assert!(
+        !value.to_string().contains("replaces the shipped one"),
+        "{value}"
+    );
+    // A key that is not written keeps its shipped list, and nothing is said.
+    let (_, stdout, _) = Env::new("").run(&["check"], "");
+    assert!(!stdout.contains("replaces the shipped one"), "{stdout}");
+}

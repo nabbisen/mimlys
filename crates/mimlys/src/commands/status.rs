@@ -443,6 +443,9 @@ pub async fn run(app: &ReadApp, out: &Output) -> Result<(), AppError> {
     if let Some(file) = &xcrun_missing {
         out.line(messages::xcrun_cache_missing_warning(file));
     }
+    for (key, left_out) in app.loaded.config.shipped_exclusions_left_out() {
+        out.line(messages::exclusions_list_replaces(key, &left_out));
+    }
     out.line(messages::config_source(&app.loaded.place()));
     out.line(messages::status_engine(
         mimlys_exec::sandbox::ENGINE_VERSION,

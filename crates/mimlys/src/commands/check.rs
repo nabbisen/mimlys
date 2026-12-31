@@ -56,6 +56,9 @@ pub fn run(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
     for (profile, value) in loaded.config.retired_promote_keys() {
         out.line(messages::promote_key_without_effect(profile, value));
     }
+    for (key, left_out) in loaded.config.shipped_exclusions_left_out() {
+        out.line(messages::exclusions_list_replaces(key, &left_out));
+    }
     out.line("");
     out.line(loaded.config.to_toml().trim_end());
     let mut value = serde_json::json!({
