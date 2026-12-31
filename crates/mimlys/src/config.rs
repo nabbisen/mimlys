@@ -475,6 +475,16 @@ impl Config {
             .collect()
     }
 
+    /// The profiles of the file that set the retired key `promote`, with the value written, in
+    /// the profiles' order (RFC 022 decision 3): the key is accepted and has no effect.
+    pub fn retired_promote_keys(&self) -> Vec<(&str, bool)> {
+        self.policy
+            .profiles
+            .iter()
+            .filter_map(|(name, section)| section.promote.map(|value| (name.as_str(), value)))
+            .collect()
+    }
+
     /// The external tools the declarations admit to the ceiling (RFC 009 §4),
     /// as `server.tool`, with the server that declares each.
     pub fn declared_external_tools(&self) -> Vec<(String, String)> {
@@ -871,7 +881,8 @@ pub struct ProfileSection {
     /// On cancellation of a running write action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_cancel: Option<OnCancel>,
-    /// Whether promotion is available.
+    /// Retired: accepted, and without effect (promotion is your command under every profile).
+    /// `mimlys check` says so when a file sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub promote: Option<bool>,
     /// Whether the task may communicate outside the host (a `remote` backend).
@@ -997,7 +1008,6 @@ impl PolicySection {
                     host_tools: vec![],
                     budgets: Default::default(),
                     approval_tools: vec![],
-                    promote: false,
                     external: false,
                     on_reject: OnReject::Continue,
                     on_cancel: OnCancel::Rollback,
@@ -1034,9 +1044,8 @@ impl PolicySection {
             if let Some(v) = section.on_cancel {
                 profile.on_cancel = v;
             }
-            if let Some(v) = section.promote {
-                profile.promote = v;
-            }
+            // `promote` is accepted and has no effect: promotion is the user's own command under
+            // every profile, always shown and asked (REQ-WS-007). `mimlys check` says so.
             if let Some(v) = section.external {
                 profile.external = v;
             }

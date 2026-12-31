@@ -169,9 +169,6 @@ pub struct Profile {
     /// Tools that always need approval in this profile.
     #[serde(default)]
     pub approval_tools: Vec<String>,
-    /// Whether promotion is available (the `project` profile).
-    #[serde(default)]
-    pub promote: bool,
     /// Whether a task may communicate outside the host: a `remote` backend
     /// now, tools with external effects later (REQ-SEC-010). One meaning,
     /// one key; false in every shipped profile.
@@ -276,7 +273,6 @@ impl Policy {
             host_tools: vec![],
             budgets: Budgets::default(),
             approval_tools: vec![],
-            promote: false,
             external: false,
             on_reject: OnReject::Continue,
             on_cancel: OnCancel::Rollback,
@@ -289,7 +285,6 @@ impl Policy {
         };
         let project = Profile {
             name: "project".into(),
-            promote: true,
             ..workspace.clone()
         };
         let mut profiles = BTreeMap::new();
@@ -475,8 +470,27 @@ impl Policy {
     }
 
     /// The canonical hash of the policy (REQ-CAP-010).
+    ///
+    /// **The hash is what 0.17.1 computed for the same configuration.** Until 0.17.1 every profile
+    /// held a `promote` flag that nothing read (the shipped `project` profile set it; promotion is
+    /// the user's own command under every profile). The flag is retired, but each task records the
+    /// hash of the policy it began under, and a task that began under 0.17.1 is compared with the
+    /// policy as it is now when it resumes (REQ-CAP-010): the hash keeps the flag, as it was
+    /// computed, so that an unedited configuration is not told as changed. A configuration that
+    /// set the retired key itself had another value in the old hash, and is told once per resume.
     pub fn hash(&self) -> Hash {
-        hash_canonical(&serde_json::to_value(self).expect("a policy serializes"))
+        let mut value = serde_json::to_value(self).expect("a policy serializes");
+        if let Some(profiles) = value
+            .get_mut("profiles")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            for (name, profile) in profiles {
+                if let Some(profile) = profile.as_object_mut() {
+                    profile.insert("promote".into(), (name == "project").into());
+                }
+            }
+        }
+        hash_canonical(&value)
     }
 
     /// Grants a new task receives from its profile: one `tool` grant per listed tool.

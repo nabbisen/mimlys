@@ -921,3 +921,31 @@ fn req_main_002_a_task_records_the_three_schema_versions_in_the_cli() {
         );
     }
 }
+
+/// REQ-CFG-004 (RFC 022 decision 3): the profile key `promote` is retired. Both values load,
+/// `check` says in one line that the key has no effect, a configuration that does not set it says
+/// nothing, and the JSON of `check` is as it was.
+#[test]
+fn req_cfg_004_the_profile_key_promote_is_retired() {
+    for value in ["true", "false"] {
+        let env = Env::new(&format!("[policy.profiles.read_only]\npromote = {value}\n"));
+        let (code, stdout, stderr) = env.run(&["check"], "");
+        assert_eq!(code, 0, "{stderr}");
+        let notes: Vec<&str> = stdout
+            .lines()
+            .filter(|l| l.contains("has no effect"))
+            .collect();
+        assert_eq!(notes.len(), 1, "one line: {stdout}");
+        assert!(
+            notes[0].contains("read_only") && notes[0].contains(&format!("promote = {value}")),
+            "{}",
+            notes[0]
+        );
+        let (code, value) = env.json(&["check"]);
+        assert_eq!(code, 0, "{value}");
+        assert_eq!(value["ok"], true);
+        assert!(!value.to_string().contains("has no effect"), "{value}");
+    }
+    let (_, stdout, _) = Env::new("").run(&["check"], "");
+    assert!(!stdout.contains("has no effect"), "{stdout}");
+}

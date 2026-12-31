@@ -10,7 +10,6 @@ fn req_cap_009_shipped_profiles() {
     assert!(!p.remote_backend_allowed);
     let ro = p.profile("read_only").unwrap();
     assert_eq!(ro.tools, ["read_file", "list_dir", "search_files"]);
-    assert!(!ro.promote);
     let ws = p.profile("workspace").unwrap();
     assert_eq!(ws.tools.len(), BUILTIN_TOOLS.len());
     assert!(
@@ -21,7 +20,10 @@ fn req_cap_009_shipped_profiles() {
     assert_eq!(ws.on_reject, OnReject::Continue);
     assert_eq!(ws.on_cancel, OnCancel::Rollback);
     let pj = p.profile("project").unwrap();
-    assert!(pj.promote);
+    assert_eq!(
+        pj.tools, ws.tools,
+        "`project` differs from `workspace` by name only"
+    );
     assert_eq!(p.initial_grants(ro).len(), 3);
     assert_eq!(p.hash(), Policy::shipped().hash());
     assert!(p.profile("admin").is_none());
@@ -327,5 +329,16 @@ fn req_task_013_effort_max_of_the_ceiling_and_of_a_profile() {
         !serde_json::to_string(&Policy::shipped())
             .unwrap()
             .contains("effort_max")
+    );
+}
+
+/// REQ-CAP-010 (RFC 022 decision 3): retiring the profile key `promote` does not change the hash
+/// of an unedited policy, so that no task made before is told it began under another
+/// configuration. The value is the one 0.17.1 computed for the shipped policy.
+#[test]
+fn req_cap_010_the_hash_of_the_shipped_policy_is_the_one_0_17_1_gave() {
+    assert_eq!(
+        Policy::shipped().hash().to_string(),
+        "3ba07e708bbb090b75238ec3e2b67da882d7afda22e7adff2e83237eabab3ab0"
     );
 }

@@ -11,6 +11,12 @@ pub use daemon::*;
 
 use mimlys_core::task::{HaltReason, TaskState, WaitKind};
 
+/// `check`: a profile sets `promote`, a key that has no effect (RFC 022 decision 3).
+pub fn promote_key_without_effect(profile: &str, value: bool) -> String {
+    format!(
+        "note: `[policy.profiles.{profile}] promote = {value}` has no effect: promotion is your command under any profile, always shown and asked"
+    )
+}
 /// `mimlys check`: the configuration is valid.
 pub const CHECK_OK: &str = "configuration ok";
 /// The data directory in use.

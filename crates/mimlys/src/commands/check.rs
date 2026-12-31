@@ -52,6 +52,10 @@ pub fn run(loaded: &Loaded, out: &Output) -> Result<(), AppError> {
             out.line(messages::host_tool_allow_paths_warning(name));
         }
     }
+    // The retired key, and the lists that replace the shipped ones (RFC 022 decisions 3 and 4).
+    for (profile, value) in loaded.config.retired_promote_keys() {
+        out.line(messages::promote_key_without_effect(profile, value));
+    }
     out.line("");
     out.line(loaded.config.to_toml().trim_end());
     let mut value = serde_json::json!({

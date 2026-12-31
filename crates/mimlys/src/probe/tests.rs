@@ -128,7 +128,6 @@ fn thr_40_the_probe_profile_grants_three_builtin_tools_and_nothing_else() {
         ["read_file", "write_file", "replace_in_file"]
     );
     assert!(granted.host_tools.is_empty());
-    assert!(!granted.promote, "no promotion");
     assert!(
         !granted.external,
         "a local backend: no external communication"

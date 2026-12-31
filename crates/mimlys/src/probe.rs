@@ -76,7 +76,6 @@ pub fn profile(external: bool) -> Profile {
             ..Budgets::default()
         },
         approval_tools: Vec::new(),
-        promote: false,
         external,
         on_reject: OnReject::Continue,
         on_cancel: OnCancel::Rollback,
