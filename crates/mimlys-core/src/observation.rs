@@ -280,6 +280,18 @@ impl Observation {
             rolled_back,
         } = verdict;
         let mut notices = outcome.notices.clone();
+        // A built-in tool's payload (a file's text, a path) loses the tag characters and nothing
+        // else, with the one notice the streams give; a tool server's result was cleaned whole
+        // before, and has none left to lose (REQ-CTX-008).
+        let mut payload = outcome.payload.clone();
+        let mut full_payload = outcome.full_payload.clone();
+        let tags = remove_tag_characters(&mut payload);
+        if let Some(full) = &mut full_payload {
+            remove_tag_characters(full);
+        }
+        if tags > 0 {
+            notices.push(Notice::CharactersRemoved { count: tags as u64 });
+        }
         let (stdout, whole_stdout) =
             normalize_stream(&outcome.stdout, Stream::Stdout, redactor, &mut notices);
         let (stderr, whole_stderr) =
@@ -294,8 +306,8 @@ impl Observation {
             status,
             cause,
             rolled_back,
-            payload: outcome.payload.clone(),
-            full_payload: outcome.full_payload.clone(),
+            payload,
+            full_payload,
             stdout,
             stderr,
             notices,
@@ -493,6 +505,31 @@ pub fn sanitize(text: &str) -> (String, usize) {
         }
     }
     (out, removed)
+}
+
+/// Removes the tag characters (U+E0000 to U+E007F) from every string of a built-in tool's payload
+/// (a file's text, a path), and returns how many it removed (REQ-CTX-008, CLR-11). Every other
+/// character reaches the model as it is in the file: the joiners and the variation selectors that
+/// Persian, Indic scripts, emoji and Japanese names need, the byte-order mark, a form feed, a
+/// direction control. A tag character is the one class that reads as an instruction to a model and
+/// as nothing to a person, and has no use in a file's text. The ideographic variation selectors
+/// (U+E0100 to U+E01EF) lie in the same plane and stay.
+pub fn remove_tag_characters(value: &mut Value) -> usize {
+    fn is_tag(c: char) -> bool {
+        matches!(c, '\u{E0000}'..='\u{E007F}')
+    }
+    match value {
+        Value::String(text) => {
+            let removed = text.chars().filter(|c| is_tag(*c)).count();
+            if removed > 0 {
+                text.retain(|c| !is_tag(c));
+            }
+            removed
+        }
+        Value::Array(items) => items.iter_mut().map(remove_tag_characters).sum(),
+        Value::Object(map) => map.values_mut().map(remove_tag_characters).sum(),
+        _ => 0,
+    }
 }
 
 /// Whether `c` is removed by [`sanitize`]. The ranges are a table of our own, by

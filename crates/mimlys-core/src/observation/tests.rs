@@ -501,3 +501,87 @@ fn req_pers_005_mark_copy_cut_marks_the_excerpt_notice_not_the_capture_notice() 
         }
     ));
 }
+
+/// REQ-CTX-008 (CLR-11): what a built-in tool read from the workspace reaches the model with every
+/// character it holds but the tag characters, and one notice with their count; a text without
+/// them has no notice.
+#[test]
+fn req_ctx_008_a_builtin_payload_loses_only_the_tag_characters() {
+    let ids = ScriptedIds::default();
+    let observation = |payload: serde_json::Value| {
+        let outcome = ExecutionOutcome {
+            termination: Termination::Exited { exit_code: 0 },
+            failure: None,
+            payload,
+            full_payload: None,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            notices: Vec::new(),
+            metrics: ExecutionMetrics::default(),
+        };
+        Observation::from_outcome(
+            ObservationId::new(&ids),
+            ActionId::new(&ids),
+            "read_file",
+            &outcome,
+            Verdict {
+                status: ObservationStatus::Succeeded,
+                cause: None,
+                rolled_back: false,
+            },
+            FakeClock::default().now(),
+            &crate::context::Redactor::default(),
+        )
+    };
+    let kept = [
+        "\u{FEFF}start",               // a byte-order mark
+        "\u{0C}page",                  // a form feed
+        "می\u{200C}خواهم",             // a Persian word with a zero-width non-joiner
+        "齋\u{E0100}藤",               // a Japanese name with an ideographic variation selector
+        "\u{2764}\u{FE0F}",            // an emoji with its selector
+        "\u{202E}drawn right to left", // a direction control
+        "a\u{200B}b",                  // a zero-width space
+    ];
+    let tags = "\u{E0001}\u{E0069}\u{E0067}\u{E007F}";
+    let text = format!("{}{tags}", kept.join("\n"));
+    let o = observation(serde_json::json!({"content": text, "paths": ["notes/a\u{E0041}b.txt"]}));
+    assert_eq!(
+        o.payload["content"],
+        kept.join("\n"),
+        "every character but the tags reaches the model as it is"
+    );
+    assert_eq!(o.payload["paths"][0], "notes/ab.txt");
+    assert_eq!(
+        o.notices
+            .iter()
+            .filter(|n| matches!(n, Notice::CharactersRemoved { .. }))
+            .collect::<Vec<_>>(),
+        [&Notice::CharactersRemoved { count: 5 }],
+        "one notice, with the count of the tags"
+    );
+    let clean = observation(serde_json::json!({"content": kept.join("\n")}));
+    assert_eq!(clean.payload["content"], kept.join("\n"));
+    assert!(
+        !clean
+            .notices
+            .iter()
+            .any(|n| matches!(n, Notice::CharactersRemoved { .. })),
+        "a text with no tag characters has no notice"
+    );
+}
+
+/// REQ-CTX-008: the function removes the tag block and not the ideographic variation selectors that
+/// follow it, in every string of a value and not in a number or a key.
+#[test]
+fn req_ctx_008_the_tag_block_is_the_whole_range_removed_from_a_payload() {
+    let mut value = serde_json::json!({
+        "a": ["x\u{E0000}", "\u{E007F}y", "\u{E0080}", "\u{E0100}\u{E01EF}"],
+        "n": 7
+    });
+    assert_eq!(remove_tag_characters(&mut value), 2);
+    assert_eq!(value["a"][0], "x");
+    assert_eq!(value["a"][1], "y");
+    assert_eq!(value["a"][2], "\u{E0080}", "just past the block");
+    assert_eq!(value["a"][3], "\u{E0100}\u{E01EF}");
+    assert_eq!(value["n"], 7);
+}
