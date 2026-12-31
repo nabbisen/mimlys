@@ -998,6 +998,59 @@ fn req_cfg_004_a_written_exclusions_list_says_what_it_replaces() {
     assert!(!stdout.contains("replaces the shipped one"), "{stdout}");
 }
 
+/// REQ-CAP-010 (RFC 022 decision 18): a task that began under a profile follows the profile as it
+/// is edited, at its next step: a tool added to `approval_tools` asks from the resumed task's next
+/// call, and the line says so. The control: the same task, the configuration not edited, writes
+/// without asking.
+#[test]
+fn req_cap_010_a_resumed_task_asks_for_a_tool_the_edited_profile_now_asks_for() {
+    let write = r#"[{"decision": "act", "tool": "write_file", "arguments": {"path": "src/new.rs", "content": "pub fn n() {}\n"}},
+ {"decision": "complete", "summary": "done"}]"#;
+    let run = |edited: bool| {
+        let scope = scope();
+        let script = scope.path().join("write.json");
+        std::fs::write(&script, write).unwrap();
+        let text = format!(
+            "[backends.default]\nkind = \"fake\"\nscript = {:?}\n",
+            script.to_string_lossy()
+        );
+        let env = Env::new(&text);
+        let (code, value) = env.json(&[
+            "task",
+            "new",
+            "write it",
+            "--scope",
+            scope.path().to_str().unwrap(),
+            "--hold",
+        ]);
+        assert_eq!(code, 0, "{value}");
+        let id = value["task"]["task_id"].as_str().unwrap().to_owned();
+        if edited {
+            let mut config = std::fs::read_to_string(&env.config).unwrap();
+            config.push_str("\n[policy.profiles.workspace]\napproval_tools = [\"write_file\"]\n");
+            std::fs::write(&env.config, config).unwrap();
+        }
+        let (code, stdout, stderr) = env.bounded(&["task", "resume", &id]);
+        assert_eq!(code, 0, "{stdout}{stderr}");
+        let (_, shown) = env.bounded_json(&["task", "show", &id]);
+        let state = shown["task"]["state"].as_str().unwrap().to_owned();
+        let said = stdout.contains("began under another configuration");
+        (state, said, stdout)
+    };
+    let (state, said, stdout) = run(false);
+    assert_eq!(
+        state, "completed",
+        "not edited, it writes without asking: {stdout}"
+    );
+    assert!(!said, "{stdout}");
+    let (state, said, stdout) = run(true);
+    assert_eq!(
+        state, "waiting_user",
+        "the tool the edited profile asks for asks: {stdout}"
+    );
+    assert!(said, "and the line is printed: {stdout}");
+}
+
 /// REQ-CAP-010 (RFC 022 decision 18): a task that began under another configuration follows the
 /// configuration as it is, and `status` and `task resume` say so in one line; with no edit there
 /// is no line, and no JSON carries one.
