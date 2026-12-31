@@ -44,6 +44,7 @@ mod refused_creation;
 mod rejection_feedback;
 mod request_ids;
 mod result_bound;
+mod resumed_notice;
 mod script_mode;
 mod start_check;
 mod unpinned_across_processes;

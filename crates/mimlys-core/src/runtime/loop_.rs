@@ -522,6 +522,123 @@ impl Runtime {
         }
     }
 
+    /// What happened to the task since the model last acted, as the runtime says it in plain
+    /// sentences (REQ-TASK-005): a pause or a halt that the user ended, a restart that the task was
+    /// recovered from, and a rollback of the workspace that the user made. It is given in the one
+    /// context after it, and not again: the window is what the task's events hold after the last
+    /// step that finished, and the next step that finishes closes it. A task whose model has not
+    /// acted yet has none, and a task never stopped has none.
+    pub(crate) fn resumption_notes(
+        &self,
+        task: &Task,
+        steps: &[Step],
+    ) -> Result<Vec<String>, RuntimeError> {
+        use crate::event::RecoveryDisposition;
+        use crate::task::TaskStateWord;
+        // The model has acted when a step of the task finished (the step in hand has not).
+        if !steps.iter().any(|s| s.outcome.is_some()) {
+            return Ok(Vec::new());
+        }
+        enum Cause {
+            Paused,
+            Halted(Option<HaltReason>),
+            Recovered(RecoveryDisposition),
+            RolledBack(crate::ids::SnapshotId),
+        }
+        let mut window: Vec<Cause> = Vec::new();
+        let mut halted_for: Option<HaltReason> = None;
+        let mut position = 0;
+        loop {
+            let page =
+                self.deps
+                    .persistence
+                    .read_events_since(position, Some(task.task_id), 1_000)?;
+            let Some(last) = page.last() else {
+                break;
+            };
+            position = last.position;
+            for read in &page {
+                // An event a newer release wrote is none of these.
+                let crate::newer::Read::Known(record) = &read.record else {
+                    continue;
+                };
+                match &record.event {
+                    Event::StepFinished { .. } => window.clear(),
+                    Event::TaskStateChanged {
+                        from, to, reason, ..
+                    } => {
+                        if *to == TaskStateWord::Halted {
+                            halted_for = *reason;
+                        }
+                        if *to == TaskStateWord::Running {
+                            match from {
+                                TaskStateWord::Paused => window.push(Cause::Paused),
+                                TaskStateWord::Halted => window.push(Cause::Halted(halted_for)),
+                                _ => {}
+                            }
+                        }
+                    }
+                    Event::TaskRecovered { disposition } => {
+                        window.push(Cause::Recovered(*disposition));
+                    }
+                    // The user's own rollback of the workspace, not the runtime's in a step.
+                    Event::WorkspaceRollback { snapshot_id }
+                        if matches!(record.actor, Actor::User { .. }) =>
+                    {
+                        window.push(Cause::RolledBack(*snapshot_id));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if window.is_empty() {
+            return Ok(Vec::new());
+        }
+        let snapshots = self.deps.persistence.load_snapshots(task.task_id)?;
+        let recovered_in_window = window.iter().any(|c| matches!(c, Cause::Recovered(_)));
+        let word = |reason: HaltReason| {
+            serde_json::to_value(reason)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        let mut notes = Vec::new();
+        for cause in &window {
+            match cause {
+                Cause::Paused => {
+                    notes.push("The task was paused and has been resumed.".to_owned())
+                }
+                // A halt after a restart is said with the recovery.
+                Cause::Halted(Some(HaltReason::Recovered | HaltReason::UnknownOutcome))
+                    if recovered_in_window => {}
+                Cause::Halted(reason) => notes.push(match reason {
+                    Some(reason) => format!(
+                        "The task was halted (reason: {}) and has been resumed.",
+                        word(*reason)
+                    ),
+                    None => "The task was halted and has been resumed.".to_owned(),
+                }),
+                Cause::Recovered(disposition) => notes.push(match disposition {
+                    RecoveryDisposition::Clean => "The runtime stopped while this task was running and has recovered it. No action was in flight.".to_owned(),
+                    RecoveryDisposition::RolledBack => "The runtime stopped while this task was running and has recovered it. The action that was in flight was rolled back.".to_owned(),
+                    RecoveryDisposition::UnknownOutcome => "The runtime stopped while this task was running and has recovered it. The action that was in flight has an unknown outcome: it may or may not have taken effect.".to_owned(),
+                }),
+                Cause::RolledBack(id) => {
+                    // The rollback of a promotion restores the project, not the workspace.
+                    let backup = snapshots.iter().find(|s| s.snapshot_id == *id).is_none_or(
+                        |s| s.reason == crate::snapshot::SnapshotReason::Backup,
+                    );
+                    if !backup {
+                        notes.push(format!(
+                            "The workspace was rolled back by the user to snapshot {id}."
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(notes)
+    }
+
     /// Appends the server events a provider produced (RFC 009 §1). The
     /// events are audit records (REQ-OBS-001): losing them is not a log
     /// matter, so a panic in `drain_events` is an error like the other calls.
@@ -649,6 +766,7 @@ impl Runtime {
             Some(source) => Some(self.history_of(source)?),
             None => None,
         };
+        let resumed = self.resumption_notes(task, &steps)?;
         let assembled = assemble(&ContextInputs {
             task,
             tools: &offered,
@@ -663,6 +781,7 @@ impl Runtime {
             approvals: &approvals,
             history: history.as_ref(),
             unavailable: &unavailable,
+            resumed: &resumed,
             // The level's value bounded by the backend's as it is now, or the backend's alone
             // when the level sets none: read at every step, never recorded (LIM-C1; external
             // design §19.4).

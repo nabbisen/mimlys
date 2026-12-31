@@ -141,6 +141,11 @@ pub struct ContextInputs<'a> {
     pub history: Option<&'a History>,
     /// External tools no longer available in this task, with the reason (RFC 009 §7).
     pub unavailable: &'a [(String, String)],
+    /// What happened to the task since the model last acted, in the runtime's own sentences: a
+    /// pause or a halt that ended, a recovery, a rollback the user made (REQ-TASK-005). A segment
+    /// of its own, `feedback kind="resumed"`, never inside an observation (CLR-10); empty for a
+    /// task that was never stopped, and then no segment.
+    pub resumed: &'a [String],
     /// The budget in characters (LIM-C1 or the backend's override).
     pub budget: usize,
     /// The current instant.
@@ -222,6 +227,16 @@ pub fn assemble(inputs: &ContextInputs<'_>) -> Assembled {
                 SegmentLabel::Feedback,
                 &[("kind", "tool_unavailable")],
                 &json!(items),
+            ),
+        ));
+    }
+    if !inputs.resumed.is_empty() {
+        request.push(Message::text(
+            Role::User,
+            write_segment(
+                SegmentLabel::Feedback,
+                &[("kind", "resumed")],
+                &json!(inputs.resumed),
             ),
         ));
     }

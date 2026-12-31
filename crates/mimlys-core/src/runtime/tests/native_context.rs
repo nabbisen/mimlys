@@ -99,6 +99,7 @@ impl State {
             approvals: &self.approvals,
             history: None,
             unavailable: &[],
+            resumed: &[],
             budget,
             now: self.now,
             transport,
