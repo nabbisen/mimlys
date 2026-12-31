@@ -130,6 +130,7 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 7 | [020c-2 A definition change that no boundary saw (`m5_pinning_breaks_visibly` failed once on the 0.17.0 candidate's CI): reproduce, find the cause, fix it; the release of 0.17.0 waits for it](./020c-2-a-definition-change-no-boundary-saw/implementation-handoff.md) | RFC 020 decision 4; REQ-MCP-002, THR-25 | 020b-4 |
 | 8 | [020c-3 The task's pins in every process (a task resumed in a new process was shown, and could call, a changed definition; a server gone before the first boundary; `tool.unpinned` once across processes); the release of 0.17.0 waits for it](./020c-3-the-tasks-pins-in-every-process/implementation-handoff.md) | RFC 020 decision 4; REQ-MCP-002, THR-25 | 020c-2 |
 | 9 | [020e The follower test without a race (test (e) of the panic rule decides by state, not by the order of the daemon's threads; both of the client's true outcomes covered)](./020e-the-follower-test-without-a-race/implementation-handoff.md) | [RFC 020](../done/020-current-dependencies-and-the-panic-rule.md) decision 2, Amendment 1 | none |
+| 10 | [020f Two panic-rule tests without a race on Windows ((e2) decides by what holds on both orders of the daemon's threads; the helper waits out a daemon that ends; `daemon status` unchanged, its one look a question)](./020f-two-panic-rule-tests-on-windows/implementation-handoff.md) | RFC 020 decision 2, Amendment 1 | 020e |
 
 ## Release 0.15
 
