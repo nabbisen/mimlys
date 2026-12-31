@@ -379,7 +379,17 @@ fn req_pers_013_a_reader_refuses_a_newer_schema_and_does_not_migrate() {
             "{command:?}: {stderr}"
         );
     }
-    assert_unchanged(&before, &snapshot(&env.data), "nothing migrated or written");
+    // A daemon that serves the command may write its log; the store is what must not change.
+    let kept = |v: Vec<(String, u64, u64)>| {
+        v.into_iter()
+            .filter(|e| !e.0.starts_with("logs/"))
+            .collect::<Vec<_>>()
+    };
+    assert_unchanged(
+        &kept(before.clone()),
+        &kept(snapshot(&env.data)),
+        "nothing migrated or written",
+    );
     let (code, value) = env.json(&["status"]);
     assert_eq!(code, 1);
     // A store a newer release wrote is not a defect of mimlys: the person fixes it by using that
