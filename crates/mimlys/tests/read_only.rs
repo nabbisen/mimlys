@@ -382,7 +382,24 @@ fn req_pers_013_a_reader_refuses_a_newer_schema_and_does_not_migrate() {
     assert_unchanged(&before, &snapshot(&env.data), "nothing migrated or written");
     let (code, value) = env.json(&["status"]);
     assert_eq!(code, 1);
-    assert_eq!(value["error"]["kind"], "internal", "{value}");
+    // A store a newer release wrote is not a defect of mimlys: the person fixes it by using that
+    // release (REQ-CLI-010), so the kind is `unavailable`, and the message says so.
+    assert_eq!(value["error"]["kind"], "unavailable", "{value}");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("a newer release of mimlys wrote this store")
+            && message.contains("reads with that release or a later one"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("report"),
+        "no bug report is asked for: {message}"
+    );
+    // A command that writes opens the store the same way, and is refused the same way.
+    let (code, value) = env.json(&["interpreters", "list"]);
+    assert_eq!(code, 1, "{value}");
+    assert_eq!(value["error"]["kind"], "unavailable", "{value}");
+    assert_unchanged(&before, &snapshot(&env.data), "nothing migrated or written");
 }
 
 /// REQ-PERS-013: `promote --patch` plans and prints and writes nothing, so it

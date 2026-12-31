@@ -3195,8 +3195,13 @@ pub enum PersistenceError {
     /// The store could not be opened or is locked by another runtime.
     #[error("store locked by another runtime")]
     Locked,
-    /// The database schema is newer than this runtime understands.
-    #[error("database schema version {found} is newer than the supported {supported}")]
+    /// The database schema is newer than this runtime understands: a newer release of mimlys
+    /// wrote the store. The store records its schema version and not the release that wrote it,
+    /// so the message names the version, and the person's remedy is a newer release (REQ-CLI-010:
+    /// an error a person can fix is never `internal`).
+    #[error(
+        "database schema version {found} is newer than the supported {supported}: a newer release of mimlys wrote this store; it reads with that release or a later one"
+    )]
     NewerSchema {
         /// Found in the database.
         found: u32,

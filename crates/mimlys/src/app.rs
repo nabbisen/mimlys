@@ -229,6 +229,9 @@ impl AppError {
                 ..
             }) => "unavailable",
             AppError::Persistence(PersistenceError::NewerRecord { .. }) => "state",
+            // A store a newer release wrote reads with that release or a later one: the person
+            // can fix it, so it is not a defect of mimlys (REQ-CLI-010, CLR-13).
+            AppError::Persistence(PersistenceError::NewerSchema { .. }) => "unavailable",
             AppError::Io { fault, .. } | AppError::Partial { fault, .. } => fault.kind(),
             AppError::Persistence(_) => "internal",
             AppError::Workspace(
