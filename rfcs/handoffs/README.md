@@ -108,6 +108,17 @@ Handoffs are companion execution documents for RFCs (RFC 000, "Companion handoff
 | 23 | [019g-4 After review of 019g-2 and 019g-3: the `check` job's limit is 90 minutes; one word of Getting started (on #338, before it lands)](./019g-release-0.16.0/implementation-handoff.md#after-review-of-019g-2-and-019g-3-019g-4-on-part-a-before-it-lands) | RFC 019 decision 9 | 019g-3 |
 | 24 | [019g-5 After the landing: the workspace Clippy-clean on Rust 1.101.0 (before the tag)](./019g-release-0.16.0/implementation-handoff.md#after-the-landing-019g-5-before-the-tag) | RFC 019 decision 9 | 019g-4 |
 
+## Release 0.17.2 (RFC 021 Amendment 3, RFC 022)
+
+| Order | Handoff | RFC | Depends on |
+|---|---|---|---|
+| 1 | [021e The pages made true again (the points Amendment 3 decides: `promote` retired, one ceiling, a tool server runs with your rights, the start's order, sentences the code outgrew, two records restored, the contract's default, a release cut and published; the rules and facts the rewrite lost; the JSON shapes of a pending approval; every other page corrected)](./021e-the-pages-made-true-again/implementation-handoff.md) | [RFC 021](../done/021-the-documentation.md) Amendment 3 | none |
+| 2 | [021f The checks that would have caught it (the JSON table against the grammar, the book's TOML parsed, the code's citations, the environment list both ways, `--strict`, the limits, keys, reasons and macOS lists against the code, two missing tests, three groups of requirements read clause by clause)](./021f-the-checks-that-would-have-caught-it/implementation-handoff.md) | RFC 021 Amendment 3 | beside 021e |
+| 3 | [022a The approval card says what it changed, and what the dependency step reaches](./022a-the-card-says-what-it-changed-and-what-the-step-reaches/implementation-handoff.md) | [RFC 022](../accepted/022-the-program-held-to-its-decisions.md) decisions 1, 2 | none |
+| 4 | [022b The runtime held to its decisions (`promote` retired, a written list named as replacing, the resumption notice, the model's time limit, the workspace's limits at the boundary, a newer store's error kind, omitted links said, the consistency check's rows, a reversal's link chain)](./022b-the-runtime-held-to-its-decisions/implementation-handoff.md) | RFC 022 decisions 3 to 11 | 022a (the CHANGELOG) |
+| 5 | [022c The platforms held to their decisions (block sharing said where it is used, Windows profiles cleaned up, a host tool's tree ended with its runtime, clause F reported by what it lacks)](./022c-the-platforms-held-to-their-decisions/implementation-handoff.md) | RFC 022 decisions 12 to 15 | none |
+| 6 | [022d Four costs measured, for the owner to decide (snapshot coverage, confining a tool server, a snapshot around the dependency step, cloning on macOS and Windows)](./022d-four-costs-measured/implementation-handoff.md) | RFC 022 decision 16 | none |
+
 ## Release 0.17.1 (RFC 021)
 
 | Order | Handoff | RFC | Depends on |

@@ -2,7 +2,7 @@
 
 **Status.** Implemented in 0.17.1 (2026-12-31). Accepted 2026-12-30, on the owner's requests: 2026-12-29, "refinement and housekeeping" of the documentation; 2026-12-30, "Audit the documentation carefully for refinement plus housekeeping. Restructuring partially or wholly is allowed." It takes over RFC 020 Amendment 3 (the decisions on the dev team's audit) and its handoff 020d, which became 021a before any work on it began. The architect's audit is `.git-exclude/reviewed/documentation-restructure/README.md`; the dev team's is `.git-exclude/review-requests/documentation-audit/README.md`.
 **Touches.** Every page of the book (`docs/src/`, five pages added), `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `ROADMAP.md`, `CHANGELOG.md`, `rfcs/README.md`; the tests and scripts that read a page, only in what they parse; one new check (decision 2, rule 11); the crates' packages (a README for `mimlys`, the license files in each); three code comments and one help text. **What the program does does not change.**
-**Release.** Implemented in 0.17.1 (2026-12-31, the owner's Go: "Yes."), handoffs 021a to 021d. The book's root is the latest release's book, so the changes reach it with 0.17.1. **Amendment 1** (2026-12-30, at the review of 021a and 021c): one sentence of decision 10 corrected by the code; five points 021a found settled.
+**Release.** Implemented in 0.17.1 (2026-12-31, the owner's Go: "Yes."), handoffs 021a to 021d. The book's root is the latest release's book, so the changes reach it with 0.17.1. **Amendment 1** (2026-12-30, at the review of 021a and 021c): one sentence of decision 10 corrected by the code; five points 021a found settled. **Amendment 3** (2026-12-31, the owner's audit of the whole documentation): handoffs 021e and 021f, for 0.17.2; what the program must change is [RFC 022](../accepted/022-the-program-held-to-its-decisions.md)'s.
 
 ## Summary
 
@@ -215,3 +215,64 @@ A partner copied `mimlys` without `mimlys-worker`. `status` said `core`, every c
 - **The reason did not say what to do.** It repeated the system's spawn error, five times, without the missing file. It names the file and the remedy (handoff 021d, item 2). Text only; nothing covered changes.
 - **No card line, no refusal.** The card describes the action, which is the same in either tier, so a tier line would suggest a risk that is not there. `core` is a supported tier, and an unreachable worker is an execution's outcome by design (external design §18).
 
+
+## Amendment 3 (2026-12-31, the owner's audit of the whole documentation)
+
+The owner asked for a careful review of this RFC's work: "we should also consider the possibility that there was an incorrect implementation. Any key requirements, design, or spec should not be wrongly lost." Then, of the whole: "take a broad, dispassionate look at the whole thing and audit and scrutinize the documentation."
+
+Twenty-one independent reviews read the work:
+- eight on the rewrite (0.17.0 → 0.17.1);
+- thirteen on every page of the book, the root files, the RFCs, the handoffs, the partner letters and the program's own text, each against the code of 0.17.1 and the decisions.
+
+The architect read the deciding code for every point that drives work.
+
+**What it found.**
+- **The book is largely true.** None of the reviews found a high finding. The validation order, effects, approvals, snapshots, promotion, sandbox clauses, events, error kinds, limits, version constants, the daemon's protocol and all 247 requirement identifiers hold against the code. The RFC 021 restructure kept every identifier and section number.
+- **A few rules were lost** in the rewrite, a few meanings changed with no decision, and some facts moved to homes that say less.
+- **Some sentences the code outgrew,** or never matched.
+- **Some pages, mostly at the edges,** mislead a user: what a crash leaves, upgrading while a daemon runs, the Windows clean-up, the JSON shapes, and a tutorial that fails as written.
+- **In some places the program does less than a decision says.** Decision 1 required the work to stop there. Three times it did not, and the architect let it pass: Amendment 1 items 2 and 4, and the review of 021b. Those points are [RFC 022](../accepted/022-the-program-held-to-its-decisions.md)'s.
+
+**Decision 1, sharpened.** Before a page is made to follow the code, the RFC (`rfcs/done/`) and the requirement that decided the point are read. If they decided otherwise, the point is a question for the architect, not a correction of the page. A request names the RFC it read for each change of meaning.
+
+**The points decided here:**
+1. **The profile key `promote` is retired** (the owner's "A", 2026-12-31). Promotion is your command under any profile, always shown and asked. The pages say so, and that the key is accepted and has no effect. `promote_not_allowed` stays in the covered vocabulary, and no stage sends it. The program's half is RFC 022 decision 3.
+2. **The ceiling is one.** REQ-CAP-003, RFC 003 decision 2 and external design §9 say "per profile"; the policy has one `[policy.ceiling]`.
+   - mimlys has one principal per installation, and only you widen a task, by an explicit `grant`. So a ceiling per profile would bound you against yourself.
+   - A profile is the set a task starts with, within the one ceiling.
+   - The requirement and §9 say so.
+3. **A tool server runs with your rights.** RFC 014 accepted that an MCP server is an unconfined program. No user page said so, and the README's promise reads as if everything the model drives is confined. The pages say so:
+   - "What mimlys may do", "External tools" and the README;
+   - a threat row with its residual;
+   - the pointer to rypsok's own guide to narrowing its rights, which a letter to rypsok promised.
+
+   Whether to confine a server is measured under RFC 022 decision 16.
+4. **The start recovers, then checks.** External design §16.3, `architecture.md` and RFC 004 decision 6 put the integrity check first. Handoff 004c chose the other order on purpose, because the check reads the snapshot rows that the journals repair.
+   - A restore verifies its backup's manifest and every object's hash before it changes anything (`mimlys/src/workspace/snapshot.rs:460-475`). So recovery before the check never writes damaged data into your project.
+   - The pages say the order and why. RFC 004 decision 6 is amended by this record.
+5. **Sentences the code has outgrown, amended by this record:**
+   - REQ-TASK-005's "a model request in flight is cancelled": the step finishes, its action included, as `in_flight.rs` holds;
+   - REQ-MDL-011's refusal under another process: under a daemon the probe runs through it;
+   - REQ-TOOL-006's and RFC 009's "profile's cap": there is no such key;
+   - external design §5's failure reasons `unrecoverable` and `workspace_lost`: none is produced, and a fault leaves the task `running`;
+   - external design §19.5's "a client never says it does not know": `answer_lost` says it may have taken effect;
+   - REQ-SCHED-007's engine-gate wait: it is bounded by the task's deadline, and LIM-M1 starts when the request is sent;
+   - REQ-SBX-001's and REQ-SBX-010's "only in WebAssembly": declared host tools are the stated exception, as external design §1 has it;
+   - REQ-PRIV-001 and REQ-SEC-015, written before tool servers and host tools: they name what each reads and writes.
+6. **RFC 008 decision 2, amended by record.** The resolved structured-output mode is not recorded in `runtime.started`. `status` and the one-time line tell you which mode a backend uses. A new event field would change a covered part, for little worth.
+7. **Two records restored as they were written:**
+   - the threat reviews' 0.17 row, which the rewrite changed against the page's own rule. It lost a revisit trigger for the post-quantum residual ("rustls 0.24");
+   - the release candidate's rule: never published as the latest, its draft deleted after its walk-through.
+8. **Which way the contract's default runs.** External design §22 says that what the document names is covered unless the contract page marks it not covered; the contract page and §22.6 say only what the table marks is covered. The contract page's reading holds, as it is the narrower promise and the one releases have kept, and §22 says so.
+9. **Every other lost, changed or misleading point** is corrected in handoff 021e, which carries each one with its lines.
+10. **How a release is cut, and how the crates are published,** get a maintainers' page. Publishing to crates.io gets a threat row: what the registry holds is what a maintainer uploads, tied to the signed tag only by the procedure.
+11. **The checks that would have caught these** (handoff 021f):
+    - every command that prints JSON has a row in the JSON table;
+    - every TOML block in the book is parsed by the loader;
+    - the citations in the code resolve;
+    - the contract's environment list is held both ways;
+    - the requirement-to-test check fails CI (`--strict`);
+    - the limits, the `detail` keys, the `denied` reasons and the macOS lists are compared with the code;
+    - tests for rollback's coverage and for the worker's containment of a panic.
+
+**Release.** 021e and 021f change no covered part. Point 8 and the two corrections of covered pages (§18's `detail` keys, the worker's Windows variables) are recorded in the changelog. They come with RFC 022's handoffs in 0.17.2, asked per release.

@@ -1,0 +1,148 @@
+# RFC 022 — The program held to its decisions
+
+**Status.** Accepted 2026-12-31, on the owner's word: "Accepted as recommended. However, verify carefully each of them matches the concept(s) and the goal(s) of the project. Also, verify carefully each of them matches my fundamental philosophy." and, on the plan, "Authorized." It follows the owner's audit of the whole documentation at 0.17.1 (2026-12-31), which found places where the program does less than an accepted decision says. [RFC 021](../done/021-the-documentation.md) Amendment 3 takes what that audit found in the pages; this RFC takes the program.
+**Touches.** `mimlys-core` (the approval card, the context, the policy's profile, the quota at the step boundary, the store's consistency check, a promotion's reversal), `mimlys-model` (the request's deadline), `mimlys` (`check`, `status`, the start, the demo's clean-up on Windows), `mimlys-exec` (the worker's end on Linux, the clause states on Linux); the pages each change describes.
+**Release.** 0.17.2, a patch, for every decision that changes no part the contract covers. A decision that would change one is held for 0.18 and says so. Handoffs 022a to 022d.
+
+## Summary
+
+The audit read every page against the code of 0.17.1. Most of what the pages promise, the program does. In a few places it does less than a decision that was accepted and never withdrawn:
+- the approval card does not tell you what it removed;
+- the dependency step's card does not name its network;
+- a resumed task's model is not told that it was away;
+- a model time limit above ten minutes is ignored;
+- the workspace's file-count and file-size limits are not checked as the task runs;
+- three smaller rules are not kept.
+
+Each decision below holds the program to the decision it already had, unless the owner chose to change the decision.
+
+## Motivation
+
+[RFC 021](../done/021-the-documentation.md) made the pages say what the program does. Where the program fell short of a decision, its decision 1 meant the work should stop at that point and ask. It did not always stop. The owner's audit then read the pages against the code and the decisions together.
+
+The owner's philosophy is clean, safe, secure, robust, and no user confusion. A rule that is written but not kept fails all of these: the reader trusts a protection that is not there. So each point is settled one way: the program keeps the rule, or the rule changes by a decision recorded here.
+
+## Decision
+
+Each decision was checked against the project's principles (requirements §2: P1 to P10, CLR-1 to CLR-13), against the README's promise ("the model proposes, mimlys decides"), and against the contract. The contract has been frozen since 0.16.0, so a fix that changes a covered part waits for a minor release.
+
+### 1. The approval card says what it changed (REQ-APR-003, THR-21, CLR-11)
+
+The card removes control, invisible and bidirectional characters from what it quotes, and discards the count (`approval.rs:56, 309, 317`). It says when it removed some: the value they were removed from is followed by how many, in words, inside the same line. No line is added, so no shape of `pending_approval.rendered` changes. Handoff 022a.
+
+### 2. The dependency step's card names its network (REQ-SEC-006, THR-35)
+
+A dependency step runs with the network and no bounded destination. Its card reads "run the host tool … under confinement" (`approval.rs:212`), like any host tool's. The requirement says the approval names it as such. The card names the step as the dependency step and says that it reaches the network with no bounded destination. Handoff 022a.
+
+### 3. The profile key `promote` is retired (the owner's decision of 2026-12-31)
+
+The key never had an effect: `Profile.promote` is set by the loader and read nowhere. Promotion is your command under any profile, always shown and asked. The model cannot promote (REQ-SEC-015).
+- The field goes from the program's profile.
+- The loader still accepts the key, so every file loads.
+- `mimlys check` says, when a file sets it, that it has no effect.
+- A later minor release may remove the key, announced.
+
+The pages are RFC 021 Amendment 3's. Handoff 022b.
+
+### 4. A list you write is said to replace the shipped one (CLR-1, CLR-9)
+
+`[policy.exclusions] secrets` and `materialize` replace the shipped lists whole (`config.rs:979-984`). Writing one pattern of your own drops `.env`, `*.pem`, `.ssh/` and the rest, and nothing says so.
+- `mimlys check` and `mimlys status` name the shipped entries that a written list leaves out, and say how to keep them. The note is in the text only; a `--json` field would be an addition, so it waits for 0.18.
+- The rule is written where the keys are described (RFC 021 Amendment 3).
+- Adding `.npmrc`, `.netrc` and `credentials.*` to the shipped `secrets` list changes a covered default. It waits for 0.18.
+
+Handoff 022b.
+
+### 5. A resumed task's model is told (REQ-TASK-005, RFC 007 decision 3)
+
+"Resumption shall add a runtime notice to the next context." Nothing does today.
+- The next context after a task is resumed carries one runtime notice. It says what happened since the model last acted: paused and resumed; halted, with its reason, and resumed; recovered after a crash, with the outcome; or its workspace rolled back to a snapshot.
+- It is runtime text in a runtime segment, never inside an observation, and external design §15 names the segment.
+- If it needs a new value in a covered vocabulary, it waits for 0.18, and the handoff says so before any code.
+
+Handoff 022b.
+
+### 6. A model time limit is honoured to its range (CLR-3)
+
+`timeout_ms` may be set up to 3 600 000 (configuration page; limits register). But the step loop caps every request at LIM-M1's 600 000 ms first (`loop_.rs:700`), and the adapter takes the smaller (`openai.rs:1157`). A slow local model times out at ten minutes, with no message. The deadline becomes `timeout_ms`, bounded by the task's remaining time, and LIM-M1 is its default. Handoff 022b.
+
+### 7. The workspace's limits hold as the task runs (REQ-WS-008)
+
+"LIM-W1, LIM-W2 and LIM-W3 shall be enforced at write time by built-in tools and at step boundaries for executions; a breach halts the task with `workspace_quota`." Only LIM-W1 is checked at the boundary. LIM-W2 (file count) and LIM-W3 (file size) are checked there too, with the same halt. Handoff 022b.
+
+### 8. A store from a newer release is not "a defect of mimlys" (REQ-CLI-010, CLR-13)
+
+The error is reported with the kind `internal`, which tells the person to report a bug (`app.rs:233, 848-851`; pinned by `tests/read_only.rs:385`). The person can fix it by using the newer release. The kind becomes `unavailable`, and the message names the release that wrote the store. Handoff 022b.
+
+### 9. Links left out of a new workspace are said (REQ-WS-005, CLR-11)
+
+When a workspace is made, links that are not copied are counted, and the count is discarded (`control.rs:667`). The notice the design names (`symlink_omitted`) is given. Handoff 022b.
+
+### 10. The store's consistency check keeps its rows (external design §21.3, RFC 004)
+
+RFC 021's work rewrote CONS-03 to CONS-08 to what `integrity.rs` checks. The rows of 0.17.0 are the rule again:
+- every succeeded execution belongs to an authorized action;
+- a rollback references a verified snapshot;
+- a halted task's over-budget counter has its matching halt reason.
+
+A start whose check fails refuses to run, so each row is added only after every writer is shown to keep it, and a store written by 0.17.1 is shown to pass. Handoff 022b.
+
+### 11. A promotion's reversal follows the chain of links (REQ-WS-005)
+
+A restore and a promotion resolve a link's chain before judging it. A promotion's reversal judges the link as written (`snapshot.rs:1289`, `target_inside_root`). It resolves the chain too (`target_resolves_inside_root`). The links come from the backup of your own project, so this is hardening. Handoff 022b.
+
+### 12. `status` says block sharing only where the copy uses it (P10, CLR-1)
+
+A task's working copy is made with `std::io::copy` (`mimlys/src/workspace.rs:427`), which shares blocks on Linux only. `status --storage` says `yes` for APFS and ReFS (`storage.rs:46-48`), and the Storage page says those copies take no extra space.
+- `status` says what the copy does on each platform.
+- The pages say block sharing is Linux's.
+- Whether macOS and Windows clone is measured (decision 16).
+
+Handoff 022c.
+
+### 13. Windows: a data directory's sandbox profile does not outlive it (REQ-CONF-008)
+
+Each data directory has its own AppContainer profile (`app.rs:901`, `confine/windows.rs:595`). Every `mimlys demo` and every data directory you try leaves one behind, and neither the demo nor `toolchain revoke --all` removes them, though three pages say clean-up is complete. The demo removes what it made, and `revoke --all` finds every profile mimlys made. Handoff 022c.
+
+### 14. Linux: a host tool's processes end when the runtime does (clause K)
+
+On the `subreaper` rung, a worker that loses its runtime returns at the end of its input without ending the tool it ran (`worker_main.rs:496-500`). The dependency step's worker has no record for the next start to find (`app.rs:957`). The worker ends its tool's tree when its input ends, and the next start can find what a dependency step left. Read first; this was found by reading, not by running. Handoff 022c.
+
+### 15. Linux: clause F is reported by what it lacks (P10)
+
+Below Landlock ABI 6 (kernels before 6.12), the abstract-socket scope is dropped as best effort (`confine/linux.rs:739-745`). The ruleset is then "partially enforced", and clause F reads `best_effort (landlock_partial)` (`:188-192`). Unless `accept_best_effort` names F, the tier is `core`. Ubuntu 24.04 and Debian 12 ship such kernels.
+- If the seccomp guard refuses Unix sockets there (the test `req_conf_005_unix_sockets_are_refused_below_landlock_abi_9` says it does), F is whole and is reported enforced, naming both primitives.
+- If not, the report stays, and the pages say what such a kernel gives.
+- Settled on a real kernel below 6.12 before any change.
+
+Handoff 022c.
+
+### 16. Measured before the owner decides
+
+Four questions have a right answer that depends on a cost not yet known. Each is measured, and the result goes to the owner with options. Nothing is changed by the measurement. Handoff 022d.
+1. **Snapshot coverage** (RFC 006 decision 1: "excluded paths never appear"). Snapshots today cover what LIM-W4 and LIM-W5 exclude, build outputs included. The time and storage that excluding them would save on real projects, and what a rollback would then no longer undo.
+2. **Confining an MCP server.** A tool server runs with your rights; RFC 014 accepted that, and RFC 021 Amendment 3 says so on the pages. The cost of running it under the host tool's confinement on each platform, with the network it needs.
+3. **A snapshot around the dependency step.** P6 says every write action has a snapshot before it, and the dependency step writes the workspace (`npm ci`, a lock file). Its effect is `external_read`, so none is taken (`loop_.rs:2343`). The time and storage on real projects.
+4. **Cloning on macOS and Windows** (decision 12). What `std::fs::copy`, `clonefile` or a block-clone call would need: permissions, errors, and the filesystems each supports.
+
+## Compatibility
+
+- **No covered part changes in 0.17.2.** Decisions 1 and 2 change the words inside a card's lines, not their shape. Decision 3 removes a field that nothing read; the key is still accepted. Decision 8 corrects an error's kind to what REQ-CLI-010 has always required, and is listed under "Fixed". Decision 12 corrects a value that was false.
+- **Held for 0.18:** the `--json` form of decision 4's note and its three default patterns, and anything a handoff finds would change a covered part. Each is announced in the changelog.
+- **A store written by 0.17.1** opens under 0.17.2 (decision 10 shows it).
+
+## Phases
+
+1. **The architect's commit:** this RFC, RFC 021 Amendment 3, and the handoffs 021e, 021f and 022a to 022d.
+2. **022a and 022b**, beside 021e (the pages) and 021f (the checks). 022a is small, and goes first.
+3. **022c**, which needs a Linux kernel below 6.12 and a Windows machine.
+4. **022d**, the measurements, reported to the architect.
+5. **Then the owner is asked** whether 0.17.2 is released, with what it carries.
+
+## Not in this RFC
+
+- **A change the owner has not decided.** The measurements of decision 16 come back as questions. Two more points wait for the owner's answer, and come as an amendment:
+  - what the model reads from a file in the workspace: REQ-CTX-008 removes every invisible character, which includes some that belong in ordinary text in several scripts;
+  - whether an edited profile reaches running tasks (REQ-CAP-010).
+- **The pages that need no change of the program.** They are RFC 021 Amendment 3's.
+- **1.0.** No release is planned as 1.0; the owner decides when.

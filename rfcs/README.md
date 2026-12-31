@@ -21,6 +21,7 @@ companions live under `handoffs/NNN-slug/` and inherit the state of their RFC.
 
 | ID | Title | Accepted on |
 |----|-------|-------------|
+| 022 | [The program held to its decisions](./accepted/022-the-program-held-to-its-decisions.md) | 2026-12-31 |
 
 ## Implemented
 
