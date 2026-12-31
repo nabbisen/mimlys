@@ -1145,6 +1145,14 @@ impl ModelBackend for OpenAiBackend {
 }
 
 impl OpenAiBackend {
+    /// The deadline of one decision request, in milliseconds: the backend's own `timeout_ms`
+    /// (LIM-M1, 600 000 when the configuration does not set it, up to 3 600 000), bounded by what
+    /// the runtime allows the request, which is the task's remaining time (CLR-3). The runtime
+    /// sets no cap of its own, so a `timeout_ms` above LIM-M1's default is honoured.
+    pub fn request_deadline_ms(&self, allowed_ms: i64) -> i64 {
+        allowed_ms.min(self.config.timeout_ms).max(1)
+    }
+
     /// One decision request and its reply, as the adapter sends it.
     async fn generate_once(
         &self,
@@ -1154,9 +1162,8 @@ impl OpenAiBackend {
         {
             *self.last_usage.recovered() = None;
             *self.last_text_chars.recovered() = None;
-            let deadline = Duration::from_millis(
-                request.deadline_ms.min(self.config.timeout_ms).max(1) as u64,
-            );
+            let deadline =
+                Duration::from_millis(self.request_deadline_ms(request.deadline_ms) as u64);
             let native_request = request.transport == DecisionTransport::ToolCalls;
             let (body, limit) = if native_request {
                 let state = match self.settle_transport(deadline, &cancel).await? {

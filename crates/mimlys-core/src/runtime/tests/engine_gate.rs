@@ -235,13 +235,19 @@ fn req_sched_007_the_requests_deadline_starts_when_it_is_sent() {
         [30_000],
         "the 30 s left after the wait, not the time left before it"
     );
-    // A task with plenty of time is held to LIM-M1.
+    // A task with plenty of time asks the backend for all of it: the backend bounds the request
+    // by its own `timeout_ms` (LIM-M1 by default), so the runtime sets no cap of its own and a
+    // `timeout_ms` above LIM-M1 is honoured (RFC 022 decision 6).
     let rig = self::rig(vec![], vec![complete()]);
+    let remaining = rig
+        .runtime
+        .get_task(rig.task)
+        .unwrap()
+        .task
+        .remaining_ms(rig.clock.now());
+    assert!(remaining > crate::limits::LIM_M1_REQUEST_MS);
     step(&rig);
-    assert_eq!(
-        *rig.backend.deadlines.lock().unwrap(),
-        [crate::limits::LIM_M1_REQUEST_MS]
-    );
+    assert_eq!(*rig.backend.deadlines.lock().unwrap(), [remaining]);
 }
 
 /// REQ-SCHED-007 (013d-4): the task's deadline ends the wait for the gate with nothing sent, and

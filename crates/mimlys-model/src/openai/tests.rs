@@ -531,3 +531,28 @@ fn req_cfg_003_bearer_token() {
         .unwrap_err();
     assert!(matches!(err, BackendError::Unavailable { ref detail } if detail == "status:401"));
 }
+
+/// CLR-3 (RFC 022 decision 6): a request's deadline is the backend's `timeout_ms`, bounded by the
+/// task's remaining time. A `timeout_ms` above LIM-M1's default of 600 000 ms is honoured to its
+/// range, and the default is LIM-M1.
+#[test]
+fn clr_3_a_request_deadline_is_the_backends_timeout_bounded_by_the_tasks_time() {
+    let with = |timeout_ms: i64| {
+        OpenAiBackend::new(OpenAiConfig {
+            timeout_ms,
+            ..config("http://127.0.0.1:1/v1", Mode::None)
+        })
+    };
+    let day = 24 * 60 * 60 * 1000;
+    // Above LIM-M1: the key's value, not 600 000.
+    assert_eq!(with(1_800_000).request_deadline_ms(day), 1_800_000);
+    assert_eq!(with(3_600_000).request_deadline_ms(day), 3_600_000);
+    // The task's remaining time bounds it, whatever the key says.
+    assert_eq!(with(1_800_000).request_deadline_ms(90_000), 90_000);
+    assert_eq!(with(1_800_000).request_deadline_ms(0), 1, "never zero");
+    // The key's default is LIM-M1.
+    assert_eq!(
+        with(mimlys_core::limits::LIM_M1_REQUEST_MS).request_deadline_ms(day),
+        600_000
+    );
+}

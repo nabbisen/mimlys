@@ -26,9 +26,7 @@ use crate::hooks::{PolicyHooks, TaskView};
 use crate::ids::{
     ActionId, ApprovalId, BlobId, ExecutionId, ObservationId, QuestionId, StepId, TaskId,
 };
-use crate::limits::{
-    LIM_A1_EXPIRY_MS, LIM_D1_DECISION_BYTES, LIM_M1_REQUEST_MS, LIM_M3_BACKEND_RETRIES,
-};
+use crate::limits::{LIM_A1_EXPIRY_MS, LIM_D1_DECISION_BYTES, LIM_M3_BACKEND_RETRIES};
 use crate::native::{self, DecisionTransport};
 use crate::observation::{
     Observation, ObservationStatus, Verdict, WholeStreams, prefix_within_bytes,
@@ -816,7 +814,10 @@ impl Runtime {
             messages,
             schema_version: DECISION_SCHEMA_VERSION,
             max_bytes: LIM_D1_DECISION_BYTES,
-            deadline_ms: LIM_M1_REQUEST_MS.min(task.remaining_ms(now).max(1)),
+            // The task's remaining time: the backend bounds it by its own `timeout_ms`, which is
+            // LIM-M1 when the key is not set (REQ-MDL-006; CLR-3). LIM-M1 is not a second cap: a
+            // `timeout_ms` above it is honoured to its range.
+            deadline_ms: task.remaining_ms(now).max(1),
             transport,
             functions: offer.functions,
         };
@@ -843,8 +844,7 @@ impl Runtime {
                     break Err(BackendError::Timeout);
                 }
             };
-            request.deadline_ms =
-                LIM_M1_REQUEST_MS.min(task.remaining_ms(self.deps.clock.now()).max(1));
+            request.deadline_ms = task.remaining_ms(self.deps.clock.now()).max(1);
             // A panic in the adapter is contained here (REQ-SEC-011): that
             // request is `backend_unavailable`, and it is not repeated, since
             // the adapter's state after a panic is unknown.
