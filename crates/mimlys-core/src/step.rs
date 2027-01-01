@@ -254,6 +254,18 @@ pub struct StepResult {
 }
 
 impl Counters {
+    /// Holds each consecutive counter (rejections, failures, identical decisions) within its
+    /// budget. The step counter is not held: a resume refuses a task whose steps are spent, so it
+    /// never passes its budget. A counter at its budget still halts the task at its next reach:
+    /// the halt comes when a counter is at its budget, not above it (RFC 022 decision 20).
+    pub fn hold_within(&mut self, budgets: &Budgets) {
+        self.consecutive_rejections = self
+            .consecutive_rejections
+            .min(budgets.consecutive_rejections);
+        self.consecutive_failures = self.consecutive_failures.min(budgets.consecutive_failures);
+        self.identical_decisions = self.identical_decisions.min(budgets.identical_decisions);
+    }
+
     /// Applies a finished step and returns the halt reason when a budget
     /// is reached (external design §6.5). The first exceeded budget wins,
     /// in the order steps, rejections, failures, convergence.
@@ -292,6 +304,11 @@ impl Counters {
                 self.previous_snapshot = result.snapshot.clone();
             }
         }
+
+        // A counter that reaches its budget halts the task and stays there: it is never raised
+        // above the budget, so that a task resumed after the halt and halted again by the same
+        // budget reads "3 of 3", never "4 of 3" (RFC 022 decision 20).
+        self.hold_within(budgets);
 
         if self.steps >= budgets.steps {
             Some(HaltReason::BudgetSteps)

@@ -799,3 +799,37 @@ fn req_sec_010_halt_detail_is_additive_in_the_record() {
     );
     assert_eq!(serde_json::to_value(&read).unwrap(), old);
 }
+
+/// REQ-TASK-008, REQ-TASK-005 (RFC 022 decision 20): a resume holds a consecutive counter that an
+/// earlier release left above its budget at the budget, whether the task was halted or paused, and
+/// changes nothing else; a counter within its budget is as it was.
+#[test]
+fn req_task_008_a_resume_holds_a_counter_above_its_budget_at_it() {
+    let (_, clock) = fixture();
+    let now = clock.now();
+    for state in [
+        TaskState::Halted {
+            halt_reason: HaltReason::BudgetRejections,
+            halt_detail: None,
+        },
+        TaskState::Paused,
+    ] {
+        let mut task = in_state(state);
+        task.counters.consecutive_rejections = task.budgets.consecutive_rejections + 1;
+        task.counters.consecutive_failures = task.budgets.consecutive_failures + 3;
+        task.counters.identical_decisions = 1;
+        task.counters.steps = 2;
+        let resumed = task.transition(resume(&task), now).unwrap();
+        assert_eq!(resumed.state, TaskState::Running);
+        assert_eq!(
+            resumed.counters.consecutive_rejections,
+            task.budgets.consecutive_rejections
+        );
+        assert_eq!(
+            resumed.counters.consecutive_failures,
+            task.budgets.consecutive_failures
+        );
+        assert_eq!(resumed.counters.identical_decisions, 1, "within: unchanged");
+        assert_eq!(resumed.counters.steps, 2);
+    }
+}

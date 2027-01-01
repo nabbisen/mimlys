@@ -185,7 +185,11 @@ pub fn check(store: &Store, now: Instant) -> Result<(), PersistenceError> {
                 return Err(violation("CONS-06", format!("approval {} outlived a grant change", approval.approval_id)));
             }
         }
-        // CONS-08: counters within budgets unless the task is halted or terminal.
+        // CONS-08: the step counter is within its budget unless the task is halted or terminal.
+        // A consecutive counter (rejections, failures, identical decisions) is not refused above
+        // its budget: a task resumed twice after the same halt could be written so before 0.17.2,
+        // and a store an earlier release wrote must open; a resume holds the counter at its budget
+        // (RFC 022 decision 20).
         let mut stmt = conn.prepare("SELECT record FROM tasks").map_err(storage("prepare"))?;
         let tasks: Vec<Task> = stmt
             .query_map([], |r| r.get::<_, String>(0))
@@ -195,12 +199,7 @@ pub fn check(store: &Store, now: Instant) -> Result<(), PersistenceError> {
             .collect();
         for task in tasks {
             let exempt = matches!(task.state, TaskState::Halted { .. }) || task.state.is_terminal();
-            let c = &task.counters;
-            let b = &task.budgets;
-            let over = c.steps > b.steps
-                || c.consecutive_rejections > b.consecutive_rejections
-                || c.consecutive_failures > b.consecutive_failures
-                || c.identical_decisions > b.identical_decisions;
+            let over = task.counters.steps > task.budgets.steps;
             if over && !exempt {
                 return Err(violation("CONS-08", format!("task {} exceeds a budget while {}", task.task_id, task.state.name())));
             }

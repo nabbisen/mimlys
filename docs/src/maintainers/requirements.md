@@ -222,6 +222,7 @@ The reason is persisted and shown to the user.
 ### REQ-TASK-008 Budgets · T
 Each task shall carry the budgets LIM-T1 to LIM-T6 as durable counters and limits.
 Counters survive restarts; rolled-back executions count; only REQ-TASK-005 may raise a limit.
+A consecutive counter (rejections, failures, identical decisions) is never above its budget: the task halts when it reaches the budget, and a task resumed after that halt halts again at once at its next step of the same kind, its counter at the budget still.
 
 ### REQ-TASK-009 Deadline · T
 The deadline is an absolute instant (LIM-U4) set from LIM-T5 at creation.

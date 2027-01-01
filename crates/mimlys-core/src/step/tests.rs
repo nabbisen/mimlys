@@ -207,3 +207,96 @@ fn req_task_008_counters_round_trip() {
     let back: Counters = serde_json::from_str(&json).unwrap();
     assert_eq!(back, c);
 }
+
+/// REQ-TASK-008, REQ-DEC-010 (RFC 022 decision 20): a consecutive counter that reaches its budget
+/// halts the task and is never raised above it, though the same budget is reached again by a task
+/// resumed after the halt; the next rejection, failure or identical decision still halts at once,
+/// and a success still resets.
+#[test]
+fn req_task_008_a_consecutive_counter_is_never_raised_above_its_budget() {
+    let budgets = Budgets {
+        consecutive_rejections: 2,
+        consecutive_failures: 2,
+        identical_decisions: 2,
+        ..Budgets::default()
+    };
+    let rejected = |d: &str| result(StepOutcome::Rejected, None, d, None);
+    let failed = |d: &str| result(StepOutcome::Continued, Some(ActionOutcome::Failed), d, None);
+    // The rejections.
+    let mut c = Counters::default();
+    assert_eq!(c.apply(&rejected("a"), &budgets), None);
+    assert_eq!(
+        c.apply(&rejected("b"), &budgets),
+        Some(HaltReason::BudgetRejections)
+    );
+    // A resume changes no counter; the next rejection halts at once, and the counter stays.
+    assert_eq!(
+        c.apply(&rejected("c"), &budgets),
+        Some(HaltReason::BudgetRejections)
+    );
+    assert_eq!(c.consecutive_rejections, 2);
+    // A success resets.
+    assert_eq!(c.apply(&continued("ok"), &budgets), None);
+    assert_eq!(c.consecutive_rejections, 0);
+    // The failures.
+    let mut c = Counters::default();
+    assert_eq!(c.apply(&failed("a"), &budgets), None);
+    assert_eq!(
+        c.apply(&failed("b"), &budgets),
+        Some(HaltReason::BudgetFailures)
+    );
+    assert_eq!(
+        c.apply(&failed("c"), &budgets),
+        Some(HaltReason::BudgetFailures)
+    );
+    assert_eq!(c.consecutive_failures, 2);
+    assert_eq!(c.apply(&continued("ok"), &budgets), None);
+    assert_eq!(c.consecutive_failures, 0);
+    // The identical decisions.
+    let mut c = Counters::default();
+    assert_eq!(c.apply(&continued("same"), &budgets), None);
+    assert_eq!(
+        c.apply(&continued("same"), &budgets),
+        Some(HaltReason::Convergence)
+    );
+    assert_eq!(
+        c.apply(&continued("same"), &budgets),
+        Some(HaltReason::Convergence)
+    );
+    assert_eq!(c.identical_decisions, 2);
+    // A different decision starts a fresh run.
+    assert_eq!(c.apply(&continued("other"), &budgets), None);
+    assert_eq!(c.identical_decisions, 1);
+}
+
+/// REQ-TASK-008 (RFC 022 decision 20): a counter an earlier release left above its budget is held
+/// at the budget by a step, and by a resume.
+#[test]
+fn req_task_008_a_counter_above_its_budget_is_held_at_it() {
+    let budgets = Budgets {
+        consecutive_rejections: 3,
+        consecutive_failures: 5,
+        identical_decisions: 3,
+        ..Budgets::default()
+    };
+    let mut c = Counters {
+        consecutive_rejections: 4,
+        consecutive_failures: 9,
+        identical_decisions: 7,
+        ..Counters::default()
+    };
+    c.hold_within(&budgets);
+    assert_eq!(
+        (
+            c.consecutive_rejections,
+            c.consecutive_failures,
+            c.identical_decisions
+        ),
+        (3, 5, 3)
+    );
+    // Within a budget, nothing moves; the step counter is not held.
+    c.consecutive_rejections = 1;
+    c.steps = 999;
+    c.hold_within(&budgets);
+    assert_eq!((c.consecutive_rejections, c.steps), (1, 999));
+}

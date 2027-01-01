@@ -893,6 +893,55 @@ fn req_pers_005_blobs() {
     ));
 }
 
+/// REQ-PERS-006, REQ-TASK-008 (RFC 022 decision 20): CONS-08 refuses what no writer writes: a
+/// running task whose step counter is over its budget. A consecutive counter (rejections,
+/// failures, identical decisions) above its budget is not refused, in a running task or any
+/// other: a store that release 0.17.1 wrote can hold one, and it must open.
+#[test]
+fn req_task_008_cons_08_keeps_what_every_writer_keeps() {
+    let fx = Fx::new();
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir.path().join("data")).unwrap();
+    let (task, _) = sequence(&store, &fx, 0, false);
+    assert_eq!(task.state, mimlys_core::task::TaskState::Running);
+    integrity::check(&store, fx.now()).unwrap();
+    let set = |key: &str, value: u32| {
+        store
+            .with_conn(|c| {
+                c.execute_batch(&format!(
+                    "UPDATE tasks SET record = json_set(record, '$.counters.{key}', {value});"
+                ))
+                .unwrap()
+            })
+            .unwrap();
+    };
+    for key in [
+        "consecutive_rejections",
+        "consecutive_failures",
+        "identical_decisions",
+    ] {
+        set(key, 99);
+        integrity::check(&store, fx.now())
+            .unwrap_or_else(|e| panic!("a running task with {key} above its budget: {e:?}"));
+    }
+    // The step counter over its budget, in a task that is running, is still refused.
+    set("steps", 999);
+    match integrity::check(&store, fx.now()) {
+        Err(PersistenceError::Integrity { rule, .. }) => assert_eq!(rule, "CONS-08"),
+        other => panic!("expected CONS-08, got {other:?}"),
+    }
+    // A halted task is exempt, as it was.
+    store
+        .with_conn(|c| {
+            c.execute_batch(
+                "UPDATE tasks SET record = json_set(record, '$.state', 'halted', '$.halt_reason', 'budget_steps');",
+            )
+            .unwrap()
+        })
+        .unwrap();
+    integrity::check(&store, fx.now()).unwrap();
+}
+
 /// REQ-PERS-006: each consistency rule is detected and named.
 #[test]
 fn req_pers_006_integrity_rules() {

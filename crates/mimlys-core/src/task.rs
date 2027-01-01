@@ -868,6 +868,7 @@ impl Task {
                         reason: "an extension is allowed only from a budget halt".into(),
                     });
                 }
+                next.counters.hold_within(&next.budgets);
                 TaskState::Running
             }
             (TaskState::Paused, TaskInput::Cancel) => TaskState::Cancelled,
@@ -885,12 +886,16 @@ impl Task {
                     return Err(StateError::StepBudgetExhausted);
                 }
                 next.pause_requested = false;
+                // A task an earlier release halted can hold a consecutive counter above its
+                // budget; a resume holds it at the budget (RFC 022 decision 20).
+                next.counters.hold_within(&next.budgets);
                 TaskState::Running
             }
             (TaskState::Halted { .. }, TaskInput::Cancel) => TaskState::Cancelled,
 
             // recovering
             (TaskState::Recovering, TaskInput::Recovered { resume: true, .. }) => {
+                next.counters.hold_within(&next.budgets);
                 TaskState::Running
             }
             (

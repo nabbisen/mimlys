@@ -1956,7 +1956,7 @@ Any error in validation, policy, confinement, sandbox setup or persistence resul
 | CONS-05 | Every approval's action hash is the hash of the action it names |
 | CONS-06 | Every open approval (`pending` or `approved`) was made under the task's present grant set: its grant-set hash is that set's hash |
 | CONS-07 | Every action's status and every task's state is a word of its vocabulary (a word that a newer release wrote is not a violation, REQ-MAIN-006) |
-| CONS-08 | Every counter (steps, consecutive rejections, consecutive failures, identical decisions) is within its budget, unless the task is `halted` or in a terminal state |
+| CONS-08 | The step counter is within its budget, unless the task is `halted` or in a terminal state. A consecutive counter (rejections, failures, identical decisions) is held within its budget where it is written: a step never raises one above it, though a task resumed after the halt reaches the same budget again, and a resume holds one that an earlier release left above it. A store that holds one above its budget, as release 0.17.1 may write one, is not refused (RFC 022 decision 20) |
 
 ---
 
