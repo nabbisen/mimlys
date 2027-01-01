@@ -1,6 +1,6 @@
 # Handoff 022b: the runtime held to its decisions
 
-**Status.** Open (2026-12-31). [RFC 022](../../accepted/022-the-program-held-to-its-decisions.md) decisions 3 to 11, and Amendment 1's decisions 17 and 18 (items 11 and 12, added 2026-12-31).
+**Status.** Open (2026-12-31). [RFC 022](../../accepted/022-the-program-held-to-its-decisions.md) decisions 3 to 11, and Amendment 1's decisions 17 and 18 (items 11 and 12, added 2026-12-31). Amendment 2's decisions 19 and 20 (items 13 and 14, added 2027-01-01), which replace what items 7 and 8 left open.
 **Base.** `main` at the commit that carries this handoff.
 **After 022a,** or beside it: they touch different files, except the CHANGELOG.
 
@@ -61,6 +61,7 @@ Each item is its own commit, with its test named by its requirement.
    - When a workspace is made, links that are not copied are counted, and the count is discarded (`runtime/control.rs:667`).
    - Read where external design §14 says the `symlink_omitted` notice is given, and give it there. The notice kind exists (`observation.rs`, `Notice::SymlinkOmitted`).
    - **Tests:** a project with a link that is left out gives the notice, once.
+   - *Stopped rightly (no observation exists at creation); replaced by item 13.*
 8. **The store's consistency check keeps its rows** (decision 10; external design §21.3 as written at 0.17.0, commit `1ab0b16`).
    - The rows of 0.17.0 are the rule again:
      - every succeeded execution belongs to an authorized action;
@@ -72,6 +73,7 @@ Each item is its own commit, with its test named by its requirement.
      - test that a store written by 0.17.1, with every kind of task in it (completed, halted on each budget, rolled back, promoted, recovered), passes.
    - If a writer does not keep a row, stop on it and report: a store a user has must never be refused for a rule the program itself broke.
    - §21.3 gets its rows back as they were written.
+   - *The first two rows are done. The third stopped rightly; item 14 replaces it.*
 9. **A promotion's reversal follows the chain of links** (decision 11; REQ-WS-005).
    - The reversal judges a link with `target_inside_root` (`crates/mimlys/src/workspace/snapshot.rs:1289`), the lexical test. A restore and a promotion use `target_resolves_inside_root` (`crates/mimlys-core/src/snapshot.rs:230`, `:298`). Use the resolving test.
    - **Tests:** a backup link whose chain leaves the project is refused on reversal, as on restore.
@@ -109,6 +111,63 @@ Each item is its own commit, with its test named by its requirement.
       Name REQ-CAP-010.
     - CHANGELOG, under the next release: "Fixed" for 11, "Added" for 12's line.
 
+## After the owner's answers (RFC 022 Amendment 2)
+
+13. **Where a link left out of a new workspace is said** (decision 19; REQ-WS-005, CLR-11). This replaces item 7.
+    - **The record.** `WorkspaceInfo` (`crates/mimlys-core/src/spi.rs:750-767`) gains the paths of the links left out, beside `symlinks_omitted`, with `#[serde(default)]`: at most 20, the first in path order. The count stays the whole count.
+      - A new task's copy counts them in `copy_found` (`crates/mimlys/src/workspace.rs:362-390`, called by `materialize` at `:645-660`); gather the paths there.
+      - A fork's restore already gathers them (`report.links_omitted`, `workspace/snapshot.rs:598`, written at `:705-711`).
+      - Check that `WorkspaceInfo` does not refuse unknown fields, so that 0.17.1 reads a record 0.17.2 wrote, and say so.
+    - **The model.** In the task's first context, segment 8 carries `<<feedback kind="links_omitted">>`, a labelled segment like item 3's `resumed`. Its body is JSON:
+      - the runtime's one sentence, for example: `these links in the project point outside it, so they were not copied into your workspace; reading them finds nothing`;
+      - `count`, and `paths` (at most 20).
+
+      Then:
+      - each path is cleaned as text from the workspace is (item 11: the tag characters only) and redacted as an observation's text is;
+      - it is given until the model's first finished step, and not again;
+      - it is read from the record, so a restart before that step still gives it. Say where the runtime reads the record (the workspace provider's reading half, §14.6);
+      - a task with none gives nothing.
+    - **Never the link's target.** Only its own path inside the project.
+    - **You.** One line when the task is made (`run` and `task new`, a fork included) and one in `task show`, for example:
+      `2 links were left out of the workspace, because they point outside the project: config/shared, data/cache`.
+      - The paths are printed as every other path is printed.
+      - Past 20 paths, the line says how many more there are.
+      - There is no `--json` field in this release: it is an addition to a covered document. Say where it would go in 0.18.
+    - **The vocabulary.** The `symlink_omitted` notice stays in the observation vocabulary, which is covered, and nothing sends it. Do not remove `Notice::SymlinkOmitted`.
+    - **The pages:**
+      - external design §8: the notice list says that nothing sends `symlink_omitted`, and where a left-out link is said;
+      - external design §14.2 and §15.1: the segment and the line;
+      - `reference/storage.md`: what `workspace.json` holds.
+    - **Tests** (name REQ-WS-005):
+      - a new task whose project has two links that point outside and one that stays inside: the record holds the two paths and the count; the first context holds the segment once, with the paths and no target; the second context does not;
+      - a fork of a task whose tree holds a link that leaves the root: the same, for the fork;
+      - a task created, then the runtime started again before its first step: the first context still holds the segment;
+      - more than 20 links: 20 paths and the whole count, in the record, the segment and the line;
+      - a link whose name holds a tag character: the segment's path is without it;
+      - the line at creation and in `task show`; a project with none gives no line and no segment;
+      - a record without the new field (as 0.17.1 wrote it) reads, with no paths.
+    - CHANGELOG, under the next release: "Fixed" (the links left out are said to the model and to you).
+14. **The consistency check's budget row** (decision 20; external design §21.3, CONS-08). This replaces item 8's third row.
+    - **First, the test that runs the path** (name REQ-TASK-008), on the code as it is:
+      1. a task halts `budget_rejections`, its counter at its budget;
+      2. it is resumed, and its next step is a rejection: it halts again, one over its budget;
+      3. it is resumed again, and mimlys stops while it runs;
+      4. the next start runs the check.
+
+      The same for `budget_failures` and `convergence` (identical decisions). Then a variant where step 2 halts for a reason decided inside the step: `unknown_outcome`, and `approval_rejected` under `on_reject = "halt"`.
+    - **If no variant reaches a refused start,** stop here. Keep the tests as the proof, leave the row as 0.17.1 checks it, and say what stopped each path.
+    - **If one does,** show the refused start in the request (the test before the change), then:
+      - a step never raises a consecutive counter above its budget: `Counters::apply` (`crates/mimlys-core/src/step.rs:260-300`) holds it there, and still halts when it is reached;
+      - a resume (`crates/mimlys-core/src/task.rs:880-888`) sets a consecutive counter that is above its budget to its budget, for a task an earlier release wrote;
+      - CONS-08 (`crates/mimlys-persist/src/integrity.rs:182-193`) refuses only the step counter over its budget in a task that is not halted or ended. A consecutive counter above its budget is not refused, since 0.17.1 may have written one in a running task;
+      - the halt's reason is never changed: `unknown_outcome` stays `unknown_outcome`.
+    - **Tests, after the change:**
+      - the same paths: the start is not refused, and each counter reads at most its budget;
+      - the next rejection, failure or identical decision after a resume still halts at once, and a success still resets;
+      - a store holding a running task with a consecutive counter above its budget, as 0.17.1 may write it, opens, and the task's counter is held at its resume;
+      - a running task with its step counter over its budget is still refused.
+    - §21.3's CONS-08 says the row as the check holds it. The CHANGELOG, under the next release: "Fixed", in words a user knows (for example, "a task resumed twice after it reached a budget could stop the next start").
+
 ## Checks
 
 `cargo test --workspace --all-features`; `scripts/check-doc-refs.sh`, `check-doc-rules.sh`, `check-req-tests.sh --strict`, `check-book-blocks.sh`, `check-rfcs.sh`. CI on the head, every platform.
@@ -119,4 +178,6 @@ Each item is its own commit, with its test named by its requirement.
 - each item: done, stopped (with why), or wrong (with what you read);
 - for item 3, the segment chosen and the notice's text for each case;
 - for item 8, each row's writers and the old store's test;
+- for item 13, where the runtime reads the record, and the segment's text;
+- for item 14, whether each path was reached, with the test's output before the change;
 - the CI run of the head.

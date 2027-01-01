@@ -2,7 +2,7 @@
 
 **Status.** Accepted 2026-12-31, on the owner's word: "Accepted as recommended. However, verify carefully each of them matches the concept(s) and the goal(s) of the project. Also, verify carefully each of them matches my fundamental philosophy." and, on the plan, "Authorized." It follows the owner's audit of the whole documentation at 0.17.1 (2026-12-31), which found places where the program does less than an accepted decision says. [RFC 021](../done/021-the-documentation.md) Amendment 3 takes what that audit found in the pages; this RFC takes the program.
 **Touches.** `mimlys-core` (the approval card, the context, the policy's profile, the quota at the step boundary, the store's consistency check, a promotion's reversal), `mimlys-model` (the request's deadline), `mimlys` (`check`, `status`, the start, the demo's clean-up on Windows), `mimlys-exec` (the worker's end on Linux, the clause states on Linux); the pages each change describes.
-**Release.** 0.17.2, a patch, for every decision that changes no part the contract covers. A decision that would change one is held for 0.18 and says so. Handoffs 022a to 022d. **Amendment 1** (2026-12-31, the owner's answers): what the model reads from your project's files, and a running task under an edited profile (022b items 11 and 12).
+**Release.** 0.17.2, a patch, for every decision that changes no part the contract covers. A decision that would change one is held for 0.18 and says so. Handoffs 022a to 022d. **Amendment 1** (2026-12-31, the owner's answers): what the model reads from your project's files, and a running task under an edited profile (022b items 11 and 12). **Amendment 2** (2027-01-01, the owner's answers): where the links left out of a new workspace are said, and the budget row of the consistency check (022b items 13 and 14; decisions 9 and 10 as amended).
 
 ## Summary
 
@@ -76,7 +76,7 @@ The error is reported with the kind `internal`, which tells the person to report
 
 ### 9. Links left out of a new workspace are said (REQ-WS-005, CLR-11)
 
-When a workspace is made, links that are not copied are counted, and the count is discarded (`control.rs:667`). The notice the design names (`symlink_omitted`) is given. Handoff 022b.
+When a workspace is made, links that are not copied are counted, and the count is discarded (`control.rs:667`). The notice the design names (`symlink_omitted`) is given. Handoff 022b. *Amended by decision 19: where and how it is given.*
 
 ### 10. The store's consistency check keeps its rows (external design §21.3, RFC 004)
 
@@ -85,7 +85,7 @@ RFC 021's work rewrote CONS-03 to CONS-08 to what `integrity.rs` checks. The row
 - a rollback references a verified snapshot;
 - a halted task's over-budget counter has its matching halt reason.
 
-A start whose check fails refuses to run, so each row is added only after every writer is shown to keep it, and a store written by 0.17.1 is shown to pass. Handoff 022b.
+A start whose check fails refuses to run, so each row is added only after every writer is shown to keep it, and a store written by 0.17.1 is shown to pass. Handoff 022b. *Amended by decision 20: the third row.*
 
 ### 11. A promotion's reversal follows the chain of links (REQ-WS-005)
 
@@ -186,3 +186,65 @@ An edited configuration takes effect when the runtime starts again: a daemon ref
 
 Handoff 022b, item 12.
 
+
+## Amendment 2 (2027-01-01, the owner's answers)
+
+Handoff 022b stopped rightly on two points: where decision 9's notice can be given, and whether decision 10's third row is kept by every writer. The owner asked for both to be reviewed again against the code and the owner's philosophy ("Review them carefully with my fundamental philosophy."), and decided: "Proceed on the next."
+
+### 19. Where a link left out of a new workspace is said (REQ-WS-005, CLR-11; amends decision 9)
+
+**What holds.** A link whose target lies outside your project is not copied into the task's workspace, and a promotion refuses to write over that link in your project. Both are safe. But nobody is told: the model finds no file there and says "not found", and you do not know why.
+
+**What was found.**
+- The workspace is made when the task is created, before any step. No observation exists then to carry `symlink_omitted`.
+- A record that lasts already exists: `workspaces/<task>/workspace.json` (`workspace.rs:246-251`, `:656-664`), with the count `symlinks_omitted`. The contract covers the store and the data directory's place, not this file. It is read without refusing unknown fields, so a field added with a default reads under older and newer releases alike.
+- The paths are already gathered for a fork (`report.links_omitted`, `snapshot.rs:598`). A new workspace only counts them (`workspace.rs:609-660`), and the runtime drops the count (`control.rs:667`).
+
+**Considered.**
+- **Keeping the paths in memory only** loses them if the runtime stops before the task's first step: a notice that sometimes vanishes is a new confusion.
+- **Doing it all in 0.18** leaves the confusion for a release, when only a `--json` field needs a minor release.
+- **Saying nothing** leaves the model and the person never told.
+
+**Decision.**
+- When a workspace is made (a new task's copy, and a fork's), the paths of the links left out are kept in `workspace.json` beside the count: at most 20 named, the first in path order; the count always.
+- **The model is told** in the task's first context, in segment 8, as a labelled segment of its own, `<<feedback kind="links_omitted">>`. Its body is JSON: the runtime's one sentence, the count, and the paths.
+  - The paths are data, as every labelled segment's body is, and never the runtime's own words. Each is cleaned as text from the workspace is (decision 17) and redacted as an observation is.
+  - It is given until the model's first finished step, and not again. A restart before that step gives it still, since it is read from the record.
+- **Only the link's own path inside the project is said, never its target,** which can name a place outside the project.
+- **You are told** by one line when the task is made (`run` and `task new`, a fork included) and in `task show`: how many links were left out, their paths (at most 20), and that their targets lie outside the project.
+- The `symlink_omitted` notice stays in the observation vocabulary, which is covered; nothing sends it, as before. External design §8 says so, and §14.2 and §15.1 say where the links are said.
+- The `--json` form (a field of `task show --json`) is an addition to a covered document, and waits for 0.18.
+
+Handoff 022b, item 13.
+
+### 20. The consistency check's budget row (external design §21.3, CONS-08; amends decision 10)
+
+**Decision 10's third row cannot be kept.** It said "a halted task's over-budget counter has its matching halt reason". A step applies the budget counters, but writes the budget's halt only while the task is still running (`loop_.rs`, `finish_step_after`). A step that halts for a reason decided inside it (`unknown_outcome`; `approval_rejected` under `on_reject = "halt"`; `workspace_unreadable`) can leave a counter at or over its budget, with its own reason.
+
+Making the budget's reason win would no longer show `unknown_outcome` ("it may or may not have taken effect"), the one thing a person most needs to know after that step. Recording both reasons would change covered records, for little worth.
+
+**The row as 0.17.1 checks it may not be kept either.** 0.17.1 refuses a counter over its budget unless the task is halted or ended (`mimlys-persist/src/integrity.rs:182-193`). Reading the consecutive counters, this path appears open:
+1. a task halts `budget_rejections`, its counter at the budget (`step.rs:296-300`);
+2. it is resumed: a resume refuses only a passed deadline and a spent step budget (`task.rs:880-888`), and keeps the consecutive counters;
+3. its next step is a rejection: the counter goes one over its budget, and the task halts again;
+4. it is resumed again, and is now running, one over its budget;
+5. if mimlys stops while it runs, the next start refuses the store (`app.rs:1116`).
+
+The failures and the identical decisions are the same. That would be mimlys refusing a store it wrote itself. The path is read in the code, not yet run.
+
+**Decision.**
+- **The reason you are shown is the step's own.** A budget's reason never replaces another.
+- **First, a test runs the path.** If it cannot be reached, the test stays as the proof, the row stays as 0.17.1 checks it, and nothing else in this decision is done.
+- **If it is reached:**
+  - the consecutive counters are held within their budgets where they are written: a step never raises one above its budget (the halt still comes when it reaches it), and a resume sets one that is above its budget to its budget. As today, the next rejection, failure or identical decision after a resume halts the task at once, and a success resets the counter;
+  - so a counter never reads "4 of 3";
+  - CONS-08 keeps what every writer keeps: the step counter is within its budget unless the task is halted or ended. A consecutive counter above its budget is not refused, because 0.17.1 may have written one in a running task, and a store that release wrote must open;
+  - the CHANGELOG says it under "Fixed".
+- The task record keeps its fields; only a value is held in range. No covered part changes.
+
+Handoff 022b, item 14.
+
+### Compatibility, for this amendment
+
+- **No covered part changes in 0.17.2.** `workspace.json` is not covered; the context's segments are not covered; the check's rows are the external design's.
+- **Held for 0.18:** the `--json` field for the links left out (decision 19).
