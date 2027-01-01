@@ -122,16 +122,19 @@ pub fn links_left_out(count: u64, paths: &[String]) -> String {
     } else {
         (format!("{count} links were"), "they point")
     };
+    let head = format!("{subject} left out of the workspace, because {reason} outside the project");
+    // A workspace a release before 0.17.2 made records the number and no path: the line then
+    // says the number alone.
+    if paths.is_empty() {
+        return head;
+    }
     let more = count.saturating_sub(paths.len() as u64);
     let tail = if more > 0 {
         format!(", and {more} more")
     } else {
         String::new()
     };
-    format!(
-        "{subject} left out of the workspace, because {reason} outside the project: {}{tail}",
-        paths.join(", ")
-    )
+    format!("{head}: {}{tail}", paths.join(", "))
 }
 /// A task changed state.
 pub fn task_state(id: &str, state: &TaskState) -> String {
@@ -3215,5 +3218,14 @@ mod tests {
             "{line}"
         );
         assert!(line.ends_with("l19, and 5 more"), "{line}");
+        // A record that names the count and no path (a workspace an earlier release made).
+        assert_eq!(
+            links_left_out(3, &[]),
+            "3 links were left out of the workspace, because they point outside the project"
+        );
+        assert_eq!(
+            links_left_out(1, &[]),
+            "1 link was left out of the workspace, because it points outside the project"
+        );
     }
 }

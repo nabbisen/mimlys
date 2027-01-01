@@ -910,6 +910,7 @@ The record is not a covered part: it is read without refusing unknown fields, an
 They are said to the model in the context of its first step (§15.1, segment 8), and to you by one line when the task is made (`run` and `task new`, a fork included) and in `task show`:
 `2 links were left out of the workspace, because they point outside the project: config/shared, data/cache`.
 The paths are printed as every other path is; past 20, the line says how many more there are (`, and 5 more`).
+A workspace that release 0.17.1 made records the number and no path: the line then says the number alone (`3 links were left out of the workspace, because they point outside the project`), and the model's segment holds the count and an empty `paths`.
 There is no `--json` field in this release: it would be an addition to a covered document, and waits for 0.18.
 A scope above LIM-W1 or LIM-W2 is refused at creation with the measured size.
 A name that is not valid UTF-8 refuses the creation, naming its path with the invalid bytes escaped;

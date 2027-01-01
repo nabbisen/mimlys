@@ -191,3 +191,67 @@ fn req_ws_005_a_project_with_no_link_left_out_gives_no_line_and_no_segment() {
         assert!(!text_of(&request.body).contains(MARK));
     }
 }
+
+/// A workspace that release 0.17.1 made records the number of links left out and no path: `task
+/// show` says the number and stops after "the project", and the model's segment holds the count
+/// with no path.
+#[test]
+fn req_ws_005_a_workspace_of_an_earlier_release_is_said_by_its_number_alone() {
+    let server = MockServer::start(MockConfig::default(), replies());
+    let env = Env::new(&server);
+    let scope = tempfile::tempdir().unwrap();
+    std::fs::write(scope.path().join("a.txt"), "hello\n").unwrap();
+    let (code, stdout, stderr) = env.run(&[
+        "task",
+        "new",
+        "read a.txt",
+        "--scope",
+        scope.path().to_str().unwrap(),
+        "--hold",
+    ]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let id = stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("task "))
+        .and_then(|l| l.split_whitespace().next())
+        .expect("the task's id")
+        .to_owned();
+    // The record as 0.17.1 wrote it: the count, and no `links_omitted`.
+    let file = env
+        .data
+        .path()
+        .join("data")
+        .join("workspaces")
+        .join(&id)
+        .join("workspace.json");
+    let mut record: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("links_omitted");
+    record["symlinks_omitted"] = 3.into();
+    std::fs::write(&file, record.to_string()).unwrap();
+    let (code, shown, _) = env.run(&["task", "show", &id]);
+    assert_eq!(code, 0, "{shown}");
+    let line = "3 links were left out of the workspace, because they point outside the project";
+    assert!(
+        shown.lines().any(|l| l == line),
+        "the number alone, no colon and no empty list: {shown}"
+    );
+    server.push(Reply::Decision(
+        json!({"decision": "complete", "summary": "done"}),
+    ));
+    let (code, stdout, stderr) = env.run(&["task", "resume", &id]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    let first = text_of(&server.decision_requests()[0].body);
+    let body: Value = serde_json::from_str(
+        first
+            .split(MARK)
+            .nth(1)
+            .expect("the segment")
+            .split("<</feedback>>")
+            .next()
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(body["count"], 3, "{body}");
+    assert_eq!(body["paths"], json!([]), "{body}");
+}
