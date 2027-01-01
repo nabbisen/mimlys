@@ -68,6 +68,7 @@ fn replies() -> Vec<Reply> {
 }
 
 /// The link and where it points: a place outside the project that no line and no segment may say.
+#[cfg(unix)]
 const TARGET: &str = "/nowhere-outside-the-project/its-target-name";
 
 /// You are told in one line when the task is made, and again in `task show`; the model is told in
