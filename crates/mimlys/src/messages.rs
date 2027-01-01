@@ -112,6 +112,27 @@ pub const DEBUG_PROMPTS_WARNING: &str = "warning: logging.debug_prompts is on; p
 pub fn task_created(id: &str, state: &TaskState) -> String {
     format!("task {id} created ({})", state_text(state))
 }
+/// `run`, `task new` (a fork included) and `task show`: links of the project that point outside
+/// it were not copied into the task's workspace (RFC 022 decision 19). `count` is the whole
+/// number; `paths` are the ones the workspace's record names (at most 20), each the link's own
+/// path inside the project, never its target.
+pub fn links_left_out(count: u64, paths: &[String]) -> String {
+    let (subject, reason) = if count == 1 {
+        ("1 link was".to_owned(), "it points")
+    } else {
+        (format!("{count} links were"), "they point")
+    };
+    let more = count.saturating_sub(paths.len() as u64);
+    let tail = if more > 0 {
+        format!(", and {more} more")
+    } else {
+        String::new()
+    };
+    format!(
+        "{subject} left out of the workspace, because {reason} outside the project: {}{tail}",
+        paths.join(", ")
+    )
+}
 /// A task changed state.
 pub fn task_state(id: &str, state: &TaskState) -> String {
     task_state_after(id, state, false)
@@ -3173,5 +3194,26 @@ mod tests {
             "{line}"
         );
         assert!(!line.contains('<'), "{line}");
+    }
+
+    /// REQ-WS-005 (RFC 022 decision 19): the line for the links left out says one link and many
+    /// plainly, and past the twenty paths a record names, how many more there are.
+    #[test]
+    fn req_ws_005_the_line_for_the_links_left_out() {
+        assert_eq!(
+            links_left_out(1, &["config/shared".to_owned()]),
+            "1 link was left out of the workspace, because it points outside the project: config/shared"
+        );
+        assert_eq!(
+            links_left_out(2, &["config/shared".to_owned(), "data/cache".to_owned()]),
+            "2 links were left out of the workspace, because they point outside the project: config/shared, data/cache"
+        );
+        let paths: Vec<String> = (0..20).map(|n| format!("l{n:02}")).collect();
+        let line = links_left_out(25, &paths);
+        assert!(
+            line.starts_with("25 links were left out of the workspace, because they point outside the project: l00, l01,"),
+            "{line}"
+        );
+        assert!(line.ends_with("l19, and 5 more"), "{line}");
     }
 }

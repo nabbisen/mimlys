@@ -146,6 +146,11 @@ pub struct ContextInputs<'a> {
     /// of its own, `feedback kind="resumed"`, never inside an observation (CLR-10); empty for a
     /// task that was never stopped, and then no segment.
     pub resumed: &'a [String],
+    /// The links left out of the task's workspace when it was made, said once, in the context of
+    /// the model's first step (RFC 022 decision 19): the body of a segment of its own,
+    /// `feedback kind="links_omitted"`, JSON already cleaned and redacted. None once the model
+    /// has finished a step, and for a workspace that left no link out.
+    pub links_left_out: Option<&'a serde_json::Value>,
     /// The budget in characters (LIM-C1 or the backend's override).
     pub budget: usize,
     /// The current instant.
@@ -238,6 +243,12 @@ pub fn assemble(inputs: &ContextInputs<'_>) -> Assembled {
                 &[("kind", "resumed")],
                 &json!(inputs.resumed),
             ),
+        ));
+    }
+    if let Some(body) = inputs.links_left_out {
+        request.push(Message::text(
+            Role::User,
+            write_segment(SegmentLabel::Feedback, &[("kind", "links_omitted")], body),
         ));
     }
     // The `tool_calls` transport has no decision request: the last message is

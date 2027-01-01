@@ -601,6 +601,13 @@ impl Reader {
         )
     }
 
+    /// The links left out of the task's workspace when it was made: their whole number, and the
+    /// paths its record names (RFC 022 decision 19). None for a task whose workspace is gone or
+    /// that left no link out.
+    pub fn links_left_out(&self, task_id: TaskId) -> Option<(u64, Vec<String>)> {
+        self.workspaces.links_left_out(task_id)
+    }
+
     /// Tasks, newest first.
     pub fn list_tasks(&self) -> Result<Vec<TaskSummary>, RuntimeError> {
         Ok(self.persistence.list_tasks()?)

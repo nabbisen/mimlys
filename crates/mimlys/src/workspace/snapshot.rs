@@ -707,6 +707,7 @@ impl LocalWorkspaces {
             bytes: manifest.bytes(),
             files: manifest.files(),
             symlinks_omitted: report.links_omitted.len() as u64,
+            links_omitted: mimlys_core::spi::links_named(report.links_omitted),
         };
         self.write_info(task_id, &info)?;
         let _ = scope;

@@ -374,7 +374,7 @@ impl LocalWorkspaces {
         src: &Dir,
         dst: &Dir,
         found: &[Found],
-        omitted: &mut u64,
+        omitted: &mut Vec<String>,
     ) -> Result<(), WorkspaceError> {
         let mut links = Vec::new();
         for entry in found {
@@ -394,7 +394,7 @@ impl LocalWorkspaces {
             if target_resolves_inside_root(path, target, &scope_links) {
                 recreate_symlink(src, dst, path, Path::new(target))?;
             } else {
-                *omitted += 1;
+                omitted.push(path.to_owned());
             }
         }
         Ok(())
@@ -588,6 +588,11 @@ fn recreate_symlink(src: &Dir, dst: &Dir, link: &str, target: &Path) -> Result<(
 }
 
 impl WorkspaceRead for LocalWorkspaces {
+    fn links_left_out(&self, task_id: TaskId) -> Option<(u64, Vec<String>)> {
+        let info = self.read_info(task_id).ok()?;
+        (info.symlinks_omitted > 0).then_some((info.symlinks_omitted, info.links_omitted))
+    }
+
     fn manifest(
         &self,
         snapshot: &mimlys_core::snapshot::SnapshotRecord,
@@ -665,7 +670,7 @@ impl WorkspaceProvider for LocalWorkspaces {
             .map_err(|_| WorkspaceError::ScopeNotFound)?;
         // Walk first, copy second (REQ-WS-002).
         let (found, measured) = self.measure(&src, &matcher)?;
-        let mut omitted = 0;
+        let mut omitted = Vec::new();
         Self::copy_found(&src, &dst, &found, &mut omitted)?;
         // The test seam of handoff 014e-6 (debug builds only): the copy is done and no task is
         // recorded, where a long copy takes its time.
@@ -675,7 +680,8 @@ impl WorkspaceProvider for LocalWorkspaces {
             case_mode,
             bytes: measured.bytes,
             files: measured.files,
-            symlinks_omitted: omitted,
+            symlinks_omitted: omitted.len() as u64,
+            links_omitted: mimlys_core::spi::links_named(omitted),
         };
         let text = serde_json::to_string_pretty(&info).map_err(|_| WorkspaceError::Storage {
             detail: "workspace_info".into(),

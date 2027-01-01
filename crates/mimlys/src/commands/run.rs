@@ -215,6 +215,11 @@ pub async fn run_task_from(
         &task.task_id.to_string(),
         &task.state,
     ));
+    // The links of the project that point outside it, left out of the workspace (RFC 022
+    // decision 19).
+    if let Some((count, paths)) = app.reader.links_left_out(task.task_id) {
+        out.line(messages::links_left_out(count, &paths));
+    }
     if args.hold {
         print_view(&app.reader.get_task(task.task_id)?, out);
         return Ok(task.task_id);

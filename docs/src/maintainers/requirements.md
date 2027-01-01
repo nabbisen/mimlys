@@ -608,7 +608,7 @@ The default data directory is never under a temporary directory; a configured on
 
 ### REQ-WS-002 Materialization · T
 A workspace shall be a copy of the project scope (reflink where available; never a hard link into a writable tree).
-Symbolic links whose target stays inside the scope are recreated; others are omitted with a notice.
+Symbolic links whose target stays inside the scope are recreated; others are omitted, and said to the model in its first context and to the person when the task is made and in `task show`, by their own paths, never their targets (RFC 022 decision 19).
 A scope above LIM-W1 or LIM-W2 shall be refused at creation with the measured size.
 (THR-27)
 

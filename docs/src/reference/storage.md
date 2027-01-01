@@ -19,7 +19,7 @@ outside it: the registry (see [The registry](#the-registry)).
 |---|---|---|
 | `workspaces/<task>/tree` | The task's working copy of your project | The project's size, once per task, and what the task writes |
 | `workspaces/<task>/tmp` | Scratch space of the task's executions | What a running tool leaves there |
-| `workspaces/<task>/workspace.json` | The record of the task's workspace | Nothing (a few bytes) |
+| `workspaces/<task>/workspace.json` | The record of the task's workspace: where its tree is, its size, and the links of your project that were left out of it because they point outside it (their number, and the paths of the first 20, never where they point) | Nothing (a few bytes) |
 | `snapshots/objects/<hash>` | Every version of every file a task has snapshotted, each content stored once | Each write action adds a snapshot before and after it; identical files, across snapshots and across tasks, share one object |
 | `snapshots/manifests/<id>.json` | The list of files of one snapshot (small) | The number of snapshots |
 | `snapshots/pending/<id>` | The note of a snapshot being written; it exists only while the snapshot is written, and the next command that writes finishes or undoes one a crash left | Nothing (empty when no process is writing a snapshot) |

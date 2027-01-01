@@ -761,9 +761,25 @@ pub struct WorkspaceInfo {
     pub bytes: u64,
     /// Files materialized.
     pub files: u64,
-    /// Symbolic links omitted because their target leaves the scope (`symlink_omitted`).
+    /// Symbolic links omitted because their target leaves the scope: their whole number.
     #[serde(default)]
     pub symlinks_omitted: u64,
+    /// The paths of those links, inside the scope: at most [`LINKS_NAMED`], the first in path
+    /// order (RFC 022 decision 19). Never a link's target, which can name a place outside the
+    /// project. A record written before this field reads with none.
+    #[serde(default)]
+    pub links_omitted: Vec<String>,
+}
+
+/// The most paths of links left out that a workspace's record names (the count is always whole).
+pub const LINKS_NAMED: usize = 20;
+
+/// The paths a record names out of every path of a link left out: the first [`LINKS_NAMED`] in
+/// path order.
+pub fn links_named(mut paths: Vec<String>) -> Vec<String> {
+    paths.sort();
+    paths.truncate(LINKS_NAMED);
+    paths
 }
 
 /// A limit of the workspace that its tree has reached (REQ-WS-008).
@@ -793,6 +809,13 @@ pub trait WorkspaceRead: Send + Sync {
         project_root: &str,
     ) -> Result<PromotionPlan, WorkspaceError>;
 
+    /// The links left out of the task's workspace when it was made, as its record says: their
+    /// whole number, and the paths it names (RFC 022 decision 19). None for a workspace that
+    /// left none out, or that has no record.
+    fn links_left_out(&self, _task_id: TaskId) -> Option<(u64, Vec<String>)> {
+        None
+    }
+
     /// Bytes of the working tree.
     fn tree_bytes(&self, task_id: TaskId) -> Result<u64, WorkspaceError>;
 
@@ -808,15 +831,15 @@ pub trait WorkspaceRead: Send + Sync {
 
 /// Task workspaces: materialization, tools over the tree, quota (external design §14; REQ-WS-002, REQ-WS-008).
 pub trait WorkspaceProvider: WorkspaceRead {
+    /// An existing workspace.
+    fn open(&self, task_id: TaskId) -> Result<WorkspaceInfo, WorkspaceError>;
+
     /// Materializes the scope into the task's workspace.
     fn materialize(
         &self,
         task_id: TaskId,
         scope: &ScopeSpec,
     ) -> Result<WorkspaceInfo, WorkspaceError>;
-
-    /// An existing workspace.
-    fn open(&self, task_id: TaskId) -> Result<WorkspaceInfo, WorkspaceError>;
 
     /// The built-in tools bound to the task's workspace.
     fn tools(&self, task_id: TaskId) -> Result<std::sync::Arc<dyn ToolProvider>, WorkspaceError>;
@@ -1563,6 +1586,9 @@ pub mod fake {
         removed_with_holders: Mutex<Vec<usize>>,
         /// The tasks `task_ended` was called for, in order.
         ended: Mutex<Vec<TaskId>>,
+        /// The links every workspace made from now on leaves out: their whole number, and the
+        /// paths its record names.
+        links_left_out: Mutex<(u64, Vec<String>)>,
     }
 
     /// What a test runs when a promotion is applied; an error fails the apply.
@@ -1591,7 +1617,14 @@ pub mod fake {
                 fail_tools: Mutex::new(false),
                 removed_with_holders: Mutex::new(Vec::new()),
                 ended: Mutex::new(Vec::new()),
+                links_left_out: Mutex::new((0, Vec::new())),
             }
+        }
+
+        /// From now on a workspace records `count` links left out, naming `paths`.
+        pub fn leave_out_links(&self, count: u64, paths: &[&str]) {
+            *self.links_left_out.lock().expect("fake lock") =
+                (count, paths.iter().map(|p| (*p).to_owned()).collect());
         }
 
         /// The tasks the runtime told the provider had ended, in order (LIM-X3's counts go
@@ -1702,12 +1735,14 @@ pub mod fake {
                     detail: "injected".into(),
                 });
             }
+            let (count, paths) = self.links_left_out.lock().expect("fake lock").clone();
             Ok(WorkspaceInfo {
                 root: format!("/fake/workspaces/{}", scope.root.trim_start_matches('/')),
                 case_mode: CaseMode::Sensitive,
                 bytes: 0,
                 files: 0,
-                symlinks_omitted: 0,
+                symlinks_omitted: count,
+                links_omitted: paths,
             })
         }
 

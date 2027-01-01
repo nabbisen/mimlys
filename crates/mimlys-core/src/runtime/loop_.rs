@@ -138,6 +138,9 @@ struct StepEnv {
     workspace_remaining_bytes: Option<u64>,
     /// External tools unpinned for this task, with the reason, named to the model (RFC 009 §7).
     unavailable: Vec<(String, String)>,
+    /// The links left out of the workspace when it was made, read from its record at every step:
+    /// their whole number, and the paths the record names (RFC 022 decision 19).
+    links_left_out: (u64, Vec<String>),
 }
 
 impl StepEnv {
@@ -443,6 +446,7 @@ impl Runtime {
             workspace_root: info.root,
             workspace_remaining_bytes: self.deps.workspaces.remaining_bytes(task.task_id)?,
             unavailable,
+            links_left_out: (info.symlinks_omitted, info.links_omitted),
         }))
     }
 
@@ -637,6 +641,26 @@ impl Runtime {
         Ok(notes)
     }
 
+    /// The body of the segment that says which links were left out of the workspace: the runtime's
+    /// sentence, the whole count, and the paths the record names, each cleaned as text from the
+    /// workspace is (the tag characters only) and redacted as an observation's text is. The paths
+    /// are data, never the runtime's words; a link's target is never said. None when no link was
+    /// left out (RFC 022 decision 19).
+    fn links_left_out_body(&self, left_out: &(u64, Vec<String>)) -> Option<serde_json::Value> {
+        let (count, paths) = left_out;
+        if *count == 0 {
+            return None;
+        }
+        let mut paths = serde_json::json!(paths);
+        crate::observation::remove_tag_characters(&mut paths);
+        self.redactor.redact_value(&mut paths);
+        Some(serde_json::json!({
+            "message": "these links in the project point outside it, so they were not copied into your workspace; reading them finds nothing",
+            "count": count,
+            "paths": paths,
+        }))
+    }
+
     /// Appends the server events a provider produced (RFC 009 §1). The
     /// events are audit records (REQ-OBS-001): losing them is not a log
     /// matter, so a panic in `drain_events` is an error like the other calls.
@@ -765,6 +789,12 @@ impl Runtime {
             None => None,
         };
         let resumed = self.resumption_notes(task, &steps)?;
+        // Said to the model until it has finished a step, and not again (RFC 022 decision 19).
+        let links_left_out = if steps.iter().any(|s| s.finished_at.is_some()) {
+            None
+        } else {
+            self.links_left_out_body(&env.links_left_out)
+        };
         let assembled = assemble(&ContextInputs {
             task,
             tools: &offered,
@@ -780,6 +810,7 @@ impl Runtime {
             history: history.as_ref(),
             unavailable: &unavailable,
             resumed: &resumed,
+            links_left_out: links_left_out.as_ref(),
             // The level's value bounded by the backend's as it is now, or the backend's alone
             // when the level sets none: read at every step, never recorded (LIM-C1; external
             // design §19.4).

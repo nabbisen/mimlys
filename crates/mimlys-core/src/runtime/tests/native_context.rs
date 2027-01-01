@@ -100,6 +100,7 @@ impl State {
             history: None,
             unavailable: &[],
             resumed: &[],
+            links_left_out: None,
             budget,
             now: self.now,
             transport,

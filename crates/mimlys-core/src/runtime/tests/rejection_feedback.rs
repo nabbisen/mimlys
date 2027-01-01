@@ -122,7 +122,7 @@ fn harness_with(decisions: Vec<Value>, tool_calls: bool) -> Harness {
 }
 
 /// A runtime over the same stores, as a restarted process builds it.
-fn restarted(h: &Harness) -> Runtime {
+pub(super) fn restarted(h: &Harness) -> Runtime {
     Runtime::new(RuntimeDeps {
         persistence: h.persistence.clone(),
         backend: h.backend.clone(),

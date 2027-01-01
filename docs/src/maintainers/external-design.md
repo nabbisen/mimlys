@@ -479,7 +479,7 @@ A result whose structure alone exceeds LIM-I19 reaches the model as `{"truncated
 
 Notice codes: `output_truncated{stream, total_bytes, captured_bytes?, copy_cut?}` (`captured_bytes`, the bytes kept, only on the notice the worker sends when the capture itself was cut: a script's stream past LIM-S4, a host tool's past LIM-H4; `copy_cut`, only on the excerpt's notice and only when true, the user's stored copy itself cut by a redaction that lengthened the text),
 `content_truncated{total_chars}`, `entries_truncated{total}`, `entries_skipped{reason, count}` (reason from `symlink`, `too_large`, `unreadable`), `invalid_utf8_replaced{stream}`, `characters_removed{count}`,
-`symlink_omitted{path}` (materialization), `secret_redacted{name}`, `rolled_back`, `retried{attempt}`, `host_tool_not_started{reason}` (with `host_fault{unavailable}`: the command, its temporary directory or the spawn),
+`symlink_omitted{path}` (in the vocabulary, which is covered; nothing sends it, because the workspace is made before any observation exists: a link left out of a workspace is said as §14.2 and §15.1 say), `secret_redacted{name}`, `rolled_back`, `retried{attempt}`, `host_tool_not_started{reason}` (with `host_fault{unavailable}`: the command, its temporary directory or the spawn),
 `content_omitted{count}` (the content blocks of an MCP result that are not passed on as its payload, wherever they stand), `stopped_before_start` (with status `cancelled` and no execution: a stop signal came after the action's step had begun and before the action began, §19.2; or after the action was recorded begun but before anything was sent, when a wait before the send (an MCP server's pin check) ends at the first stop signal).
 Every code carries at most the keys named here.
 
@@ -904,7 +904,13 @@ The design relies on these facts of it:
 
 The project scope is copied into `tree` (reflink where the filesystem supports it, otherwise a copy; never a hard link).
 LIM-W4 paths and LIM-W5 patterns are skipped: an excluded path is not copied from the project.
-Symbolic links whose target stays inside the scope, judged as §14.3 says, are recreated; others are omitted with `symlink_omitted`.
+Symbolic links whose target stays inside the scope, judged as §14.3 says, are recreated; others are omitted, and said (RFC 022 decision 19; REQ-WS-005, CLR-11).
+The workspace's record, `workspaces/<task>/workspace.json`, holds their whole number (`symlinks_omitted`) and their own paths inside the project (`links_omitted`: at most 20, the first in path order), never their targets, which can name a place outside the project; a fork's restore records the links it leaves out the same way.
+The record is not a covered part: it is read without refusing unknown fields, and a record without `links_omitted` (0.17.1's) reads with none, so that each release reads the other's.
+They are said to the model in the context of its first step (§15.1, segment 8), and to you by one line when the task is made (`run` and `task new`, a fork included) and in `task show`:
+`2 links were left out of the workspace, because they point outside the project: config/shared, data/cache`.
+The paths are printed as every other path is; past 20, the line says how many more there are (`, and 5 more`).
+There is no `--json` field in this release: it would be an addition to a covered document, and waits for 0.18.
 A scope above LIM-W1 or LIM-W2 is refused at creation with the measured size.
 A name that is not valid UTF-8 refuses the creation, naming its path with the invalid bytes escaped;
 a part of the scope that cannot be read refuses it with the path and the kind of the failure, never an internal error.
@@ -1008,7 +1014,7 @@ A directory not removed completely ends the command with exit 1.
 | 5 | Plan (current version; for a plan-first task, the approved one, with the user's approval note as `<<user kind="approval_note">>` after it) | model; user | on `plan`; at an approval |
 | 6 | Compressed history (steps older than LIM-C3, as `feedback kind="history"` with `summarized` and `dropped` counts) | runtime | when a step is compressed or dropped |
 | 7 | Recent steps in full (decisions, observations, rejections, answers) | mixed, each labelled | every step |
-| 8 | Latest observation or feedback; after a resumption, `feedback kind="resumed"` (below) | tool or runtime | every step |
+| 8 | Latest observation or feedback; after a resumption, `feedback kind="resumed"`; in the first context, `feedback kind="links_omitted"` (both below) | tool or runtime | every step |
 | 9 | Decision request and schema reminder | runtime | never |
 
 **A resumed task's notice (REQ-TASK-005; RFC 022 decision 5).**
@@ -1017,6 +1023,15 @@ It is segment 8's own message, `<<feedback kind="resumed">>`, a JSON array of th
 It says what happened since the model last acted, from the task's own events after its last finished step: the task was paused and resumed; halted (`reason: …`) and resumed; the runtime stopped while it ran and recovered it, with what became of the action in flight (none, rolled back, an unknown outcome); the workspace was rolled back by the user to a snapshot (named by its id).
 It is given in the one context after the resumption and not again; a task never stopped, or whose model has not yet acted, has none.
 The fixed instructions of segment 1 do not mention it, so that no task's first segment changes by a byte.
+
+**The links left out of the workspace (REQ-WS-005, CLR-11; RFC 022 decision 19).**
+A link of the project that points outside it is not copied into the workspace, and the model would otherwise find no file there and say "not found".
+It is said in the first context of the task, as a labelled segment of its own, `<<feedback kind="links_omitted">>`, placed with the other feedback before the decision request; it adds no word to a covered vocabulary.
+Its body is JSON: `message`, the runtime's one sentence (`these links in the project point outside it, so they were not copied into your workspace; reading them finds nothing`); `count`, the whole number; and `paths`, the paths the workspace's record names (at most 20).
+The paths are data, as every labelled segment's body is, never the runtime's own words: each is cleaned as text from the workspace is (the tag characters only, §8) and redacted as an observation's text is.
+Only a link's own path inside the project is said, never its target.
+It is given until the model has finished a step, and not again; it is read from the workspace's record at every step (the provider's `open`), so a restart before the first step gives it still.
+A workspace that left no link out has none.
 
 **A plan-first task's instructions (REQ-TASK-015).**
 Segment 1 of a task created with `--plan-first` ends with one sentence more, for the life of the task (the gate's end included, so that the prefix stays byte-stable): *"This task is plan first: decide `plan` before you act or complete;

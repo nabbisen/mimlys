@@ -68,6 +68,9 @@ pub fn show(app: &ReadApp, task: &str, arguments: bool, out: &Output) -> Result<
     for line in messages::show_lines(&view, backend_context) {
         out.line(line);
     }
+    if let Some((count, paths)) = app.reader.links_left_out(id) {
+        out.line(messages::links_left_out(count, &paths));
+    }
     for record in &newer {
         out.line(messages::newer_record_line(
             record.kind.name(),

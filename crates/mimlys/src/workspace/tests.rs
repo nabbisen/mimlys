@@ -363,6 +363,114 @@ fn req_ws_002_symlink_rule() {
     assert_eq!(info.files, 2, "links are not counted as files");
 }
 
+/// REQ-WS-005 (RFC 022 decision 19): the workspace's record names the links left out, by their
+/// own paths in path order, and never their targets; a link that stays inside is not named.
+#[cfg(unix)]
+#[test]
+fn req_ws_005_a_new_workspaces_record_names_the_links_left_out() {
+    let scope = scope();
+    let root = scope.path();
+    std::fs::create_dir_all(root.join("config")).unwrap();
+    std::os::unix::fs::symlink("lib.rs", root.join("src/inside.rs")).unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", root.join("data-cache")).unwrap();
+    std::os::unix::fs::symlink("../../outside", root.join("config/shared")).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let task = TaskId::new(&ScriptedIds::default());
+    let p = provider(data.path());
+    let info = p
+        .materialize(
+            task,
+            &ScopeSpec {
+                root: root.to_string_lossy().into_owned(),
+                include: vec![],
+            },
+        )
+        .unwrap();
+    assert_eq!(info.symlinks_omitted, 2);
+    assert_eq!(info.links_omitted, ["config/shared", "data-cache"]);
+    assert_eq!(
+        p.open(task).unwrap(),
+        info,
+        "the record says what was returned"
+    );
+    let record = std::fs::read_to_string(
+        data.path()
+            .join("workspaces")
+            .join(task.to_string())
+            .join("workspace.json"),
+    )
+    .unwrap();
+    for target in ["/etc/passwd", "../../outside"] {
+        assert!(!record.contains(target), "a target is never kept: {record}");
+    }
+    assert_eq!(
+        p.links_left_out(task),
+        Some((2, info.links_omitted.clone()))
+    );
+}
+
+/// REQ-WS-005 (RFC 022 decision 19): a record names at most twenty paths, the first in path order,
+/// and holds the whole count.
+#[cfg(unix)]
+#[test]
+fn req_ws_005_a_record_names_twenty_links_and_counts_all_of_them() {
+    let scope = scope();
+    for n in (0..25).rev() {
+        std::os::unix::fs::symlink("/etc/passwd", scope.path().join(format!("l{n:02}"))).unwrap();
+    }
+    let data = tempfile::tempdir().unwrap();
+    let task = TaskId::new(&ScriptedIds::default());
+    let p = provider(data.path());
+    let info = p
+        .materialize(
+            task,
+            &ScopeSpec {
+                root: scope.path().to_string_lossy().into_owned(),
+                include: vec![],
+            },
+        )
+        .unwrap();
+    assert_eq!(info.symlinks_omitted, 25);
+    let want: Vec<String> = (0..20).map(|n| format!("l{n:02}")).collect();
+    assert_eq!(info.links_omitted, want);
+    assert_eq!(p.links_left_out(task), Some((25, want)));
+}
+
+/// REQ-WS-005 (RFC 022 decision 19): a record written before the paths were kept (0.17.1's), and
+/// one with a field a later release adds, read; the first names no path.
+#[test]
+fn req_ws_005_a_record_written_before_the_paths_reads_with_none() {
+    let scope = scope();
+    let data = tempfile::tempdir().unwrap();
+    let task = TaskId::new(&ScriptedIds::default());
+    let p = provider(data.path());
+    let info = p
+        .materialize(
+            task,
+            &ScopeSpec {
+                root: scope.path().to_string_lossy().into_owned(),
+                include: vec![],
+            },
+        )
+        .unwrap();
+    let file = data
+        .path()
+        .join("workspaces")
+        .join(task.to_string())
+        .join("workspace.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("links_omitted");
+    record["symlinks_omitted"] = 3.into();
+    record["a_field_of_a_later_release"] = "x".into();
+    std::fs::write(&file, record.to_string()).unwrap();
+    let read = p.open(task).unwrap();
+    assert_eq!(read.root, info.root);
+    assert_eq!(read.symlinks_omitted, 3);
+    assert!(read.links_omitted.is_empty());
+    assert_eq!(p.links_left_out(task), Some((3, Vec::new())));
+}
+
 /// REQ-TASK-001: the scope must exist and lie outside the data directory.
 #[test]
 fn req_task_001_scope_rules() {
@@ -3194,6 +3302,37 @@ mod snapshots {
             std::fs::read_to_string(fx.tree().join("src/lib.rs")).unwrap(),
             "forked content\n",
             "the source is untouched"
+        );
+    }
+
+    /// REQ-WS-005 (RFC 022 decision 19): a fork whose source tree holds a link that leaves the
+    /// root records it as a new workspace does: its own path, and the count.
+    #[cfg(unix)]
+    #[test]
+    fn req_ws_005_a_fork_records_the_links_left_out() {
+        let fx = Fx::new();
+        std::os::unix::fs::symlink("../../outside", fx.tree().join("out")).unwrap();
+        std::os::unix::fs::symlink("lib.rs", fx.tree().join("src/inside.rs")).unwrap();
+        let snap = fx.snap(SnapshotReason::After, None);
+        let new_task = TaskId::new(&fx.ids);
+        let (info, prepared) =
+            fx.p.materialize_from(
+                new_task,
+                mimlys_core::ids::SnapshotId::new(&fx.ids),
+                &snap.record,
+                &ScopeSpec {
+                    root: fx.scope.path().to_string_lossy().into_owned(),
+                    include: vec![],
+                },
+                fx.now(),
+            )
+            .unwrap();
+        fx.p.seal(prepared.record.snapshot_id).unwrap();
+        assert_eq!(info.symlinks_omitted, 1);
+        assert_eq!(info.links_omitted, ["out"]);
+        assert_eq!(
+            fx.p.links_left_out(new_task),
+            Some((1, vec!["out".to_owned()]))
         );
     }
 

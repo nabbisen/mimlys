@@ -566,6 +566,7 @@ reader.
 **Prints**
 
 - The task, state, goal, scope, profile, steps and deadline.
+- The links of your project that were left out of the task's workspace, when there were any, in one line: `2 links were left out of the workspace, because they point outside the project: config/shared, data/cache`. Their paths are the links' own, never where they point; past 20 paths the line says how many more there are. `run` and `task new` print the same line when the task is made. There is no `--json` field for it in this release.
 - `effort`: the level, who chose it and its envelope.
 - `cost`: the steps with both counts named (`7 steps decided; 6 of 22 counted
   against the budget`): the steps **decided** are all the steps the model
