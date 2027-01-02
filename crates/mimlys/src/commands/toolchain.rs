@@ -333,9 +333,22 @@ pub fn revoke_all(
         None => None,
     };
     let failed = (!outcome.complete()).then(|| {
+        // The first reason is in the message too, so that a run whose lines were not read says why.
+        let first = outcome
+            .failed
+            .first()
+            .map(|(p, reason)| (p.path.clone(), reason.clone()))
+            .or_else(|| outcome.tasks.failed.first().cloned())
+            .or_else(|| {
+                outcome
+                    .other_profiles_failed
+                    .first()
+                    .map(|(name, reason)| (format!("container {name}"), reason.clone()))
+            });
         format!(
-            "{} permission(s) or container profile(s) could not be removed; run `mimlys toolchain revoke --all` again to retry exactly those",
-            outcome.failed.len() + outcome.tasks.failed.len() + outcome.other_profiles_failed.len()
+            "{} permission(s) or container profile(s) could not be removed{}; run `mimlys toolchain revoke --all` again to retry exactly those",
+            outcome.failed.len() + outcome.tasks.failed.len() + outcome.other_profiles_failed.len(),
+            first.map_or_else(String::new, |(what, reason)| format!(" (the first: {what}: {reason})"))
         )
     });
     match revoke_all_end(&outcome, daemon, failed) {

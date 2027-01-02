@@ -58,6 +58,72 @@ fn account(obs: &[Value]) -> String {
 
 const BUILTIN: &str = r#""read_file", "write_file", "replace_in_file", "list_dir", "search_files", "delete_path", "run_script", "run_wasm""#;
 
+/// Who may run a runtime in this binary, and who may remove every profile. `toolchain revoke --all`
+/// removes every container profile of mimlys's on the machine (RFC 022 decision 13), the profiles
+/// of the runtimes other tests of this binary have running included: a test that runs it holds
+/// the lock alone, and every `Env` holds it shared (a thread holds it once, whatever number of
+/// `Env`s it makes). It runs only on CI, or where `MIMLYS_TEST_REVOKE_ALL` is set, because it
+/// deletes the profiles of the person's own data directories too.
+static PROFILES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+thread_local! {
+    static SHARED: std::cell::RefCell<(usize, Option<std::sync::RwLockReadGuard<'static, ()>>)> =
+        const { std::cell::RefCell::new((0, None)) };
+    static ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A runtime of this test is alive.
+struct Shared;
+
+impl Shared {
+    fn take() -> Self {
+        SHARED.with(|held| {
+            let mut held = held.borrow_mut();
+            if held.0 == 0 && !ALONE.get() {
+                held.1 = Some(PROFILES.read().unwrap_or_else(|e| e.into_inner()));
+            }
+            held.0 += 1;
+        });
+        Shared
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        SHARED.with(|held| {
+            let mut held = held.borrow_mut();
+            held.0 -= 1;
+            if held.0 == 0 {
+                held.1 = None;
+            }
+        });
+    }
+}
+
+/// No other runtime of this binary runs while this is held.
+struct Alone(#[allow(dead_code)] std::sync::RwLockWriteGuard<'static, ()>);
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        ALONE.set(false);
+    }
+}
+
+/// The lock of a test that removes every profile, taken before its first `Env`; `None` (and the
+/// test says so) where it may not run.
+fn every_profile(test: &str) -> Option<Alone> {
+    if std::env::var_os("CI").is_none() && std::env::var_os("MIMLYS_TEST_REVOKE_ALL").is_none() {
+        common::skip(
+            test,
+            "`revoke --all` removes every profile of mimlys's, the person's own included: set MIMLYS_TEST_REVOKE_ALL to run it",
+        );
+        return None;
+    }
+    let guard = PROFILES.write().unwrap_or_else(|e| e.into_inner());
+    ALONE.set(true);
+    Some(Alone(guard))
+}
+
 struct Env {
     registry: common::Registry,
     data: tempfile::TempDir,
@@ -66,6 +132,7 @@ struct Env {
     /// A folder of its own holding a copy of the probe tool: the tools are not
     /// beside the worker, so (RFC 017) their folder is declared and granted.
     tools: tempfile::TempDir,
+    _runtime: Shared,
 }
 
 impl Env {
@@ -152,6 +219,7 @@ network = true
             config,
             extra_env: vec![],
             tools,
+            _runtime: Shared::take(),
         }
     }
 
@@ -1003,6 +1071,11 @@ fn same(a: &str, b: &str) -> bool {
 /// are gone.
 #[test]
 fn req_conf_008_revoke_all_leaves_the_directories_as_they_were() {
+    let Some(_every_profile) =
+        every_profile("req_conf_008_revoke_all_leaves_the_directories_as_they_were")
+    else {
+        return;
+    };
     let tc_a = tempfile::tempdir().unwrap();
     let tc_b = tempfile::tempdir().unwrap();
     let (a, b) = (plain(tc_a.path()), plain(tc_b.path()));
@@ -1126,6 +1199,11 @@ fn req_conf_008_revoke_all_leaves_the_directories_as_they_were() {
 /// declared read paths and removed.
 #[test]
 fn req_conf_008_revoke_all_finds_entries_without_a_record() {
+    let Some(_every_profile) =
+        every_profile("req_conf_008_revoke_all_finds_entries_without_a_record")
+    else {
+        return;
+    };
     let toolchain = tempfile::tempdir().unwrap();
     let a = plain(toolchain.path());
     let gated_tool = Path::new(&a).join(probe_tool().file_name().unwrap());
@@ -1164,6 +1242,9 @@ fn req_conf_008_revoke_all_finds_entries_without_a_record() {
 /// and the message names `--yes`; with it the JSON has the documented shape.
 #[test]
 fn req_conf_008_revoke_all_asks_and_reports() {
+    let Some(_every_profile) = every_profile("req_conf_008_revoke_all_asks_and_reports") else {
+        return;
+    };
     let env = Env::new(&[], "");
     let (code, refused) = env.json(&["toolchain", "revoke", "--all"]);
     assert_eq!(code, 1, "{refused}");
@@ -1195,15 +1276,12 @@ fn req_conf_008_revoke_all_asks_and_reports() {
 /// runs only where there is no profile of mimlys's yet: `revoke --all` deletes the person's own.
 #[test]
 fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
-    use mimlys_exec::confine::windows::{delete_profile, ensure_profile, mimlys_profiles};
-    let name = "req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all";
-    if !mimlys_profiles().is_empty() {
-        common::skip(
-            name,
-            "this user already has profiles of mimlys's: `revoke --all` would delete them",
-        );
+    let Some(_every_profile) =
+        every_profile("req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all")
+    else {
         return;
-    }
+    };
+    use mimlys_exec::confine::windows::{delete_profile, ensure_profile, mimlys_profiles};
     let foreign = "other-program-req-conf-008";
     ensure_profile(foreign).expect("a profile of another program");
     let env = Env::new(&[], "");
@@ -1963,6 +2041,11 @@ fn req_conf_006_a_host_tool_reaches_only_its_own_task() {
 /// holds none), says so in one line, and the next start gives them back.
 #[test]
 fn req_conf_008_revoke_all_removes_the_per_task_entries_and_list_counts_them() {
+    let Some(_every_profile) =
+        every_profile("req_conf_008_revoke_all_removes_the_per_task_entries_and_list_counts_them")
+    else {
+        return;
+    };
     use mimlys_exec::confine::windows::{acl, task_capability};
     let env = Env::new(&[probe(&["ok"]), complete()], "").ready();
     let ids = two_tasks(&env);
