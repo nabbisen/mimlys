@@ -1287,11 +1287,14 @@ fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
     let env = Env::new(&[], "");
     let (code, stdout, stderr) = env.run(&["status"]);
     assert_eq!(code, 0, "{stdout}\n{stderr}");
-    // The directory's own profile is made by the first command that starts a runtime in it, and
-    // a demo's command does (it is not a demo's profile): made here, so that it is in `own`.
+    // The directory a demo is started from gets a profile of its own with the first demo (seen on
+    // CI: the profile that stayed after two demos was named by that directory, and was the same
+    // after each; it is the directory's, not a demo's, and `revoke --all` removes it). The first
+    // demo is run before the list is taken, so that the list holds it.
     let env_profile = mimlys_exec::confine::windows::profile_name(env.data.path());
     let data_profile = mimlys_exec::confine::windows::profile_name(&env.data.path().join("data"));
-    ensure_profile(&env_profile).expect("the profile of the data directory");
+    let (code, stdout, stderr) = env.run(&["demo", "--yes"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
     let own = mimlys_profiles();
     // Two demos, each in a fresh directory of its own: each ends with nothing of its profile.
     let mut said = Vec::new();
@@ -1376,7 +1379,7 @@ fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
     }
     // A second data directory tried once: its profile is another's, and stays until `revoke --all`.
     let other = Env::new(&[], "");
-    let (code, stdout, stderr) = other.run(&["status"]);
+    let (code, stdout, stderr) = other.run(&["demo", "--yes"]);
     assert_eq!(code, 0, "{stdout}\n{stderr}");
     let both = mimlys_profiles();
     assert!(both.len() > own.len(), "{own:?} then {both:?}");
