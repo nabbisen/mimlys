@@ -1334,12 +1334,44 @@ fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
                 (format!("{}: {name}", path.display()), now.contains(&name))
             })
             .collect();
+        // Which directory names the profile that stayed: every directory of the test's tree and of
+        // the places a runtime could read a name from, each by the name it would give.
+        let mut candidates: Vec<PathBuf> = vec![
+            std::env::temp_dir(),
+            PathBuf::from(env!("CARGO_BIN_EXE_mimlys-worker"))
+                .parent()
+                .unwrap()
+                .to_path_buf(),
+        ];
+        for var in ["LOCALAPPDATA", "APPDATA", "USERPROFILE"] {
+            if let Some(dir) = std::env::var_os(var) {
+                candidates.push(PathBuf::from(&dir));
+                candidates.push(PathBuf::from(&dir).join("mimlys"));
+            }
+        }
+        let mut walk = vec![(env.data.path().to_path_buf(), 0)];
+        while let Some((dir, depth)) = walk.pop() {
+            candidates.push(dir.clone());
+            if depth < 4 {
+                for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    if entry.path().is_dir() {
+                        walk.push((entry.path(), depth + 1));
+                    }
+                }
+            }
+        }
+        let named_by: Vec<String> = candidates
+            .iter()
+            .filter(|dir| dir.is_dir())
+            .filter(|dir| mimlys_exec::confine::windows::profile_name(dir) == left[0])
+            .map(|dir| dir.display().to_string())
+            .collect();
         let deleted = delete_profile(&left[0]);
         panic!(
             "a demo's profile goes with its directory: {left:?} stay (the data directory's own is \
              {env_profile}, the real one {data_profile}); new after each demo: {after_each:?}; a \
-             kept demo made {made:?}; its directories: {named:?}; deleting the first that stayed: \
-             {deleted:?}; what the demos said: {said:?}"
+             kept demo made {made:?}; its directories: {named:?}; the directories that name it: \
+             {named_by:?}; deleting the first that stayed: {deleted:?}; what the demos said: {said:?}"
         );
     }
     // A second data directory tried once: its profile is another's, and stays until `revoke --all`.
