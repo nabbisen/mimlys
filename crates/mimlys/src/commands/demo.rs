@@ -141,8 +141,9 @@ impl Dir {
         }
         self.removed = true;
         // The container profile the demo made goes with its directory (Windows; REQ-CONF-008):
-        // its name comes from the directory, so before the directory is removed.
-        crate::toolchain::delete_profile_of(&self.path);
+        // the runtime of a demo runs in the directory's `data`, which names the profile, so the
+        // profile goes before the directory does.
+        crate::toolchain::delete_profile_of(&self.path.join(DATA));
         let stayed = crate::workspace::remove_made_dir(&self.path, &self.data_dir);
         // The lock goes last: a scan that finds the lock free finds the directory gone.
         drop(self.lock.take());
@@ -199,7 +200,7 @@ fn sweep(data_dir: &Path, out: &Output) {
         if matches!(&held, Some((false, _))) {
             continue;
         }
-        crate::toolchain::delete_profile_of(&path);
+        crate::toolchain::delete_profile_of(&path.join(DATA));
         let stayed = crate::workspace::remove_made_dir(&path, data_dir);
         drop(held);
         if stayed.is_empty() {
@@ -210,6 +211,9 @@ fn sweep(data_dir: &Path, out: &Output) {
         }
     }
 }
+
+/// The data directory of a demo's runtime, inside the demo's directory.
+const DATA: &str = "data";
 
 /// A demo's id: twelve lower-case hex digits.
 fn is_id(text: &str) -> bool {
@@ -527,7 +531,7 @@ async fn run_in(
     let project = dir.path.join("project");
     let script = dir.path.join("script.json");
     let config = dir.path.join("config.toml");
-    let data = dir.path.join("data");
+    let data = dir.path.join(DATA);
     mimlys_exec::confine::create_private_subdir(&project)
         .map_err(|e| io("the sample project", &project, e))?;
     std::fs::write(project.join(words::DEMO_FILE), words::DEMO_BEFORE)
