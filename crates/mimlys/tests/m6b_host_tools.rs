@@ -1308,11 +1308,27 @@ fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
         .into_iter()
         .filter(|name| !own.contains(name))
         .collect();
-    assert!(
-        left.is_empty(),
-        "a demo's profile goes with its directory: {left:?} stay (the data directory's own is \
-         {env_profile}; the demos' are named by `<data>/demo/<id>/data`)"
-    );
+    if !left.is_empty() {
+        // What made the profile that stayed: a demo kept, and the profile each of its directories
+        // would be named by, of those that now exist.
+        let before_kept = mimlys_profiles();
+        let (_, kept) = env.json(&["demo", "--yes", "--keep"]);
+        let dir = PathBuf::from(kept["demo_dir"].as_str().unwrap_or_default());
+        let now = mimlys_profiles();
+        let made: Vec<&String> = now.iter().filter(|n| !before_kept.contains(n)).collect();
+        let named: Vec<(String, bool)> = ["", "data", "project"]
+            .iter()
+            .map(|sub| {
+                let path = dir.join(sub);
+                let name = mimlys_exec::confine::windows::profile_name(&path);
+                (format!("{}: {name}", path.display()), now.contains(&name))
+            })
+            .collect();
+        panic!(
+            "a demo's profile goes with its directory: {left:?} stay (the data directory's own is \
+             {env_profile}); a kept demo made {made:?}; its directories: {named:?}"
+        );
+    }
     // A second data directory tried once: its profile is another's, and stays until `revoke --all`.
     let other = Env::new(&[], "");
     let (code, stdout, stderr) = other.run(&["status"]);
