@@ -81,8 +81,8 @@ const ROOT: &str = "/data/workspaces/t1/tree";
 fn card(tool: &ToolDefinition, action: &AuthorizedAction) -> ApprovalRequest {
     let ids = ScriptedIds::default();
     let clock = FakeClock::default();
-    let rendered =
-        render(action, tool, ROOT, &[], None, None, action.reason()).expect("the arguments fit");
+    let rendered = render(action, tool, ROOT, &[], None, None, false, action.reason())
+        .expect("the arguments fit");
     let views = argument_views(
         action.arguments(),
         &tool.destination_arguments,
@@ -183,8 +183,11 @@ fn req_apr_002_the_arguments_in_full_are_kept_in_the_order_of_the_card() {
     assert_eq!(names, ["subject", "to", "body"]);
     assert_eq!(
         views[2].value,
-        format!("\"{}end\"", "b".repeat(5_800)),
-        "the whole value, without the bidirectional control"
+        format!(
+            "\"{}end\" (1 invisible character removed)",
+            "b".repeat(5_800)
+        ),
+        "the whole value, without the bidirectional control, and the note that counts it"
     );
     assert_eq!(arguments_text(views).lines().count(), 3);
 }
@@ -306,7 +309,7 @@ fn req_apr_002_names_that_cannot_all_be_named_make_no_request() {
     let arguments: serde_json::Map<String, Value> =
         names.iter().map(|n| (n.clone(), json!("v"))).collect();
     let action = authorize(&tool, &Value::Object(arguments), None);
-    let refused = render(&action, &tool, ROOT, &[], None, None, None).unwrap_err();
+    let refused = render(&action, &tool, ROOT, &[], None, None, false, None).unwrap_err();
     assert!(refused.needed > refused.available, "{refused}");
 }
 
@@ -363,4 +366,224 @@ fn req_apr_002_a_cut_counts_what_it_leaves_out() {
     // Where not even the marker fits, there is nothing to show.
     let refused = arguments::fit(&[view(format!("\"{}\"", "x".repeat(6_000)))], 20).unwrap_err();
     assert_eq!(refused.available, 20);
+}
+
+/// A hidden character the card removes, and the bidirectional control that reverses what follows.
+const REVERSING: char = '\u{202e}';
+const ZERO_WIDTH: char = '\u{200b}';
+
+/// REQ-APR-003 (THR-21): a value the card quotes says, on its own line, how many
+/// characters were removed from it, and never shows them. The reason, an
+/// argument, the path inside the "Will" sentence and the path's resolved form
+/// each say it; a card with none removed says nothing.
+#[test]
+fn req_apr_003_a_value_that_lost_characters_says_how_many() {
+    let tool = external_tool(
+        "write_file",
+        vec![
+            Param {
+                name: "path".into(),
+                ty: ParamType::WorkspacePath,
+                optional: false,
+                description: "p".into(),
+            },
+            string_param("content", 100),
+        ],
+        &[],
+    );
+    let path = format!("a{REVERSING}.txt");
+    let content = format!("x{ZERO_WIDTH}{ZERO_WIDTH}y");
+    let reason = format!("save{REVERSING} it");
+    let action = authorize(
+        &tool,
+        &json!({"path": path, "content": content}),
+        Some(&reason),
+    );
+    let request = card(&tool, &action);
+
+    let line = arguments_line(&request);
+    assert!(
+        line.contains("content = \"xy\" (2 invisible characters removed)"),
+        "{line}"
+    );
+    assert!(
+        line.contains("path = \"a.txt\" (1 invisible character removed)"),
+        "{line}"
+    );
+    let will = &request.rendered.lines[2].value;
+    assert_eq!(
+        will,
+        "create or overwrite the file \"a.txt\" (1 invisible character removed) in the workspace"
+    );
+    let text = request.display_text();
+    assert!(
+        text.ends_with("\"save it\" (1 invisible character removed)"),
+        "the reason says it: {text}"
+    );
+    for hidden in [REVERSING, ZERO_WIDTH] {
+        assert!(!text.contains(hidden), "the characters are not shown");
+    }
+
+    // The notes are in the record too, for a program that reads the JSON: in the words of the
+    // values, with no field added.
+    let views = request.arguments.as_ref().unwrap();
+    let values: Vec<(&str, &str)> = views
+        .iter()
+        .map(|v| (v.name.as_str(), v.value.as_str()))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("path", "\"a.txt\" (1 invisible character removed)"),
+            ("content", "\"xy\" (2 invisible characters removed)"),
+        ]
+    );
+    assert_eq!(
+        request.model_reason.as_deref(),
+        Some("save it (1 invisible character removed)")
+    );
+    // A view's own text says it, as `[v]iew` prints it.
+    assert!(
+        views[1]
+            .text()
+            .starts_with("content = \"xy\" (2 invisible characters removed)")
+    );
+}
+
+/// REQ-APR-003: a card with nothing removed has no note, and its record has no
+/// new field (a program that reads the JSON sees what it saw).
+#[test]
+fn req_apr_003_a_card_with_nothing_removed_says_nothing() {
+    let tool = send_message();
+    let action = authorize(
+        &tool,
+        &json!({"to": "ada@example.org", "subject": "hi", "body": "text"}),
+        Some("tell her"),
+    );
+    let request = card(&tool, &action);
+    let text = request.display_text();
+    assert!(!text.contains("removed"), "{text}");
+    let json = serde_json::to_value(&request).unwrap();
+    // No field was added to the record, with or without a removal.
+    let keys: Vec<&str> = json
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert!(!keys.contains(&"reason_removed"), "{keys:?}");
+    let argument = json["arguments"][0].as_object().unwrap();
+    assert!(
+        argument
+            .keys()
+            .all(|k| ["name", "value", "resolved"].contains(&k.as_str())),
+        "{argument:?}"
+    );
+}
+
+/// REQ-APR-003: the "Will" sentence quotes the tool's name and the server's; a
+/// name that lost characters says so there too.
+#[test]
+fn req_apr_003_the_will_sentence_says_it_for_the_names_it_quotes() {
+    let mut tool = send_message();
+    tool.name = format!("mail{ZERO_WIDTH}.send_message");
+    tool.provider = Provider::Mcp {
+        server: format!("ma{REVERSING}il"),
+    };
+    let rendered = render(
+        &authorize(
+            &send_message(),
+            &json!({"to": "a", "subject": "b", "body": "c"}),
+            None,
+        ),
+        &tool,
+        ROOT,
+        &[],
+        None,
+        None,
+        false,
+        None,
+    );
+    // The action names `mail.send_message`: the sentence quotes the definition's names.
+    assert_eq!(
+        rendered.unwrap().lines[2].value,
+        "call the external tool \"mail.send_message\" (1 invisible character removed) of server \"mail\" (1 invisible character removed)"
+    );
+}
+
+/// REQ-SEC-006, THR-35: the dependency step's card says that it reaches the
+/// network with no bounded destination; an ordinary host tool's card does not.
+#[test]
+fn req_sec_006_the_dependency_steps_card_names_its_network() {
+    let tool = ToolDefinition {
+        name: "run_host_tool".into(),
+        description: "d".into(),
+        input: ParamSchema {
+            params: vec![string_param("tool", 64)],
+        },
+        output: None,
+        effect: crate::action::EffectView {
+            kind: EffectKind::ExternalRead,
+            reversible: false,
+            idempotent: false,
+        },
+        deadline_ms: 30_000,
+        profile: ResourceProfile::Builtin,
+        destination_arguments: vec![],
+        provider: Provider::Builtin,
+    };
+    let action = authorize(&tool, &json!({"tool": "npm-ci"}), None);
+    let will = |dependency_step| {
+        render(
+            &action,
+            &tool,
+            ROOT,
+            &[],
+            None,
+            Some("workspace"),
+            dependency_step,
+            None,
+        )
+        .unwrap()
+        .lines[2]
+            .value
+            .clone()
+    };
+    assert_eq!(
+        will(true),
+        "run the dependency step \"npm-ci\", which reaches the network with no bounded destination, under confinement otherwise"
+    );
+    assert_eq!(
+        will(false),
+        "run the host tool \"npm-ci\" under confinement"
+    );
+}
+
+/// REQ-APR-003: a value cut to its share keeps its note whole (the note is not part of what is
+/// cut), and the line stays within what LIM-I6 leaves.
+#[test]
+fn req_apr_003_a_cut_value_keeps_its_note() {
+    let view = |value: String| ArgumentView {
+        name: "b".into(),
+        value,
+        resolved: None,
+    };
+    let long = serde_json::to_string(&"x".repeat(2_000)).unwrap();
+    let noted = format!("{long} (3 invisible characters removed)");
+    let line = arguments::fit(&[view(noted)], 200).unwrap();
+    assert!(line.chars().count() <= 200, "{line}");
+    assert!(
+        line.ends_with(" more characters) (3 invisible characters removed)"),
+        "{line}"
+    );
+    // A model's own words that end like a note are inside the quotes, and are cut with them.
+    let forged = serde_json::to_string(&format!(
+        "{} (3 invisible characters removed)",
+        "y".repeat(500)
+    ))
+    .unwrap();
+    let line = arguments::fit(&[view(forged)], 200).unwrap();
+    assert!(line.chars().count() <= 200, "{line}");
+    assert!(line.contains("more characters)"), "{line}");
+    assert!(!line.contains("removed"), "{line}");
 }

@@ -51,10 +51,47 @@ impl Rendered {
 /// The label before the model's reason on the approval screen.
 const REASON_LABEL: &str = "Model's stated reason (untrusted): ";
 
-/// The model's reason as the request keeps it: sanitized and bounded by LIM-D2.
-fn bounded_reason(reason: &str) -> String {
-    let (clean, _) = sanitize(reason);
-    clean.chars().take(LIM_D2_REASON_CHARS).collect()
+/// The model's reason as the request keeps it: sanitized and bounded by LIM-D2,
+/// with the number of characters the sanitizing removed (REQ-APR-003).
+fn bounded_reason(reason: &str) -> (String, usize) {
+    let (clean, removed) = sanitize(reason);
+    (clean.chars().take(LIM_D2_REASON_CHARS).collect(), removed)
+}
+
+/// The note that follows a value from which characters were removed (REQ-APR-003,
+/// THR-21): what was removed is counted, never shown. Empty when nothing was.
+pub fn removed_note(removed: usize) -> String {
+    match removed {
+        0 => String::new(),
+        1 => " (1 invisible character removed)".to_owned(),
+        n => format!(" ({n} invisible characters removed)"),
+    }
+}
+
+/// A value and the note that ends it, if one does: `(value, note)`, the note as
+/// [`removed_note`] writes it (with its leading space) or empty. A note is
+/// recognised by its exact form, so a value that merely ends in a parenthesis is
+/// whole.
+fn split_removed_note(text: &str) -> (&str, &str) {
+    for marker in [
+        " invisible character removed)",
+        " invisible characters removed)",
+    ] {
+        let Some(head) = text.strip_suffix(marker) else {
+            continue;
+        };
+        let Some((body, count)) = head.rsplit_once(" (") else {
+            continue;
+        };
+        let note = &text[body.len()..];
+        if count
+            .parse::<usize>()
+            .is_ok_and(|n| removed_note(n) == note)
+        {
+            return (body, note);
+        }
+    }
+    (text, "")
 }
 
 /// The arguments of an action cannot all be named within LIM-I6 together with
@@ -84,6 +121,7 @@ pub struct ArgumentsDoNotFit {
 /// not fit says that it is cut and how many characters are left out. The whole
 /// arguments are in [`argument_views`]. When even the names and those markers
 /// do not fit, the request cannot be made and the caller refuses the action.
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     action: &AuthorizedAction,
     tool: &ToolDefinition,
@@ -91,6 +129,7 @@ pub fn render(
     grants_used: &[String],
     expires_at: Option<Instant>,
     tier: Option<&str>,
+    dependency_step: bool,
     reason: Option<&str>,
 ) -> Result<Rendered, ArgumentsDoNotFit> {
     let effect = action.effect();
@@ -119,7 +158,7 @@ pub fn render(
         },
         RenderedLine {
             label: "Will".into(),
-            value: will_sentence(tool, action),
+            value: will_sentence(tool, action, dependency_step),
         },
     ];
     let arguments_index = lines.len();
@@ -151,8 +190,11 @@ pub fn render(
     // What is left for the arguments line: LIM-I6 less the other lines, as the
     // text lays them out, and less the reason that follows them.
     let reason_chars = reason.map_or(0, |r| {
-        let quoted = serde_json::to_string(&bounded_reason(r)).expect("a string serializes");
-        1 + REASON_LABEL.chars().count() + quoted.chars().count()
+        let (bounded, removed) = bounded_reason(r);
+        let quoted = serde_json::to_string(&bounded).expect("a string serializes");
+        1 + REASON_LABEL.chars().count()
+            + quoted.chars().count()
+            + removed_note(removed).chars().count()
     });
     let fixed = rendered.text().chars().count() + reason_chars;
     let available = LIM_I6_APPROVAL_CHARS.saturating_sub(fixed);
@@ -182,14 +224,21 @@ fn yes_no(b: bool) -> &'static str {
 }
 
 /// One fixed sentence per tool saying what will happen (external design §10.1).
-fn will_sentence(tool: &ToolDefinition, action: &AuthorizedAction) -> String {
+/// `dependency_step` is whether the host tool the action runs is declared with the
+/// network (REQ-SEC-006, THR-35): its sentence says so.
+fn will_sentence(
+    tool: &ToolDefinition,
+    action: &AuthorizedAction,
+    dependency_step: bool,
+) -> String {
     // The sentence shows a shortened path; the full value is in the arguments line.
+    // A value that lost characters to sanitizing says how many (REQ-APR-003).
     let path = |name: &str| {
         action
             .arguments()
             .get(name)
             .and_then(Value::as_str)
-            .map(|p| quote_str(&shorten(p, WILL_PATH_CHARS)))
+            .map(|p| quote_noted(&shorten(p, WILL_PATH_CHARS)))
             .unwrap_or_else(|| "\"?\"".to_owned())
     };
     match tool.name.as_str() {
@@ -209,14 +258,18 @@ fn will_sentence(tool: &ToolDefinition, action: &AuthorizedAction) -> String {
         "run_wasm" => {
             "run a WASM module inside the sandbox, with the workspace preopened".to_owned()
         }
+        "run_host_tool" if dependency_step => format!(
+            "run the dependency step {}, which reaches the network with no bounded destination, under confinement otherwise",
+            path("tool")
+        ),
         "run_host_tool" => format!("run the host tool {} under confinement", path("tool")),
         name => match &tool.provider {
             crate::tool::Provider::Mcp { server } => format!(
                 "call the external tool {} of server {}",
-                quote_str(name),
-                quote_str(server)
+                quote_noted(name),
+                quote_noted(server)
             ),
-            _ => format!("run the tool {}", quote_str(name)),
+            _ => format!("run the tool {}", quote_noted(name)),
         },
     }
 }
@@ -228,7 +281,8 @@ pub struct ArgumentView {
     /// The argument's name, sanitized.
     pub name: String,
     /// The value as the screen shows it: a string JSON-quoted, any other
-    /// value as its JSON text; sanitized.
+    /// value as its JSON text; sanitized. When characters were removed from the
+    /// name or the value, the note that counts them follows it (REQ-APR-003).
     pub value: String,
     /// For a path parameter, the resolved absolute path, JSON-quoted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -262,7 +316,7 @@ pub fn argument_views(
     let mut views: Vec<(u8, usize, ArgumentView)> = arguments
         .iter()
         .map(|(name, value)| {
-            let shown = quote_value(value);
+            let (shown, value_removed) = quote_value(value);
             let is_path = path_params.contains(&name.as_str());
             let resolved = root.filter(|_| is_path).map(|root| {
                 let relative = value.as_str().unwrap_or("");
@@ -280,9 +334,10 @@ pub fn argument_views(
                 2
             };
             let length = if group == 2 { shown.chars().count() } else { 0 };
+            let (clean_name, name_removed) = sanitize(name);
             let view = ArgumentView {
-                name: sanitize(name).0,
-                value: shown,
+                name: clean_name,
+                value: format!("{shown}{}", removed_note(name_removed + value_removed)),
                 resolved,
             };
             (group, length, view)
@@ -306,17 +361,30 @@ pub fn arguments_text(arguments: &[ArgumentView]) -> String {
 }
 
 fn quote_str(s: &str) -> String {
-    let (clean, _) = sanitize(s);
-    serde_json::to_string(&clean).expect("a string serializes")
+    quote_counted(s).0
 }
 
-fn quote_value(v: &Value) -> String {
+/// A string sanitized and JSON-quoted, and how many characters were removed.
+fn quote_counted(s: &str) -> (String, usize) {
+    let (clean, removed) = sanitize(s);
+    (
+        serde_json::to_string(&clean).expect("a string serializes"),
+        removed,
+    )
+}
+
+/// A string sanitized and JSON-quoted, with the note after it when characters
+/// were removed (REQ-APR-003).
+fn quote_noted(s: &str) -> String {
+    let (quoted, removed) = quote_counted(s);
+    format!("{quoted}{}", removed_note(removed))
+}
+
+/// A value as the card shows it, and how many characters were removed from it.
+fn quote_value(v: &Value) -> (String, usize) {
     match v {
-        Value::String(s) => quote_str(s),
-        other => {
-            let (clean, _) = sanitize(&serde_json::to_string(other).expect("a value serializes"));
-            clean
-        }
+        Value::String(s) => quote_counted(s),
+        other => sanitize(&serde_json::to_string(other).expect("a value serializes")),
     }
 }
 
@@ -407,7 +475,9 @@ pub struct ApprovalRequest {
     pub grant_set_hash: Hash,
     /// The runtime's rendering.
     pub rendered: Rendered,
-    /// The model's stated reason, sanitized and bounded; display-only.
+    /// The model's stated reason, sanitized and bounded; display-only. When
+    /// characters were removed from it, the note that counts them ends it
+    /// (REQ-APR-003); the screen shows the note after the quoted reason.
     pub model_reason: Option<String>,
     /// Every argument of the action in full and sanitized, in the order of the
     /// rendering (REQ-APR-002). A request made before this was recorded has none
@@ -447,7 +517,10 @@ impl ApprovalRequest {
         now: Instant,
         expires_at: Option<Instant>,
     ) -> Self {
-        let model_reason = model_reason.map(bounded_reason);
+        let model_reason = model_reason.map(|raw| {
+            let (reason, removed) = bounded_reason(raw);
+            format!("{reason}{}", removed_note(removed))
+        });
         Self {
             approval_id,
             task_id,
@@ -483,7 +556,9 @@ impl ApprovalRequest {
         if let Some(reason) = &self.model_reason {
             text.push('\n');
             text.push_str(REASON_LABEL);
+            let (reason, note) = split_removed_note(reason);
             text.push_str(&serde_json::to_string(reason).expect("a string serializes"));
+            text.push_str(note);
         }
         text
     }

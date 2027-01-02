@@ -2137,6 +2137,88 @@ fn req_conf_006_a_path_argument_is_denied_unless_the_declaration_allows_paths() 
     );
 }
 
+/// REQ-SEC-006, THR-35 (external design §10.1): the approval card of the dependency step (a host
+/// tool declared with `network = true`) says that it reaches the network with no bounded
+/// destination, in the text of `task show` and in the JSON; the card of an ordinary host tool does
+/// not.
+#[test]
+fn req_sec_006_the_dependency_steps_card_names_its_network() {
+    for (name, args, says) in [
+        (
+            "fetch",
+            json!(["read", "marker.txt"]),
+            "run the dependency step \"fetch\", which reaches the network with no bounded destination, under confinement otherwise",
+        ),
+        (
+            "probe",
+            json!(["ok"]),
+            "run the host tool \"probe\" under confinement",
+        ),
+    ] {
+        let env = Env::new(
+            &[
+                json!({"decision": "act", "tool": "run_host_tool", "arguments": {"tool": name, "args": args}}),
+                complete(),
+            ],
+            &format!(
+                "[policy.profiles.read_only]\nhost_tools = [{name:?}]\napproval_tools = [\"run_host_tool\"]\n"
+            ),
+        );
+        let (tier, _) = clauses(&env);
+        if !tier.starts_with("full") {
+            common::skip(
+                "req_sec_006_the_dependency_steps_card_names_its_network",
+                &format!("this machine is tier {tier}"),
+            );
+            return;
+        }
+        let scope = env.scope();
+        let (code, value) = env.json(&[
+            "run",
+            "approve a host tool",
+            "--scope",
+            scope.to_str().unwrap(),
+            "--profile",
+            "read_only",
+        ]);
+        assert_eq!(code, 0, "{name}: {value}");
+        assert_eq!(value["task"]["state"], "waiting_user", "{name}: {value}");
+        let lines = value["pending_approval"]["rendered"]["lines"]
+            .as_array()
+            .expect("rendered lines");
+        let will = lines
+            .iter()
+            .find(|l| l["label"] == "Will")
+            .unwrap_or_else(|| panic!("no Will line in {lines:?}"))["value"]
+            .as_str()
+            .unwrap();
+        assert_eq!(will, says, "{name}");
+        // The card has the lines it had: no line was added for the network.
+        let labels: Vec<&str> = lines.iter().map(|l| l["label"].as_str().unwrap()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Tool",
+                "Effect",
+                "Will",
+                "Arguments",
+                "Grants used",
+                "Tier",
+                "Expires"
+            ],
+            "{name}"
+        );
+        let id = value["task"]["task_id"].as_str().unwrap().to_owned();
+        let (code, shown, stderr) = env.run(&["task", "show", &id]);
+        assert_eq!(code, 0, "{name}: {stderr}");
+        assert_eq!(
+            shown.contains("reaches the network with no bounded destination"),
+            name == "fetch",
+            "{name}: the text of task show: {shown}"
+        );
+    }
+}
+
 /// REQ-CONF-007 / RFC 011 §8: the dependency step runs in a worker without
 /// clause N, is `external_read` (approval where a profile says so), and reaches the network;
 /// the offline tool in the same task cannot.

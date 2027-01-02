@@ -1294,6 +1294,11 @@ impl Runtime {
                 .tier_with(&self.deps.policy.accept_best_effort)
                 .describe()
         });
+        // The dependency step is the host tool declared with the network (REQ-SEC-006):
+        // its card says that it reaches the network (THR-35).
+        let dependency_step = host_tool
+            .and_then(|name| self.deps.policy.host_tools.get(name))
+            .is_some_and(|declaration| declaration.network);
         let rendered = render(
             authorized,
             &tool,
@@ -1301,6 +1306,7 @@ impl Runtime {
             &used,
             None,
             tier.as_deref(),
+            dependency_step,
             authorized.reason(),
         )?;
         let arguments = argument_views(

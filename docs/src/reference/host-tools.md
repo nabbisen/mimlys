@@ -240,6 +240,16 @@ force. Its destinations are not bounded: `cargo fetch` reaches whatever the
 manifests name, so grant it to a task knowingly, and `status` marks it
 `network allowed`. Nothing else a host tool does ever leaves the host.
 
+Its approval says it too. The "Will" line of the card of a step declared as
+above reads:
+
+```text
+Will         run the dependency step "cargo_fetch", which reaches the network with no bounded destination, under confinement otherwise
+```
+
+An ordinary host tool's card reads `run the host tool "cargo_test" under
+confinement`.
+
 ## What you may accept
 
 Where this machine can enforce one of the mandatory clauses (F, N, E, K,

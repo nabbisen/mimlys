@@ -72,6 +72,7 @@ fn request(action: &AuthorizedAction, tool: &ToolDefinition) -> (ApprovalRequest
         &["tool:delete_path".into()],
         None,
         None,
+        false,
         action.reason(),
     )
     .expect("the arguments fit");

@@ -31,16 +31,22 @@ impl Env {
 
     /// The same, the profile that asks for approval of `write_file` being named `profile`.
     fn with_profile(profile: &str, on_reject: Option<&str>) -> Self {
-        let data = tempfile::tempdir().unwrap();
-        let script = [
+        Self::with_action(
+            profile,
+            on_reject,
             json!({
                 "decision": "act",
                 "tool": "write_file",
                 "arguments": {"path": "notes/out.txt", "content": format!("{}\u{202e}end", "c".repeat(CONTENT_CHARS))},
                 "reason": "save the notes",
             }),
-            json!({"decision": "complete", "summary": "done"}),
-        ];
+        )
+    }
+
+    /// The same, the model proposing `action` first.
+    fn with_action(profile: &str, on_reject: Option<&str>, action: Value) -> Self {
+        let data = tempfile::tempdir().unwrap();
+        let script = [action, json!({"decision": "complete", "summary": "done"})];
         let script_path = data.path().join("script.json");
         std::fs::write(&script_path, serde_json::to_string(&script).unwrap()).unwrap();
         let config = data.path().join("config.toml");
@@ -145,10 +151,10 @@ fn req_apr_002_task_show_arguments_prints_every_argument_in_full() {
     assert!(full.contains(messages_heading()), "{full}");
     assert!(
         full.contains(&format!(
-            "  content = \"{}end\"\n",
+            "  content = \"{}end\" (1 invisible character removed)\n",
             "c".repeat(CONTENT_CHARS)
         )),
-        "the whole content, sanitized: {full}"
+        "the whole content, sanitized, and the count of what was removed: {full}"
     );
     assert!(
         full.contains("  path = \"notes/out.txt\" (resolved: "),
@@ -209,10 +215,16 @@ fn req_apr_002_the_json_of_task_show_carries_the_arguments() {
         .map(|a| a["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["path", "content"]);
+    // The value the characters were removed from is followed by the note that counts them.
     assert_eq!(
         arguments[1]["value"],
-        format!("\"{}end\"", "c".repeat(CONTENT_CHARS))
+        format!(
+            "\"{}end\" (1 invisible character removed)",
+            "c".repeat(CONTENT_CHARS)
+        )
     );
+    assert_eq!(arguments[0]["value"], "\"notes/out.txt\"");
+
     assert!(
         arguments[0]["resolved"]
             .as_str()
@@ -295,6 +307,114 @@ fn req_apr_007_the_card_for_a_profile_the_configuration_no_longer_has_makes_no_c
     let view = env.json(&["task", "show", &id]);
     assert_eq!(view["task"]["state"], "waiting_user");
     assert_eq!(view["pending_approval"]["status"], "pending");
+}
+
+/// REQ-APR-003 (THR-21): a card whose reason, path and argument each held characters that are
+/// removed says so on each value, in the text of `task show` and in the JSON, and never shows the
+/// characters. A card with none says nothing. Run served too (no terminal is used).
+#[test]
+fn req_apr_003_a_card_says_how_many_characters_it_removed_from_each_value() {
+    let env = Env::with_action(
+        "workspace",
+        None,
+        json!({
+            "decision": "act",
+            "tool": "write_file",
+            "arguments": {"path": "notes/o\u{202e}ut.txt", "content": "a\u{200b}\u{200b}b"},
+            "reason": "save\u{202e} the notes",
+        }),
+    );
+    let id = env.waiting_task();
+
+    let (code, plain, stderr) = env.run(&["task", "show", &id]);
+    assert_eq!(code, 0, "{stderr}");
+    for hidden in ['\u{202e}', '\u{200b}'] {
+        assert!(!plain.contains(hidden), "not shown: {plain}");
+    }
+    assert!(
+        plain.contains("create or overwrite the file \"notes/out.txt\" (1 invisible character removed) in the workspace"),
+        "the path in the sentence: {plain}"
+    );
+    assert!(
+        plain.contains("content = \"ab\" (2 invisible characters removed)"),
+        "the argument: {plain}"
+    );
+    assert!(
+        plain.contains("path = \"notes/out.txt\" (1 invisible character removed)"),
+        "the path argument: {plain}"
+    );
+    assert!(
+        plain.contains("\"save the notes\" (1 invisible character removed)"),
+        "the reason: {plain}"
+    );
+
+    let view = env.json(&["task", "show", &id]);
+    let approval = &view["pending_approval"];
+    let lines = approval["rendered"]["lines"].as_array().unwrap();
+    let value_of = |label: &str| {
+        lines.iter().find(|l| l["label"] == label).unwrap()["value"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(
+        value_of("Will").contains("\"notes/out.txt\" (1 invisible character removed)"),
+        "{lines:?}"
+    );
+    assert!(
+        value_of("Arguments").contains("content = \"ab\" (2 invisible characters removed)"),
+        "{lines:?}"
+    );
+    // The card has the lines it had.
+    let labels: Vec<&str> = lines.iter().map(|l| l["label"].as_str().unwrap()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Tool",
+            "Effect",
+            "Will",
+            "Arguments",
+            "Grants used",
+            "Expires"
+        ]
+    );
+    // The record holds the notes in the words of its values, and no field was added.
+    assert_eq!(
+        approval["model_reason"],
+        "save the notes (1 invisible character removed)"
+    );
+    assert!(approval.get("reason_removed").is_none(), "{approval}");
+    let values: Vec<&str> = approval["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        values,
+        [
+            "\"notes/out.txt\" (1 invisible character removed)",
+            "\"ab\" (2 invisible characters removed)"
+        ]
+    );
+
+    // The same card with nothing to remove has no note anywhere.
+    let plain_env = Env::with_action(
+        "workspace",
+        None,
+        json!({
+            "decision": "act",
+            "tool": "write_file",
+            "arguments": {"path": "notes/out.txt", "content": "ab"},
+            "reason": "save the notes",
+        }),
+    );
+    let id = plain_env.waiting_task();
+    let (code, plain, stderr) = plain_env.run(&["task", "show", &id]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!plain.contains("removed"), "{plain}");
+    let view = plain_env.json(&["task", "show", &id]);
+    assert_eq!(view["pending_approval"]["model_reason"], "save the notes");
 }
 
 fn messages_heading() -> &'static str {

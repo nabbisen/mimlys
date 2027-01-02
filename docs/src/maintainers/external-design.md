@@ -560,7 +560,17 @@ The task stays as it was, waiting at its card, as it does for a backend the conf
 **A step that nevertheless cannot read its task's profile halts the task** `policy`, with the `halt_detail` `profile_not_in_policy` naming the profile, and a follower is answered.
 A task is never left `running` by a step that failed before it ran anything.
 
-Every external string is quoted; control, invisible and bidirectional characters are removed with a notice; paths are absolute and canonical; the whole request is at most LIM-I6 characters.
+Every external string is quoted; control, invisible and bidirectional characters are removed; paths are absolute and canonical; the whole request is at most LIM-I6 characters.
+
+**The notice for removed characters** (REQ-APR-003).
+A value from which characters were removed is followed, in the same line, by a plain note that counts them, for example `path = "a.txt" (2 invisible characters removed)` (one phrase, singular and plural).
+Every place the card quotes external text has it: the model's reason, each argument (its name too), the path in the "Will" sentence, a tool's and a server's name.
+The note counts what was removed and never shows it; it adds no line and no label, so that `rendered` keeps its shape.
+In the record the note is part of the value it follows (`arguments[].value` and `model_reason`), so that no field is added: a program that reads the JSON sees the same fields, and the same keys of `rendered`.
+
+**The dependency step's card** (REQ-SEC-006, THR-35).
+A host tool declared with `network = true` is the dependency step, and its "Will" sentence says so: `run the dependency step "npm-ci", which reaches the network with no bounded destination, under confinement otherwise`.
+An ordinary host tool's sentence is `run the host tool "cargo_test" under confinement`.
 
 **No argument is ever hidden.**
 The request names every argument.
