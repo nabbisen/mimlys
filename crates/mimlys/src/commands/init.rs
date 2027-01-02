@@ -41,7 +41,7 @@ config_version = 2
 # How mimlys runs. These are examples: remove the # in front of a line to change its default.
 # [runtime]
 # serve = \"manual\"          # \"on_demand\": the first command that finds no daemon starts one
-# admission_slots = 2       # how many steps of yours may run at once, across every mimlys
+# admission_slots = 2       # how many tool executions of yours may run at once, across every mimlys
 ";
 
 /// The engine's section, commented, for "none yet".

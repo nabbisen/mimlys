@@ -377,8 +377,8 @@ jobs:
       - run: scripts/check-unsafe.sh
       - run: scripts/check-rfcs.sh
       - run: scripts/check-doc-refs.sh
-      # Report only (repository-guards.md, check-req-tests.sh): lists the requirements and
-      # invariants no test names; it fails the job only on a malformed map.
+      # The list of requirements is a report only (repository-guards.md, check-req-tests.sh); the
+      # script fails the job when no test names an invariant, and on a malformed map.
       - run: scripts/check-req-tests.sh
       # External design 22.6 (handoff 019f): every public item at the root of a
       # crate is hidden, and each crate says it is part of the program; the
@@ -513,10 +513,9 @@ jobs:
         run: scripts/test-check-dco.sh --mutants
 
   # REQ-ENG-009: the blocks marked `tested` run, on the three platforms, in a world of their own
-  # (crates/mimlys/tests/book_blocks.rs). The test is also part of the `check` job's run (it is a
-  # test of the crate); this job runs it again alone, with its output shown, so that each tested
-  # block's page and position is in the log of each platform. A job of its own: it changes nothing
-  # that `check` runs.
+  # (crates/mimlys/tests/book_blocks.rs). The `check` job skips the test by name; it runs here
+  # alone, once per platform, with its output shown, so that each tested block's page and position
+  # is in the log of each platform. A job of its own: it changes nothing that `check` runs.
   book-blocks-run:
     name: the book's tested blocks (${{ matrix.os }})
     strategy:
@@ -559,7 +558,7 @@ jobs:
   # that does not match is not unpacked; a pins file that cannot be read is refused), and the
   # repository's pins file is read and judged (a permissive licence named, the revision a commit).
   # A job of its own that changes nothing `check` runs; the model job below runs the same test on
-  # every platform before it downloads anything.
+  # Linux and macOS before it downloads the model and the engines.
   model-pins:
     name: the pins of the model jobs
     runs-on: ubuntu-latest

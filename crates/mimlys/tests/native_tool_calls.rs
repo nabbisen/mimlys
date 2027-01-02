@@ -159,7 +159,7 @@ fn req_mdl_009_configured_tool_calls_refused_halts_the_task() {
     assert_eq!(server.remaining(), 1);
 }
 
-/// REQ-DEC-003 (amended), REQ-OBS-001: a task runs in the `tool_calls`
+/// REQ-DEC-003, REQ-OBS-001: a task runs in the `tool_calls`
 /// transport; `decision.received` records the transport, the hash of the
 /// mapped envelope and the length of text beside the call; that text is not in
 /// the next request.

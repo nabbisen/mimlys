@@ -25,7 +25,7 @@ An error line begins `error (<kind>):`. The kind tells you whose turn it is. The
 - **`invalid_request`:** something you can fix: a setting, a path, a flag, a name or a number that does not fit, a file that is there already, a model that is not configured.
 - **`not_found`:** what you named does not exist: a task, an action, a snapshot or a grant. Look at the id.
 - **`state`:** the command does not fit the task as it is now: for example, you approve when nothing waits for approval, or you decide a request that is no longer pending. `detail.state` says what the task is.
-- **`denied`:** mimlys refused on purpose, for your safety: a grant or a budget beyond what your configuration allows, a promotion the profile does not allow, a place it will not use because it cannot be kept private (a data directory that another account owns), or a process at the daemon's address that is not of your own account.
+- **`denied`:** mimlys refused on purpose, for your safety: a grant or a budget beyond what your configuration allows, a place it will not use because it cannot be kept private (a data directory that another account owns), or a process at the daemon's address that is not of your own account.
 - **`conflict`:** something else holds what the command needs: another runtime (the store), another task (a project folder), or you (files of your project that changed since the task began, when you promote or reverse a promotion; `detail.paths` names them).
 - **`unavailable`:** something mimlys needs does not answer: a model engine, a download, the daemon. `detail.component` says which.
 - **`interrupted`:** a stop signal ended the command before its work was done. Under `--json` it is the one document the command writes, and `detail.request` holds the id the request was sent under, so that you can look whether it took effect (`mimlys task list`, `mimlys events <task>`); see [Signals](./reference/cli.md#signals).
@@ -184,7 +184,17 @@ error (invalid_request): <url> is not on this machine (its host is <host>): init
 error (invalid_request): the daemon's socket path <path> is <n> bytes, past the <limit> this platform allows for a Unix socket; it is never shortened. Use a shorter runtime directory (`XDG_RUNTIME_DIR` on Linux)
 ```
 
-A Unix socket's path has a small limit. Start from a shorter runtime directory, as the message says.
+A Unix socket's path has a small limit. On Linux, set `XDG_RUNTIME_DIR` to a shorter directory you own. On macOS the directory is under your home folder (`~/Library/Application Support/mimlys/run`) and cannot be moved: the path is too long only when your home folder's path is very long, and then the daemon cannot be used; run without one (`serve = "manual"`).
+
+## "integrity violation"
+
+```text
+error (internal): integrity violation: <rule>: <what was found>
+```
+
+A command that opens the store to write, and a daemon at its start, check it first. The line names the rule the store breaks (`integrity_check`, or one of `CONS-01` to `CONS-08`), and every such command refuses until the store is dealt with. The commands that only read (`task list`, `task show`, `events`, `task output`) open the store without the check and still read it.
+
+Keep a copy of the data directory as it is, restore your last backup ([Storage](./reference/storage.md) says that a copy of the data directory made while mimlys is not running is a complete backup), and report the rule's name as `internal` asks (next entry).
 
 ## `internal`
 
@@ -205,9 +215,11 @@ When mimlys meets a defect of its own, a place its own code did not expect, outs
 {"fields":{"binary":"mimlys","message":"mimlys ended after a defect of its own","what_to_do":"The tasks it was running are recovered by the next mimlys command; `mimlys task list` shows them. Please report the line above."},"level":"ERROR"}
 ```
 
-In the first line, `location` is `null` when the panic did not say where. The `what_to_do` of a daemon says ``The tasks it was running are recovered by the next mimlys command, or by `mimlys daemon start`; `mimlys task list` shows them. Please report the line above.``
+"The next mimlys command" there means the next one that writes.
 
-It is a defect of mimlys, not of your configuration or your machine. **mimlys ends at once**, because it cannot tell what that place left half done, and your tasks are not lost: a task that was running is `running` in the store until the next `mimlys` command, or `mimlys daemon start`, which finds it and halts it with the reason `recovered`; `mimlys task list` shows it. A daemon removes its socket before it ends, and a command that was talking to it gets `unavailable` with `detail.component: "daemon"`.
+In the first line, `location` is `null` when the panic did not say where. When mimlys finds a lock that a panic left, the first line has the same fields and another `message`: `a lock was left by a panic and mimlys will not use what it guards`. The second line, and the exit code 101, are the same. The `what_to_do` of a daemon says ``The tasks it was running are recovered by the next mimlys command, or by `mimlys daemon start`; `mimlys task list` shows them. Please report the line above.``
+
+It is a defect of mimlys, not of your configuration or your machine. **mimlys ends at once**, because it cannot tell what that place left half done, and your tasks are not lost: a task that was running is `running` in the store until the next `mimlys` command that writes (`mimlys task resume`, `run`, …), or `mimlys daemon start`, which finds it and halts it `recovered`, or `unknown_outcome` naming the action when what was in flight could not be undone: check what it did before you resume. Until then `mimlys task list` shows it `running`. A daemon removes its socket before it ends, and a command that was talking to it gets `unavailable` with `detail.component: "daemon"`.
 
 The code 101 is not one of the covered exit codes (0, 1 and 2; see [the command line](./reference/cli.md)). If the ending is held up for more than five seconds, the process is aborted instead (`SIGABRT` where the system has it), and the code is not 101.
 

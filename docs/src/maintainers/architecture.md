@@ -30,7 +30,7 @@ The dependency rule points toward the core: the five other crates name `mimlys-c
 | `mimlys-exec` | The built-in file tools over capability handles; the worker's protocol, entry point and sandbox (Wasmtime); the confinement backends per operating system; host tools; the panic hook; the Win32 calls of the daemon's pipe (foreign calls live in this crate only) | Wasmtime, `cap-std`, the operating system's confinement interfaces |
 | `mimlys-model` | `ModelBackend` adapters: OpenAI-compatible HTTP, and the fake backend of tests and replay | An HTTP client |
 | `mimlys-mcp` | `ToolProvider` for MCP servers over standard input and output: discovery, import, pinning, calls | The MCP SDK |
-| `mimlys` | The command line and the host of the runtime: the commands, configuration, the approval prompt, follow mode, the workspace provider and the composed tools of a task, the registry, the daemon and its client | The other five crates, and a command-line parser |
+| `mimlys` | The command line and the host of the runtime: the commands, configuration, the approval prompt, follow mode, the workspace provider and the composed tools of a task, the registry, the daemon and its client | The other five crates, a command-line parser, and an HTTP client (for `interpreters install`) |
 
 `scripts/check-core-deps.sh` is the guard of the rule's first half: it fails when the core's dependency tree names Wasmtime, SQLite, an HTTP client, an MCP SDK or the command-line parser.
 That the other four crates do not depend on each other is a fact of their manifests that no script checks.
@@ -42,18 +42,22 @@ No Rust item of any crate is covered by semantic versioning; the program's contr
   It is the process of a command (embedded mode) or the daemon's (served mode); both send the same requests through the same handler (REQ-ARCH-009).
 - **A client** is a command that talks to a daemon: it sends requests, follows a task by reading the store (readers take no lock), prompts the user, and sends the stop signals as requests.
   A client never runs a step.
-- **The worker** is one child of the runtime process, started at the first execution of a sandbox or a host tool, confined by the operating system where the platform allows.
+- **The worker** is a child of the runtime process, started at the first execution of a sandbox or a host tool, confined by the operating system where the platform allows.
+  One worker at a time serves a runtime's executions (LIM-X2).
+  On macOS and Windows the worker belongs to one task, and is replaced at another task's first execution (external design §13).
+  The dependency step has a one-shot worker of its own, and `status` and the fitness probe start a probe worker.
   It speaks framed JSON on its standard input and output.
   Its death is an execution failure, never a runtime failure.
   The built-in file tools run in the runtime process, over capability handles.
-- **MCP servers** are further children of the runtime process, each with an explicit environment.
+- **MCP servers** are further children of the runtime process, each with an explicit environment and a session of its own (a Job Object on Windows).
+  A server is not confined: it has the user's rights, as any program the user starts does (THR-41).
 - **The model service** is separate software the user runs (`llama-server`, Ollama, or any OpenAI-compatible server).
 
 ### The registry
 
 The registry is a directory per operating-system user that every runtime of the user shares, outside every confinement's write set.
 It is `$XDG_RUNTIME_DIR/mimlys` on Linux when that variable names an existing absolute directory; otherwise `mimlys/run` under the platform's default data directory.
-It holds one entry for each execution slot taken (LIM-X5), each engine gate held (LIM-O12), each runtime that waits for either, and each daemon.
+It holds one entry for each execution slot taken (LIM-X5), each engine gate held (LIM-O12) and each runtime that waits for either, and, for a daemon, a record of its own kind (not an entry, so that an older release leaves it alone).
 An entry is a locked empty file and a text file; a free lock is a dead holder, so a stale entry is exact to find.
 The registry is a liveness aid: a runtime that cannot use it goes on without admission and says why.
 `mimlys/src/registry.rs` is the code; [Storage](../reference/storage.md#the-registry) is the page for users.
@@ -63,7 +67,7 @@ The registry is a liveness aid: a runtime that cannot use it goes on without adm
 A daemon serves one operating-system user and one data directory.
 Its transport is a Unix socket in the registry's directory (`d-<hash>.sock`, mode 0600) on Linux and macOS, and a named pipe whose DACL admits the user alone on Windows.
 Both ends check the other's user before a word is said.
-A connection opens with two hellos and an answer whose shapes never change; the requests after them are the runtime's own and are never exchanged between versions.
+A connection opens with two hellos and an answer whose shapes never change; the requests after them are the runtime's own and are never exchanged between versions, except `stop`, which is fixed for every version, so that any release can stop any release's daemon.
 Each request has its own connection (a follower's subscription is one more), so that a stop signal is never held behind a request that waits for a step.
 The code is `crates/mimlys/src/daemon/`; the rules are external design §19.5, and [Running mimlys as a daemon](../running-as-a-daemon.md) is the page for users.
 
@@ -88,7 +92,7 @@ assemble context ─▶ backend.generate ─▶ parse strictly ─▶ validate (
 
 - **Assemble** (core `context`): the segments of the prompt, from the task's record in the store, with provenance marked in the structure.
 - **Generate** (`mimlys-model`): one request to the model service; `mimlys` chooses the backend by its name.
-- **Parse and validate** (core): the strict parser, then the twelve stages of external design §6.3; no filesystem access happens before the last.
+- **Parse and validate** (core): the strict parser, then the twelve stages of external design §6.3; no path that an argument names is touched before the last (the quota's measure of the workspace is taken before stage 1 and reads no argument).
 - **Approval** (core renders the card, the client's prompt shows it): the task waits as `waiting_user`; the answer returns as a request.
 - **Snapshot** (`mimlys` workspace provider over `mimlys-persist`'s snapshot files): before a write effect.
 - **Slot** (`mimlys` registry): taken before the action is recorded `running`, returned when the execution ends.
@@ -99,8 +103,10 @@ Every arrow that changes state is a durable transaction before the next one star
 Steps of one task never overlap, and a client never runs one.
 
 **What a crash leaves.**
-At a start that can write, the store is checked, and each task found `running` is recovered.
-Its action in flight is marked `unknown`, then disposed of by effect: a reversible effect is restored and the task halts as `recovered`; an effect that cannot be undone halts it as `unknown_outcome` with the action listed.
+At a start that can write, each task found `running` is recovered first.
+Then the promotions, the deletion journals and the snapshot journals that a crash left are finished or undone, and the blob files that no record names are removed.
+Last, the store is checked: the check reads the snapshot rows that the journals repair, and a restore verifies its backup's manifest and every object's hash before it changes anything.
+A task's action in flight is marked `unknown`, then disposed of by effect: a workspace write is restored from its snapshot, and a read can run again, and the task halts as `recovered`; an external write, a host write or an external read that is not repeatable halts it as `unknown_outcome` with the action listed.
 Nothing is re-executed.
 A daemon's start can return a cleanly recovered task to `running` when `[policy.recovery] auto_resume` is on; a command's start cannot (external design §16.3).
 
@@ -112,7 +118,7 @@ user authority ─ control API session ─ policy ceiling ─ grants ─ schema 
 ```
 
 Each layer assumes the others may fail.
-The approval card is rendered by the runtime, never by the model; the only path into the user's tree is promotion.
+The approval card is rendered by the runtime, never by the model; only two commands write into the user's tree, `promote` and `rollback --promotion`, and each asks first.
 The order of evaluation is external design §21.1.
 
 ## 5. Which page decides
@@ -177,6 +183,8 @@ The external design's section 24 lists every identifier with the sections that c
 | `scripts/check-core-deps.sh` | REQ-ARCH-002: the core's dependencies |
 | `scripts/check-unsafe.sh` | REQ-ENG-001: unsafe code only where a requirement allows it |
 | `scripts/check-req-tests.sh` | REQ-TEST-001, REQ-SEC-004: every invariant is named by a test |
+| `scripts/check-skip-tier.sh` | REQ-PLAT-003: no Linux test skips on the tier |
+| `scripts/check-license-files.sh` | Each crate carries the root's `LICENSE` and `NOTICE`, byte for byte |
 | `scripts/check-panic-rule.sh`, `scripts/check-hidden.sh` | The panic rule's rules of code (external design §20.1); every public item at a crate's root is hidden from the documentation |
 | `scripts/check-doc-refs.sh`, `scripts/check-doc-rules.sh`, `scripts/check-rfcs.sh` | The book's references and rules; the RFC folders |
 | The hostile corpus, the Verus proof | REQ-SEC-013 and REQ-TEST-017; REQ-TEST-018 |

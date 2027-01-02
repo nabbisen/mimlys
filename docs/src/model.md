@@ -99,10 +99,12 @@ A backend on another machine is `locality = "remote"`: see
 
 ## The context an engine needs
 
-A request of a task, with its tools, is larger than an engine's default context. **An
-engine needs a context of at least 16 384 tokens.** `context_chars` (32 000 characters by
-default) is about 9 600 tokens at the lowest ratio measured, and a request adds up to
-`max_tokens` for the answer.
+A request of a task, with its tools, is larger than an engine's default context. **The
+measured setting is a context of 16 384 tokens,** and the commands in this book use it.
+`context_chars` (32 000 characters by default) is about 9 600 tokens at the lowest ratio
+measured, and a request adds up to `max_tokens` for the answer: with the defaults an engine
+needs about 13 649 tokens ([below](#what-status-and-run-say-about-the-context)), and `status`
+warns when the engine reports less.
 
 ### Ollama and the Modelfile
 

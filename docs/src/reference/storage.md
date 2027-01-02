@@ -3,24 +3,26 @@
 mimlys keeps what it stores in one directory, the data directory:
 
 - on Linux, `$XDG_DATA_HOME/mimlys` when that variable is set, else `~/.local/share/mimlys`;
-- on macOS, `~/Library/Application Support/mimlys`;
+- on macOS, `~/Library/Application Support/mimlys` (your configuration file, `config.toml`, is in this folder too: removing the folder removes it);
 - on Windows, `%LOCALAPPDATA%\mimlys`;
 - or where `runtime.data_dir` points.
 
-Only you can read it. Nothing in it expires, and mimlys removes nothing of a task unless you ask: a
+Only you can read it: on Linux and macOS it has mode 0700, and on Windows an access list that grants your account full control and nobody else, set in the call that creates it. It is brought back to that at every start. On Windows a data directory that another account owns is refused, naming the account that owns it: whoever owns a directory can always change who may reach it. Nothing in it expires, and mimlys removes nothing of a task unless you ask: a
 task keeps its copy of your project until you delete the task. Three things go by themselves: the
 daemon's log rotates, a piece that a crash left half written is finished or removed by the next
-command that writes, and the next `mimlys demo` removes a demo that was stopped. One thing may be kept
-outside it: the registry (see [The registry](#the-registry)).
+command that writes, and the next `mimlys demo` removes a demo that was stopped. Some things are kept
+outside it: the registry (see [The registry](#the-registry)) and, on Windows, the sandbox's profile and the
+permissions it holds on folders, which `mimlys toolchain revoke --all` removes ([Uninstalling](../uninstalling.md)).
 
 ## What lives where
 
 | Under the data directory | What it is | Grows with |
 |---|---|---|
+| `config.toml` | macOS only, with the default path: your configuration | Nothing |
 | `workspaces/<task>/tree` | The task's working copy of your project | The project's size, once per task, and what the task writes |
 | `workspaces/<task>/tmp` | Scratch space of the task's executions | What a running tool leaves there |
 | `workspaces/<task>/workspace.json` | The record of the task's workspace: where its tree is, its size, and the links of your project that were left out of it because they point outside it (their number, and the paths of the first 20, never where they point) | Nothing (a few bytes) |
-| `snapshots/objects/<hash>` | Every version of every file a task has snapshotted, each content stored once | Each write action adds a snapshot before and after it; identical files, across snapshots and across tasks, share one object |
+| `snapshots/objects/<hash>` | Every version of every file a task has snapshotted, each content stored once | The first task on a project stores a copy of each of its files (its base snapshot); after that, each write action adds what it changed. Identical files, across snapshots and across tasks, share one object |
 | `snapshots/manifests/<id>.json` | The list of files of one snapshot (small) | The number of snapshots |
 | `snapshots/pending/<id>` | The note of a snapshot being written; it exists only while the snapshot is written, and the next command that writes finishes or undoes one a crash left | Nothing (empty when no process is writing a snapshot) |
 | `snapshots/deleting/<task>.json` | The journal of a task's deletion: the files it is to remove, written before the rows go | Nothing (it exists until every file is gone) |
@@ -31,7 +33,7 @@ outside it: the registry (see [The registry](#the-registry)).
 | `mimlys.lock`, `mimlys.holder` | Who has the store open: the lock, and the holder's process and start time | Nothing (a few bytes) |
 | `logs/daemon.log` | The daemon's log, with its rotated copies `daemon.log.1` to `daemon.log.5` | At most 10 MiB for each of the six files |
 | `demo/<id>/` | A demo's store and sample project, made by `mimlys demo` | Nothing: removed at the demo's end, unless it was stopped or kept with `--keep` |
-| `probe-results.json` | The latest result of `mimlys model probe`, one entry for each backend | Nothing (a few bytes) |
+| `probe-results.json` | The latest result of `mimlys model probe`: `{version: 1, backends: {<name>: {class, detail?, steps, model_ms_per_step?, transport?, model?, at}}}`, one entry for each backend; only `model probe` writes it (see [`model probe`](./cli.md#model-probe)) | Nothing (a few bytes) |
 | `worker.json` | The record of the running worker, by which the next runtime ends a worker that this one left | Nothing (a few bytes) |
 | `toolchain-acls.json` | Windows only: the permissions mimlys added to folders, kept so that `toolchain revoke` can remove each | The folders you grant |
 | `run/` | The registry of your runtimes, and a daemon's socket. Here only with the default data directory (see [The registry](#the-registry)) | A few small files for each runtime |
@@ -131,14 +133,14 @@ the filesystem's doing. `status --storage` names the filesystem and says whether
 It judges from the filesystem's type and does not write a test file to find out; where the type
 cannot be told, it says that the filesystem is not known on this platform, with `unknown`. A place
 that says `no` is not a problem, only larger: size the disk for one copy of your project per task
-you keep.
+you keep, and one more copy, in the snapshot store, for each project you work on.
 
 ## What grows, and what does not
 
 - **Working trees** grow with the number of tasks you keep, by the size of the
   project each. A finished task keeps its tree until you delete the task.
-- **Snapshot objects** grow with what tasks write. Two tasks that start from the
-  same project share the objects they have in common.
+- **Snapshot objects** hold one copy of each project content a task started from, and grow with what
+  tasks write. Two tasks that start from the same project share the objects they have in common.
 - **The database** grows with every event. Deleting a task keeps its events
   (the audit) unless you ask for `--audit`; and the file does not shrink when
   rows go, because the freed space is reused by later rows. mimlys does not
@@ -300,4 +302,4 @@ A store that holds no such word reads exactly as it did: no marker appears anywh
 
 **Which releases have the rule, and what each one does with the store that the release after it
 wrote,** is in [Upgrading](../upgrading.md): each release's "Going back" says what to do first.
-To read a store that a newer release wrote, use the release that wrote it, or a later one.
+To read a store that a newer release wrote, use release 0.13 or later; to go on with its tasks, use the release that wrote them.

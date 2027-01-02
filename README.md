@@ -9,6 +9,8 @@
 
 mimlys lets a language model that runs **on your own machine** work on a task one checked step at a time. Every decision is validated against a fixed schema, the task's explicit grants and its budgets before anything runs. Generated code runs in a WebAssembly sandbox with no network; files change only in a private copy of your project, with a snapshot before every write; **your own files change only through a promotion you approve, or the reversal of one: each asks first**. Every step is recorded, every stop has a reason, and a crash never replays an irreversible action.
 
+That holds for everything the model does through mimlys's own tools and sandbox. A tool server you declare (such as rypsok) is your own program and runs with your rights, as any program you start does: [What mimlys may do to your machine](https://nabbisen.github.io/mimlys/what-mimlys-may-do.html#tool-servers-run-with-your-rights) says what mimlys controls there and what it does not.
+
 mimlys is **not** a model, a search engine, an installer or a window: you bring the model (llama.cpp or Ollama), and you work in a terminal. Search is served by [rypsok](https://github.com/nabbisen/rypsok), an independent project, through the Model Context Protocol.
 
 ## What you need
@@ -42,7 +44,7 @@ mimlys demo --yes
 mimlys init --engine llama-server --yes
 ```
 
-(`--yes` answers the questions for you: look at the engine, install the interpreter, measure the model. Without it, `mimlys init` asks them, and which engine you run: `llama-server`, `ollama`, or `other` (another server on this machine), or none yet.)
+(`--yes` answers the questions for you: look at the engine, install the interpreter, measure the model. With a terminal, `init` still asks you to confirm the model it found, or to choose one, even with `--yes`. Without `--yes`, `mimlys init` asks all the questions, and which engine you run: `llama-server`, `ollama`, or `other` (another server on this machine), or none yet.)
 
 **4. A first task.** In your project's folder:
 

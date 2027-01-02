@@ -1286,7 +1286,7 @@ fn tool_calls_refused(reason: &str) -> BackendError {
 }
 
 impl OpenAiBackend {
-    /// Reads a `tool_calls` reply (REQ-DEC-003, amended): the one structured
+    /// Reads a `tool_calls` reply (REQ-DEC-003): the one structured
     /// call, mapped onto the envelope's bytes; anything else is no decision.
     /// The message's text is neither parsed nor kept: only its length is
     /// recorded, and only beside a call. A call written into the text is

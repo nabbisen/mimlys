@@ -23,13 +23,19 @@ one of three ways.
   not run beside it; the commands that run tasks go through it, and for this
   one run `mimlys daemon stop` first`. Every command not named in the next two
   items takes the lock, `interpreters list` and `interpreters install`
-  included.
+  included, when no daemon serves the data directory. With a daemon, the
+  commands that change tasks go through it, and `interpreters list` and
+  `interpreters install` run beside it without the lock (`install` writes the
+  module whole).
 - **It only reads: it opens the store as a reader.** `status`, `events`,
   `metrics`, `task list`, `task show`, `task output`, `toolchain list` and
   `promote --patch` take no lock. They answer while another process runs a
-  task, say so and never say "locked". They change nothing, not even a file:
+  task, say so and never say "locked". They change nothing in the store:
   no recovery, no reaping of a leftover worker, no migration, no
-  `runtime.started` event. They show what is committed.
+  `runtime.started` event. They show what is committed. `status` does start
+  each configured tool server to list its tools, and stops it again, so a
+  server with effects of its own (a lock, a write) sees one more start; on macOS
+  it may also fill the `xcrun` cache, which lies outside the store.
 - **It opens no store of yours.** `check` and `runtime reap` open none, `demo`
   opens a store of its own, and `init` opens the store of the file it has just
   written only to install the interpreter or run the probe. The `daemon`
@@ -62,7 +68,8 @@ deciding when nothing is pending) is refused with error kind `state`.
   on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows).
 - `--json`: print one JSON value on standard output instead of text. Each
   command's value is a row of [JSON output](#json-output). A command that
-  would ask you a question asks nothing under `--json`.
+  would ask you a question asks nothing under `--json`. A usage error (exit
+  code 2) prints its text on standard error and no JSON, even under `--json`.
 
 Both are accepted before or after the command. `--help` and `--version` print
 and exit with code 0.
@@ -96,6 +103,8 @@ lines.
   (`invalid_request`, asking for more characters), and one that matches none
   is `not_found`. An action, a grant, an approval request, a snapshot and a
   promotion are named the same way, by an id or four characters or more of it.
+  For a snapshot or a promotion a text of fewer than four characters is
+  `not_found` unless it is a whole id, and several matches are `invalid_request`.
 - A duration is `30s`, `15m`, `2h` or `1d`; a bare number is minutes. Anything
   else is refused (`invalid_request`: ``not a duration; use a number with s, m,
   h or d``). Durations are written for `--deadline`, `--extend-deadline`,
@@ -237,6 +246,9 @@ checked against) and whether to run the fitness probe of `model probe`.
 - `--yes`: without a terminal the flags answer, and `--yes` agrees to look, to
   install the interpreter and to probe.
 
+Without a terminal and with no flag, it writes the commented template, with no
+model yet (exit code 0).
+
 **Prints**
 
 It says the engine's context when that is below what a task needs, how the
@@ -246,9 +258,10 @@ probe came out (as `model probe` says it), and ends with the next step. With
 **Refused** (`invalid_request`, nothing written)
 
 - A file at the path, of any kind.
-- With no terminal and no `--model`: no `--yes` either (init cannot choose the
-  model, and says to name it or add `--yes`), an engine that lists several
-  models (it names them), one that lists none, or one that does not answer.
+- With `--engine` or `--url`, no terminal and no `--model`: no `--yes` either
+  (init cannot choose the model, and says to name it or add `--yes`), an engine
+  that lists several models (it names them), one that lists none, or one that
+  does not answer.
 - `--model` with no engine, `--engine other` with no `--url`, an address that is
   not on this machine, or a URL that does not parse.
 
@@ -282,7 +295,7 @@ with the secrets as references. A reader's view of the file: it opens no store.
 Say whether a task can run now, then show the runtime. It is a reader: it
 answers while another process runs a task, and it recovers nothing.
 
-**Prints**, in this order:
+**Prints**, in this order (the order the program prints them in):
 
 1. **The headline:** `ready: yes`, or `ready: no (<why>)`, then `next: <one
    step>`. The reason is the first of six that holds:
@@ -328,15 +341,6 @@ answers while another process runs a task, and it recovers nothing.
      <m>)`, or `context: unknown (needs about <m>)` where the engine reports
      none, worded `context: unknown (Ollama sets it when it loads the model;
      needs about <m>)` for an Ollama that has not loaded the model.
-   - Below the need, one `warning:` line says what to set: `num_ctx` in an
-     Ollama Modelfile, or `-c` for llama-server (the whole `-c` when it has
-     several slots, or `--parallel 1`). With several backends the warning names
-     the backend (``warning: backend `small`: …``). The command goes on, with
-     exit code 0. `run` and the other commands that start a task print the same
-     line once on standard error, for the backend that runs the task only, and
-     contact no other; for an Ollama whose context the probe could not read,
-     again after the first reply from the model, when it is loaded, if it is
-     too small. [Your model](../model.md) says what an engine needs.
    - `last probe` is read from `probe-results.json` in the data directory,
      which `model probe` writes: the class and its date, `not probed`, or
      `unreadable (…)` when the record cannot be read. A result measured with
@@ -356,9 +360,16 @@ answers while another process runs a task, and it recovers nothing.
    (`deep`, until `[effort.deep]` is configured); `refused for the default
    profile` that `effort_max` forbids it. [Effort levels](./configuration.md#effort-levels)
    explains the levels.
-5. The tier, and each clause by letter and word with its state and primitive.
-   Beside them, `clause C cpu` is the CPU part of clause C, which is never part
-   of the tier ([Host tools](./host-tools.md#the-cpu-share)).
+5. **The tier line,** and then the context warnings of the backends above:
+   Below the need, one `warning:` line says what to set: `num_ctx` in an
+   Ollama Modelfile, or `-c` for llama-server (the whole `-c` when it has
+   several slots, or `--parallel 1`). With several backends the warning names
+   the backend (``warning: backend `small`: …``). The command goes on, with
+   exit code 0. `run` and the other commands that start a task print the same
+   line once on standard error, for the backend that runs the task only, and
+   contact no other; for an Ollama whose context the probe could not read,
+   again after the first reply from the model, when it is loaded, if it is
+   too small. [Your model](../model.md) says what an engine needs.
 6. The store: free, in use by another runtime and which, recovery pending, or
    not created yet.
 7. **The machine view:**
@@ -378,11 +389,18 @@ answers while another process runs a task, and it recovers nothing.
    - `registry: n stale entries` where a crash left some.
 
    [Running several tasks](../several-tasks.md#the-details) explains them.
-8. The configuration file and the engine version; the interpreters; the
-   declared host tools; the configured servers with their tools (with no data
-   directory yet no server is started: `servers: not started (no data
-   directory yet)`, and the tools each declares are listed as declared); the
-   running and pending tasks, and the tasks that were created and not started.
+8. The warnings and notes that belong to no line above (a data directory inside the
+   temporary directory, the `xcrun` cache of macOS, the shipped exclusion patterns that
+   a list of yours leaves out, a task that began under another configuration); then
+   the configuration file and the engine version; then each clause by letter and word
+   with its state and primitive, and beside them `clause C cpu`, the CPU part of clause
+   C, which is never part of the tier ([Host tools](./host-tools.md#the-cpu-share));
+   then the interpreters; the declared host tools; the configured servers with their
+   tools (`status` starts each server to list its tools, and stops it again, so a
+   server with effects of its own, a lock or a write, sees one more start; with no data
+   directory yet no server is started: `servers: not started (no data directory
+   yet)`, and the tools each declares are listed as declared); the running and pending
+   tasks, and the tasks that were created and not started.
 
 With `--json`: row `status`.
 
@@ -444,8 +462,8 @@ section is about the command.
 - The result, with the steps, the model time per step, the transport, the model
   and the date, recorded in `probe-results.json` in the data directory (one
   entry per backend, the latest; written whole and atomically, owner-only). The
-  class is `acts`, `incomplete`, `plans_only` or `no_structured_call`; the
-  last two with `incomplete` carry how the probe ended
+  class is `acts`, `incomplete`, `plans_only` or `no_structured_call`;
+  `incomplete` and `plans_only` also say how the probe ended
   (`not_finished`, `not_verified`, `asked_user`, `gave_up`) in the detail.
 - An engine that cannot be reached is said (`unreachable`) and **not
   recorded**, so that the last measurement of the backend stays.
@@ -462,7 +480,8 @@ section is about the command.
 
 **Refused**
 
-- An unknown backend (`not_found`), a remote one without
+- An unknown backend (`invalid_request`, `detail.parameter: "backends"`; the
+  message names the configured ones), a remote one without
   `policy.remote_backend_allowed` (`invalid_request`), a record in
   `probe-results.json` that this release cannot read (so it would not be
   replaced), and a backend that cannot be made.
@@ -535,8 +554,11 @@ happens next.
 - `--effort` with another name is a usage error (exit code 2); a `--scope` that
   is not an existing directory, a part of the scope that cannot be read or a name
   in it that is not valid UTF-8 (naming the path), a malformed `--grant`,
-  `--deadline` or `--completion-check`, and `--from-snapshot` without
-  `--from-task`: `invalid_request`.
+  `--deadline` or `--completion-check`, `--from-snapshot` without
+  `--from-task`, a scope larger than the workspace's size or file limit (LIM-W1, LIM-W2), and a scope
+  inside the data directory or one that contains it: `invalid_request`.
+- `--from-task` of a task that has not ended and is not halted (running, waiting,
+  paused, created): `state`.
 - `--from-snapshot` of a promotion's backup, which holds only the project's
   changed paths: `invalid_request`.
 - A scope that overlaps one another task holds: `conflict`, with `detail.with`.
@@ -696,8 +718,10 @@ the administrator's ceiling. `completed`, `failed` and `cancelled` are final.
 
 **Options**
 
-- `--extend-steps N`: raise the step budget (from `halted`).
-- `--extend-deadline D`: move the deadline (from `halted`).
+- `--extend-steps N`: the new step limit, above the current one and within the
+  ceiling (after a halt for the step budget or the deadline).
+- `--extend-deadline D`: the deadline becomes D from now, later than the current
+  one (same).
 - `--detach`: as on `run`.
 
 **Prints**
@@ -736,6 +760,12 @@ write as the state. The process exits after the state is persisted.
 **Prints**
 
 - The task, as `task show` does.
+
+**Refused**
+
+- A step in flight that does not end within LIM-O19 of the request to stop it:
+  `conflict`, and the task is not cancelled. The step ends when it can; then
+  cancel again.
 
 ### `task prune`
 
@@ -788,14 +818,17 @@ deletes each. It never touches a task that has not finished.
 `mimlys task delete <task> [--audit] [--yes]`
 
 Remove a finished task's workspace, snapshots and outputs after showing what
-goes. The audit stays unless `--audit`. A tree of any depth is removed, a
+goes. The task's promotion backups go too, so its promotions can no longer be
+reversed with `rollback --promotion`, and the plan says so before it asks. The
+audit stays unless `--audit`. A tree of any depth is removed, a
 directory a toolchain made read-only included; links are removed, never
 followed. The next command that writes finishes what is left.
 
 **Options**
 
 - `--audit`: remove the task's events and records too.
-- `--yes`: delete without asking (the only way without a terminal).
+- `--yes`: delete without asking (the only way without a terminal). The plan is
+  still printed, but nothing waits for it to be read.
 
 **Prints**
 
@@ -849,8 +882,10 @@ Without a flag the command means what is pending.
 
 - If what `--approval` or `--plan` names is no longer pending, nothing is
   decided: error kind `state`, exit code 1, and no event is written. That
-  happens when a grant from another terminal, or a revoke of a grant the action
-  did not use, asked the request again under a new id; when a rejected plan was
+  happens when a grant from another terminal, or a revoke of a tool grant for
+  another tool, asked the request again under a new id (revoking a grant of any
+  other kind, such as `network` or `host_tool`, rejects the pending action
+  `denied` instead); when a rejected plan was
   replaced by the model's next; or when it names the other kind than the task
   waits for now (`--plan` for a task that waits for an approval, after the plan
   was approved elsewhere). The error carries `detail.state` and the other keys
@@ -858,6 +893,9 @@ Without a flag the command means what is pending.
 - A prefix that no approval request matches (`not_found`), several (`invalid_request`,
   asking for more characters), or fewer than four characters (`invalid_request`).
 - A note longer than 500 characters.
+- A task that an older release left waiting for a decision already made
+  (`state`, naming `mimlys task cancel <task>`; see
+  [Upgrading](../upgrading.md)).
 
 ### `reject`
 
@@ -907,7 +945,8 @@ Answer the pending question. `--detach` is accepted, as on `run`.
 
 `grant` issues a grant within the ceiling (`KIND:SCOPE` works too, as on `run
 --grant`). A pending approval is asked again under the new grant set. `revoke`
-revokes a grant at once. `<grant>` is the grant's id or a prefix of four
+revokes a grant once the step in flight, if any, has ended (it says that it
+waits); from then on no new action runs under it. `<grant>` is the grant's id or a prefix of four
 characters or more.
 
 **Prints**
@@ -1004,9 +1043,12 @@ command); once, never twice. It writes to your project.
 
 - A promotion's backup as `--snapshot`: it holds only the project's changed
   paths, so it is refused (`invalid_request`) and names `rollback --promotion`.
-- A path edited since the promotion refuses the reversal unless
-  `--overwrite-edited` (`conflict`, `detail.paths`).
-- A snapshot or promotion that does not match, or matches several.
+- A path edited since the promotion. At a terminal you are asked, after the
+  first confirmation, whether to overwrite the edited paths. Without a terminal,
+  or under `--json`, only `--overwrite-edited` allows it; otherwise the reversal
+  is refused (`conflict`, `detail.paths`), and so it is when you answer no.
+- A snapshot or promotion that does not match (`not_found`), or matches several
+  (`invalid_request`).
 
 ## `promote`
 
@@ -1073,6 +1115,11 @@ the data directory (10 MiB, five rotated copies).
 
 **Prints**
 
+- `the daemon (pid N) started (mimlys V), serving at SOCKET`, once it answers.
+  It waits for that up to two minutes (LIM-O23): the daemon opens the store,
+  recovers and probes its worker before it listens. If a daemon already runs,
+  it says `the daemon (pid N) is running already (mimlys V), at SOCKET`, and the
+  command succeeds. With `--json`: row `daemon start`.
 - Under `[runtime] serve = "on_demand"` (the default is `manual`) the first
   command that finds no daemon starts one, says so once with its pid, and goes
   through it.
@@ -1204,11 +1251,13 @@ toolchain directory, recorded for exact reversal.
 
 **Options**
 
-- `--yes`: apply without asking.
+- `--yes`: apply without asking. Without a terminal and without `--yes` nothing
+  is changed and the command exits 0, with the reason `not_confirmed`.
 
 **Refused**
 
-- A read path that is the data directory, inside it or above it.
+- A read path that is the data directory, inside it or above it, or one the read
+  set refuses (`invalid_request`).
 
 ### `toolchain revoke`
 
@@ -1218,12 +1267,18 @@ Windows: remove, after asking, the permission that `toolchain grant` recorded.
 
 **Options**
 
-- `--yes`: remove without asking.
+- `--yes`: remove without asking. Without a terminal and without `--yes`
+  nothing is changed and the command exits 0, with the reason `not_confirmed`.
 
 **Prints**
 
 - A directory that holds no entry is left untouched, and the command says so:
   `applied: false` with `reason: no_entry` in `--json`.
+
+**Refused**
+
+- A directory that mimlys itself needs (its own directories, the worker's
+  and an interpreter's), and a path that is not a directory (`invalid_request`).
 
 With a daemon running, `grant` and `revoke` are requests the daemon runs, never
 refused for the store's lock: the daemon's process, which is yours, writes the
@@ -1259,6 +1314,8 @@ nothing was changed outside the data directory and the command says so.
 **Refused**
 
 - A path with `--all`: a usage error (exit code 2).
+- No terminal (or `--json`) and no `--yes`: refused, and nothing is changed
+  (`invalid_request`).
 
 ## The `interpreters` commands
 
@@ -1285,6 +1342,8 @@ failure. [Configuration](./configuration.md) explains interpreters.
 
 - A language that is not configured (`invalid_request`), and a module larger than
   64 MiB (LIM-S5).
+- `--from FILE` with a file that is not the pinned build, or that is too large:
+  `invalid_request`.
 - A download that still fails, or whose file is not the pinned build:
   `unavailable`, component `download`. `--from FILE` is the remedy.
 
@@ -1390,8 +1449,10 @@ reason for a different code.
 
 ## Signals
 
-Ctrl-C, and SIGTERM on Unix, is a stop signal. What it does depends on what the
-command is doing.
+Ctrl-C, SIGTERM on Unix and, when this command drives the task itself, closing
+the terminal (SIGHUP on Unix, the console's close on Windows) are stop signals.
+Under a daemon, closing the terminal ends only the command, and the task goes on
+in the daemon. What a signal does depends on what the command is doing.
 
 ### At a prompt
 
@@ -1446,6 +1507,10 @@ once, and the line says so:
 ```text
 stop signal: the task pauses now: no step was in flight
 ```
+
+If the task has already ended, or was deleted, when the signal reaches it, no
+pause line is printed and a further signal does nothing; the command reports how
+the task ended.
 
 ### What can be undone is interrupted
 
@@ -1611,7 +1676,8 @@ interrupted that cannot be undone is recorded and named in the same way.
 
 `--json` prints one value on standard output. Field names are part of [the
 contract](../maintainers/contract.md). A field marked `?` is left out when it has
-no value. Each command has one row; the shapes the rows share are under the
+no value; a field with no `?` is always there, and is `null` when its value is
+unknown. Each command has one row; the shapes the rows share are under the
 table.
 
 | Command | Value |
@@ -1627,17 +1693,20 @@ table.
 | `model probe` | `{probed: [{backend, class, detail?, steps, model_ms_per_step?, transport?, model?, at}], left_out: [{backend, host?}], not_measured: [{backend, reason, class?}], stopped: null \| {backend, not_probed: [name]}}`; `probed` is in the order probed, each entry the record written to `probe-results.json` with its backend's name (`detail`: how an `incomplete` or `plans_only` probe ended); `host` is the host of the URL of a remote backend left out, never the whole URL; `class` of a `not_measured` entry is `unreachable` for an engine that did not answer |
 | `interpreters list` | `[{language, sha256, module, installed, build}]` |
 | `interpreters install` | `{language, module, sha256}` |
-| `task show` (and `run`, `task new`, …) also carry | `snapshots`, `promotions`, `unreadable`, `unreadable_kind?`, `rollback_failed?`, `pending_approval.arguments?`, `footprint`: [below](#what-the-task-document-also-carries) |
+| `task show` (and `run`, `task new`, …) also carry | `snapshots`, `promotions`, `unreadable?`, `unreadable_kind?`, `rollback_failed?`, `pending_approval.arguments?`, `footprint`: [below](#what-the-task-document-also-carries) |
 | `task output` | `{task_id, action_id, execution_id, tool, attempt, attempts: [{attempt, execution_id, status}], copies: [{kind, bytes, cut, source, flag, capture_cut, captured_bytes?, copy_cut, unavailable?}]}`; with a flag, `{task_id, action_id, execution_id, tool, attempt, kind, bytes, cut, source, capture_cut, captured_bytes?, copy_cut, text}` (`result` in place of `text` for `--result`): [below](#the-task-output-document) |
 | `daemon status` | `{daemon: {running: true, pid, version, started_at, uptime_secs, socket, config_hash, same_configuration, clients, connections, running_tasks, queued: [{task_id, behind, running_since}], waiting_user, stalled?, log, idle_secs, log_tail}}`; `stalled` is `[{task_id, error}]` and absent when no task is stalled. With no daemon, `{daemon: {running: false}}`. Of a daemon that holds the store and does not answer (it is starting or ending), `{daemon: {running: true, answers: false, state: "starting_or_ending", pid, log, log_tail}}`, exit code 0; `answers` is absent when the daemon answers |
+| `daemon start` | `{daemon: {running: true, already_running, pid, version, socket}}`; `already_running` is true when a daemon ran already, and `pid` is null when the system did not give it |
 | `daemon stop` | `{daemon: {running: false, pid, paused, queued, stalled?, also_stopped?}}`: [below](#the-daemon-stop-and-daemon-restart-documents) |
 | `daemon restart` | `{daemon: {restarted: true, resumed: [task ids], back_in_line: [task ids], stalled?}}`: [below](#the-daemon-stop-and-daemon-restart-documents) |
 | `runtime reap` | `{registry, reaped: [{entry, kind, pid, data_dir, since, reason}]}`; `kind` is `slot` or `gate`, and `kind`, `pid`, `data_dir` and `since` are null for a file that could not be read |
-| `status --storage` | `{path, filesystem: {name?, reflink: yes \| no \| unknown}, bytes: {working_trees, snapshot_objects_exclusive, snapshot_objects_shared, blobs, interpreters, database, temporary, total}, tasks: [{task_id, state, goal, created_at, updated_at, age_seconds, working_tree, snapshot_objects_exclusive, blobs, total}], unreadable_manifests, unknown_records?, demos_left?, demos_kept?}`: [below](#the-status---storage-document) |
-| `task prune` | `{tasks: [{task_id, state, age_seconds, footprint, kept?}], total_bytes, confirmed, audit, deleted: [{task_id, footprint}], freed_bytes, failed?: {task_id, error}, untouched, left: [{task_id, paths}], no_task: [{name, bytes, reason}], no_task_removed: [{name, bytes, reason}], no_task_left: [{name, paths}]}`: [below](#the-task-prune-document) |
+| `status --storage` | `{path, filesystem: {name, reflink: yes \| no \| unknown}, bytes: {working_trees, snapshot_objects_exclusive, snapshot_objects_shared, blobs, interpreters, database, temporary, total}, tasks: [{task_id, state, goal, created_at, updated_at, age_seconds, working_tree, snapshot_objects_exclusive, blobs, total}], unreadable_manifests, unknown_records?, demos_left?, demos_kept?}`: [below](#the-status---storage-document) |
+| `task prune` | the plan alone, `{tasks: [{task_id, state, age_seconds, footprint, kept?}], no_task: [{name, bytes, reason}], total_bytes, deleted: [], confirmed: false, audit?}`, or, when it went ahead, the outcome: the plan's keys with `confirmed: true` and `freed_bytes`, `failed`, `untouched`, `left: [{task_id, paths}]`, `no_task_removed: [{name, bytes, reason}]`, `no_task_left: [{name, paths}]`, `deleted: [{task_id, footprint}]`: [below](#the-task-prune-document) |
 | `rollback` | the snapshot record, or the promotion record when reversing; `{plan, reversed: false}` when a reversal is not confirmed: [below](#the-rollback-and-promote-documents) |
 | `promote` | `{plan, applied, promotion?}`; `promote --patch` prints the plan alone: [below](#the-rollback-and-promote-documents) |
 | `task delete` | `{footprint, deleted, audit?}` |
+| `toolchain list` | `{read_set: [{path, applied}], host_tools: [{name, command, read_paths, network, unavailable}], container}`: [below](#the-toolchain-documents) |
+| `toolchain grant`, `toolchain revoke` | `{applied: true, path}` when the permission was added or removed; `{applied: false, reason, path?}` otherwise: [below](#the-toolchain-documents) |
 | `toolchain revoke --all` | `{removed: [{path, source, found_by}], failed: [{path, reason}], profile_deleted, record_deleted, per_task_entries?, daemon?}`: [below](#the-toolchain-revoke---all-document) |
 | `check` | `{ok, config_path, data_dir, data_dir_in_temporary_directory, config, default_backend, deprecations, external_tools, undeclared_external_tools, short_shutdown_servers, host_tools, host_tools_allow_paths, xcrun_cache_missing?}`: [below](#the-check-document) |
 | any error | `{"error": {"kind", "message", "detail"}}` with kind from `invalid_request`, `not_found`, `state`, `denied`, `conflict`, `unavailable`, `interrupted`, `internal`; what each kind says and the keys of `detail` are under [What an error says](#what-an-error-says) |
@@ -1650,7 +1719,10 @@ The first row's `task` is the task record: `state` (`created`, `running`,
 `cancelled`), `counters`, `budgets`, `versions` (the policy hash,
 `decision_schema_version`, `event_schema_version`, `action_schema_version`, the
 tool-definition hashes, `runtime_version`, the backend, the imported tools),
-`scope` and `profile`. A task created with `--plan-first` has `plan_first:
+`scope` and `profile`. The record also has `task_id`, `goal`, `created_at`,
+`updated_at`, `deadline`, `pause_requested`, `pending` and, when there is one,
+`completion_check` and `forked_from` (a script finds a fork's source through
+`forked_from`). A task created with `--plan-first` has `plan_first:
 true`, and `plan_approved: <version>` once a plan is approved. A task that
 waits for its plan is `state: waiting_user`, `wait_kind: plan`, `pending:
 {pending: plan, version}`. The task record and the `task.created` event carry
@@ -1705,7 +1777,7 @@ waits for its plan is `state: waiting_user`, `wait_kind: plan`, `pending:
   null until the promotion is reversed, `state` is `applying`, `applied` or
   `failed`, `reason` is there once it has failed, and `restored` is written only
   when `false`.
-- `unreadable`, and `unreadable_kind?` while the task is halted
+- `unreadable?`, and `unreadable_kind?` while the task is halted
   `workspace_unreadable`: the path, and the kind of the failure when its cause
   was not a refused permission.
 - `rollback_failed`, written only when `true`: the task halted after the
@@ -1715,6 +1787,61 @@ waits for its plan is `state: waiting_user`, `wait_kind: plan`, `pending:
   path parameter.
 - `footprint: {workspace_bytes, snapshots, object_bytes_exclusive,
   object_bytes_shared, blob_bytes, promotions}`.
+
+### The pending approval and the pending question
+
+`pending_approval` and `pending_question` are `null` unless the task waits for
+that. They are what a program reads to answer you: the same text the card and
+the question show, and the ids that a decision names. `mimlys task show <task>
+--json`, the first document of `run`, and every command that follows the task
+carry them.
+
+`pending_approval`, while the task waits for an approval, is the approval
+record ([external design §10.2](../maintainers/external-design.md#102-approval-record-req-apr-004-to-req-apr-006)):
+
+- `approval_id`, `task_id` and `action_id`: `approve --approval` and `reject
+  --approval` take the `approval_id` (or four characters or more of it).
+- `action_hash` and `grant_set_hash`: the two hashes the approval is bound to.
+  It is withdrawn, and asked again under a new `approval_id`, when either
+  changes.
+- `rendered`: `{lines: [{label, value}]}`, the lines of the card in the order it
+  shows them, the labels fixed and every external string in `value` quoted.
+- `model_reason`: the model's stated reason, sanitized and bounded, or `null`.
+  It is the model's own text and is not to be trusted.
+- `arguments?`: every argument in full, as [above](#what-the-task-document-also-carries).
+- `requested_at`, and `expires_at` (`null` when the request does not expire).
+- `status`: `pending` while it waits (`approved`, `consumed`, `rejected`,
+  `expired` or `invalidated` after).
+- `decided_at`, `decided_by` (`{actor: "user", session, os_user}`), `note`,
+  `halt` and `invalidation` (`action_changed`, `grants_changed`, `grant_revoked`
+  or `task_cancelled`): `null` (`halt` is `false`) while it waits.
+
+`pending_question`, while the task waits for an answer, is the question record
+([external design §10.3](../maintainers/external-design.md#103-questions-req-apr-010)):
+
+- `question_id`, `task_id` and `step_id`.
+- `text`: the model's question, sanitized and bounded.
+- `asked_at`, and `expires_at` (`null` when it does not expire).
+- `status`: `pending` while it waits.
+- `answer`, `answered_by` and `answered_at`: `null` while it waits.
+
+`mimlys answer <task> <text>` answers the one question that is pending; it takes
+no id.
+
+### The `toolchain` documents
+
+- `toolchain list`: `read_set` is every path that host tools run under, with
+  `applied` true or false where the platform needs a permission on it (Windows),
+  and `null` elsewhere. `host_tools` has one entry for each declared tool, with
+  `unavailable` the reason it cannot run, or `null`. `container` is `null` where
+  the platform needs none; on Windows it is `{profile, sid, entries,
+  per_task_entries, migration_pending}`, and `entries` are the recorded
+  permissions `[{path, access, source, applied_at}]`.
+- `toolchain grant` and `toolchain revoke`: `{applied: true, path}` when it
+  changed the permission. `{applied: false, reason}` when nothing was changed:
+  `not_needed` on a platform that needs no permission, `not_confirmed` when it was
+  not confirmed, and, for `revoke`, `no_entry` (with `path`) when the directory held
+  no entry.
 
 ### The `status` document
 
@@ -1730,13 +1857,14 @@ waits for its plan is `state: waiting_user`, `wait_kind: plan`, `pending:
 - `store` is `{state: free | in_use | recovery_pending | absent | lock_untested,
   holder?: {pid, since}}`.
 - `backends` has one entry for each configured backend, `default` first: `{name,
-  kind, model?, locality, error?, reachable, model_listed?, resident,
+  kind, model?, locality, error?, reachable, model_listed, resident,
   decision_transport, transport_reason?, parallel_tool_calls?,
-  structured_output?, fell_back, detail?, context_tokens, context_engine?,
+  structured_output, fell_back, detail, context_tokens, context_engine?,
   context_slots?, context_needed_tokens, last_probe}`.
   - `error` is why the backend cannot be used as configured; the probe's keys
     that follow are then absent.
-  - `resident` is true, false, or null for unknown.
+  - `resident` is true, false, or null for unknown; `model_listed`,
+    `structured_output` and `detail` are `null` when they have no value.
   - `decision_transport` is `tool_calls` or `envelope`, null while unresolved;
     `structured_output` is for the envelope transport only.
   - `detail` is a fixed word: `model_not_listed`, `timeout`, `transport`,
@@ -1802,6 +1930,7 @@ waits for its plan is `state: waiting_user`, `wait_kind: plan`, `pending:
 
 ### The `status --storage` document
 
+- `filesystem.name` is `null` when the platform could not tell it.
 - `tasks` is every task, the one that frees most first; `age_seconds` counts from
   `updated_at`.
 - `unknown_records` is a count of the snapshot and promotion records that hold a
@@ -1812,6 +1941,13 @@ waits for its plan is `state: waiting_user`, `wait_kind: plan`, `pending:
 
 ### The `task prune` document
 
+- The plan alone is printed when nothing matched or the plan was not confirmed
+  (no terminal and no `--yes`, or you answered no): `confirmed: false`, `deleted:
+  []`, and none of the outcome keys (`freed_bytes`, `failed`, `untouched`, `left`,
+  `no_task_removed`, `no_task_left`). `audit` is absent too when nothing was
+  found at all.
+- A run that went ahead has `confirmed: true` and all the outcome keys; `failed`
+  is `null` when nothing failed, and `{task_id, error}` otherwise.
 - `kept` is `promotion reversible`.
 - `no_task` lists the directories of `workspaces` that no task refers to
   (`reason` is `no task: left by a refused creation`), `no_task_removed` those
@@ -1826,6 +1962,14 @@ waits for its plan is `state: waiting_user`, `wait_kind: plan`, `pending:
   `untouched`, and the error object has the kind `interrupted` and no
   `detail.request`.
 - `newer_tasks` lists the tasks left alone for a word a newer release wrote.
+
+### A request that took effect earlier, on a task deleted since
+
+`grant`, `revoke`, `promote` and both forms of `rollback` can print, in place of
+their row, `{applied: true, gone: true, request: <verb>, task_id}`. It is what a
+repeated request finds when the request took effect earlier (a connection broke
+after it was made) and its task has been deleted since: the grant, snapshot or
+promotion it made went with the task. It is a success (exit code 0).
 
 ### The `rollback` and `promote` documents
 
@@ -1902,7 +2046,8 @@ row, in one list that [the contract](../maintainers/contract.md) and the
 [external design](../maintainers/external-design.md) keep too.
 
 - **`invalid_request`** is a request that is not valid: a value outside its
-  range, an id that is too short or matches several, a missing file. It is also a
+  range, an id that is too short or matches several, a missing file. A
+  configuration error carries `detail.parameter`, the key that failed. It is also a
   socket path past the system's limit (the remedy is yours: a shorter runtime
   directory).
 - **`not_found`** names what does not exist: a task, an action, an attempt.
@@ -1914,6 +2059,8 @@ row, in one list that [the contract](../maintainers/contract.md) and the
   `detail.plan_version`; nothing was decided.
 - **`denied`** is what mimlys refuses on purpose, for safety, and a restart does
   not change:
+  - a grant or an action beyond the policy or the ceiling, with no
+    `detail.reason`;
   - a place on this machine that it cannot keep private (a data directory that
     another account owns, a link where mimlys's own directory must be, a registry
     directory or a socket that fails the daemon's own check): `detail.reason:
@@ -1927,7 +2074,10 @@ row, in one list that [the contract](../maintainers/contract.md) and the
     `own_tree` or `no_peer_pid` (the reason the daemon's `daemon.refused` event
     records).
 - **`conflict`** has the keys of what it is with:
-  - `detail.paths`: the files of a promotion or a rollback that you edited.
+  - `detail.paths`: the files of a promotion or a rollback that you edited. A
+    failed promotion carries `detail.kept` beside it, the paths left as they are
+    because they were edited since; it is `conflict` for a refused plan, else
+    `internal`.
   - `detail.holder_pid`: the process that holds the store.
   - `detail.with`: the id of another task that holds what was asked, as a string.
     It names the task that holds an overlapping scope (a halted source of a fork

@@ -6,7 +6,10 @@ Before you delete anything you want to keep: `mimlys promote` has already put wh
 
 ## 1. Stop what runs
 
+First note the data directory in use: `mimlys status` shows it (step 4 needs it, and it is not the default one if your configuration names another `data_dir`). Then stop the daemon:
+
 ```sh,untested=machine,both-shells
+mimlys status
 mimlys daemon stop
 ```
 
@@ -51,31 +54,33 @@ If you added the programs' folder to your user's `PATH`, take it out of the list
 
 ## 4. Remove what mimlys stored
 
-Three places, and no other:
+Three places of mimlys's own, and no other:
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| **The data directory:** the store, workspaces, snapshots, interpreters, logs (or where `runtime.data_dir` points) | `~/.local/share/mimlys` | `~/Library/Application Support/mimlys` | `%LOCALAPPDATA%\mimlys` |
-| **Your configuration** | `~/.config/mimlys` | `~/Library/Application Support/mimlys` (the same folder as the data) | `%APPDATA%\mimlys` |
-| **The registry of running runtimes:** a few small files | `$XDG_RUNTIME_DIR/mimlys` when that variable is set (the system clears it when you log out), else `~/.local/share/mimlys/run` | `~/Library/Application Support/mimlys/run` | `%LOCALAPPDATA%\mimlys\run` |
+| **The data directory:** the store, workspaces, snapshots, interpreters, logs (or where `runtime.data_dir` points) | `$XDG_DATA_HOME/mimlys` when set, else `~/.local/share/mimlys` | `~/Library/Application Support/mimlys` | `%LOCALAPPDATA%\mimlys` |
+| **Your configuration** | `$XDG_CONFIG_HOME/mimlys` when set, else `~/.config/mimlys` | `~/Library/Application Support/mimlys` (the same folder as the data) | `%APPDATA%\mimlys` |
+| **The registry of running runtimes:** a few small files | `$XDG_RUNTIME_DIR/mimlys` when that variable is set (the system clears it when you log out), else `run/` inside the default data directory above | `~/Library/Application Support/mimlys/run` | `%LOCALAPPDATA%\mimlys\run` |
+
+A file named by `--config` or `MIMLYS_CONFIG` is wherever you put it. On macOS with an Xcode selected, the system's `xcrun` cache in your temporary directory holds entries that mimlys asked for: it is the system's own file, shared with every developer tool, and you may leave it.
 
 On Linux and macOS:
 
 ```sh,untested=machine
-rm -rf ~/.local/share/mimlys ~/.config/mimlys     # Linux
+rm -rf ~/.local/share/mimlys ~/.config/mimlys     # Linux (under $XDG_DATA_HOME and $XDG_CONFIG_HOME when you set them)
 rm -rf ~/Library/Application\ Support/mimlys       # macOS
 ```
 
 On Windows:
 
 ```powershell,untested=machine
-Remove-Item "$env:LOCALAPPDATA\mimlys" -Recurse
-Remove-Item "$env:APPDATA\mimlys" -Recurse
+Remove-Item "$env:LOCALAPPDATA\mimlys" -Recurse -Force
+Remove-Item "$env:APPDATA\mimlys" -Recurse -Force
 ```
 
 The registry is inside the default data directory, so the commands above remove it with that directory.
 
-It is not inside a data directory that `runtime.data_dir` names, and not on Linux when `$XDG_RUNTIME_DIR` is set (the system clears that folder when you log out): see [The registry](./reference/storage.md#the-registry). If your configuration names another `data_dir`, remove that one as well; `mimlys status` shows the data directory in use, before you remove it. What each folder holds is in [Storage](./reference/storage.md).
+It is not inside a data directory that `runtime.data_dir` names, and not on Linux when `$XDG_RUNTIME_DIR` is set (the system clears that folder when you log out): see [The registry](./reference/storage.md#the-registry). If your configuration names another `data_dir`, remove that one as well (the one you noted in step 1). What each folder holds is in [Storage](./reference/storage.md).
 
 Projects you worked on are untouched by all of this, and so are the folders you made yourself, such as a model's files: mimlys never downloaded one.
 

@@ -91,8 +91,9 @@ pub(super) fn run(body: Body) -> ToolResult {
     // rest of the payload, at most LIM-I19: the escapes of a text (a newline or a
     // quote is two characters) and the other fields count, so the content is
     // cut, from its tail, to the longest that fits. It is a prefix: `truncated`,
-    // `total_chars` and `line_range` say what was returned, and a following read
-    // starts at the line after `line_range`.
+    // `total_chars` and `line_range` say what was returned: `line_range` ends on the last line
+    // returned, cut or not, and a following read that wants the rest of a cut line starts at that
+    // line.
     let payload_of = |chars: usize| {
         let content: String = from_line.chars().take(chars).collect();
         let lines_returned = content.lines().count().max(1);

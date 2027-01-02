@@ -583,7 +583,7 @@ struct ModelJobRun {
     error: Option<Value>,
 }
 
-/// The model job's verdict on one run (external design §22.5, "End to end"): the task reached a
+/// The model job's verdict on one run (releasing.md, "End to end"): the task reached a
 /// terminal state, or waits for the user (an approval, a question, a plan); the run is no
 /// runtime error; and every decision the model made was a native tool call (`decision.received{transport}` of the
 /// model's own, `actor` `model`, is `tool_calls`, and there is at least one). Whether the completion is `verified` is reported,

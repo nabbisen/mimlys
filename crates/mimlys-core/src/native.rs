@@ -292,7 +292,7 @@ impl ReplyProblem {
 }
 
 /// Maps a reply's structured calls onto the decision envelope's bytes
-/// (REQ-DEC-003, amended): exactly one call, naming an offered function,
+/// (REQ-DEC-003): exactly one call, naming an offered function,
 /// whose `arguments` is exactly one JSON object within LIM-D1. The name is
 /// looked up in `functions`; it is never rewritten. The bytes then pass the
 /// twelve stages from stage 1; nothing is repaired.

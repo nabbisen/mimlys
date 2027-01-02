@@ -2704,7 +2704,7 @@ impl Runtime {
     }
 
     /// Line 8: the step outcome, the counters and the task's state; a budget
-    /// reached at this boundary halts the task (REQ-TASK-010).
+    /// reached at this boundary halts the task (REQ-DEC-010).
     fn finish_step(
         &self,
         task: Task,

@@ -205,7 +205,7 @@ pub(super) fn effect_tool(
 
 /// Every effect class of external design §7.2 with the flags that decide its
 /// rule after `unknown`, and whether the runtime can undo it: it undoes no host
-/// write, a backed-up one included (§7.2, amended 2026-11-14).
+/// write, a backed-up one included (§7.2).
 pub(super) fn classes() -> Vec<(ToolDefinition, bool)> {
     vec![
         (

@@ -62,6 +62,9 @@ effect = "external_read"
 idempotent = true
 destination_arguments = ["url"]
 
+[policy.ceiling]
+network_domains = ["doc.rust-lang.org", "blog.rust-lang.org"]   # a `network` grant may name only these
+
 [policy.profiles.research]
 tools = ["read_file", "list_dir", "search_files", "rypsok.web_search", "rypsok.web_fetch"]
 ```
@@ -86,6 +89,14 @@ its input is closed, it is given `shutdown_ms` to finish by itself
 what is still running after that is killed with everything it started.
 Keep `shutdown_ms` longer than rypsok's.
 
+**The server is not confined.** mimlys controls what it shows the model, the
+effect each tool declares, the approval of every `external_write` and the
+destinations it passes on (below). It does not limit what the server process
+itself reads, writes or sends: rypsok runs with your rights, as any program you
+start does, and its working directory is mimlys's data directory. [What mimlys
+may do to your machine](../what-mimlys-may-do.md#tool-servers-run-with-your-rights)
+says what that means and where to narrow a server's rights.
+
 rypsok checks pages over TLS with the operating system's certificate store
 when its environment is only `PATH`. On Linux, `SSL_CERT_FILE` and
 `SSL_CERT_DIR`, if you list them in `env_allow`, replace that store; if no
@@ -97,8 +108,9 @@ the child's environment and redacts its value from every observation and log
 line.
 
 The two declarations are what admit the tools; without them a tool the
-server lists is still imported, but as `external_write`, not idempotent,
-and approval is required for every call. `engine_status` is listed by
+server lists is imported but is outside the ceiling: no grant can name it
+unless `policy.ceiling.tools` does, and then it runs as `external_write`, not
+idempotent, with approval for every call (`check` warns). `engine_status` is listed by
 rypsok and imported, but never shown to the model unless you grant it: it
 is for operators.
 
@@ -111,11 +123,13 @@ mimlys run "what does the Rust 2024 edition change about `impl Trait`? cite two 
   --profile research --grant network:doc.rust-lang.org --grant network:blog.rust-lang.org
 ```
 
-`web_search` needs no grant beyond the tool: the query leaves the host to
-the engines rypsok configured. `web_fetch` names a destination, and the
-runtime checks it against the task's `network` grants before anything
-leaves the host; a `network` grant can only name a domain the ceiling
-allows (`policy.ceiling.network_domains`). A page on another host is refused
+`web_search` needs no grant beyond the tool: the query, which is the model's
+own text, leaves the host through the server to the engines rypsok configured.
+`web_fetch` names a destination, and the runtime checks it against the task's
+`network` grants before it sends the call to the server; what the server does
+after that is the server's own. A `network` grant can only name a domain the
+ceiling allows (`policy.ceiling.network_domains`, empty unless you write it,
+as the block above does). A page on another host is refused
 as `denied` without a call; the model is told so and may ask you for the grant.
 
 ### Only `https`
@@ -184,7 +198,10 @@ server          rypsok (running); rypsok 0.10.0; revision <negotiated>; tools: r
 
 `<negotiated>` stands for the protocol revision that mimlys and the server
 agree on when they connect. The second line is an example of a tool a server
-lists and mimlys refuses (`rypsok.odd` is invented), with the reason.
+lists and mimlys refuses (`rypsok.odd` is invented), with the reason. The
+example is an input schema: a parameter may not use `anyOf`, `oneOf`, `allOf`,
+`$ref`, `not` or `patternProperties`. An output schema may use `anyOf`, `oneOf`
+and a local `$ref`.
 
 Every server appears with:
 

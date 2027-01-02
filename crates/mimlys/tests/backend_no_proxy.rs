@@ -1,6 +1,6 @@
 //! A request to the model backend never goes through a proxy (the configuration reference,
-//! "Proxies": "Requests to the model backend never go through a proxy: the engine is on this
-//! machine"; handoff 020a, item 9), through the binary against a mock server on loopback.
+//! "Proxies": "Requests to a model backend never go through a proxy."; handoff 020a, item 9),
+//! through the binary against a mock server on loopback.
 //!
 //! Every proxy variable the HTTP client reads names an address that refuses connections. A client
 //! that honoured them would send the backend's request there and fail; the backend is reached, so
@@ -27,7 +27,8 @@ const PROXY_VARIABLES: [&str; 8] = [
     "no_proxy",
 ];
 
-/// REQ-MDL-010 (reachability is read from the backend itself): with every proxy variable set to
+/// REQ-MDL-010 (reachability is read from the backend itself) and the threat register's THR-30
+/// ("no proxy and no redirect"): with every proxy variable set to
 /// an address that refuses, `status` reaches the backend on loopback and the mock server
 /// received the request. `NO_PROXY` is set to an empty value, so that nothing excuses loopback.
 #[test]
