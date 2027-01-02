@@ -96,7 +96,11 @@ pub fn apply(app: &App, request: &ToolchainRequest) -> Result<ToolchainAnswer, A
             ToolchainRequest::RevokeAll => {
                 let (plan, _) = revoke_all_plan(app, container);
                 ToolchainAnswer::RevokedAll {
-                    outcome: crate::toolchain::revoke_all(container, &app.data_dir, &plan),
+                    outcome: Box::new(crate::toolchain::revoke_all(
+                        container,
+                        &app.data_dir,
+                        &plan,
+                    )),
                     stopped: None,
                 }
             }
@@ -290,7 +294,7 @@ pub fn revoke_all(
     let (outcome, stopped) = match ask(app, ToolchainRequest::RevokeAll)? {
         ToolchainAnswer::RevokedAll { outcome, stopped } => (outcome, stopped),
         // A platform that needs nothing said so before it got here.
-        _ => (crate::toolchain::Outcome::default(), None),
+        _ => (Box::default(), None),
     };
     for p in &outcome.removed {
         out.line(messages::toolchain_revoke_all_removed(&p.path));
