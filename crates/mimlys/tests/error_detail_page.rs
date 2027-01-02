@@ -103,10 +103,7 @@ fn req_cli_010_the_detail_keys_of_the_page_are_the_codes() {
     }
     let mut page = BTreeSet::new();
     let section = section_18(&design);
-    let table: Vec<&str> = section
-        .lines()
-        .filter(|l| l.starts_with("| `"))
-        .collect();
+    let table: Vec<&str> = section.lines().filter(|l| l.starts_with("| `")).collect();
     assert_eq!(table.len(), 8, "the table of §18 has a row for each kind");
     for row in table {
         let cells: Vec<&str> = row.trim().trim_matches('|').split('|').collect();
@@ -145,9 +142,7 @@ fn denied_reasons(app: &str) -> BTreeSet<String> {
 
 /// The lines of the `denied` bullet of a page: from its line to the `conflict` bullet's.
 fn denied_bullet(text: &str) -> String {
-    let start = text
-        .find("- **`denied`**")
-        .expect("the denied bullet");
+    let start = text.find("- **`denied`**").expect("the denied bullet");
     let rest = &text[start..];
     let end = rest.find("- **`conflict`**").expect("the conflict bullet");
     rest[..end].to_owned()

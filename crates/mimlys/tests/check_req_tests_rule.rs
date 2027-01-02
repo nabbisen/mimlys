@@ -14,8 +14,8 @@ use std::process::Command;
 /// the end of a small module, and the check of REQ-TEST-001 reads all three.
 #[test]
 fn req_eng_003_the_requirements_check_reads_the_inline_test_modules() {
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../scripts/test-check-req-tests.sh");
+    let script =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/test-check-req-tests.sh");
     if !script.is_file() {
         common::skip(
             "req_eng_003_the_requirements_check_reads_the_inline_test_modules",

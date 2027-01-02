@@ -352,6 +352,8 @@ A command block is therefore exactly one of these:
 
 `unix-only`, `windows-only` and `both-shells` exclude one another, are written last (a platform word is the last word of the info string), and `both-shells` is written on a `sh` block only, so that a command has one spelling.
 Output and configuration blocks (`text`, `toml`, `json`, `diff`) are not command blocks and carry no label.
+A `toml` block is one of three, and the test `book_toml.rs` holds it: a whole file that the configuration loader reads (no mark), a part of a file (`toml,fragment`, with no `config_version`), or a file of another program, such as rypsok's (`toml,other`, which the loader does not read).
+A secret named `env:NAME` in a whole file is given a fixed value in that test, so that a sample loads where the variable is not set.
 
 ### A command is shown once
 

@@ -270,7 +270,7 @@ succeeds.
 
 ### Starting one without asking: `serve = "on_demand"`
 
-```toml
+```toml,fragment
 [runtime]
 serve = "on_demand"      # "manual" is the default
 ```

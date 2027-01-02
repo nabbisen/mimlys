@@ -120,7 +120,7 @@ frame came back, which is where a slow tool shows its timing.
 
 ## Declare the tool
 
-```toml
+```toml,fragment
 [host_tools.cargo_test]
 command = "~/.cargo/bin/cargo"
 args = ["test", "--offline"]
@@ -166,7 +166,7 @@ and what an argument can reach is decided by the confinement.
 A tool that needs such arguments says so, and `check` and `status` show that it
 does:
 
-```toml
+```toml,fragment
 [host_tools.build]
 command = "/usr/local/bin/build"
 arg_pattern = "[A-Za-z0-9_./-]+"
@@ -225,7 +225,7 @@ Host tools cannot reach the network, loopback included. `cargo test
 --offline` therefore needs the dependencies on disk already. Fetching them
 is a separate declared tool with `network = true`:
 
-```toml
+```toml,fragment
 [host_tools.cargo_fetch]
 command = "~/.cargo/bin/cargo"
 args = ["fetch"]
@@ -409,7 +409,7 @@ and a confinement matches the resolved path, so mimlys refuses such a command
 when it loads the configuration, on every platform, and names the directory to
 declare:
 
-```toml
+```toml,fragment
 [host_tools.cargo_test]
 command = "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
 args = ["test", "--offline"]

@@ -9,7 +9,9 @@
 //!   (`Config::parse`, then `validate`, then the secrets: an `env:NAME` reference is given a value of
 //!   a fixed test text, so that a sample that names a secret loads where the variable is not set);
 //! - a block marked `toml,fragment` is **not** a whole file: it holds no `config_version`, so that the
-//!   mark cannot be used for a file that should load. It is the mark's check.
+//!   mark cannot be used for a file that should load. It is the mark's check;
+//! - a block marked `toml,other` is the file of another program (rypsok's own): the loader does not
+//!   read it, and must say so, so that the mark cannot hide a sample of this program's.
 //!
 //! A block that fails names the page, the line and the loader's own words.
 
@@ -107,7 +109,7 @@ fn req_eng_009_every_toml_block_of_the_book_loads_or_is_a_marked_fragment() {
     pages(&root.join("docs/src"), &mut files);
     files.push(root.join("README.md"));
     let scratch = tempfile::tempdir().unwrap();
-    let (mut whole, mut fragments) = (0, 0);
+    let (mut whole, mut fragments, mut other) = (0, 0, 0);
     let mut failures = Vec::new();
     for page in &files {
         let shown = page
@@ -133,6 +135,16 @@ fn req_eng_009_every_toml_block_of_the_book_loads_or_is_a_marked_fragment() {
                         failures.push(format!("{place}: the loader refuses the sample: {why}"));
                     }
                 }
+                [mark] if mark == "other" => {
+                    // A file of another program (rypsok's own configuration): not a file of this
+                    // one, and the loader must say so, so that the mark cannot hide a sample.
+                    other += 1;
+                    if Config::parse(&block.text).is_ok() {
+                        failures.push(format!(
+                            "{place}: a block marked `other` is read by the loader: it is a file of this program, so drop the mark"
+                        ));
+                    }
+                }
                 [mark] if mark == "fragment" => {
                     fragments += 1;
                     if has_version {
@@ -147,10 +159,13 @@ fn req_eng_009_every_toml_block_of_the_book_loads_or_is_a_marked_fragment() {
             }
         }
     }
-    assert!(whole + fragments >= 8, "the book's toml was read: {whole} whole, {fragments} fragments");
+    assert!(
+        whole + fragments + other >= 8,
+        "the book's toml was read: {whole} whole, {fragments} fragments, {other} others"
+    );
     assert!(
         failures.is_empty(),
-        "{} toml block(s) of the book ({whole} whole files, {fragments} fragments):\n{}",
+        "{} toml block(s) of the book ({whole} whole files, {fragments} fragments, {other} of another program):\n{}",
         failures.len(),
         failures.join("\n")
     );
@@ -161,14 +176,14 @@ fn req_eng_009_every_toml_block_of_the_book_loads_or_is_a_marked_fragment() {
 fn req_eng_009_the_toml_reader_refuses_what_it_should() {
     let scratch = tempfile::tempdir().unwrap();
     // A whole file, with a secret that no variable gives: loads.
-    let whole = "config_version = 2\n[backends.default]\nkind = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"\napi_key = \"env:A_VARIABLE_NO_ONE_SET\"\n";
+    let whole = "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"\napi_key = \"env:A_VARIABLE_NO_ONE_SET\"\n";
     assert_eq!(load(whole, scratch.path()), Ok(()));
     // An unknown key is refused by name.
     let err = load("config_version = 2\nspeed = 3\n", scratch.path()).unwrap_err();
     assert!(err.contains("speed"), "{err}");
     // An inline secret is refused.
     assert!(load(
-        "config_version = 2\n[backends.default]\nkind = \"openai\"\nbase_url = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"\napi_key = \"sk-inline\"\n",
+        "config_version = 2\n[backends.default]\nkind = \"openai_compatible\"\nurl = \"http://127.0.0.1:1/v1\"\nmodel = \"m\"\napi_key = \"sk-inline\"\n",
         scratch.path()
     )
     .is_err());

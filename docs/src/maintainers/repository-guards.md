@@ -32,7 +32,7 @@ Every guard has the same fields, in the same order:
 | `check-unsafe.sh` | `rules` | `unsafe` only where allowed, each block justified | [check-unsafe.sh](#check-unsafesh) |
 | `check-rfcs.sh` | `rules` | the RFCs' status, numbers, index and links | [check-rfcs.sh](#check-rfcssh) |
 | `check-doc-refs.sh` | `rules` | every id cited is defined | [check-doc-refs.sh](#check-doc-refssh) |
-| `check-req-tests.sh` | `rules` | every invariant is named by a test; the requirements gap is reported | [check-req-tests.sh](#check-req-testssh) |
+| `check-req-tests.sh` | `rules` | every requirement marked `T` and every invariant is named by a test | [check-req-tests.sh](#check-req-testssh) |
 | `check-hidden.sh` | `rules` | every public item at a crate's root is hidden | [check-hidden.sh](#check-hiddensh) |
 | `check-panic-rule.sh` | `rules` | every lock and every caught panic goes through the helper | [check-panic-rule.sh](#check-panic-rulesh) |
 | `check-license-files.sh` | `rules` | each crate carries the root's LICENSE and NOTICE | [check-license-files.sh](#check-license-filessh) |
@@ -244,11 +244,12 @@ Every guard has the same fields, in the same order:
 - **Where:** `scripts/check-req-tests.sh` and the mapping file `scripts/req-test-map.txt`.
 - **Checks:** it lists every requirement marked `T` (the code after `·` in a requirement's heading) that no test names, and every invariant `INV-01` … `INV-14` that no test names.
   A test names a requirement by its identifier in its function name (`req_task_002_…`) or its doc comment.
-  - **What is searched:** the test files only, a `tests.rs` beside a module and everything under a crate's `tests/`.
+  - **What is searched:** the tests only: a `tests.rs` beside a module, everything under a crate's `tests/`, and a test module written inline at the end of a source file (`#[cfg(test)]`, then `mod tests {` at the start of a line, to the end of the file).
     A mention in ordinary source (a doc comment on an implementation) is documentation, not a test, and does not count.
+    `scripts/test-check-req-tests.sh` makes a root of its own and judges the script on it, inline modules included.
   - **The invariants line fails the job:** an invariant that no test names makes the script exit 1, with `FAIL: … invariant(s) named by no test` on standard error.
-  - **The requirements list is report only:** it prints and exits 0.
-    `--strict` makes it fail too, and becomes the default when the list is empty.
+  - **The requirements list fails the job in CI:** the `rules` job runs `scripts/check-req-tests.sh --strict`, which exits 1 when a requirement marked `T` is named by no test.
+    Without the flag the script prints the list and exits 0, for a reader who wants to see it.
   - **The mapping file** holds the requirements met structurally, one line each with the reason (REQ-TEST-014 is the CI gate itself; REQ-ENG-001 is `check-unsafe.sh`; REQ-ENG-008 is the book's workflow).
     A mapped requirement is not listed.
     The file is reviewed like code: a line without a reason, or one that names an id that is neither a `T` requirement nor an invariant, is an error.
@@ -256,6 +257,24 @@ Every guard has the same fields, in the same order:
 - **Must not:** be emptied by writing tests that name a requirement they do not verify: such a test is worse than a listed gap.
   It writes nothing but a temporary directory it removes.
 - **Holds:** REQ-TEST-001, REQ-SEC-004.
+
+## Tests that hold a page to the code
+
+Each of these is a test in `crates/mimlys/tests/` that reads a page and the code and fails when they differ.
+The first group is the test job's, on every platform; each names the class of point it holds.
+
+| Test | Holds |
+|---|---|
+| `code_citations.rs` | every `REQ-`, `LIM-`, `THR-`, `INV-` and `§` cited in the code of the six crates exists; a `§` names the external design unless the words before it name the requirements, an RFC or a report; a citation of a requirements section that names a group (`requirements.md §20 (REQ-MCP)`) names the section where the group is |
+| `limits_register.rs` | each constant named for a limit (`LIM_T1_STEPS`) equals its row's default, and each `_RANGE` constant its row's range; units are read from the text (`ms`, `KiB`, `MiB`, …) |
+| `contract_page.rs` | the JSON table has a row for each command of the grammar; each variable the contract page lists is in the sources, and each variable the sources read (test seams and debug-only reads apart) is on the page |
+| `error_detail_page.rs` | the keys of an error's `detail` in external design §18 are the keys the code puts there; the reasons of `denied` on §18 and on the command reference are the code's |
+| `confine_lists_page.rs` | the read sets and the self-check reasons external design §13.3 states are the confinement's, for Linux and macOS |
+| `book_toml.rs` | each `toml` block of the book is a whole file that the loader reads (an unmarked block), or is marked `toml,fragment` and holds no `config_version` |
+| `check_req_tests_rule.rs` | `scripts/check-req-tests.sh` reads the inline test modules, and only them |
+
+A dependency's reads (the environment variables a library reads for us) cannot be found in our sources.
+The contract page names them by their crate, and a dependency update re-reads them: the test lists the ones the page names as read by a library.
 
 ## check-hidden.sh
 

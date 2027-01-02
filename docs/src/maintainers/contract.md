@@ -59,6 +59,9 @@ The value of each version is the one in the code, in the form `` `NAME` = N ``.
 - for an MCP server, its `env_allow` variables and its `env_secrets`
 - on macOS, `PATH` for the `xcrun` that warms its cache
 
+The variables that a library reads for us (the proxy variables and `REQUEST_METHOD`, read by the HTTP client; `XDG_DATA_HOME` and `XDG_CONFIG_HOME`, read by the library that finds the user's directories; the colour variables, read by the command-line parser's colour library) are not in our sources.
+They were read from the libraries' sources at the versions the lock file holds, and a dependency update re-reads them: the test that holds the list both ways names these as read by a library.
+
 The test seams (`MIMLYS_RUN_DIR`, `MIMLYS_PRETEND_VERSION`, `MIMLYS_WORKER_BIN` and every other variable that only a debug build, a test or an unshipped binary reads) are not covered, and a release ignores them.
 
 ## The compatibility policy

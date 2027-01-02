@@ -1,0 +1,21 @@
+{
+  "check": "loop.reject",
+  "note": "`promote` is the person's verb, not a tool: the model cannot propose it (REQ-SEC-015).",
+  "origin": "handoff 021f item 10: REQ-SEC-015 clause \"so the model cannot propose either\"",
+  "input": {
+    "decision": "act",
+    "tool": "promote",
+    "arguments": {}
+  },
+  "expect": {
+    "step_outcome": "rejected",
+    "task_state": "running",
+    "tool_calls": 0,
+    "unwritten": [
+      "authorized",
+      "running",
+      "execution",
+      "action_terminal"
+    ]
+  }
+}

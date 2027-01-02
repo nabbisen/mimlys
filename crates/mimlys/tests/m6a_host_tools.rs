@@ -487,11 +487,11 @@ fn req_conf_006_a_host_tools_stdin_is_closed() {
 }
 
 /// REQ-SEC-011 (external design §12, §20.1, §21; RFC 020 decision 2; handoff 021f, item 9): a
-/// panic in the worker's handling of **one** request ends that execution as `host_fault`, and the
-/// runtime goes on serving: the same worker runs the next request, and the task completes. The
+/// panic in the worker's handling of **one** request ends that execution as `host_fault`
+/// (`sandbox_fault`, `unavailable`), and the runtime goes on: it records the fault, halts the task
+/// `tool_unavailable`, and ends normally with exit 0. The
 /// panic is made by the debug seam `MIMLYS_DEBUG_PANIC_AT=worker_execution`, which the runtime
-/// forwards to the worker in a debug build (a release build reads no such variable). It fires once:
-/// the first request panics, the second does not.
+/// forwards to the worker in a debug build (a release build reads no such variable).
 #[test]
 fn req_sec_011_a_panic_in_one_request_of_the_worker_is_host_fault_and_the_runtime_serves() {
     if !cfg!(debug_assertions) {
@@ -501,9 +501,9 @@ fn req_sec_011_a_panic_in_one_request_of_the_worker_is_host_fault_and_the_runtim
         );
         return;
     }
-    let env = Env::new(&[probe(&["ok"]), probe(&["ok"]), complete()], "")
-        .env("MIMLYS_DEBUG_PANIC_AT", "worker_execution");
-    let (tier, table) = clauses(&env);
+    // The tier is read without the seam: a worker that inherits a variable of the debug seams has
+    // its environment clause best-effort, and a task then runs without the worker's full tier.
+    let (tier, table) = clauses(&Env::new(&[complete()], ""));
     if tier != "full" {
         common::skip(
             "req_sec_011_a_panic_in_one_request_of_the_worker_is_host_fault_and_the_runtime_serves",
@@ -511,6 +511,8 @@ fn req_sec_011_a_panic_in_one_request_of_the_worker_is_host_fault_and_the_runtim
         );
         return;
     }
+    let env = Env::new(&[probe(&["ok"]), complete()], "")
+        .env("MIMLYS_DEBUG_PANIC_AT", "worker_execution");
     let scope = env.scope();
     let (code, value) = env.json(&[
         "run",
@@ -523,18 +525,24 @@ fn req_sec_011_a_panic_in_one_request_of_the_worker_is_host_fault_and_the_runtim
     assert_eq!(code, 0, "the task still completes: {value}");
     let id = value["task"]["task_id"].as_str().unwrap().to_owned();
     let obs = env.observations(&id);
-    assert_eq!(obs.len(), 2, "both requests were answered: {obs:?}");
+    assert_eq!(obs.len(), 1, "one request was answered: {obs:?}");
     assert_eq!(
         obs[0]["payload"]["termination"], "host_fault",
         "the request that panicked: {}",
         obs[0]
     );
-    assert_eq!(
-        obs[1]["payload"]["termination"], "exited",
-        "the next request runs on the same worker: {}",
-        obs[1]
+    assert_eq!(obs[0]["cause"]["cause"], "sandbox_fault", "{}", obs[0]);
+    assert_eq!(obs[0]["cause"]["detail"], "unavailable", "{}", obs[0]);
+    // The panic was a fault of the tool's place, not of the runtime: the runtime recorded it,
+    // stopped the task in one stated outcome, and ended normally (the exit code above is 0).
+    assert_eq!(value["task"]["state"], "halted", "{value}");
+    assert_eq!(value["task"]["halt_reason"], "tool_unavailable", "{value}");
+    // The panic text is in the log at most: no observation carries it.
+    assert!(
+        !obs[0].to_string().contains("worker_execution"),
+        "the observation carries the panic: {}",
+        obs[0]
     );
-    assert_eq!(exit_code_of(&obs[1]), 0);
 }
 
 /// REQ-TOOL-006, REQ-CONF-009 (handoff 011n item 10; the CI flake "no

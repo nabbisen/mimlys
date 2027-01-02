@@ -499,6 +499,30 @@ fn req_pers_001_open_pragmas_permissions_lock() {
                 & 0o777,
             0o700
         );
+        // The lock file and the holder's record, and the journal SQLite keeps beside the database
+        // (handoff 021f, item 10: the clause names each of them).
+        for name in [
+            "mimlys.lock",
+            "mimlys.holder",
+            "mimlys.db-wal",
+            "mimlys.db-shm",
+        ] {
+            let path = data.join(name);
+            if !path.exists() {
+                // `-shm` and `-wal` are there while the database is open in WAL mode; a page
+                // of the others is there always: one that is not there is a fault of the test.
+                assert!(
+                    name.ends_with("-shm") || name.ends_with("-wal"),
+                    "{name} is not in the data directory"
+                );
+                continue;
+            }
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "{name} is owner-only"
+            );
+        }
     }
     let started = std::time::Instant::now();
     assert_eq!(
@@ -506,7 +530,14 @@ fn req_pers_001_open_pragmas_permissions_lock() {
         Some(PersistenceError::Locked),
         "a second runtime is refused"
     );
-    assert!(started.elapsed() >= std::time::Duration::from_millis(LIM_O3_LOCK_WAIT_MS - 50));
+    let waited = started.elapsed();
+    assert!(waited >= std::time::Duration::from_millis(LIM_O3_LOCK_WAIT_MS - 50));
+    // The refusal comes no later than LIM-O3 (REQ-PERS-001): the bound is loose (a busy machine
+    // delays a thread), and is far under a wait that never ends.
+    assert!(
+        waited < std::time::Duration::from_millis(LIM_O3_LOCK_WAIT_MS * 5),
+        "the refusal took {waited:?}"
+    );
     drop(store);
     let reopened = open(&data).unwrap();
     assert_eq!(reopened.schema_version().unwrap(), 4);
@@ -533,6 +564,9 @@ fn req_pers_002_newer_schema_refused() {
             supported: 4
         })
     );
+    // The message names both versions (REQ-PERS-002).
+    let said = open(&data).err().unwrap().to_string();
+    assert!(said.contains("99") && said.contains('4'), "{said}");
 }
 
 /// External design §19.5 (a daemon does not wait for a store that a daemon holds): **a wait for
@@ -1961,6 +1995,18 @@ fn req_pers_005_the_sweep_removes_only_a_blob_file_without_a_row() {
     assert!(blobs.join("notes.txt").is_file());
     assert!(blobs.join("a-directory").is_dir());
     assert!(blobs.join(&a_dir_named_as_a_blob).is_dir());
+    // A link named as a blob id is not followed and not removed (REQ-PERS-005); its target is left.
+    #[cfg(unix)]
+    {
+        let target = dir.path().join("outside.txt");
+        std::fs::write(&target, b"outside").unwrap();
+        let linked = mimlys_core::ids::BlobId::new(&fx.ids).to_string();
+        std::os::unix::fs::symlink(&target, blobs.join(&linked)).unwrap();
+        let swept = crate::recovery::recover_blob_files(&store).unwrap();
+        assert!(swept.removed.is_empty(), "{swept:?}");
+        assert!(blobs.join(&linked).symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), b"outside");
+    }
     // Again: nothing more to do.
     assert!(
         crate::recovery::recover_blob_files(&store)

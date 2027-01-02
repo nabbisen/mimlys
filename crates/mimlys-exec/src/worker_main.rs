@@ -300,6 +300,10 @@ fn own_clauses(serving: bool) -> BTreeMap<String, ClauseState> {
         "SystemRoot",
         "SYSTEMROOT",
     ];
+    if cfg!(debug_assertions) {
+        // The seam the runtime forwards in a debug build (`worker_env`); no release build has it.
+        allowed.push("MIMLYS_DEBUG_PANIC_AT");
+    }
     if cfg!(target_os = "macos") {
         allowed.push("__CF_USER_TEXT_ENCODING");
     }

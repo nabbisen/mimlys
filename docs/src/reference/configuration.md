@@ -288,7 +288,7 @@ history it sends, and which backend (which model) it runs on. It grants no tool,
 destination and no effect, and the approvals, the confinement and the checks are the same at every
 level. You choose it when you create the task, and it never changes during the task.
 
-```toml
+```toml,fragment
 [backends.default]
 kind = "openai_compatible"
 url = "http://127.0.0.1:8080/v1"

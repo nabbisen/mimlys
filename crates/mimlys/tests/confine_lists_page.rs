@@ -17,11 +17,11 @@
 //! The macOS self-check's reasons (`report`) are held the same way: each reason the code gives is
 //! named on the page, and each reason the page names is one the code gives.
 
+use mimlys_core::confine::ClauseState;
 use mimlys_exec::confine::macos::{
     self, CERT_FILE, COMMAND_LINE_TOOLS, MACH_SERVICES, MARKER_PREFIX, MDNSRESPONDER_SOCKET,
     Outcome, ROSETTA_RUNTIME, XCODE_SELECT_LINK,
 };
-use mimlys_core::confine::ClauseState;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -31,19 +31,20 @@ fn root() -> PathBuf {
 
 /// §13.3 of the external design, and `None` when the page is not in this source tree.
 fn section() -> Option<String> {
-    let text = std::fs::read_to_string(root().join("docs/src/maintainers/external-design.md")).ok()?;
+    let text =
+        std::fs::read_to_string(root().join("docs/src/maintainers/external-design.md")).ok()?;
     let start = text.find("\n### 13.3 ")?;
     let end = start + text[start + 1..].find("\n### 13.4 ")?;
     Some(text[start..end].to_owned())
 }
 
-/// The paragraph (lines up to a blank one) that starts with `marker`.
+/// The paragraph that starts with `marker`: the page writes one paragraph to a line.
 fn paragraph(section: &str, marker: &str) -> String {
     let from = section
         .find(marker)
         .unwrap_or_else(|| panic!("§13.3 has no paragraph that starts {marker:?}"));
     let rest = &section[from..];
-    let end = rest.find("\n\n").unwrap_or(rest.len());
+    let end = rest.find('\n').unwrap_or(rest.len());
     rest[..end].to_owned()
 }
 
@@ -61,7 +62,10 @@ fn absolute(items: Vec<String>) -> BTreeSet<String> {
 }
 
 fn as_strings(paths: &[PathBuf]) -> BTreeSet<String> {
-    paths.iter().map(|p| p.to_string_lossy().into_owned()).collect()
+    paths
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// The two sets are one: what the code names and the page names.
@@ -104,7 +108,9 @@ fn req_conf_011_the_macos_read_set_of_the_page_is_the_profiles() {
     let named = backticked(&text);
     assert!(
         named.iter().any(|n| n == "Contents/SharedFrameworks")
-            && with_xcode.iter().any(|p| p.ends_with("Contents/SharedFrameworks")),
+            && with_xcode
+                .iter()
+                .any(|p| p.ends_with("Contents/SharedFrameworks")),
         "the Xcode's `Contents/SharedFrameworks` is named, and is what the code adds"
     );
     assert!(
@@ -116,7 +122,9 @@ fn req_conf_011_the_macos_read_set_of_the_page_is_the_profiles() {
         "the code adds the cache file"
     );
     assert!(
-        with_tools.iter().any(|p| p == Path::new(COMMAND_LINE_TOOLS))
+        with_tools
+            .iter()
+            .any(|p| p == Path::new(COMMAND_LINE_TOOLS))
             && with_xcode.iter().any(|p| p == Path::new(ROSETTA_RUNTIME)),
         "the code's fallbacks are the ones the page names"
     );
@@ -226,7 +234,10 @@ fn req_conf_011_the_linux_read_set_of_the_page_is_the_runtimes() {
         .into_iter()
         .filter(|s| s.starts_with('/'))
         .collect();
-    assert!(listed.contains("/usr") && listed.contains("/lib64"), "{listed:?}");
+    assert!(
+        listed.contains("/usr") && listed.contains("/lib64"),
+        "{listed:?}"
+    );
     // The page names the directories, and the random and zero devices in words.
     let page = absolute(backticked(&text));
     let directories: BTreeSet<String> = listed
@@ -241,7 +252,9 @@ fn req_conf_011_the_linux_read_set_of_the_page_is_the_runtimes() {
         .collect();
     hold("Linux read set", &directories, &named_directories);
     assert!(
-        listed.contains("/dev/urandom") && listed.contains("/dev/random") && listed.contains("/dev/zero"),
+        listed.contains("/dev/urandom")
+            && listed.contains("/dev/random")
+            && listed.contains("/dev/zero"),
         "the devices are the random and zero devices the page names in words"
     );
     assert!(
@@ -276,5 +289,9 @@ fn req_conf_011_the_linux_read_set_of_the_page_is_the_runtimes() {
             .filter(|s| s.starts_with("/etc/"))
             .collect::<BTreeSet<String>>()
     };
-    hold("Linux dependency step's /etc files", &all_strings, &extra_page);
+    hold(
+        "Linux dependency step's /etc files",
+        &all_strings,
+        &extra_page,
+    );
 }

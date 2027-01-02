@@ -1272,6 +1272,7 @@ See REQ-TEST-014.
 
 ### REQ-ENG-003 Test layout · I
 Tests live beside their module as `src/<mod>/tests.rs`, and integration tests in a crate's `tests/` directory (project rules).
+A small module's may be written inline, as a `#[cfg(test)] mod tests { … }` at the end of its file; the check that lists the requirements no test names reads all three places.
 
 ### REQ-ENG-004 Panic policy · T
 Release builds unwind (no `panic = "abort"`), because a containment needs it:

@@ -115,6 +115,10 @@ fn identifiers(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
+        if !line.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
         let before_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'-');
         if before_ok {
             for prefix in ["REQ-", "LIM-", "THR-", "INV-"] {
@@ -147,7 +151,11 @@ fn identifiers(line: &str) -> Vec<String> {
                     };
                     let ok = match prefix {
                         "REQ-" => !letters.is_empty() && digits.len() == 3,
-                        "LIM-" => letters.chars().all(|c| c.is_ascii_uppercase()) && !digits.is_empty() && !letters.is_empty(),
+                        "LIM-" => {
+                            letters.chars().all(|c| c.is_ascii_uppercase())
+                                && !digits.is_empty()
+                                && !letters.is_empty()
+                        }
                         _ => digits.len() == 2,
                     };
                     if ok {
@@ -328,7 +336,10 @@ fn req_test_014_the_reader_of_citations_reads_each_shape() {
     );
     let cited = sections("(external design §12 and §18; RFC 011 §6; requirements.md §20 (REQ-MCP)");
     assert_eq!(
-        cited.iter().map(|(n, p, _)| (n.as_str(), p)).collect::<Vec<_>>(),
+        cited
+            .iter()
+            .map(|(n, p, _)| (n.as_str(), p))
+            .collect::<Vec<_>>(),
         [
             ("12", &Page::Design),
             ("18", &Page::Design),
@@ -340,7 +351,8 @@ fn req_test_014_the_reader_of_citations_reads_each_shape() {
     let headings = numbered_headings(text);
     assert!(headings.contains("4") && headings.contains("4.1") && headings.contains("4.1.2"));
     assert!(!headings.contains("21"));
-    let requirements = "## 19. Model\n### REQ-MDL-001 A · M1 · T\n## 20. MCP\n### REQ-MCP-001 B · M1 · T\n";
+    let requirements =
+        "## 19. Model\n### REQ-MDL-001 A · M1 · T\n## 20. MCP\n### REQ-MCP-001 B · M1 · T\n";
     let groups = group_sections(requirements);
     assert_eq!(groups["REQ-MCP"], BTreeSet::from(["20".to_owned()]));
 }

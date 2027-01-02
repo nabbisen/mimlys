@@ -853,7 +853,7 @@ It admits one mach service, `com.apple.bsd.dirhelper`, and the worker's own mark
 `process-info*` and `signal` are denied for other processes, the denial made `(with no-report)` because the membership loop and the watchdogs inspect every pid at every poll, and allowed for the sandbox's members; the pid listing has no restricted form; `kern.procargs*` and `kern.proc.` are denied.
 The `mDNSResponder` socket is denied explicitly, after the allows, so that no write path can reopen it; the dependency step's worker adds outbound TCP to port 443, a connect to that socket and the system's certificate file (`/private/etc/ssl/cert.pem`), and omits the explicit denial.
 A command is judged against these paths and its own tool's `read_paths`, never against another tool's (§13.5).
-The worker applies the profile, then checks it: every clause is `unavailable` with `seatbelt_missing` (no Seatbelt to apply) or `seatbelt_rejected` (the profile was refused); F, N and P with `seatbelt_ineffective` when a directory that must be unreadable, or the network, was not held back; K, M and C with `membership_unverified` when the sandbox's members cannot be told from an outsider.
+The worker applies the profile, then checks it: every clause is `unavailable` with `seatbelt_missing` (no Seatbelt to apply), `seatbelt_profile` (the profile could not be written, for a path it cannot quote) or `seatbelt_rejected` (the profile was refused); F, N and P with `seatbelt_ineffective` when a directory that must be unreadable, or the network, was not held back; K, M and C with `membership_unverified` when the sandbox's members cannot be told from an outsider.
 M and C are the watchdogs of the table, best-effort, with no resource limit of the kernel (`RLIMIT_NPROC` counts every process of the user and is not used).
 
 The `xcrun` cache is the one file of that set that the runtime makes.
@@ -1325,7 +1325,7 @@ What each kind says, beyond its row:
   - a grant or a budget beyond the ceiling; a task whose profile forbids its remote backend; a level above `effort_max`; tool definitions that would exceed LIM-I1;
   - a place on this machine that mimlys refuses because it cannot be kept private (a data directory another account owns, a link where mimlys's own directory must be, a registry directory or a socket that fails the daemon's own check): `reason: "untrusted_place"` and `path`, recognized by its type, never by its text;
   - a process at the daemon's address that is not of the user's own account, a daemon of another account or a server that took the pipe's name: `reason: "untrusted_peer"`;
-  - a daemon's refusal of a request from its own tree or from a peer whose process id the system did not give: `reason` is the reason `daemon.refused` records (REQ-SEC-016).
+  - a daemon's refusal of a request from its own tree or from a peer whose process id the system did not give: `reason: "own_tree"` or `reason: "no_peer_pid"`, the reason `daemon.refused` records (REQ-SEC-016).
 - **`conflict`** names what it is with:
   - `paths`: the files of a promotion or a rollback that were edited;
   - `holder_pid`: the process that holds the store;

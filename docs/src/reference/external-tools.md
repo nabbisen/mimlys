@@ -18,7 +18,7 @@ one, rypsok runs on its defaults, which are fine to try but are not yours to
 rely on. The examples use the Linux place, `~/.config/mimlys/rypsok.toml`;
 on macOS and Windows write the path of your own file. The file:
 
-```toml
+```toml,other
 config_version = 1
 
 [fetch]
@@ -45,7 +45,7 @@ raise `fetch.deadline_ms`, raise `max_call_ms` below by the same amount.
 Then declare the server and its two tools to mimlys. `args` takes the
 absolute path of the file: mimlys does not expand `~` there.
 
-```toml
+```toml,fragment
 [servers.rypsok]
 command = "rypsok"
 args = ["serve", "--config", "/home/you/.config/mimlys/rypsok.toml"]

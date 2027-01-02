@@ -186,6 +186,8 @@ fn req_pers_007_a_task_found_recovering_has_the_plan_of_a_running_one() {
     let plan = plan_recovery(&recovering, Some(&marked), &on, Some(snap)).unwrap();
     assert_eq!(plan.disposition, RecoveryDisposition::UnknownOutcome);
     for state in [
+        // A task that was never started keeps its state at a start (REQ-PERS-007).
+        TaskState::Created,
         TaskState::Paused,
         TaskState::Halted {
             halt_reason: HaltReason::Recovered,

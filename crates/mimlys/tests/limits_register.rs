@@ -24,10 +24,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// A constant the rule does not apply to, and why.
-const EXCEPTIONS: [(&str, &str); 2] = [
+const EXCEPTIONS: [(&str, &str); 3] = [
     (
         "LIM_C2_EXCERPT_CHARS_RANGE",
         "the bound of `read_file`'s `max_chars` argument, which the default cell names (`max_chars` at most LIM-I19); the row is fixed, with no key",
+    ),
+    (
+        "LIM_O19_CANCEL_WAIT_SLACK_MS",
+        "the part of the row's sum (`LIM-O2 + 3000 ms`) that the row adds to LIM-O2; `cancel_wait_ms` adds the two, and the test of the sum is in the limits tests of the core",
     ),
     (
         "LIM_O16_SERVER_SHUTDOWN_WARN_BELOW_MS",
@@ -132,14 +136,14 @@ fn constants() -> Vec<Constant> {
                 }
             }
             let Some(end) = end else { continue };
-            let expr = value[..end].split_whitespace().collect::<Vec<_>>().join(" ");
+            let expr = value[..end]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             // `LIM_<letter><digits>_...`
             let tail = &name["LIM_".len()..];
             let letter = tail.chars().next().unwrap_or('?');
-            let digits: String = tail[1..]
-                .chars()
-                .take_while(char::is_ascii_digit)
-                .collect();
+            let digits: String = tail[1..].chars().take_while(char::is_ascii_digit).collect();
             if !letter.is_ascii_uppercase() || digits.is_empty() {
                 continue;
             }
@@ -347,7 +351,10 @@ fn quantities(text: &str) -> Vec<Quantity> {
     let mut i = 0;
     while i < chars.len() {
         if chars[i].is_ascii_digit()
-            && (i == 0 || !(chars[i - 1].is_ascii_alphanumeric() || chars[i - 1] == '-' || chars[i - 1] == '_'))
+            && (i == 0
+                || !(chars[i - 1].is_ascii_alphanumeric()
+                    || chars[i - 1] == '-'
+                    || chars[i - 1] == '_'))
         {
             let mut digits = String::new();
             while i < chars.len() && chars[i].is_ascii_digit() {
@@ -387,11 +394,15 @@ fn quantities(text: &str) -> Vec<Quantity> {
 /// The first `a – b` of a range cell, as two bases. A first number with no unit takes the second's.
 fn range_of(cell: &str) -> Option<(i128, i128)> {
     let (left, right) = cell.split_once('–')?;
-    let left = quantities(left.rsplit(|c: char| c == ',' || c == ';').next().unwrap_or(left));
+    let left = quantities(left.rsplit([',', ';']).next().unwrap_or(left));
     let right = quantities(right.split([',', ';']).next().unwrap_or(right));
     let a = left.last()?.clone();
     let b = right.first()?.clone();
-    let a = if a.unit.is_none() { Quantity { unit: b.unit, ..a } } else { a };
+    let a = if a.unit.is_none() {
+        Quantity { unit: b.unit, ..a }
+    } else {
+        a
+    };
     Some((a.base(), b.base()))
 }
 
@@ -405,11 +416,30 @@ fn req_test_014_the_limits_register_and_the_code_agree() {
     // id -> [default, range]
     let mut rows: BTreeMap<String, (String, String)> = BTreeMap::new();
     for line in text.lines().filter(|l| l.starts_with("| LIM-")) {
-        let cells: Vec<&str> = line.trim().trim_matches('|').split('|').map(str::trim).collect();
-        assert!(cells.len() >= 5, "a row of the register is malformed: {line}");
-        rows.insert(cells[0].to_owned(), (cells[2].to_owned(), cells[3].to_owned()));
+        let cells: Vec<&str> = line
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        // The table of units has three columns (ID, Quantity, Unit): it is not a limit.
+        if cells.len() == 3 && cells[0].starts_with("LIM-U") {
+            continue;
+        }
+        assert!(
+            cells.len() >= 5,
+            "a row of the register is malformed: {line}"
+        );
+        rows.insert(
+            cells[0].to_owned(),
+            (cells[2].to_owned(), cells[3].to_owned()),
+        );
     }
-    assert!(rows.len() > 90, "the register was not read: {} rows", rows.len());
+    assert!(
+        rows.len() > 90,
+        "the register was not read: {} rows",
+        rows.len()
+    );
     let all_constants = constants();
     assert!(all_constants.len() > 90, "the constants were not read");
     let exprs: BTreeMap<String, String> = all_constants
@@ -430,7 +460,11 @@ fn req_test_014_the_limits_register_and_the_code_agree() {
         };
         let plain_of_row: Vec<&Constant> = all_constants
             .iter()
-            .filter(|o| o.id == c.id && !o.name.contains("_RANGE") && !EXCEPTIONS.iter().any(|(n, _)| *n == o.name))
+            .filter(|o| {
+                o.id == c.id
+                    && !o.name.contains("_RANGE")
+                    && !EXCEPTIONS.iter().any(|(n, _)| *n == o.name)
+            })
             .collect();
         if c.name.contains("_RANGE") {
             let Some((lo, hi)) = pair(&c.expr, &exprs) else {
