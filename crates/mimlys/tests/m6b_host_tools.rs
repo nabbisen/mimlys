@@ -1290,12 +1290,22 @@ fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
     // The directory's own profile is made by the first command that starts a runtime in it, and
     // a demo's command does (it is not a demo's profile): made here, so that it is in `own`.
     let env_profile = mimlys_exec::confine::windows::profile_name(env.data.path());
+    let data_profile = mimlys_exec::confine::windows::profile_name(&env.data.path().join("data"));
     ensure_profile(&env_profile).expect("the profile of the data directory");
     let own = mimlys_profiles();
     // Two demos, each in a fresh directory of its own: each ends with nothing of its profile.
+    let mut said = Vec::new();
+    let mut after_each = Vec::new();
     for _ in 0..2 {
         let (code, stdout, stderr) = env.run(&["demo", "--yes"]);
         assert_eq!(code, 0, "{stdout}\n{stderr}");
+        said.push(stdout);
+        after_each.push(
+            mimlys_profiles()
+                .into_iter()
+                .filter(|name| !own.contains(name))
+                .collect::<Vec<_>>(),
+        );
     }
     // The system may list the folder of a deleted profile for a moment longer.
     for _ in 0..25 {
@@ -1324,9 +1334,12 @@ fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
                 (format!("{}: {name}", path.display()), now.contains(&name))
             })
             .collect();
+        let deleted = delete_profile(&left[0]);
         panic!(
             "a demo's profile goes with its directory: {left:?} stay (the data directory's own is \
-             {env_profile}); a kept demo made {made:?}; its directories: {named:?}"
+             {env_profile}, the real one {data_profile}); new after each demo: {after_each:?}; a \
+             kept demo made {made:?}; its directories: {named:?}; deleting the first that stayed: \
+             {deleted:?}; what the demos said: {said:?}"
         );
     }
     // A second data directory tried once: its profile is another's, and stays until `revoke --all`.

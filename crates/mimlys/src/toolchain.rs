@@ -930,7 +930,7 @@ pub fn other_profiles(_own: &str) -> Vec<String> {
 /// directory that is removed for good, as a demo's, takes its profile with it. Called before the
 /// directory goes, since the profile's name comes from the directory's identity.
 #[cfg(windows)]
-pub fn delete_profile_of(dir: &Path) {
+pub fn delete_profile_of(dir: &Path) -> Result<(), String> {
     let name = mimlys_exec::confine::windows::profile_name(dir);
     // A program that ran in the container has only just ended: the system may still hold the
     // profile for a moment, so it is asked again a few times before it is given up (and said).
@@ -938,18 +938,22 @@ pub fn delete_profile_of(dir: &Path) {
     for _ in 0..10 {
         last = mimlys_exec::confine::windows::delete_profile(&name);
         if last.is_ok() {
-            return;
+            tracing::debug!(profile = %name, "the container profile of a removed directory is deleted");
+            return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    if let Err(reason) = last {
+    last.inspect_err(|reason| {
         tracing::warn!(profile = %name, %reason, "the container profile of a removed directory stays");
-    }
+    })
+    .map_err(|reason| format!("{name}: {reason}"))
 }
 
 /// No profile on this platform.
 #[cfg(not(windows))]
-pub fn delete_profile_of(_dir: &Path) {}
+pub fn delete_profile_of(_dir: &Path) -> Result<(), String> {
+    Ok(())
+}
 
 /// Nothing to remove on this platform (the command says so before it gets here).
 #[cfg(not(windows))]

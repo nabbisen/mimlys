@@ -73,7 +73,13 @@ rule.
   N ends with `seccomp_no_unix_socket`. `cargo test --offline` and the
   dependency step need no Unix socket (measured); a tool that does need one
   has to wait for a kernel with ABI 9. A kernel older than Linux 7.1 is on
-  this rung.
+  this rung. **Below ABI 6 (a kernel older than Linux 6.12) Landlock cannot
+  scope abstract sockets, so it reports a partly enforced ruleset; F still
+  reads `landlock+seccomp_no_unix_socket` and the tier is not lowered for it**:
+  the rest of the ruleset is asked for whole and the kernel either holds it
+  whole or does not make it, so the scope is the only part that can be missing,
+  and the seccomp rule that refuses `socket(AF_UNIX, …)` leaves nothing for the
+  scope to fence. Any other partly enforced ruleset stays `best_effort`.
 - If neither holds (no Landlock ABI 9 and no seccomp), F and N read
   `unavailable: no_unix_socket_guard` and host tools are not offered. This hole
   can never be accepted with `accept_best_effort`.

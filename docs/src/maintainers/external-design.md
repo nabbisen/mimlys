@@ -783,7 +783,7 @@ An MCP server child is `exec`'d and so dumpable again; what protects its environ
   below ABI 9, seccomp denies `socket(AF_UNIX)` (`socketpair` stays allowed), so a tool there creates no Unix socket at all, even in its own workspace (measured: `cargo test --offline` and the dependency step need none).
   The primitive names which: F `landlock_resolve_unix` or `landlock+seccomp_no_unix_socket`; N `seccomp[+landlock_net]+` the same.
   With neither, F and N are `unavailable` (`no_unix_socket_guard`), never `best_effort`, so `accept_best_effort` cannot accept the hole.
-  Abstract sockets stay scoped. macOS already admits Unix sockets only under the write set; Windows containers reach no Unix socket the container is not granted.
+  Abstract sockets stay scoped where the ABI has the scope (6 and later); below it (a kernel older than Linux 6.12) the scope is the one part of the worker's ruleset asked for as best effort, every filesystem and network right is a hard requirement, and the same seccomp rule leaves no Unix socket to scope, so F stays `enforced` (`landlock+seccomp_no_unix_socket`) when the scope is all that the kernel dropped; a ruleset partly enforced for any other reason, or without the guard, is `best_effort (landlock_partial)`. macOS already admits Unix sockets only under the write set; Windows containers reach no Unix socket the container is not granted.
   F and N report `enforced` only when this holds.
 - **A host tool writes only its own task's workspace and temporary directory.**
   On Linux the host tool's own Landlock layer, applied between fork and exec, holds of the data directory only its task's workspace (tree and temporary directory).

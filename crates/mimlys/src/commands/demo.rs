@@ -77,6 +77,8 @@ struct Dir {
     lock_path: PathBuf,
     lock: Option<File>,
     removed: bool,
+    /// The container profile of the demo's runtime could not be deleted: what the system said.
+    profile_stays: Option<String>,
 }
 
 impl Dir {
@@ -116,6 +118,7 @@ impl Dir {
                 lock_path,
                 lock: Some(lock),
                 removed: false,
+                profile_stays: None,
             };
             match mimlys_exec::confine::create_private_subdir(&dir.path) {
                 Ok(()) => return Ok(dir),
@@ -143,7 +146,7 @@ impl Dir {
         // The container profile the demo made goes with its directory (Windows; REQ-CONF-008):
         // the runtime of a demo runs in the directory's `data`, which names the profile, so the
         // profile goes before the directory does.
-        crate::toolchain::delete_profile_of(&self.path.join(DATA));
+        self.profile_stays = crate::toolchain::delete_profile_of(&self.path.join(DATA)).err();
         let stayed = crate::workspace::remove_made_dir(&self.path, &self.data_dir);
         // The lock goes last: a scan that finds the lock free finds the directory gone.
         drop(self.lock.take());
@@ -200,7 +203,9 @@ fn sweep(data_dir: &Path, out: &Output) {
         if matches!(&held, Some((false, _))) {
             continue;
         }
-        crate::toolchain::delete_profile_of(&path.join(DATA));
+        if let Err(reason) = crate::toolchain::delete_profile_of(&path.join(DATA)) {
+            out.line(words::demo_profile_stays(&reason));
+        }
         let stayed = crate::workspace::remove_made_dir(&path, data_dir);
         drop(held);
         if stayed.is_empty() {
@@ -482,6 +487,9 @@ pub async fn run(
         dir.keep();
     } else {
         let stayed = dir.discard();
+        if let (true, Some(reason)) = (result.is_ok(), &dir.profile_stays) {
+            shown.line(words::demo_profile_stays(reason));
+        }
         if result.is_ok() {
             if stayed.is_empty() {
                 shown.line(words::demo_removed(&dir.path));

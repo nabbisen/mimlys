@@ -316,7 +316,9 @@ pub fn revoke_all(
     for (name, reason) in &outcome.other_profiles_failed {
         out.line(messages::toolchain_revoke_all_failed(
             &format!("container {name}"),
-            reason,
+            &format!(
+                "{reason}; a program of the directory that made it may be using it: end it, and run this again"
+            ),
         ));
     }
     out.line(messages::toolchain_revoke_all_profile(

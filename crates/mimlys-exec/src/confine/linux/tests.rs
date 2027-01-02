@@ -238,6 +238,7 @@ fn req_conf_005_clauses_are_enforced_only_when_a_unix_socket_guard_holds() {
         Ok(Landlock {
             status: RulesetStatus::FullyEnforced,
             net: true,
+            scope_dropped: false,
         })
     };
     // ABI 9 and later: the guard is Landlock's, whatever the filter did.
@@ -303,6 +304,67 @@ struct Sockets {
     pair: Result<(), std::io::ErrorKind>,
     /// `socket(AF_INET, ..)`: a TCP listener on the loopback.
     inet: Result<(), std::io::ErrorKind>,
+}
+
+/// REQ-CONF-005 (handoff 022c, item 4): a ruleset the kernel only partly enforced is `enforced` for
+/// F when the part it dropped is the abstract socket scope (an ABI below 6) and the filter that
+/// refuses `socket(AF_UNIX, ..)` is installed, and in no other case: every other part of the
+/// ruleset is a hard requirement, so the scope is the only part that can be missing.
+#[test]
+fn req_conf_005_a_partial_ruleset_is_whole_for_f_only_when_the_scope_is_what_it_lacks() {
+    let partial = |scope_dropped| {
+        Ok(Landlock {
+            status: RulesetStatus::PartiallyEnforced,
+            net: false,
+            scope_dropped,
+        })
+    };
+    let seccomp = Some("seccomp_no_unix_socket");
+    let landlock_guard = Some("landlock_resolve_unix");
+    // Each status, with the scope dropped or not, with each guard and none.
+    for (landlock, guard, expected) in [
+        (
+            partial(true),
+            seccomp,
+            ClauseState::enforced("landlock+seccomp_no_unix_socket"),
+        ),
+        (
+            partial(true),
+            None,
+            ClauseState::best_effort("landlock_partial"),
+        ),
+        (
+            partial(true),
+            landlock_guard,
+            ClauseState::best_effort("landlock_partial"),
+        ),
+        (
+            partial(false),
+            seccomp,
+            ClauseState::best_effort("landlock_partial"),
+        ),
+        (
+            partial(false),
+            None,
+            ClauseState::best_effort("landlock_partial"),
+        ),
+        (
+            Ok(Landlock {
+                status: RulesetStatus::NotEnforced,
+                net: false,
+                scope_dropped: true,
+            }),
+            seccomp,
+            ClauseState::unavailable("landlock_not_enforced"),
+        ),
+        (
+            Err("landlock_unsupported".to_owned()),
+            seccomp,
+            ClauseState::unavailable("landlock_unsupported"),
+        ),
+    ] {
+        assert_eq!(filesystem_state(&landlock, guard), expected);
+    }
 }
 
 /// Installs the filter of the given shape on one thread (a filter binds the

@@ -839,7 +839,7 @@ pub fn toolchain_revoke_all_plan(
     )];
     for name in other_profiles {
         lines.push(format!(
-            "container       {name} (made by another data directory; its profile will be deleted)"
+            "container       {name} (made by another data directory: a demo's, one tried once, or one still in use; its profile will be deleted, and a directory still in use makes it again at its next start)"
         ));
     }
     if rows.is_empty() && tasks.unwrap_or(0) == 0 {
