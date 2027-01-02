@@ -1287,6 +1287,10 @@ fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
     let env = Env::new(&[], "");
     let (code, stdout, stderr) = env.run(&["status"]);
     assert_eq!(code, 0, "{stdout}\n{stderr}");
+    // The directory's own profile is made by the first command that starts a runtime in it, and
+    // a demo's command does (it is not a demo's profile): made here, so that it is in `own`.
+    let env_profile = mimlys_exec::confine::windows::profile_name(env.data.path());
+    ensure_profile(&env_profile).expect("the profile of the data directory");
     let own = mimlys_profiles();
     // Two demos, each in a fresh directory of its own: each ends with nothing of its profile.
     for _ in 0..2 {
@@ -1306,7 +1310,8 @@ fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
         .collect();
     assert!(
         left.is_empty(),
-        "a demo's profile goes with its directory: {left:?} stay"
+        "a demo's profile goes with its directory: {left:?} stay (the data directory's own is \
+         {env_profile}; the demos' are named by `<data>/demo/<id>/data`)"
     );
     // A second data directory tried once: its profile is another's, and stays until `revoke --all`.
     let other = Env::new(&[], "");
