@@ -486,6 +486,57 @@ fn req_conf_006_a_host_tools_stdin_is_closed() {
     assert_eq!(stdout_of(&obs[0]).trim(), "stdin ended after 0 bytes");
 }
 
+/// REQ-SEC-011 (external design §12, §20.1, §21; RFC 020 decision 2; handoff 021f, item 9): a
+/// panic in the worker's handling of **one** request ends that execution as `host_fault`, and the
+/// runtime goes on serving: the same worker runs the next request, and the task completes. The
+/// panic is made by the debug seam `MIMLYS_DEBUG_PANIC_AT=worker_execution`, which the runtime
+/// forwards to the worker in a debug build (a release build reads no such variable). It fires once:
+/// the first request panics, the second does not.
+#[test]
+fn req_sec_011_a_panic_in_one_request_of_the_worker_is_host_fault_and_the_runtime_serves() {
+    if !cfg!(debug_assertions) {
+        common::skip(
+            "req_sec_011_a_panic_in_one_request_of_the_worker_is_host_fault_and_the_runtime_serves",
+            "the panic seam is in debug builds only",
+        );
+        return;
+    }
+    let env = Env::new(&[probe(&["ok"]), probe(&["ok"]), complete()], "")
+        .env("MIMLYS_DEBUG_PANIC_AT", "worker_execution");
+    let (tier, table) = clauses(&env);
+    if tier != "full" {
+        common::skip(
+            "req_sec_011_a_panic_in_one_request_of_the_worker_is_host_fault_and_the_runtime_serves",
+            &format!("this machine is tier {tier} ({table:?})"),
+        );
+        return;
+    }
+    let scope = env.scope();
+    let (code, value) = env.json(&[
+        "run",
+        "a panic in the worker",
+        "--scope",
+        scope.to_str().unwrap(),
+        "--grant",
+        "host_tool:probe",
+    ]);
+    assert_eq!(code, 0, "the task still completes: {value}");
+    let id = value["task"]["task_id"].as_str().unwrap().to_owned();
+    let obs = env.observations(&id);
+    assert_eq!(obs.len(), 2, "both requests were answered: {obs:?}");
+    assert_eq!(
+        obs[0]["payload"]["termination"], "host_fault",
+        "the request that panicked: {}",
+        obs[0]
+    );
+    assert_eq!(
+        obs[1]["payload"]["termination"], "exited",
+        "the next request runs on the same worker: {}",
+        obs[1]
+    );
+    assert_eq!(exit_code_of(&obs[1]), 0);
+}
+
 /// REQ-TOOL-006, REQ-CONF-009 (handoff 011n item 10; the CI flake "no
 /// termination recorded"): a tool whose deadline passes and whose tree takes
 /// longer than LIM-O2 to end (`MIMLYS_PROBE_TREE_KILL_DELAY_MS`: 2.5 s, which

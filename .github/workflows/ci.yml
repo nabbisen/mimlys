@@ -377,9 +377,10 @@ jobs:
       - run: scripts/check-unsafe.sh
       - run: scripts/check-rfcs.sh
       - run: scripts/check-doc-refs.sh
-      # The list of requirements is a report only (repository-guards.md, check-req-tests.sh); the
-      # script fails the job when no test names an invariant, and on a malformed map.
-      - run: scripts/check-req-tests.sh
+      # Lists the requirements and invariants no test names, and fails the job on any
+      # (repository-guards.md, check-req-tests.sh): it names none today, and `--strict`
+      # holds the line.
+      - run: scripts/check-req-tests.sh --strict
       # External design 22.6 (handoff 019f): every public item at the root of a
       # crate is hidden, and each crate says it is part of the program; the
       # test shows each refusal and removes each check in turn.

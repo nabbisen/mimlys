@@ -2,8 +2,10 @@
 # REQ-TEST-001, REQ-SEC-004: lists every requirement marked `T` that no test
 # names, and every invariant INV-01 … INV-14 that no test names. A test names
 # a requirement by its identifier in its function name (`req_task_002_…`) or
-# in its doc comment (`REQ-TASK-002`); the search covers the test files only
-# (`tests.rs` beside a module, and everything under a crate's `tests/`).
+# in its doc comment (`REQ-TASK-002`); the search covers the tests only: `tests.rs`
+# beside a module, everything under a crate's `tests/`, and a test module written
+# inline at the end of a source file (`#[cfg(test)]`, then `mod tests {` at the
+# start of the line; from there to the end of the file).
 #
 # The invariants line FAILS (docs/src/maintainers/repository-guards.md, check-req-tests.sh): an
 # invariant that no test names exits 1 (REQ-SEC-004; the `rules` job). The
@@ -62,8 +64,18 @@ sort -u "$tmp/mapped" -o "$tmp/mapped"
 
 # The test corpus, lowercased with hyphens as underscores, so that
 # `REQ-TASK-002` and `req_task_002_…` are one spelling.
-find crates -type f -name '*.rs' \( -name tests.rs -o -path '*/tests/*' \) -print0 \
-  | sort -z | xargs -0 cat | tr 'A-Z' 'a-z' | tr '-' '_' > "$tmp/corpus"
+{
+  find crates -type f -name '*.rs' \( -name tests.rs -o -path '*/tests/*' \) -print0 \
+    | sort -z | xargs -0 cat
+  # The inline test modules of the source files, and nothing else of them.
+  find crates -type f -name '*.rs' ! -name tests.rs ! -path '*/tests/*' -print0 \
+    | sort -z | xargs -0 awk '
+        FNR == 1 { inside = 0; pending = 0 }
+        inside { print; next }
+        /^#\[cfg\(test\)\]/ { pending = 1; next }
+        pending && /^(pub )?mod [a-z_0-9]+ *\{/ { inside = 1; pending = 0; print; next }
+        { pending = 0 }'
+} | tr 'A-Z' 'a-z' | tr '-' '_' > "$tmp/corpus"
 
 named() { # is the identifier named in the corpus?
   local spelled
