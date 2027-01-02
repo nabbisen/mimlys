@@ -1712,7 +1712,8 @@ waits for its plan is `state: waiting_user`, `wait_kind: plan`, `pending:
   rollback of its workspace failed, so the workspace was not rolled back.
 - While an approval waits, `pending_approval.arguments: [{name, value,
   resolved?}]`: every argument as the card shows it but in full; `resolved` for a
-  path parameter.
+  path parameter. A `value` that had characters removed ends with the note that
+  counts them (`"a.txt" (2 invisible characters removed)`), as does `model_reason`.
 - `footprint: {workspace_bytes, snapshots, object_bytes_exclusive,
   object_bytes_shared, blob_bytes, promotions}`.
 

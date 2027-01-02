@@ -590,6 +590,7 @@ fn req_apr_002_the_longest_admitted_tool_still_renders_an_approval_card() {
         &["network example.org".to_owned()],
         None,
         Some("workspace"),
+        false,
         action.reason(),
     )
     .expect("the longest admitted tool has a card");

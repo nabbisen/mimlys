@@ -383,7 +383,9 @@ The whole request is bounded by LIM-I6, and no argument shall be hidden by the b
 (THR-20)
 
 ### REQ-APR-003 Rendering safety · T
-Every external string in a rendered request shall be quoted and escaped; control, invisible and bidirectional characters removed with a notice; paths shown absolute and canonical.
+Every external string in a rendered request shall be quoted and escaped; control, invisible and bidirectional characters removed; paths shown absolute and canonical.
+A value from which characters were removed shall be followed, in its own line, by a note that counts them and never shows them: the model's reason, each argument, the path in the sentence of what will happen, and the names of a tool and its server.
+The card shall gain no line and no label for it.
 (THR-21)
 
 ### REQ-APR-004 Binding · T
@@ -924,7 +926,7 @@ Tests shall cover traversal, symbolic links, case folding, Windows path forms an
 
 ### REQ-SEC-006 Network denial · T
 The sandbox and the worker shall have no network;
-external network exists only through tools whose `network` grant covers the destination, and through the declared dependency step of REQ-CONF-007, which runs in its own worker under a `host_tool` grant, has no bounded destination, and is named as such by the declaration, the status and the approval (THR-35).
+external network exists only through tools whose `network` grant covers the destination, and through the declared dependency step of REQ-CONF-007, which runs in its own worker under a `host_tool` grant, has no bounded destination, and is named as such by the declaration, the status and the approval, whose sentence says that the step reaches the network with no bounded destination (THR-35).
 (THR-11)
 
 ### REQ-SEC-007 Approval channel · I

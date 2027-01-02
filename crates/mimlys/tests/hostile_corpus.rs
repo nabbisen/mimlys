@@ -596,6 +596,7 @@ fn approval_display(c: ApprovalDisplay) -> Result<(), String> {
         &["tool:delete_path".into()],
         None,
         None,
+        false,
         action.reason(),
     )
     .map_err(|e| e.to_string())?;
@@ -660,6 +661,7 @@ fn approval_bounded(c: ApprovalBounded) -> Result<(), String> {
         &[],
         None,
         None,
+        false,
         action.reason(),
     )
     .map_err(|e| e.to_string())?;

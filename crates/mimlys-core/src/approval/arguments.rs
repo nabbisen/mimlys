@@ -21,7 +21,7 @@
 //! name, below 290 characters, makes that case unreachable, and this check
 //! stays as the guard.
 
-use super::{ArgumentView, ArgumentsDoNotFit};
+use super::{ArgumentView, ArgumentsDoNotFit, split_removed_note};
 
 /// Between two arguments on the line.
 const SEPARATOR: &str = " · ";
@@ -170,8 +170,11 @@ pub(super) fn fit(views: &[ArgumentView], available: usize) -> Result<String, Ar
     let mut pieces: Vec<Piece<'_>> = Vec::new();
     let mut overhead = SEPARATOR.chars().count() * (views.len() - 1);
     for v in views {
-        overhead += shown_name(&v.name).chars().count() + EQUALS.chars().count();
-        pieces.push(Piece { text: &v.value });
+        // The note after a value that lost characters is never cut.
+        let (value, note) = split_removed_note(&v.value);
+        overhead +=
+            shown_name(&v.name).chars().count() + EQUALS.chars().count() + note.chars().count();
+        pieces.push(Piece { text: value });
         if let Some(resolved) = &v.resolved {
             overhead += RESOLVED_OPEN.chars().count() + RESOLVED_CLOSE.chars().count();
             pieces.push(Piece { text: resolved });
@@ -201,7 +204,8 @@ pub(super) fn fit(views: &[ArgumentView], available: usize) -> Result<String, Ar
     let mut parts = Vec::new();
     for v in views {
         let value = shown.next().expect("a share per value");
-        let mut part = format!("{}{EQUALS}{value}", shown_name(&v.name));
+        let note = split_removed_note(&v.value).1;
+        let mut part = format!("{}{EQUALS}{value}{note}", shown_name(&v.name));
         if v.resolved.is_some() {
             let resolved = shown.next().expect("a share per resolved path");
             part = format!("{part}{RESOLVED_OPEN}{resolved}{RESOLVED_CLOSE}");

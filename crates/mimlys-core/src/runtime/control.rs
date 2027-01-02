@@ -1967,6 +1967,8 @@ impl Runtime {
             crate::limits::LIM_A1_EXPIRY_MS.and_then(|ms| now.plus_millis(ms).ok()),
         );
         again.arguments = approval.arguments.clone();
+        // As recorded: the reason was bounded, and its note added, when the request was made.
+        again.model_reason = approval.model_reason.clone();
         let requested = self.event(
             actor,
             Some(task.task_id),
