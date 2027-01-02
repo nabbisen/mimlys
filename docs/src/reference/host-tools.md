@@ -120,7 +120,7 @@ frame came back, which is where a slow tool shows its timing.
 
 ## Declare the tool
 
-```toml
+```toml,fragment
 [host_tools.cargo_test]
 command = "~/.cargo/bin/cargo"
 args = ["test", "--offline"]
@@ -140,8 +140,9 @@ built one. A `command` that is a name is looked up in the same directories.
 The command and its fixed arguments are yours. The model may add a literal
 from `allowed_args` or a test name matching `arg_pattern`, and nothing
 else: no shell, no other flag, no path. The tool runs in the task's private
-workspace with only `read_paths` and the system directories visible, with
-no network, with the environment you declared and nothing inherited.
+workspace with only the read set visible (every declared tool's `read_paths`, not
+only its own, and the system directories; see [What `toolchain list`
+shows](#what-toolchain-list-shows)), with no network, with the environment you declared and nothing inherited.
 
 It writes `target/` inside the workspace. `target/` is among the paths that
 `[policy.exclusions]` leaves out by default, so it is not copied into the
@@ -149,7 +150,7 @@ workspace from your project and `promote` does not copy it back. A host tool
 writes nowhere else than its own task's workspace (see "Where a host tool
 writes").
 
-### No argument names a path outside the workspace
+### Arguments that look like paths are refused
 
 The rule holds on every platform, whatever `arg_pattern` admits. Each argument
 the model adds is taken apart: the whole argument, each part between `=` signs
@@ -158,12 +159,14 @@ option's letter (`-I../x` has `../x`). A part that holds a `..` component
 (between `/` or `\`), or begins with `/`, `\` (so `\\server\share` too), `~` or
 a drive (`C:`), is refused as `argument_not_allowed`, and the task goes on.
 `foo..bar`, `1..5` and the `::` of a Rust path are not paths. The command's
-fixed `args` are yours and are not looked at.
+fixed `args` are yours and are not looked at. The check reads the text, not the
+file system: an argument such as `@/etc/x`, `file:///etc/x` or `-Wl,/x` passes it,
+and what an argument can reach is decided by the confinement.
 
 A tool that needs such arguments says so, and `check` and `status` show that it
 does:
 
-```toml
+```toml,fragment
 [host_tools.build]
 command = "/usr/local/bin/build"
 arg_pattern = "[A-Za-z0-9_./-]+"
@@ -222,7 +225,7 @@ Host tools cannot reach the network, loopback included. `cargo test
 --offline` therefore needs the dependencies on disk already. Fetching them
 is a separate declared tool with `network = true`:
 
-```toml
+```toml,fragment
 [host_tools.cargo_fetch]
 command = "~/.cargo/bin/cargo"
 args = ["fetch"]
@@ -335,8 +338,9 @@ deadline ended it.
 
 ## On macOS
 
-Host tools run on macOS. The Intel archive is tested under Rosetta 2 only (see
-[Install](../install.md)). **No clause needs to be accepted**: the tier is
+Host tools run on macOS. The confinement is verified on Apple silicon. The Intel archive is
+tested under Rosetta 2 only (see [Install](../install.md)): its confinement is not tested
+on Intel hardware. **No clause needs to be accepted**: the tier is
 `full` with nothing in `accept_best_effort`, because every mandatory clause is
 enforced by the system.
 
@@ -405,7 +409,7 @@ and a confinement matches the resolved path, so mimlys refuses such a command
 when it loads the configuration, on every platform, and names the directory to
 declare:
 
-```toml
+```toml,fragment
 [host_tools.cargo_test]
 command = "~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
 args = ["test", "--offline"]
@@ -466,7 +470,8 @@ help. A host tool is refused it by the profile.
 
 ## What a host tool can read
 
-Only the paths you declare in `read_paths` and the system's directories. On
+The read set: the `read_paths` of every declared tool, not only the one that runs, and the
+system's directories (see [What `toolchain list` shows](#what-toolchain-list-shows)). On
 Linux that is `/usr`, `/lib`, `/lib64`, `/bin`, `/sbin` and a few devices, and
 **not `/etc` and not `/opt`**; on macOS the shorter list above. The home
 directory is not among them, and neither is any file of another process:
@@ -566,11 +571,12 @@ offline tool.)
 
 ## No core dump, no `ptrace`
 
-The runtime and the worker mark themselves non-dumpable at start, so a
+On Linux, the runtime and the worker mark themselves non-dumpable at start, so a
 same-user program that is not itself confined cannot read their memory,
 environment or descriptors through `/proc` or `process_vm_readv`, and the
 kernel writes no core dump of them. (A confined program, such as a host tool,
-is already refused that by Landlock when the target is outside its domain.)
+is already refused that by Landlock when the target is outside its domain.) On macOS and Windows they do
+not (the macOS residual is under "One thing the system cannot give" above).
 
 The price is the same for a debugger: you cannot attach to `mimlys` or
 `mimlys-worker` as the same user unless you run it as root. `env:`-referenced
@@ -598,7 +604,7 @@ host tool       cargo_test: /home/me/.cargo/bin/cargo (offline)
 ```
 
 The read set is the union of the declared paths, mimlys's own `interpreters`
-directory, **the worker binary and each configured interpreter module as
+directory and `<data>/tmp` (read-only), **the worker binary and each configured interpreter module as
 files** (not the folders that hold them), and the system directories; a host
 tool sees nothing else, your home directory included, and nothing that happens
 to lie beside mimlys.
@@ -829,6 +835,10 @@ container cannot open `NUL`: see [`cargo` and the `NUL` device](#cargo-and-the-n
 cannot be a host tool, and it does not wait for its deadline to find out. A
 tool's exit code is whatever it returns: 259, the value Windows answers for a
 process that is still running, included.
+
+**Output past 4 MiB is discarded, not fatal.** Each output stream keeps its first 4 MiB
+([LIM-H4](../maintainers/limits-and-defaults.md)); the rest is read and thrown away, the tool is
+not stopped for it, and the observation's notice `output_truncated` says how much was kept.
 
 ### `cargo` and the `NUL` device
 

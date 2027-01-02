@@ -1,6 +1,6 @@
 # Configuration
 
-mimlys reads one TOML file. This page shows the whole file annotated, says where it
+mimlys reads one TOML 1.0 file (what TOML 1.1 adds is refused). This page shows the whole file annotated, says where it
 is and what rules it follows, and then goes through each section of it: a table of its
 keys (type, default, meaning, range), and a short guide where a section needs one.
 
@@ -9,8 +9,10 @@ A default or a range that has an id is a value of the
 
 ## The file, annotated
 
-Every key is shown with its default, or commented out when it has none. A key you leave out
-has the default.
+Every key that has a default is shown with it. The sections for a host tool, an MCP server and an
+interpreter, and the fake backend's `script`, are examples to adapt, not defaults: copied as they are, the
+server needs `BRAVE_API_KEY` set, and the interpreter section points at a file that does not exist. A key you
+leave out has the default.
 
 ```toml
 config_version = 2
@@ -163,7 +165,12 @@ command that needs a model names it too, with the step that gives it one. A `--c
 
 `~` means your home folder (`HOME`; on Windows, the system's) in the values of a
 `[host_tools.<name>]`: `command`, `read_paths` and the values of `env`. It means the same in the
-paths of `toolchain grant` and `toolchain revoke`. Nowhere else in the file is `~` expanded.
+paths of `toolchain grant` and `toolchain revoke`. Nowhere else in the file is `~` expanded, and only as `~` or
+`~/…`: on Windows write `~/`, not `~\`.
+
+Every other path is used as written: a relative one is read from the folder you run mimlys in (an MCP server's
+arguments from the data directory, its working directory). A relative `data_dir` therefore gives a different
+store in each folder, and a daemon keeps the folder it started in. Write absolute paths.
 
 ## Rules of the file
 
@@ -183,10 +190,12 @@ paths of `toolchain grant` and `toolchain revoke`. Nowhere else in the file is `
 - **A duration** is written as `--deadline` is: a number and `s`, `m`, `h` or `d` (`30s`, `15m`,
   `2h`, `1d`); a bare number is minutes.
 - **A change applies from the next start.** `mimlys check` validates the file and prints it
-  resolved. A daemon keeps the file it read, and `status` says when it differs; see
+  with each default filled in, except the profiles, the ceiling and the exclusion lists of `[policy]`, which it
+  prints as you wrote them: the shipped ones are not shown. A daemon keeps the file it read, and `status` says when it differs; see
   [Running mimlys as a daemon](../running-as-a-daemon.md).
-- **The data directory** is private to you. It is created owner-only and brought back to that at
-  every start; see [Storage](./storage.md).
+- **The data directory** is private to you: mode 0700 on Unix, and on Windows an access list that grants your
+  account full control and nobody else, set in the call that creates it. It is brought back to that at every
+  start, and on Windows a directory that another account owns is refused; see [Storage](./storage.md).
 
 ## Runtime
 
@@ -223,7 +232,7 @@ lowercase letters, digits, `_` and `-`, at most 32 characters, starting with a l
 | `max_in_flight` | integer | 1 | Model requests of yours in flight to this URL at once across all runtimes. More only for an engine that serves requests in parallel (`llama-server` with several slots). | 1–16, [LIM-O12][limits] |
 | `max_tokens` | integer | 4096 | The most tokens the model may write in one answer. | 256 – 65 536, [LIM-M2][limits] |
 | `context_chars` | integer, characters | 32000 | The characters of context sent in a request. `mimlys metrics` shows characters per prompt token, so you can set it from the model's window. | 4 000 – 1 000 000, [LIM-C1][limits] |
-| `temperature` | float | 0.0 | The sampling temperature; 0 for the most repeatable decisions the engine allows. | 0.0 – 2.0 |
+| `temperature` | float | 0.0 | The sampling temperature; 0 for the most repeatable decisions the engine allows. | 0.0 – 2.0, [LIM-M5][limits] |
 | `api_key` | secret reference | none | `env:NAME` or `file:PATH`, never the value. At least 8 characters once read; redacted everywhere. `fake` refuses it. | |
 
 ```toml
@@ -279,7 +288,7 @@ history it sends, and which backend (which model) it runs on. It grants no tool,
 destination and no effect, and the approvals, the confinement and the checks are the same at every
 level. You choose it when you create the task, and it never changes during the task.
 
-```toml
+```toml,fragment
 [backends.default]
 kind = "openai_compatible"
 url = "http://127.0.0.1:8080/v1"
@@ -421,6 +430,9 @@ that is not on this machine.
 
 The `fake` backend has no URL and sends nothing anywhere: there is nothing to compare its declaration with.
 
+A `remote` backend is said wherever the backend is named: in `status`, in the task's recorded versions and in the
+`runtime.started` event.
+
 **The rule holds at every start, not only at the creation.** It is checked again whenever a task starts:
 `task resume`, an approval, a rejection or an answer that sets it running again, and a task a daemon's start
 recovered under [`recovery.auto_resume`](#recovery). The file is read when mimlys starts, so a task made while the
@@ -437,7 +449,8 @@ beside `halt_reason`, and so does the halt's `task.state_changed` event:
 
 A halt `policy` has two other causes: a completion check that the policy did not allow to run (`rule`
 `completion_check_refused`), and a profile that is not in the file ([below](#a-task-keeps-the-profile-it-was-made-under)).
-A halt for any other reason has no `halt_detail`.
+A halt `backend_unavailable` has one too (`backend_not_configured` or `backend_unusable`, above); a halt for any
+other reason has none.
 
 ## A task keeps the profile it was made under
 
@@ -512,8 +525,11 @@ See [Host tools](./host-tools.md), under "What you may accept", for what each cl
 
 ### The ceiling
 
-`[policy.ceiling]` is what any task may be granted at most. A grant outside it is refused, and a profile
-cannot list a tool outside it.
+`[policy.ceiling]` is what any task may be granted at most: the administrator's one bound on the grant kinds,
+roots, domains, tools and budgets. A profile is the set a task starts with, within it. A grant beyond the ceiling
+is refused with `denied`, whoever requests it, and a profile cannot list a tool outside it. Of the budgets, the
+ceiling bounds the step budget (`max_steps`), the CPU share of a host tool's tree (`cpu_share`) and the highest
+effort level (`effort_max`).
 
 | Key | Type | Default | What it means | Range |
 |---|---|---|---|---|
@@ -521,7 +537,7 @@ cannot list a tool outside it.
 | `host_tools` | list of strings | `[]` | The host tools a `host_tool` grant may name. A `[host_tools.<name>]` declaration admits its name by itself. | |
 | `network_domains` | list of strings | `[]` | The domains a `network` grant may name: exact, or with a `*.` prefix. | |
 | `host_read_roots`, `host_write_roots` | list of strings | `[]` | Reserved: they must stay empty (see below). | empty |
-| `max_steps` | integer | 200 | The highest step budget any profile or level may set. | 1–1000, [LIM-T1][limits] |
+| `max_steps` | integer | 200 | The highest step budget any profile or level may set. | 1–1000, [LIM-T7][limits] |
 | `cpu_share` | integer, percent | 50 | The share of the machine's cores a host tool's tree may take (a tree always has at least one core). The CPU part of clause C; it never changes the tier. | 1–100, [LIM-H7][limits] |
 | `effort_max` | `"quick"`, `"standard"` or `"deep"` | absent: `deep` | The highest effort level any profile may allow. | |
 
@@ -564,18 +580,19 @@ in [Running mimlys as a daemon](../running-as-a-daemon.md).
 ## Profiles
 
 A profile is a named set of defaults within the ceiling. The three shipped profiles are `read_only` (the three
-reading tools), `workspace` (the eight built-in tools) and `project` (the same, with promotion). None of them
-permits external communication (`external = false`) and none grants a host tool.
+reading tools), `workspace` (the eight built-in tools) and `project` (the same eight tools: the two are alike). Promotion is your command under every profile, so
+no profile decides it. None of them permits external communication (`external = false`) and none grants a host tool.
 
 A profile section with the name of a shipped profile changes only the keys it names. A new profile must list its
 `tools`; every tool and every `approval_tools` entry must be in `policy.ceiling.tools` (`run_host_tool` in
-`approval_tools` is the one exception), and every `host_tools` entry must be a declared host tool. A profile
+`approval_tools` is the one exception), and every `host_tools` entry must be in the ceiling's `host_tools`, to which each declaration adds its name (a
+name with no declaration gives a grant that offers nothing). A profile
 section has the keys below; a new profile has the default shown for each key it leaves out.
 
 | Key | Type | Default | What it means | Range |
 |---|---|---|---|---|
 | `tools` | list of strings | the shipped profile's; required for a new one | The tools granted at creation. `run_host_tool` is never listed. | within the ceiling's `tools` |
-| `host_tools` | list of strings | `[]` | The declared host tools granted at creation (`host_tool` grants). | declared host tools |
+| `host_tools` | list of strings | `[]` | The declared host tools granted at creation (`host_tool` grants). | within the ceiling's `host_tools` |
 | `steps` | integer | 40 | The step budget. | 1 to the ceiling's `max_steps`, [LIM-T1][limits] |
 | `consecutive_rejections` | integer | 3 | Rejected decisions in a row before the task halts. | 1–20, [LIM-T2][limits] |
 | `consecutive_failures` | integer | 5 | Failed actions in a row before the task halts. | 1–50, [LIM-T6][limits] |
@@ -597,8 +614,8 @@ the name to the ceiling. One grant does the rest: a task with a `host_tool:<name
 that tool (`--grant host_tool:cargo_test`, or `host_tools = ["cargo_test"]` in a profile, for every task created
 under it).
 
-`approval_tools` may name `run_host_tool` to ask you before any host tool runs. A host tool writes only inside the
-task's workspace. `mimlys status` shows the tier and every clause with the primitive that holds it;
+`approval_tools` may name `run_host_tool` to ask you before any host tool runs. A host tool writes only inside its
+task's workspace and temporary directory. `mimlys status` shows the tier and every clause with the primitive that holds it;
 `mimlys toolchain list` shows the read set the worker runs under.
 
 | Key | Type | Default | What it means | Range |
@@ -608,7 +625,7 @@ task's workspace. `mimlys status` shows the tier and every clause with the primi
 | `allowed_args` | list of strings | `[]` | Literals the model may add. | |
 | `arg_pattern` | regular expression | none | What any other added argument must match, as a whole (a test name). | |
 | `max_args` | integer | 0 | How many arguments the model may add. It must be above 0 when `allowed_args` or `arg_pattern` is set. | |
-| `effect` | `"workspace_write"` or `"external_read"` | required | `workspace_write`: the tool writes only inside the workspace, and a snapshot makes it reversible. `external_read` exactly when `network = true`. | |
+| `effect` | `"workspace_write"` or `"external_read"` | required | `workspace_write`: the tool writes only inside its task's workspace and temporary directory, and a snapshot makes it reversible. `external_read` exactly when `network = true`. | |
 | `timeout_ms` | integer, milliseconds | 600000 | The deadline of one run. | 10 000 – 3 600 000, [LIM-H1][limits] |
 | `read_paths` | list of strings | `[]` | The toolchain: the only paths outside the system's that the tool can read (see below). | |
 | `env` | table of strings | `{}` | Fixed environment variables. | |
@@ -619,7 +636,8 @@ task's workspace. `mimlys status` shows the tier and every clause with the primi
 A `read_paths` entry that is refused at load names the narrower path to declare. Refused are a filesystem
 root, your home folder or a folder above it, a folder that directly holds a credentials file (`~/.cargo` holds
 `credentials.toml`), the data directory, a path inside it and a path that covers it. Without `allow_paths`, an
-`allowed_args` literal, or an `arg_pattern` that names `/` or `\.`, is refused at load as well.
+`allowed_args` literal that names a path outside the workspace (as `allow_paths` says), or an `arg_pattern` that
+contains `/` or `\.`, is refused at load as well.
 
 `cpu_share` ([Policy](#the-ceiling)) is the host tools' CPU share.
 
@@ -631,7 +649,8 @@ A name is lowercase letters, digits and `_`, starting with a letter. Its tools a
 `[servers.<name>.tools.<tool>]` is what admits it to the ceiling: a profile may then list it, or a task may be
 granted it. `mimlys check` prints every admitted external tool with the declaration that admits it, and warns
 about a tool named in `policy.ceiling.tools` without a declaration, because such a tool runs as `external_write`,
-not idempotent, with approval required.
+not idempotent, with approval required. A server is a program of yours and is not confined: it runs with your
+rights ([What mimlys may do](../what-mimlys-may-do.md#tool-servers-run-with-your-rights)).
 
 `[servers.<name>]`:
 
@@ -676,7 +695,7 @@ not ship (which needs both `module` and `sha256`):
 | Key | Type | Default | What it means | Range |
 |---|---|---|---|---|
 | `module` | path | `<data_dir>/interpreters/<sha256>.wasm` | Where the module is. Required for a language mimlys does not ship. | |
-| `sha256` | string | the pinned hash | The module's hash. The worker refuses a module whose hash is not this one, and `status` says so. Required for a language mimlys does not ship. | 64 hexadecimal characters |
+| `sha256` | string | the pinned hash | The module's hash. The worker refuses a module whose hash is not this one, and `status` says so. Required for a language mimlys does not ship. | 64 hexadecimal characters; checked at load for an added language; for a shipped one a wrong value is refused when the module is loaded, and `status` says so |
 | `script_name` | string | `main.js` for `javascript`, else `main.<language>` | The file the source is written to under `/tmp` in the sandbox. | |
 
 A module is admitted to the confinement as **the file it is**, never as the folder that holds it: a module kept in

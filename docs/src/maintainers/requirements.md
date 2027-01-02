@@ -77,7 +77,7 @@ model-based summarization inside the core.
 | # | Principle |
 |---|---|
 | P1 | **The runtime is the authority.** Model output is a proposal. Grants, budgets, policy and approvals change only through the user's or administrator's channel |
-| P2 | **Default deny.** No grant, no operation; no network unless a tool is granted it; nothing touches the user's tree except `promote` |
+| P2 | **Default deny.** No grant, no operation; no network unless a tool is granted it; nothing touches the user's tree except `promote` and `rollback --promotion`, each confirmed by the user |
 | P3 | **Freeze semantics, replace technology.** States, schemas, effects, validation order and recovery semantics are fixed by this specification; backends, sandbox engine, storage and transports are adapters |
 | P4 | **Fail closed.** An error in validation, policy, confinement or persistence means no execution, never execution with less protection |
 | P5 | **Bounded everything.** Every step, execution, request, output and context has a limit from the limits register |
@@ -133,7 +133,7 @@ Boundaries, cited as `B1` to `B9`:
 | B5 | Worker → operating system | Sandbox and confined processes |
 | B6 | Runtime → MCP servers | Tool calls; back: results and definitions |
 | B7 | Runtime → persistence | Transitions, events, blobs, snapshots |
-| B8 | Runtime → project scope | Materialization in; `promote` out |
+| B8 | Runtime → project scope | Materialization in; `promote` and `rollback --promotion` out |
 | B9 | Administrator → runtime | Configuration and secrets by reference |
 
 ---
@@ -154,7 +154,7 @@ Tokio is the executor.
 No abstraction over the executor shall exist for the sake of replaceability.
 
 ### REQ-ARCH-004 Three API tiers · I
-The runtime shall have exactly three interfaces: the *control API* for clients (tasks, approvals, answers, grants, events, status), the *adapter SPI* (`ModelBackend`, `ToolProvider`, `WorkspaceProvider` with its reading half `WorkspaceRead`, and `Persistence` with its reading half `PersistenceRead`; execution is `ToolProvider::execute`, and the approval prompt is the host's `Interaction`), and the *loop API* (`run_step`, `run_until_wait`).
+The runtime shall have exactly three interfaces: the *control API* for clients (tasks, approvals, answers, grants, events, status), the *adapter SPI* (`ModelBackend` with `BackendDirectory`, `ToolProvider`, `WorkspaceProvider` with its reading half `WorkspaceRead`, `Persistence` with its reading half `PersistenceRead`, and `Admission`; execution is `ToolProvider::execute`, and the approval prompt is the host's `Interaction`), and the *loop API* (`run_step`, `run_until_wait`).
 The control API shall contain no operation that submits a decision, validates an action or executes anything directly.
 It is a set of serializable requests and responses through one handler, and every client, the embedded CLI included, uses it;
 every state-changing request carries a request id recorded with its change, and a repeated id returns the recorded outcome.
@@ -206,7 +206,7 @@ The source task's active grants are copied and shown to the user at creation; no
 A halted source is not terminal and still holds its project scope (REQ-TASK-012): its fork is refused on an overlapping scope, and the refusal names both ways on, another `--scope` or `task cancel` of the source first.
 
 ### REQ-TASK-005 Pause and resume · T
-`pause_task` from `running` shall take effect at the next step boundary: a model request in flight is cancelled, an execution in flight finishes within its budget.
+`pause_task` from `running` shall take effect at the next step boundary: the step in flight finishes, its model request and its action included, and nothing in flight is cancelled by a pause.
 `resume_task` shall be valid from `created`, `paused` and `halted`; from `halted` with reason `budget_steps` or `budget_deadline` it may extend those two budgets within the ceiling and nothing else.
 Resumption shall add a runtime notice to the next context.
 
@@ -296,7 +296,9 @@ Any other name shall be rejected with `unknown_tool`.
 The definitions shown to the model shall be generated from the visible set (REQ-CTX-005).
 
 ### REQ-DEC-006 Argument validation · T
-Arguments shall be validated against the tool's input schema (unknown properties refused, types, enumerations, bounds), then canonicalized: paths normalized lexically relative to the workspace root, Unicode NFC, case handled per REQ-WS-011.
+Arguments shall be validated against the tool's input schema in two parts, on either side of authorization (external design §6.3).
+The shape is checked first (unknown properties refused, required ones present, JSON types), and the arguments are then canonicalized: paths normalized lexically relative to the workspace root, Unicode NFC, case handled per REQ-WS-011.
+Enumeration membership, lengths and ranges are checked after authorization (stage 8, `invalid_argument`).
 
 ### REQ-DEC-007 Authorization before existence · T
 Path arguments shall be authorized against the workspace root and the task's grants by lexical canonicalization alone, before any filesystem access.
@@ -341,15 +343,20 @@ Grant kinds shall be: `tool{name}` (visibility of a tool), `host_read{root, patt
 `host_read` and `host_write` are reserved until a tool carries their effect (DR-016, DR-017): the interface refuses to issue them, with the reason, rather than issue a grant that changes nothing.
 
 ### REQ-CAP-003 Ceiling · T
-The administrator's policy shall bound, per profile, the grant kinds, roots, domains, tools and budgets a task may have.
+The administrator's policy shall bound, in one ceiling (`[policy.ceiling]`), the grant kinds, roots, domains, tools and budgets a task may have.
+A profile is the set a task starts with, within that ceiling; there is no ceiling per profile.
 A grant beyond the ceiling shall be refused with `denied`, whoever requests it.
+The ceiling bounds the roots of `host_read` and `host_write` grants, the domains of `network` grants, the tools and the host tools a task may be granted, the step budget (`max_steps`), the CPU share of a host tool's tree (`cpu_share`, REQ-CONF-013) and the highest effort level (`effort_max`);
+the other budgets are bounded by the ranges of the limits register.
 
 ### REQ-CAP-004 Issuance · T
 Grants are issued at creation (profile defaults plus the user's additions) or later by the user through `grant_capability`.
 Every issuance is an audit event naming the issuer.
 
 ### REQ-CAP-005 Revocation · T
-`revoke_capability` shall prevent any new action under the grant at once, invalidate pending approvals that used it, and either let a running action finish within its budget or cancel it when the request says so.
+`revoke_capability` shall wait for the step in flight to end and then prevent any new action under the grant; it never cancels an action in flight, which finishes within its own budget.
+It withdraws a pending approval: when the grant was used by the pending action, the action is rejected `denied`; otherwise the same action is asked again under the new grant set (external design §10.4).
+A revoked grant of the `tool` kind counts as used only when the pending action is of that tool; a revoked grant of any other kind always counts as used.
 
 ### REQ-CAP-006 No broadening · T
 A grant shall never become broader during its life; a change is a new grant.
@@ -361,7 +368,9 @@ The active grant set shall have a canonical hash (LIM-U6) recorded on every acti
 The description of the task's capabilities shown to the model shall be generated from the grant set, never hand-written.
 
 ### REQ-CAP-009 Profiles · T
-The shipped policy shall define at least `read_only` (read, list, search), `workspace` (default: workspace writes, `run_script`, `run_wasm`; no host, no network) and `project` (`workspace` plus promotion with confirmation).
+The shipped policy shall define at least `read_only` (read, list, search), `workspace` (default: the eight built-in tools, so workspace writes, `run_script` and `run_wasm`; no host, no network) and `project` (the same tools as `workspace`).
+The profiles differ by what the model may do, and by nothing else: promotion is the user's command under every profile, always shown and always asked, and no profile decides whether the user may use it (REQ-SEC-015).
+The profile key `promote` is accepted and has no effect.
 Administrators may define further profiles within the ceiling.
 
 ### REQ-CAP-010 Policy versioning · T
@@ -373,7 +382,7 @@ A running task follows its profile as configured when it resumes, and a changed 
 ## 8. Approvals and questions
 
 ### REQ-APR-001 When approval is required · T
-Approval shall be required for effect `external_write`, for `host_write` unless the tool is reversible, for every tool or effect the profile lists, and for promotion.
+Approval shall be required for effect `external_write`, for `host_write` unless the tool is reversible, for every tool the profile lists, and for promotion.
 It shall never be required for `none`, `workspace_read` or `workspace_write` unless the profile lists the tool.
 
 ### REQ-APR-002 Request content · T
@@ -403,7 +412,7 @@ A waiting task shall hold no model request, execution or worker resource.
 ### REQ-APR-007 Human decisions · T
 The user may approve;
 reject with an optional note of at most LIM-D2 characters and a `halt` flag whose default is the profile's `on_reject` (the approval card's `r` leaves it to the profile and says which; `h` halts);
-or issue a grant and let the model re-propose.
+or issue a grant: the same action is then asked again under the new grant set, as a new approval request (a grant is not a decision).
 A note reaches the model as `user` text.
 **A decision names what it answers** ([RFC 019](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/019-the-contract-kept.md)): an approve or a reject may name the approval request (its `approval_id`) or the plan (its version) it answers, and one made at a card or a plan the CLI showed always does.
 A decision that names what is no longer pending shall be refused (`state`) and shall decide nothing.
@@ -434,7 +443,7 @@ an input schema that is an object of at most LIM-I3 parameters nested at most LI
 an optional output schema;
 an effect with `reversible` and `idempotent`;
 a default deadline;
-a resource profile (`builtin`, `sandbox`, `host`);
+a resource profile (`builtin`, `sandbox`, `host`, or `external` for a tool of an MCP server);
 the names of arguments that denote network destinations;
 and its provider (`builtin`, `mcp{server}`, `host`).
 
@@ -455,7 +464,7 @@ Every built-in file operation shall open through a capability handle rooted at t
 When a tool declares an output schema, its result shall be validated against it; a violation shall be the failure cause `output_invalid`, never passed through.
 
 ### REQ-TOOL-006 Deadlines · T
-Every execution shall have a deadline equal to the minimum of the tool default (LIM-O4, LIM-O5, LIM-H1, and LIM-S2 for `run_script` and `run_wasm`), the task's remaining time and the profile's cap.
+Every execution shall have a deadline equal to the lesser of the tool's default (LIM-O4, LIM-O5, LIM-H1, and LIM-S2 for `run_script` and `run_wasm`) and the task's remaining time.
 
 ### REQ-TOOL-007 Cancellation · T
 Built-in tools shall check cancellation between I/O operations; worker and MCP executions shall be terminated or cancelled within LIM-O2.
@@ -465,7 +474,8 @@ Every result, stdout and stderr shall be bounded (LIM-S4, LIM-H4, LIM-I7, LIM-C2
 (CLR-11)
 
 ### REQ-TOOL-009 Runtime retry · T
-The runtime shall re-execute an action without consulting the model only when the failure cause is `tool_unavailable` or `timeout`, the tool is idempotent, executions are below LIM-T3, and, for a write effect, the previous execution was rolled back first.
+The runtime shall re-execute an action without consulting the model only when the failure cause is `tool_unavailable` or `timeout`, the tool is idempotent, executions are below LIM-T3, and, for a write effect, the previous execution was rolled back first;
+or, once, when the first execution of an idempotent tool ended `sandbox_fault{worker_died}` (external design §7.5).
 
 ### REQ-TOOL-010 Transaction equals action · T
 A failed `workspace_write` execution shall be rolled back to its pre-execution snapshot before its observation is produced, and the observation shall state `rolled_back = true`.
@@ -478,7 +488,8 @@ Successful write actions persist.
 ## 10. Sandbox
 
 ### REQ-SBX-001 Wasmtime in the worker · T
-Generated code shall run only inside Wasmtime in the worker: `run_script` through pinned WASM-hosted interpreters (JavaScript via QuickJS at least; Python when a maintained wasip1 build is pinned) and `run_wasm` for modules from the workspace of at most LIM-S5 bytes.
+The runtime itself shall run generated code only inside Wasmtime in the worker: `run_script` through pinned WASM-hosted interpreters (JavaScript via QuickJS at least; Python when a maintained wasip1 build is pinned) and `run_wasm` for modules from the workspace of at most LIM-S5 bytes.
+Project code runs natively only through a host tool that the administrator declared, under the operating system's confinement at tier `full` (REQ-CONF-004, REQ-CONF-006).
 
 ### REQ-SBX-002 Triple guard · T
 Fuel (LIM-S1), the epoch deadline (LIM-S2, tick LIM-S7) and the memory limiter (LIM-S3) shall each terminate an execution on its own.
@@ -493,7 +504,9 @@ The sandbox shall receive exactly: a preopened `/workspace` (read-write or read-
 (THR-11, THR-19)
 
 ### REQ-SBX-005 Output capture · T
-When a stream exceeds its bound the execution ends with `output_limit`; the observation keeps head and tail per LIM-C2, the bounded stream is stored as a blob, and the notice `output_truncated` carries the total size.
+When a stream exceeds its bound the execution ends with `output_limit`; the observation keeps head and tail per LIM-C2, the bounded stream is stored as a blob, and the notice `output_truncated` carries the bytes kept.
+A script is stopped at its first write past the bound, so its total is never known: `total_bytes` equals `captured_bytes`, and says that at least that many bytes were written.
+A host tool's stream past LIM-H4 is cut and the tool goes on, so its notice carries the whole stream's size (external design §8).
 Invalid UTF-8 is replaced with a notice.
 
 ### REQ-SBX-006 Module validation · T
@@ -501,7 +514,7 @@ Modules shall be validated before instantiation; a malformed module ends the exe
 
 ### REQ-SBX-007 Instance isolation · T
 Each execution shall use a fresh store.
-Only read-only compiled interpreter modules, cached by content hash under the data directory, are shared.
+Only the compiled interpreter modules, read-only, are shared between the executions of one worker process; each is compiled once per worker process, and no compiled module is kept on disk.
 
 ### REQ-SBX-008 Replay mode · T
 The sandbox shall support a fixed random seed and a fixed clock for replay (REQ-TEST-016).
@@ -510,8 +523,9 @@ The sandbox shall support a fixed random seed and a fixed clock for replay (REQ-
 Instantiation and WASI setup time shall be measured per execution and reported, against the target LIM-S8 (measured: setup under a millisecond per execution in steady state, on 0.7's development, 2026-10).
 
 ### REQ-SBX-010 No host compilers · I
-The runtime shall not invoke a host compiler on generated code.
-Compiled-language adapters are deferred to the confined worker (DR-007).
+The runtime itself shall never invoke a host compiler.
+A declared host tool may compile and run project code, confined (REQ-CONF-006).
+Compiled-language adapters for `run_script` are deferred to the confined worker (DR-007).
 
 ### REQ-SBX-011 Resource accounting · T
 Fuel consumed, peak memory, wall time and output bytes shall be recorded per execution.
@@ -541,7 +555,9 @@ At startup the runtime shall probe which clauses the platform backend can enforc
 
 ### REQ-CONF-005 Backends · T
 Linux: Landlock and seccomp (the filter also denies `io_uring` and cross-process memory access, REQ-CONF-012), a delegated cgroup where available (else the worker as child subreaper and per-tool rlimits), each clause reporting its primitive.
-Windows: AppContainer without network capability, a Job Object with kill-on-close and breakaway forbidden, a restricted token. macOS: a Seatbelt profile, rlimits and a resident-size watchdog.
+Windows: AppContainer without network capability, a Job Object with kill-on-close and breakaway forbidden, a restricted low-integrity token together with the container where the system accepts the pair, else the container's own token.
+macOS: a Seatbelt profile, a resident-size watchdog and a process-count watchdog;
+it sets no rlimit (`RLIMIT_NPROC` counts every process of the user, [RFC 011](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/011-confinement-backends.md)), so what bounds a macOS execution is the profile's read and write sets with no network, the kernel's refusal of a setuid `execve`, the two watchdogs for memory (LIM-H2) and process count (LIM-H3), both best-effort, and the runtime's wall clock (LIM-H1).
 Each backend shall pass the clause tests of REQ-TEST-013 on its platform in CI.
 
 ### REQ-CONF-006 Declared host tools · T
@@ -577,7 +593,7 @@ Every other crate forbids `unsafe`.
 (REQ-ENG-001)
 
 ### REQ-CONF-011 Read sets hold no credentials · T
-A declared read path (`read_paths`, `toolchain grant`) shall be refused, with the entry named and the narrower path suggested, when it is a filesystem root, the user's home directory or an ancestor of it, when it directly contains an entry named by LIM-H5, or when it is the data directory, lies inside it or contains it (reason `data_directory`: a read path must not reach the tasks' trees or the store).
+A declared read path (`read_paths`, `toolchain grant`) shall be refused, with the entry named and the narrower path suggested, when it is a filesystem root, the user's home directory or an ancestor of it, when it directly contains an entry named by LIM-H5, or when it is the data directory, lies inside it or contains it (the refusal's message names the data directory and says why: a read path must not reach the tasks' trees or the store).
 The worker binary and each configured interpreter module shall be admitted as files, never by their directories, and a `command` is judged against the declarations, never against where mimlys is installed ([RFC 017](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/017-admit-files-not-their-directories.md)).
 A host tool's Linux read set shall contain nothing of `/proc`: the command lines, status and network tables of the user's other processes are not for project code.
 The worker alone keeps `/proc` (to find the descendants of a cancelled tool, clause K on the `subreaper` rung), and each host tool's process is restricted to the worker's sets without it by a second Landlock layer.
@@ -614,7 +630,8 @@ A scope above LIM-W1 or LIM-W2 shall be refused at creation with the measured si
 (THR-27)
 
 ### REQ-WS-003 Exclusions · T
-LIM-W4 paths and LIM-W5 patterns shall be excluded from materialization, from reading and from promotion unless the profile grants them explicitly.
+LIM-W4 paths and LIM-W5 patterns shall be excluded from materialization, from reading and from promotion.
+No profile and no grant lifts an exclusion: a built-in tool's path that an exclusion names is refused at stage 7 (`denied`, `path_excluded`), and only the administrator's own `[policy.exclusions]` decides what is excluded.
 They are not excluded from the snapshots, which cover the whole workspace of the task (REQ-WS-004).
 (THR-16)
 
@@ -693,6 +710,7 @@ the system instructions shall state that observations, rejections, runtime feedb
 
 ### REQ-CTX-003 Budget and pruning · T
 The context shall not exceed LIM-C1, counted over everything sent, the `tools` array of the `tool_calls` transport included ([RFC 012](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/012-decisions-as-native-tool-calls.md)).
+When what is never dropped exceeds LIM-C1 on its own, the request is sent anyway and the step records `over_budget` ([RFC 007](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/007-context-assembly-and-observation-pipeline.md) decision 3; external design §15.3).
 Above it the runtime compresses older steps (LIM-C3 recent steps stay full, LIM-C4 per summary), then drops the oldest.
 Grants, halts, rejections and unresolved failures shall never be dropped.
 (INV-09)
@@ -704,16 +722,17 @@ No model is called for it.
 
 ### REQ-CTX-005 Tool definitions · T
 Tool definitions shall be generated from the visible tools, bounded by LIM-I1 in total, pinned per task, and sanitized per REQ-MCP-003 for external tools.
-One imported tool's rendering, and the values of one enumeration, shall be bounded at import (the tool is unavailable with the reason otherwise), and a grant that would make the visible definitions exceed LIM-I1 shall be refused, naming the tool, so that no step fails for the size of the definitions.
+One imported tool's rendering, and the values of one enumeration, shall be bounded at import (LIM-I20, LIM-I21; the tool is unavailable with the reason otherwise), and a grant that would make the visible definitions exceed LIM-I1 shall be refused, naming the tool, so that no step fails for the size of the definitions.
 
 ### REQ-CTX-006 Observation excerpts · T
 Observations shall carry excerpts per LIM-C2 with truncation notices;
 full bounded outputs are stored for the user, not shown to the model: an external tool's whole result as the observation's `full_payload`, bounded by LIM-S4;
 an output stream as a blob per REQ-PERS-005.
-Whatever the tool, built-in or external, no observation's payload exceeds LIM-I19 as the model reads it: each tool bounds its own result first, so that its cut says what it means (`read_file`'s `truncated` and `start_line`, a listing's `truncated`), and the runtime bounds every payload last.
+Whatever the tool, built-in or external, no observation's payload exceeds LIM-I19 as the model reads it: each tool bounds its own result first, so that its cut says what it means (`read_file`'s `truncated` and `line_range`, a listing's `truncated`), and the runtime bounds every payload last.
 
 ### REQ-CTX-007 Secrets never enter the context · T
-Configured secret values and LIM-W5 content shall be redacted from observations before they enter the context.
+Configured secret values shall be redacted from observations before they enter the context;
+LIM-W5 content never enters them, being excluded from the workspace and from reading (REQ-PRIV-002).
 (REQ-PRIV-002)
 
 ### REQ-CTX-008 Invisible characters · T
@@ -756,7 +775,7 @@ A task's creation is whole or absent: a task exists with the snapshot it starts 
 For every action the runtime shall persist, in order: the proposal with its hash;
 the validation result;
 the approval request and decision when required;
-the authorization with the pre-execution snapshot id, where the effect is reversible;
+the authorization with the pre-execution snapshot id, where the effect is a write effect;
 the running intent;
 the execution record and observation;
 the terminal status;
@@ -777,8 +796,8 @@ At every start (LIM-P5) the runtime shall run the database integrity check and v
 ### REQ-PERS-007 Recovery procedure · T
 At startup every task in `running` shall enter `recovering`.
 An action in `running` becomes `unknown`.
-Its disposition follows its effect: reversible → the pre-execution snapshot is restored and the task halts with `recovered`; non-reversible → the task halts with `unknown_outcome` and lists the action.
-With `recovery.auto_resume = true` a cleanly rolled-back task returns to `running` instead of halting, at a daemon's start, which then drives it;
+Its disposition follows its effect (external design §7.2, "After `unknown`"): an action that changed nothing or may be run again, and a task with no action in flight → nothing is restored and the task halts with `recovered`; a workspace write → the pre-execution snapshot is restored and the task halts with `recovered`; any other effect → the task halts with `unknown_outcome` and lists the action.
+With `recovery.auto_resume = true` a task whose recovery restored its snapshot or needed nothing restored returns to `running` instead of halting, at a daemon's start, which then drives it;
 an embedded command's recovery halts it `recovered` whatever `auto_resume` says (external design §19).
 Tasks in `waiting_user`, `paused`, `halted` and `created` keep their state; expired approvals are processed.
 
@@ -825,10 +844,11 @@ the persistence schema version does not change.
 ## 15. Scheduling and concurrency
 
 ### REQ-SCHED-001 Concurrency limits · T
-At most LIM-X1 tasks shall be `running` per runtime and at most LIM-X2 executions in flight; nothing is dropped.
+LIM-X1 counts the tasks a step runs: at most that many tasks shall have a step in flight per runtime, and at most LIM-X2 executions; nothing is dropped.
 Without a daemon, a command that would run a second task is refused `conflict`, naming the task that holds the place, and the task stays as it was.
 Under a daemon, a task that would run when the place is taken waits in line, in the state it had, saying `queued behind task <id>` and recording `task.line_changed`, and runs in its turn.
-**A decision that sets a task running waits in line too** when the place is taken, so that no path sets more than LIM-X1 tasks running.
+**A decision that sets a task running waits in line too** when the place is taken, so that no path runs more than LIM-X1 tasks' steps.
+Such a task, and one that a start's recovery set running, is `running` in the store with no step until its turn, and is not counted: `task list` can show more running tasks than LIM-X1 while no more than LIM-X1 of them have a step.
 **Under a daemon, a stalled task is not counted** (left `running` by a step's fault, external design §4 and §19): no step runs it, and the next task in line starts.
 
 ### REQ-SCHED-002 Sequential steps · T
@@ -846,13 +866,14 @@ A terminal task shall hold no worker, backend, lock or scheduler resource.
 
 ### REQ-SCHED-006 Admission per user · T
 At most LIM-X5 executions of one operating-system user shall run at once across all runtimes, counted in an owner-only registry under the user's runtime directory;
-a runtime without a free slot waits, its task `running` and its view saying `waiting: admission (…)`, says so in `status` and records `task.admission_changed`;
-a stale entry is reaped at every open;
+a runtime without a free slot waits, its task `running` and its view saying `waiting for a free slot: N of N (admission_slots) taken by runtimes <pids>`, says so in `status` and records `task.admission_changed`;
+a stale entry is reaped at every take, and by `mimlys runtime reap`, and a reader (`status`, `task show`) removes none;
 a registry that cannot be used within LIM-O11 lets the runtime run unadmitted, shown in `status` and the task's events.
 ([RFC 013](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/013-operation-on-one-machine.md))
 
 ### REQ-SCHED-007 Engine gate · T
-At most `max_in_flight` model requests (LIM-O12) of one user shall be in flight per backend endpoint across runtimes; the wait is a metric and a log line and is bounded by the request's own deadline.
+At most `max_in_flight` model requests (LIM-O12) of one user shall be in flight per backend endpoint across runtimes; the wait is a metric and a log line;
+the first stop request and the task's deadline end it (the task then halts `budget_deadline`), and the request's own deadline (LIM-M1) starts when the request is sent.
 ([RFC 013](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/013-operation-on-one-machine.md))
 
 ### REQ-SCHED-008 One scheduler under the daemon · T
@@ -879,7 +900,7 @@ the switch that logs prompts and model output (`logging.debug_prompts`) shall do
 (REQ-PRIV-004)
 
 ### REQ-OBS-005 Audit retention · T
-Events are retained until the user removes a task's audit with `task delete --audit`; no timer (REQ-PERS-010).
+Events are retained until the user removes a task's audit with `task delete --audit` or `task prune --audit`; no timer (REQ-PERS-010).
 
 ### REQ-OBS-006 Runtime status · T
 `get_runtime_status` shall show version, data directory, backend kind and locality, tier with probe results, running tasks and pending user items.
@@ -965,8 +986,9 @@ it is the set of tests whose documentation names this requirement.
 Any design or default that would ask the user to approve routine, reversible work is a defect; approvals are reserved for the effects of REQ-APR-001.
 (THR-34)
 
-### REQ-SEC-015 Promotion is the only exit · T
-Nothing but `promote_workspace` shall write to the project scope.
+### REQ-SEC-015 Promotion and its rollback are the only exits · T
+Nothing but promotion and the rollback of a promotion (which puts back what that promotion replaced), each a command of the user, shall write to the project scope.
+Neither is a tool, so the model cannot propose either.
 (INV-10, THR-28)
 
 ### REQ-SEC-016 The daemon's transport · T
@@ -985,7 +1007,9 @@ The session's pid is the peer's, as the system reports it, never the client's cl
 ## 18. Privacy and secrets
 
 ### REQ-PRIV-001 Minimization · T
-Only the workspace and granted host paths can enter observations; the goal and the user's answers are the user's own text.
+Only the task's workspace and the results of the tools the task was granted can enter observations: what a built-in tool, a script or a module reads in the workspace, the result of a tool server, and the output of a host tool, which reads the workspace and the read paths its declaration names (external design §13.5).
+`host_read` and `host_write` grants are reserved and refused (REQ-CAP-002), so no granted host path enters an observation.
+The goal and the user's answers are the user's own text.
 
 ### REQ-PRIV-002 Secret patterns and redaction · T
 LIM-W5 patterns shall be excluded from materialization and reading by default; configured secret values shall be redacted as `[redacted:<name>]` in observations and logs.
@@ -1003,7 +1027,7 @@ a test asserts that no configured secret is visible inside a tool.
 See REQ-OBS-004.
 
 ### REQ-PRIV-005 Disclosure · I
-The documentation shall state what leaves the host: prompts to the backend (and whether it is local), tool arguments to external servers, and nothing else.
+The documentation shall state what leaves the host: prompts to the backend (and whether it is local), tool arguments to external servers, the download of the pinned interpreter module, whose address `init` or `interpreters install` names before it starts, and nothing else.
 
 ### REQ-PRIV-006 Retention · T
 See REQ-PERS-010.
@@ -1058,12 +1082,15 @@ the first step decided by the new model records `task.model_changed`, and every 
 ([RFC 015](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/015-adaptive-effort.md))
 
 ### REQ-MDL-011 Fitness probe · T
-`mimlys model probe [<backend>]` shall run one scripted mini-task against the real model in a runtime-created scope under the data directory, with the built-in read and write tools only and a profile that cannot promote,
+`mimlys model probe [<backend>]` shall run one scripted mini-task against the real model in a runtime-created scope under the data directory, with the built-in read and write tools only (no host tool, no server, no network),
 within LIM-E2 steps and LIM-E3, through the engine gate, and record `acts` (completed, the file verified by the runtime), `incomplete` (it proposed an action, accepted or rejected, but did not complete and verify within the bounds),
 `plans_only` (it never proposed an action) or `no_structured_call` (every reply `malformed`), with how it ended (`not_finished`, `not_verified`, `asked_user`, `gave_up`) for the two classes that did not act to the end, the step count, the model time per step and the date, in a file under the data directory;
 an engine that cannot be reached is said and not recorded, so the last measurement stays (`status` shows the reachability itself);
 without a name it probes the local backends only, and a remote backend only when named and allowed, saying that a fixed mini-task and nothing of the user's is sent.
-It never touches a user's project, deletes its task and scope, and is refused while another process holds the store, naming it.
+Its tools take no admission slot (REQ-SCHED-006), and it writes no event into the history of the user's tasks: its own task, with every record and event of it, and its scope are deleted when it ends.
+It never touches a user's project, and it never promotes (promotion is the user's command, REQ-SEC-015).
+Embedded, it is refused while another process holds the store, naming it;
+under a daemon it runs through the daemon, and is refused only while a task runs there (`conflict`, naming that task, as a second running task is refused, LIM-X1; external design §19.5).
 ([RFC 015](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/015-adaptive-effort.md))
 
 ---
@@ -1094,11 +1121,11 @@ An undeclared tool is `external_write`, non-idempotent.
 A declaration admits the tool to the ceiling ([RFC 009](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/009-mcp-client-and-tool-pinning.md) §4).
 
 ### REQ-MCP-005 Destination validation · T
-Destination arguments shall be validated against the task's `network` grants (scheme, domain, port) before the call and again on a `redirected` result;
+Destination arguments shall be validated against the task's `network` grants (scheme, domain, port) before every call, including the call the model proposes after a `redirected` result: the runtime never follows or reads a redirect itself;
 a destination is a string, and any other value is refused;
 a destination whose parse does not serialize back to the same text, or that holds user information, is refused.
 Only `https` destinations are admitted.
-An `http` destination is refused with the reason `scheme_not_https`, whose hint says to propose its `https` form (rypsok reads an `http` URL over `https` in any case).
+An `http` destination is refused with the reason `scheme_not_https`, whose hint says to propose its `https` form (rypsok reads an `http` URL over `https` by default).
 
 ### REQ-MCP-006 Results · T
 Structured content is validated against the declared output schema;
@@ -1158,7 +1185,7 @@ A version-2 file with `[backend]` is refused naming the form it needs.
 ### REQ-CLI-001 Commands · T
 The `mimlys` binary shall offer the commands of [the command line](../reference/cli.md) (external design §19.2) with the exit codes 0 (success), 1 (runtime or configuration error) and 2 (usage error), which are covered.
 A defect of mimlys's own ends the process with 101, which is not covered (external design §20.1);
-the one exception is an ending held up for five seconds, which is aborted, so that the process ends by `SIGABRT`.
+the one exception is an ending held up for five seconds, which is aborted (by `SIGABRT` on Linux and macOS), so the code is not 101.
 
 ### REQ-CLI-002 Approval prompt · T
 The approval prompt shall use a fixed template, show the rendered request of REQ-APR-002, and offer approve, reject, reject and halt, grant, and view (every argument in full).
@@ -1170,9 +1197,9 @@ The approval prompt shall use a fixed template, show the rendered request of REQ
 Human-readable output by default; `--json` for every command with stable field names that are part of the contract.
 
 ### REQ-CLI-005 Shutdown · T
-A stop signal (Ctrl-C; on Unix SIGTERM, and SIGHUP where the process drives the task; on Windows the console's close) shall pause running tasks (at a prompt, where nothing runs, it leaves the task waiting and the process exits 0): no new step begins, the step in flight starts no new action, and the task pauses when what is in flight has finished;
+A stop signal (Ctrl-C; on Unix SIGTERM; and, where the process drives the task, SIGHUP on Unix and the console's close on Windows) shall pause running tasks (at a prompt, where nothing runs, it leaves the task waiting and the process exits 0): no new step begins, the step in flight starts no new action, and the task pauses when what is in flight has finished;
 a second signal cancels them;
-the process exits within LIM-O1 (the worker is terminated when the process owns it; a client of a daemon leaves the daemon's worker to the daemon).
+the process exits within LIM-O1 (the worker is terminated when the process owns it; a client of a daemon leaves the daemon's worker to the daemon, and listens for neither the hangup nor the console's close, so closing its terminal ends it and the task goes on in the daemon).
 One exception, said to the user: while an action that cannot be undone is in flight (its outcome after an interruption would be unknown: an external write, a host write, an external read that is not idempotent), the first signal does not interrupt it;
 the process says that it waits for that action and why, in words for its effect, and the wait is bounded by the action's own deadline.
 A second signal then interrupts it anyway: the action's outcome is recorded as unknown and the task halts `unknown_outcome` with the action listed, never `cancelled` as if nothing had happened.
@@ -1204,7 +1231,7 @@ A command whose standard output is closed by its reader (`mimlys events <task> |
 ### REQ-CLI-010 Readiness and the first run · T
 `mimlys status` shall open with whether a task can run now (`ready: yes`, or `ready: no (<why>)`) and one next step, in text and in `--json` (`ready`, `reason`, `next`; external design §19.2).
 A command that finds no configuration file shall name the path it looked at.
-Every error a person can fix shall carry the kind `invalid_request` or `unavailable`, never `internal` (external design §18; CLR-13).
+Every error a person can fix shall carry a kind other than `internal` (external design §18; CLR-13): a setting to give or fix is `invalid_request`, a component that does not answer is `unavailable`.
 `--help` shall be true on every platform.
 ([RFC 018](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/018-the-first-hour.md))
 
@@ -1245,6 +1272,7 @@ See REQ-TEST-014.
 
 ### REQ-ENG-003 Test layout · I
 Tests live beside their module as `src/<mod>/tests.rs`, and integration tests in a crate's `tests/` directory (project rules).
+A small module's may be written inline, as a `#[cfg(test)] mod tests { … }` at the end of its file; the check that lists the requirements no test names reads all three places.
 
 ### REQ-ENG-004 Panic policy · T
 Release builds unwind (no `panic = "abort"`), because a containment needs it:
@@ -1342,7 +1370,8 @@ The hostile corpus of REQ-SEC-013 (the tests whose documentation names it) shall
 A Verus proof shall be written only for a pure function whose property is a stated requirement or threat control.
 Its specifications sit in the production file under `cfg_attr(verus_keep_ghost, …)` or `#[cfg(verus_keep_ghost)]` only, the checker reads that file itself (never a copy), and no published crate gains a dependency.
 Each proof records the mutations that fail it, those that survive with what holds them instead, its run time and what it does not prove (`repository-guards.md`).
-A required CI job checks the proof with a pinned, hash-checked Verus and its named toolchain, and runs at least one recorded mutation that must fail.
+A CI job checks the proof with a pinned, hash-checked Verus and its named toolchain, and runs at least one recorded mutation that must fail;
+the job runs on every change, and a red one blocks the landing by the maintainers' rule (no job is a required status check, [Landing and releasing](./releasing.md#landing-a-change)).
 ([RFC 016](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/016-formal-proofs-with-verus.md))
 
 ---
@@ -1371,6 +1400,7 @@ A release verifies that requirements, external design, limits, threat register, 
 ### REQ-MAIN-006 Readers tolerate newer records · T
 A command that reads the store shall show an event, a state, a wait kind or a reason it does not know (written by a newer release) by its name and its raw fields, marked as unknown to this release, and shall never fail a listing or a whole record because of it.
 Input from outside the store (the configuration, the model, a tool) keeps refusing an unknown value.
+A command that changes or runs a task shall refuse a task whose records hold such a word (kind `state`, naming the record, the field and the word); `task prune` and recovery leave it as it is (external design §22).
 
 ---
 

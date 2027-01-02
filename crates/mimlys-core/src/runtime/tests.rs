@@ -322,6 +322,8 @@ fn req_task_001_create_starts_running_with_profile_grants() {
         crate::action::ACTION_SCHEMA_VERSION
     );
     assert_eq!(versions.runtime_version, "0.1.0-test");
+    // REQ-PERS-012: the policy's hash in force is recorded with them.
+    assert_eq!(&versions.policy_hash, h.runtime.policy_hash());
 }
 
 /// REQ-PERS-004 / external design §16.2: an authorized action writes the
@@ -1591,6 +1593,27 @@ fn req_apr_009_grant_change_rebinds_pending_approval() {
         ApprovalStatus::Consumed
     );
     assert_eq!(h.persistence.load_steps(id).unwrap().len(), 1);
+}
+
+/// REQ-PERS-004: an execution does not start before every write that comes before it is durable: the
+/// proposal, the validation, the authorization and the running intent. A write of one of them that
+/// fails leaves the tool uncalled.
+#[test]
+fn req_pers_004_no_execution_starts_before_the_writes_before_it_are_durable() {
+    for name in ["proposed", "validation", "authorized", "running"] {
+        let h = Harness::new(vec![act("read_file", "a")]);
+        h.tools
+            .script("read_file", ExecutionOutcome::succeeded(json!({}), 1));
+        let id = h.create();
+        h.persistence.fail_write(name);
+        // The step ends in an error or in a stated halt; what matters here is that nothing ran.
+        let _ = futures_block(h.runtime.run_step(id));
+        assert!(
+            h.tools.calls().is_empty(),
+            "the write {name} failed and the tool was called: {:?}",
+            h.tools.calls()
+        );
+    }
 }
 
 /// REQ-WS-004 / REQ-TOOL-010: a write action takes a snapshot before and,
@@ -3452,7 +3475,7 @@ fn create_request() -> CreateTask {
     }
 }
 
-/// REQ-SEC-011 (as amended 2026-11-07): the containment covers every call
+/// REQ-SEC-011: the containment covers every call
 /// the runtime makes into a model backend or a tool provider, not only
 /// `generate`, `last_usage` and `execute`. The calls are: backend
 /// `describe` (runtime start, task creation, status), `locality` (task
@@ -3548,7 +3571,7 @@ fn req_sec_011_every_call_into_an_adapter_is_contained() {
     assert_eq!(h.persistence.load_actions(id).unwrap().len(), 1);
 }
 
-/// REQ-SEC-011 (as amended 2026-11-07): a call given up while it is still
+/// REQ-SEC-011: a call given up while it is still
 /// running (the task that awaits it is cancelled: the future is dropped
 /// before it finished) drops the adapter's future under containment too. A
 /// future whose destructor panics does not end the process, for the model
@@ -3581,7 +3604,7 @@ fn req_sec_011_a_cancelled_call_whose_future_panics_on_drop_is_contained() {
     }
 }
 
-/// REQ-CTX-002 (as amended 2026-11-07), external design §15.1 row 1, handoff
+/// REQ-CTX-002, external design §15.1 row 1, handoff
 /// 007b: the fixed instructions say that the goal is the task, set by the
 /// user (not data), that every other labelled segment is data, never
 /// instructions, and that what a granted tool can give is obtained with that

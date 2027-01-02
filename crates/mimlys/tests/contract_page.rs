@@ -231,16 +231,24 @@ fn req_main_002_a_release_build_does_not_read_the_worker_bin_variable() {
 }
 
 /// The variables the page lists that the sources of the six crates do not name, because a library
-/// reads them for us: the proxy variables (`reqwest`, for `interpreters install`) and
-/// `XDG_DATA_HOME` and `XDG_CONFIG_HOME` (`directories`, for the data directory's and the
-/// configuration's place).
-const READ_BY_A_LIBRARY: [&str; 6] = [
+/// reads them for us: the proxy variables and `REQUEST_METHOD` (`reqwest`'s proxy support, for
+/// `interpreters install`), `XDG_DATA_HOME` and `XDG_CONFIG_HOME` (`directories`, for the data
+/// directory's and the configuration's place), and the colour variables (`anstyle-query`, for the
+/// command line parser's colour: `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`, `COLORTERM`, `TERM`, `CI`).
+const READ_BY_A_LIBRARY: [&str; 13] = [
     "HTTPS_PROXY",
     "HTTP_PROXY",
     "ALL_PROXY",
     "NO_PROXY",
+    "REQUEST_METHOD",
     "XDG_DATA_HOME",
     "XDG_CONFIG_HOME",
+    "NO_COLOR",
+    "CLICOLOR",
+    "CLICOLOR_FORCE",
+    "COLORTERM",
+    "TERM",
+    "CI",
 ];
 
 /// What the audit of 019e-2 found and 019e-3 named: the variables that a release reads, which the
@@ -425,5 +433,220 @@ fn req_main_002_the_json_table_gives_each_command_one_row() {
     assert!(
         twice.is_empty(),
         "commands with more than one row in the table \"JSON output\" of cli.md: {twice:?}"
+    );
+}
+
+/// Every leaf command of the grammar, as `a b` (`help` apart), read from `Cli::command()`.
+fn leaf_commands() -> Vec<String> {
+    use clap::CommandFactory;
+    let mut command = mimlys::cli::Cli::command();
+    command.build();
+    fn walk(command: &clap::Command, path: &mut Vec<String>, out: &mut Vec<String>) {
+        for sub in command.get_subcommands().filter(|s| s.get_name() != "help") {
+            path.push(sub.get_name().to_owned());
+            if sub.get_subcommands().any(|s| s.get_name() != "help") {
+                walk(sub, path, out);
+            } else {
+                out.push(path.join(" "));
+            }
+            path.pop();
+        }
+    }
+    let mut out = Vec::new();
+    walk(&command, &mut Vec::new(), &mut out);
+    out
+}
+
+/// The commands that print no JSON document under `--json`, with the reason: none (every command
+/// prints one; `--json` is a global option).
+const PRINT_NO_JSON: [(&str, &str); 0] = [];
+
+/// Handoff 021f, item 1: every command of the grammar has a row in the table "JSON output" of
+/// `cli.md`: its first cell names the command (a row may name several: `task new\|resume`), or
+/// says that the command's document is another command's (`also carry`). Four commands had none
+/// (`daemon start`, `toolchain list`, `toolchain grant`, `toolchain revoke`) until 021e wrote them.
+///
+/// The row's **fields** are not held here: each command's document is built in its own place, and
+/// the fields are known only by running the command; the table's rows are described field by field
+/// by hand (and `tests/m*` and `*_demo.rs` read the documents they assert).
+#[test]
+fn req_main_002_every_command_has_a_row_in_the_json_table() {
+    let cli = std::fs::read_to_string(root().join("docs/src/reference/cli.md")).unwrap();
+    let start = cli
+        .find("\n## JSON output\n")
+        .expect("the JSON output section");
+    let section = &cli[start + 1..];
+    let end = section[3..].find("\n#").map_or(section.len(), |e| e + 3);
+    let mut named: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for line in section[..end].lines() {
+        let Some(rest) = line.strip_prefix("| ") else {
+            continue;
+        };
+        let Some((first_cell, _)) = rest.split_once(" | ") else {
+            continue;
+        };
+        if first_cell == "Command" || first_cell.starts_with("---") {
+            continue;
+        }
+        for command in commands_of_a_row(first_cell) {
+            // A flag of a command (`status --storage`) is its row.
+            let words: Vec<&str> = command
+                .split_whitespace()
+                .take_while(|w| !w.starts_with('-'))
+                .collect();
+            named.insert(words.join(" "));
+        }
+    }
+    let leaves = leaf_commands();
+    assert!(leaves.len() > 25, "the grammar was read: {leaves:?}");
+    let missing: Vec<&String> = leaves
+        .iter()
+        .filter(|leaf| {
+            !named.contains(*leaf) && !PRINT_NO_JSON.iter().any(|(c, _)| c == &leaf.as_str())
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "commands with no row in the table \"JSON output\" of cli.md: {missing:?}"
+    );
+    // Each exception names a command of the grammar.
+    for (command, reason) in PRINT_NO_JSON {
+        assert!(leaves.iter().any(|l| l == command) && !reason.is_empty());
+    }
+}
+
+/// The directories and files of the sources that are test support, not the program: the variables
+/// they read are the test seams the page says are not covered.
+fn is_test_support(path: &std::path::Path) -> bool {
+    let text = path.to_string_lossy();
+    text.contains("/tests/")
+        || text.ends_with("tests.rs")
+        || text.ends_with("_tests.rs")
+        || text.contains("/src/bin/mimlys-testloop")
+        || text.contains("/src/bin/mimlys-probe-tool")
+        || text.contains("/src/bin/mimlys-mcp-testserver")
+        || text.ends_with("/testserver.rs")
+        || text.ends_with("/test_skip.rs")
+}
+
+/// A variable that is a test seam by its name: the prefixes the test and probe hooks use, and
+/// cargo's own (read by the test helpers).
+fn is_seam_by_name(name: &str) -> bool {
+    [
+        "MIMLYS_TEST_",
+        "MIMLYS_TESTSERVER_",
+        "MIMLYS_PROBE_",
+        "MIMLYS_DEBUG_",
+        "MIMLYS_CRASH_",
+        "CARGO_",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
+}
+
+/// The variables that the sources of the six crates read (`env::var("X")`, `env::var_os("X")`, and
+/// the same with a constant that names the variable), with whether the read is inside code that a
+/// debug build alone has (`debug_assertions` within the lines around it: the daemon's waits, the
+/// holds, the `MIMLYS_PRETEND_*` seams). A release build reads none of those, and the page excepts
+/// them (external design §22: the test seams are not covered).
+fn variables_read_by_the_sources() -> Vec<(String, bool, String)> {
+    let crates = root().join("crates");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&crates).unwrap().flatten() {
+        rust_files(&entry.path().join("src"), &mut files);
+    }
+    files.sort();
+    let texts: Vec<(std::path::PathBuf, String)> = files
+        .into_iter()
+        .filter(|f| !is_test_support(f))
+        .map(|f| {
+            let text = std::fs::read_to_string(&f).unwrap();
+            (f, text)
+        })
+        .collect();
+    // `const NAME: &str = "VALUE";`, the names of variables held in constants.
+    let mut constants = std::collections::BTreeMap::new();
+    for (_, text) in &texts {
+        for line in text.lines() {
+            let line = line.trim();
+            let Some(rest) = line
+                .strip_prefix("pub const ")
+                .or_else(|| line.strip_prefix("const "))
+                .or_else(|| line.strip_prefix("pub(crate) const "))
+            else {
+                continue;
+            };
+            let Some((name, value)) = rest.split_once(": &str = \"") else {
+                continue;
+            };
+            if let Some(value) = value.split('"').next() {
+                constants.insert(name.to_owned(), value.to_owned());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (path, text) in &texts {
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            for call in ["env::var(", "env::var_os("] {
+                let mut rest = *line;
+                while let Some(at) = rest.find(call) {
+                    let after = &rest[at + call.len()..];
+                    rest = after;
+                    let argument = after.trim_start();
+                    let name = if let Some(quoted) = argument.strip_prefix('"') {
+                        quoted.split('"').next().map(str::to_owned)
+                    } else {
+                        let ident: String = argument
+                            .trim_start_matches('&')
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == ':')
+                            .collect();
+                        let last = ident.rsplit("::").next().unwrap_or("").to_owned();
+                        constants.get(&last).cloned()
+                    };
+                    let Some(name) = name else { continue };
+                    let window = lines[i.saturating_sub(30)..(i + 6).min(lines.len())].join("\n");
+                    let debug_only = window.contains("debug_assertions");
+                    out.push((name, debug_only, format!("{}:{}", path.display(), i + 1)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The variables the code reads that are not test seams and not read by debug builds alone must all
+/// be on the page, in the section "The environment variables" (handoff 021f, item 4; the other
+/// direction of the test above). A dependency's reads cannot be found in our sources: the page names
+/// them by their crate and says that an update of the dependency re-reads them (`READ_BY_A_LIBRARY`).
+#[test]
+fn req_main_002_every_environment_variable_the_code_reads_is_on_the_page() {
+    let page = page();
+    let section = section_of(&page, "The environment variables");
+    let named: std::collections::BTreeSet<String> = variables_of(section).into_iter().collect();
+    let read = variables_read_by_the_sources();
+    assert!(
+        read.len() > 40 && read.iter().any(|(n, _, _)| n == "MIMLYS_CONFIG"),
+        "the reads were not found: {} of them",
+        read.len()
+    );
+    let mut missing: Vec<String> = read
+        .iter()
+        .filter(|(name, debug_only, _)| {
+            !debug_only && !is_seam_by_name(name) && !named.contains(name)
+        })
+        .map(|(name, _, at)| format!("{name} ({at})"))
+        .collect();
+    missing.sort();
+    missing.dedup();
+    assert!(
+        missing.is_empty(),
+        "read by the code and not named in the section \"The environment variables\": {missing:?}"
+    );
+    // The page says that a dependency's reads are re-read with an update of it.
+    assert!(
+        section.contains("re-read") || section.contains("re-reads") || section.contains("reread"),
+        "the section does not say that a dependency update re-reads the variables a library reads"
     );
 }

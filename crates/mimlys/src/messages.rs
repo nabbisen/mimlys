@@ -5,7 +5,8 @@
 
 mod daemon;
 pub mod first_hour;
-// What Windows uses of it is nothing yet (the daemon is Linux's and macOS's in this release).
+// The daemon's words: a build that reaches none of them (a socket on Unix, a pipe on Windows) must
+// not warn of the glob.
 #[allow(unused_imports)]
 pub use daemon::*;
 

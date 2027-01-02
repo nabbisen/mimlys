@@ -6,13 +6,13 @@ First baseline 2026-10-02.
 One name for each thing, one meaning for each name.
 Every mimlys document uses these words only in the sense given here.
 This page is the exact companion of [Words used in this book](../glossary.md): that page gives a newcomer the words in the order they are met, and this one gives each word its precise meaning for the requirements and the design.
-Where MCP or rypsok uses a word differently, the difference is stated at the end.
+Where MCP or rypsok (the independent MCP server that serves search, see [External tools: rypsok](../reference/external-tools.md)) uses a word differently, the difference is stated at the end.
 
 | Term | Meaning in mimlys |
 |---|---|
 | **mimlys** | This product: a local AI-agent execution and safety runtime. It turns uncertain model decisions into validated, bounded, recoverable state transitions. It is not a model, a search engine or a user interface |
 | **Runtime** | The mimlys process that owns tasks, policy, validation, persistence and recovery. It is embedded in a `mimlys` command, or it is the daemon |
-| **Worker** | The child process of the runtime that performs executions: the WASM sandbox and host tools. Confined by the operating system where the platform allows |
+| **Worker** | The child process of the runtime that runs `run_script`, `run_wasm` and host tools; the built-in file tools run in the runtime. Confined by the operating system where the platform allows |
 | **Client** | A program that drives the runtime through the control API: the `mimlys` command line, which has the runtime in its own process or is a client of the daemon. A client is never a policy authority |
 | **User** | The human who gives goals, answers questions, approves actions and issues grants within the administrator's ceiling, through a client |
 | **Administrator** | The human who sets the policy ceiling, tool servers and model backends, through configuration files. One person may hold both roles; the channels differ |

@@ -194,8 +194,16 @@ fn req_dec_001_step_record_round_trip() {
     let json = serde_json::to_value(&step).unwrap();
     assert_eq!(json["phase"], "evaluate");
     assert_eq!(json["outcome"], "continued");
-    let back: Step = serde_json::from_value(json).unwrap();
+    let back: Step = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(back, step);
+    // REQ-PERS-015: the backend, model and transport are optional fields of the record: absent
+    // when a step has none, and a record without them (an earlier release's) reads.
+    for key in ["backend", "model", "transport"] {
+        assert!(
+            json.get(key).is_none(),
+            "{key} is written when it is not known: {json}"
+        );
+    }
 }
 
 /// REQ-TASK-008: counters are plain data that round-trip through serde unchanged (durable).

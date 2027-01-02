@@ -17,7 +17,9 @@
 //! after its first statement wrote), `store_open_transaction` (a transaction left open on the
 //! store's connection), `slots_held` (inside the claims lock of the steps, which is of the ending
 //! class), `store_lock` (the store's lock, before the transaction), `runtime_step`,
-//! `daemon_idle_watch`.
+//! `daemon_idle_watch`, and the worker's `worker_execution` (the handling of one request, inside
+//! the containment; the runtime forwards the variable to the worker in debug builds, as it does the
+//! probe's).
 //!
 //! A transaction is also named by its point (handoff 020e): `store_lock:<point>` panics at the
 //! first transaction of that point (`store_lock:step_started`, the driver's first), and

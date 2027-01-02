@@ -7,13 +7,15 @@ First baseline 2026-10-02.
 A value is set here, and a page that gives it names the same value.
 
 A row whose Basis links a report is fixed by the measurement in that report; the other values are design choices.
-LIM-O11 is provisional: its default is not covered by the contract.
+A limit's default is not covered by the contract, within the limit's range ([the contract](./contract.md)).
+LIM-O11, which has no range, is provisional: its default is not covered either.
 
 "Range" depends on whether the row has a configuration key.
 For a row with a key, the range is what the key admits.
 For a row marked "no key", it is the bound within which a later release may move the default: it is not a setting.
 "fixed" means the value is a constant of the program, with no key and no range.
-Budgets a user may set per task are bounded by the administrator's ceiling, which is itself within the range.
+The administrator's ceiling, `[policy.ceiling] max_steps` (LIM-T7), bounds the step budget a profile, a level, a new task or an extension may set; it is itself within LIM-T1's range.
+The other budgets a user may set per task are bounded by their own range.
 
 ## Units
 
@@ -22,7 +24,7 @@ Budgets a user may set per task are bounded by the administrator's ceiling, whic
 | LIM-U1 | Text budgets | Unicode scalar values (characters), cut only at a character boundary; tokens are used instead where the backend reports them |
 | LIM-U2 | Byte budgets | Bytes |
 | LIM-U3 | Time | Milliseconds on a monotonic clock for durations; absolute instants as RFC 3339 UTC |
-| LIM-U4 | Timestamps in records and output | RFC 3339, UTC, millisecond precision |
+| LIM-U4 | Timestamps in records and output | RFC 3339, UTC, millisecond precision, within the years −9999 to 9999 (`INSTANT_MIN_MILLIS` and `INSTANT_MAX_MILLIS` of `clock.rs`); an instant outside is refused |
 | LIM-U5 | Identifiers | UUID version 7, lowercase hyphenated; a command accepts a unique prefix of at least four characters |
 | LIM-U6 | Hashes | SHA-256 over canonical JSON (keys sorted, no insignificant whitespace, NFC) or over file content; rendered as lowercase hex |
 
@@ -36,6 +38,7 @@ Budgets a user may set per task are bounded by the administrator's ceiling, whic
 | LIM-T4 | Identical consecutive decisions before halt | 3 | 2–10 | A model that proposes the same decision again with nothing changed is looping; identical means the same decision hash with an unchanged workspace snapshot |
 | LIM-T5 | Task deadline from creation | 2 h | 1 min – 24 h | Local inference is slow (3 to 8 tokens a second) |
 | LIM-T6 | Consecutive failed actions before halt | 5 | 1–50 | Five failed actions in a row mean the task is not progressing; the task halts for the user |
+| LIM-T7 | The ceiling's step budget: the highest `steps` a profile, a level or a new task may have, and the highest a `task resume --extend-steps` may raise a task's limit to (`[policy.ceiling] max_steps`) | 200 | 1–1000 (LIM-T1's range) | Design choice: the shipped ceiling; a `steps` above it is refused |
 
 ## Decisions and interface sizes
 
@@ -73,7 +76,7 @@ Budgets a user may set per task are bounded by the administrator's ceiling, whic
 | ID | Parameter | Default | Range | Basis |
 |---|---|---:|---|---|
 | LIM-C1 | Context budget per model request | 32000 characters | 4000 – 1000000; per-backend override | Measured on a local model through native tool calls ([the M4 report](./m4-report.md)): at 3.35 characters per token in the `tool_calls` transport, about 9 600 tokens, which with LIM-M2 fits a 16 384-token engine context; the largest request measured was under 12 000 characters |
-| LIM-C2 | Observation excerpt (head + tail); also the most `read_file` returns at once (`max_chars`) | 4000 characters (3000 + 1000); `max_chars` at most LIM-I19 | fixed (no configuration key reads it) | Compiler errors cluster at the tail; never above LIM-I19, so one excerpt cannot exceed what the model reads of a result |
+| LIM-C2 | Observation excerpt (head + tail); also `read_file`'s default `max_chars` | 4000 characters (3000 + 1000); `max_chars` at most LIM-I19 | fixed (no configuration key reads it) | Compiler errors cluster at the tail; never above LIM-I19, so one excerpt cannot exceed what the model reads of a result |
 | LIM-C3 | Recent steps kept in full, and the batch in which the oldest summaries are dropped (§15.3) | 6 | 1–50, per effort level (`[effort.<level>] recent_steps`), recorded on the task | Prefix stability: six full steps cover a read, a run, an edit and a re-run, and the batch keeps the history segment stable (measured in [the M4 report](./m4-report.md)) |
 | LIM-C4 | Summary of a compressed step | 300 characters | fixed | Rule-based summaries: every summary of the measured runs rendered within it with the first line present ([the M4 report](./m4-report.md)) |
 | LIM-C5 | Steps of a forked task's history shown as context | 20 | 1–200, no key | REQ-TASK-004; the decision and outcome of each, no file content |
@@ -97,7 +100,7 @@ Budgets a user may set per task are bounded by the administrator's ceiling, whic
 |---|---|---:|---|---|
 | LIM-W1 | Workspace size (best effort, measured at write time and step boundaries) | 1 GiB | 64 MiB – 64 GiB | A project's source with room for a task's changes; best effort, so a write can overshoot between boundaries |
 | LIM-W2 | Files in a workspace | 200000 | at least 1 (`[workspace] max_files`) | Manifest size |
-| LIM-W3 | Single file written by a tool | 8 MiB | fixed | Context and snapshot cost |
+| LIM-W3 | Single file written by a tool | 8 MiB | 64 KiB – 1 GiB, no key | Context and snapshot cost |
 | LIM-W4 | Materialization exclusions (default) | `.git/`, `.hg/`, `.svn/`, `target/`, `node_modules/` | any list of patterns that compile (`[policy.exclusions] materialize`) | VCS metadata and build outputs |
 | LIM-W5 | Secret patterns excluded from materialization and reading (default) | `.env`, `.env.*`, `*.pem`, `*.key`, `id_*`, `.ssh/`, `.aws/`, `.gnupg/` | any list of patterns that compile (`[policy.exclusions] secrets`) | Secrets stay out of the workspace and out of what the model reads (THR-16) |
 | LIM-W6 | Links a path is resolved through before it is refused (a loop included) | 40 | fixed | What Linux itself follows (`MAXSYMLINKS`); macOS follows 32, Windows 63 |
@@ -156,7 +159,7 @@ Budgets a user may set per task are bounded by the administrator's ceiling, whic
 | LIM-O20 | Size of the daemon's log file before it is rotated | 10 MiB | fixed | Design choice: a bound, so that a long-lived daemon's log cannot fill the disk |
 | LIM-O21 | Rotated copies of the daemon's log that are kept | 5 | fixed | Design choice: about 50 MiB in all, the oldest dropped |
 | LIM-O22 | Largest frame of the daemon's protocol | 16 MiB | fixed | Design choice: the largest request is a promotion's plan with its text diffs |
-| LIM-O23 | Wait of `mimlys daemon start` for the daemon it started to answer a hello | 120000 ms | fixed | Design choice: the daemon opens the store, recovers and probes its worker before it listens; LIM-O14 fences a daemon that is up |
+| LIM-O23 | Wait of `mimlys daemon start` for its daemon's hello; also an on-demand start's wait for another holder of the store, and `mimlys daemon stop`'s wait for the store to be let go | 120000 ms | fixed | Design choice: the daemon opens the store, recovers and probes its worker before it listens; LIM-O14 fences a daemon that is up |
 | LIM-O24 | Wait of `mimlys daemon stop` for the daemon's answer | 700000 ms | fixed | Design choice: an action that cannot be undone is waited for up to its own deadline (REQ-CLI-005, at most 600 s), then the worker is ended |
 
 ## Model backend
@@ -167,6 +170,7 @@ Budgets a user may set per task are bounded by the administrator's ceiling, whic
 | LIM-M2 | Maximum completion tokens | 4096 | 256 – 65536 | Decisions are short; the bound exists for runaway output, and leaves room for a decision plus a written file ([the M4 report](./m4-report.md)) |
 | LIM-M3 | Transport retries of a model request | 2 | 0–5, no key | Identical request; never a different one |
 | LIM-M4 | Backend health probe timeout | 5000 ms | fixed | The probe is a model listing and up to two one-token completions ([the M4 report](./m4-report.md)); with several backends, one bound for all of them, probed at once |
+| LIM-M5 | Sampling temperature of a backend (`[backends.<name>] temperature`) | 0.0 | 0.0 – 2.0 | 0 gives the most repeatable decisions the engine allows |
 
 ## Effort
 

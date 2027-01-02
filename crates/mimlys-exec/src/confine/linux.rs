@@ -12,9 +12,9 @@
 //! write set alone; below it the filter denies `socket(AF_UNIX, ..)`
 //! (`socketpair` reaches no path and stays). No
 //! foreign-function code: `landlock`, `seccompiler` and `rustix` are safe
-//! interfaces, and `libc` contributes syscall numbers only. The one
-//! `unsafe` block is the `pre_exec` hook that puts a host tool's process
-//! into the `tool` cgroup between fork and exec (REQ-CONF-010).
+//! interfaces, and `libc` contributes syscall numbers only. The three
+//! `unsafe` blocks are `pre_exec` hooks between fork and exec: the `tool` cgroup
+//! join, the rlimit and the second Landlock layer (REQ-CONF-010).
 
 #![allow(unsafe_code)]
 

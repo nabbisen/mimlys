@@ -125,7 +125,7 @@ What the model decides for itself goes elsewhere: its plan (below), kept apart
 from your goal.
 
 The only way the model can ask you something is the `ask_user` decision. The task then waits
-(`waiting for your answer`; a question does not expire), and your answer reaches the model in the
+(`waiting for your answer`; a question does not expire, but the task's deadline goes on counting: see [How an action is checked](#how-an-action-is-checked)), and your answer reaches the model in the
 next request as your own words (`<<user kind="answer">>`). The instructions tell the model to ask
 only for what no tool it has been given can supply: a choice, a missing grant, an ambiguity in the
 goal. It is to read a file itself, not to ask you for it.
@@ -232,12 +232,14 @@ approved a plan. A fork is plan-first only when you give it the flag too. Step b
    - `mimlys approve <task>` ends the gate, and the task runs. Add `--note "…"` and your words
      reach the model with the plan, as their own labelled message (`approval_note`), never as a
      rewrite of the goal. A note is at most 500 characters.
-   - `mimlys reject <task> --note "…"` asks for another plan. The model reads the plan it made,
+   - `mimlys reject <task> --note "…"` asks for another plan (or halts the task, under a profile
+     whose `on_reject` is `halt`). The model reads the plan it made,
      that you rejected it, and your note (`rejection_note`). The task stays gated: an `act` is
      still `plan_required`, and the next `plan` waits for you again. A rejected plan counts as a
      rejected step.
    - `mimlys reject <task> --halt` halts the task `approval_rejected`, and `mimlys task cancel
-     <task>` cancels it. A wait for your decision does not expire.
+     <task>` cancels it. A wait for your decision does not expire (its deadline goes on counting: see
+     [How an action is checked](#how-an-action-is-checked)).
    - `answer`, `task resume` and `task pause` are refused while the task waits for a plan, with
      the `state` error, as they are for an approval.
 4. **After the approval.** Only the first plan is gated. The task acts, and a later `plan` is
@@ -340,7 +342,7 @@ The sentence is the rejection's own, and for `denied` and `state` it follows the
 | `schema` | `path`, `expected`, and `allowed` for an enumeration | fix the field at `path` so that it matches `expected` |
 | `unknown_tool` | `tool`, `visible_tools` | use one of the tools in `visible_tools`, the tools it was given (in `tool_calls`: call one of the provided functions) |
 | `invalid_argument` | `path`, and the bounds `min`, `max` or `allowed` that apply | change the argument at `path` to a value within the bounds |
-| `denied` | `reason`; `grant_kind` when a grant of that kind would allow it; for `argument_not_allowed`, `argument`, `value` and `max`; for `destination_not_canonical`, `value` | by reason (the table below) |
+| `denied` | `reason`; `grant_kind` when a grant of that kind would allow it; for `argument_not_allowed`, `argument` and `value`, or `max`; for `destination_not_canonical`, `value` | by reason (the table below) |
 | `state` | `reason` | by reason (the table below) |
 | `budget` | `budget`: `deadline` or `workspace` | finish with `complete` or `give_up` |
 | `approval_rejected` | nothing: your note comes separately | choose another approach or ask you |
@@ -355,10 +357,10 @@ The sentence of a `denied` or `state` rejection, by its reason:
 | `destination_not_granted` | use a granted domain, or ask you to grant this one |
 | `scheme_not_https` | propose the `https` form of the address |
 | `destination_not_canonical` | write the address in the form given in `value` |
-| `promote_not_allowed` | leave promotion to you |
+| `promote_not_allowed` | leave promotion to you (this release never sends it: promotion is your command, and no tool proposes one) |
 | `argument_not_allowed` | pass only the declared arguments |
 | `arguments_do_not_fit` | use another tool or ask you: the tool's argument names are too long to put to you for approval |
-| `pending_user_item`, `completion_check_running`, `not_running` | wait for the pending item |
+| `pending_user_item`, `not_running` | wait for the pending item |
 | `plan_required` | state its plan first (decide `plan`) |
 
 The rejected decision itself is not repeated, and nothing from the file system or from the policy
@@ -414,6 +416,11 @@ profile: a profile limits a task by the tools it holds (stage 4) and by the tool
 `approval_tools`, or when its effect is a write that mimlys cannot undo (an external write, or a
 host write that cannot be reversed). Otherwise it does not ask. The task then waits (`waiting for
 your approval`), and the request does not expire.
+
+**The deadline goes on counting while you wait.** The request never expires, but the task's deadline
+does not stop: a task you answer or approve after its deadline halts `budget_deadline` at once, at the
+next step boundary, before the approved action runs. `mimlys task resume <task> --extend-deadline D`
+continues it, and your decision is kept.
 
 **The card.** The prompt is written by mimlys from the action it will run, never by the model; the
 model's own stated reason is shown separately and marked untrusted. The card names every argument
@@ -498,8 +505,8 @@ lists them; [Host tools](./reference/host-tools.md) says how it differs by platf
 **Writes are a transaction.** An action that writes takes a snapshot before and a snapshot after,
 and the workspace is restored if it fails. Its writes land in the task's private copy: only
 `mimlys promote` and `mimlys rollback <task> --promotion` write to your project, each asking
-first, and a host tool writes only the paths a `host_write` grant names ([What mimlys may do to
-your machine](./what-mimlys-may-do.md)).
+first, and a host tool writes only inside its own task's workspace and temporary directory, never in
+your project ([What mimlys may do to your machine](./what-mimlys-may-do.md)).
 
 Where this is written: [Validation](./reference/decisions-and-tools.md#validation),
 [The sandbox](./reference/decisions-and-tools.md#the-sandbox),
@@ -519,8 +526,9 @@ whether you gave the task a completion check:
 - **A check** (`--completion-check '{"tool": NAME, "arguments": {…}}'` on `run` or `task new`).
   mimlys runs that tool itself, through the same twelve stages, and the task ends `completed
   (verified by the completion check)` only if the run succeeds. The check never asks for your
-  approval, so it must be a tool the task is granted and one the profile does not hold for
-  approval.
+  approval, so it must be a tool the task is granted that needs no approval (not in the
+  profile's `approval_tools`, and not an external write), and whose arguments pass the checks every
+  action passes; otherwise the task halts `policy`.
 - **A check that fails** does not complete the task. Its failed result goes to the model like any
   observation and the task goes on (it counts as a failed action toward the limit of five in a
   row, by default).
@@ -553,7 +561,12 @@ and how much). A task that waits, pauses or halts keeps its state across a resta
 counters and its deadline.
 
 If a process ends in the middle of a task, the next command that writes restores the workspace to
-the snapshot before an interrupted write, and the task halts with `recovered`. If the process ends
+the snapshot before an interrupted write, and the task halts with `recovered`, or, when the action in
+flight could not be undone (an external write, a host write, an external read that is not
+repeatable), with `unknown_outcome`, naming the action: check what it did before you resume. Under a
+daemon with `recovery.auto_resume = true`, a cleanly recovered task returns to `running` (see
+[a task a start recovered](./running-as-a-daemon.md#a-task-a-start-recovered-is-driven-at-a-daemons-start)).
+If the process ends
 again during that restore, the task is found `recovering`, and the next command that writes starts
 the recovery over, from the start; every step of it can be repeated.
 
@@ -585,10 +598,16 @@ mimlys --config "$config" task output "$task" --result
 
 **Continue.** `mimlys task resume <task>` continues a task that is paused,
 halted, or created with `--hold`. A task that halted for its step budget or
-its deadline takes `--extend-steps N` or `--extend-deadline D`, within the
+its deadline takes `--extend-steps N` (the new step limit, above the current one) or
+`--extend-deadline D` (the deadline becomes D from now), within the
 administrator's ceiling. `approve`, `reject` and `answer` continue a task that
 waits. `completed`, `failed` and `cancelled` are final: such a task cannot be
 resumed.
+
+To put the task's own workspace back to an earlier state before you resume or promote, run
+`mimlys rollback <task> --snapshot S` (the latest snapshot without `--snapshot`), when the task is not
+running. It asks nothing and does not change the task's state, and your project is not touched
+([`rollback`](./reference/cli.md#rollback)).
 
 A task given one step (`--steps 1`) halts when the step is used, and `task resume` with
 `--extend-steps` continues it:
@@ -653,6 +672,25 @@ task may work on a project directory (or one that contains or lies within it) at
 that only halted, which is not finished, can be forked only into another `--scope`, or after
 `mimlys task cancel <task>` (the refusal names both). Until then, `task resume` it. `--hold`
 leaves the new task created and not started until you `task resume` it.
+
+The example's fork is still created, and it holds `mimlys-tryout/project`, which the next page uses
+again: end it, so that the folder is free. Find it as the other tasks were found (it is the newest):
+
+On Linux and macOS:
+
+```sh,tested
+fork=$(mimlys --config "$config" --json task list | grep -o '"task_id":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+```
+
+On Windows:
+
+```powershell,tested
+$fork = @(mimlys --config $config --json task list | ConvertFrom-Json | ForEach-Object { $_ })[0].task_id
+```
+
+```sh,tested,both-shells
+mimlys --config "$config" task cancel "$fork"
+```
 
 Where this is written: [Storage](./reference/storage.md), [Command line](./reference/cli.md),
 [fork](./maintainers/external-design.md#54-fork-req-task-004),

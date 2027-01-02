@@ -11,7 +11,7 @@
 //! pinned output schema. The protocol SDK (`rmcp`, pinned to the version
 //! rypsok ships with) stays inside this crate (REQ-ARCH-002).
 //!
-//! Behaviour is specified in `docs/src/maintainers/requirements.md` §21
+//! Behaviour is specified in `docs/src/maintainers/requirements.md` §20
 //! (REQ-MCP) and `docs/src/maintainers/external-design.md` §11.1.
 
 #[doc(hidden)]

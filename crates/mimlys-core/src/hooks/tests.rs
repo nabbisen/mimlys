@@ -202,24 +202,8 @@ fn denied_reason(o: &Outcome) -> DeniedReason {
     }
 }
 
-/// REQ-TOOL-006 / RFC 011 §6 (stage 10): a host tool's deadline is its
-/// declaration's `timeout_ms`, bounded by the task's remaining time; the
-/// gateway definition's default applies to no declared tool.
-#[test]
-fn req_tool_006_host_tool_deadline_is_the_declared_timeout() {
-    let mut f = Fixture::new(false);
-    let ids = ScriptedIds::default();
-    let task = TaskId::new(&ids);
-    f.grants.add(Grant::issue(
-        GrantId::new(&ids),
-        task,
-        GrantKind::HostTool {
-            name: "probe".into(),
-        },
-        Actor::Runtime,
-        f.clock.now(),
-        None,
-    ));
+/// The host tool `probe` is declared, and the gateway tool `run_host_tool` is visible.
+fn declare_the_probe_host_tool(f: &mut Fixture) {
     f.policy.host_tools.insert(
         "probe".into(),
         crate::host_tool::HostToolDeclaration {
@@ -274,6 +258,39 @@ fn req_tool_006_host_tool_deadline_is_the_declared_timeout() {
         destination_arguments: vec![],
         provider: Provider::Builtin,
     });
+}
+
+/// REQ-SEC-006 (stage 7): `run_host_tool` is refused without a `host_tool` grant for the tool named:
+/// the declaration and the gateway being visible do not authorize it.
+#[test]
+fn req_sec_006_a_host_tool_is_refused_without_its_grant() {
+    let mut f = Fixture::new(false);
+    declare_the_probe_host_tool(&mut f);
+    let raw =
+        r#"{"decision":"act","tool":"run_host_tool","arguments":{"tool":"probe","args":["ok"]}}"#;
+    let o = f.run(raw, 60_000, None);
+    assert_eq!(denied_reason(&o), DeniedReason::GrantMissing, "{o:?}");
+}
+
+/// REQ-TOOL-006 / RFC 011 §6 (stage 10): a host tool's deadline is its
+/// declaration's `timeout_ms`, bounded by the task's remaining time; the
+/// gateway definition's default applies to no declared tool.
+#[test]
+fn req_tool_006_host_tool_deadline_is_the_declared_timeout() {
+    let mut f = Fixture::new(false);
+    let ids = ScriptedIds::default();
+    let task = TaskId::new(&ids);
+    f.grants.add(Grant::issue(
+        GrantId::new(&ids),
+        task,
+        GrantKind::HostTool {
+            name: "probe".into(),
+        },
+        Actor::Runtime,
+        f.clock.now(),
+        None,
+    ));
+    declare_the_probe_host_tool(&mut f);
     let raw =
         r#"{"decision":"act","tool":"run_host_tool","arguments":{"tool":"probe","args":["ok"]}}"#;
     let Outcome::Authorized(a) = f.run(raw, 60_000, None) else {

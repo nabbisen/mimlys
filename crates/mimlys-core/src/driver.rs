@@ -535,8 +535,8 @@ impl Driver {
     /// A decision (an approval, a rejection, an answer, a grant or a revocation) that is about to
     /// set a task waiting for the user running, **while another task holds the place** (handoff
     /// 018b-12, item 2; REQ-SCHED-001): the task is set out of what LIM-X1 counts **before** the
-    /// request is handled, so that the store never says two tasks run while the line is held, and
-    /// the place it waits behind is returned. `None` when the place is free, in embedded mode, and
+    /// request is handled, so that no step runs two tasks (the store shows it `running` while it
+    /// waits in line), and the place it waits behind is returned. `None` when the place is free, in embedded mode, and
     /// for any other request: nothing then changes from what a decision always did.
     ///
     /// The caller serializes it with the other requests that start a task (a creation, a resume).

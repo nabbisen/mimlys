@@ -1415,6 +1415,9 @@ fn worker_env() -> Vec<(String, String)> {
             "MIMLYS_PROBE_NO_TREE_KILL",
             "MIMLYS_PROBE_WAIT_ERROR",
             "MIMLYS_PROBE_TREE_KILL_DELAY_MS",
+            // The panic seam (`mimlys_core::debug_seam`): the worker's own place is
+            // `worker_execution`.
+            "MIMLYS_DEBUG_PANIC_AT",
         ] {
             if let Ok(v) = std::env::var(name) {
                 env.push((name.to_owned(), v));

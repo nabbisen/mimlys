@@ -755,6 +755,57 @@ mod snapshots {
         );
     }
 
+    /// REQ-WS-004 / REQ-WS-006 (handoff 021f, item 9; RFC 006 decision 1; RFC 022 decision 16): what a
+    /// snapshot and a restore cover **today**: everything in the working tree, the paths that the
+    /// exclusions keep out of the context and out of a task's copy as well (LIM-W4: `.git/`,
+    /// `node_modules/`, `target/`; LIM-W5: `.env`, `*.pem`, `.ssh/`). RFC 006 decision 1 says "excluded
+    /// paths never appear", and the snapshot has always walked the tree with no matcher. The owner
+    /// decides after the measurement (handoff 022d) whether that should change; until then this test
+    /// says what holds, so that a change is seen: a rollback undoes a change to an excluded path.
+    #[test]
+    fn req_ws_006_a_snapshot_and_a_restore_cover_the_paths_the_exclusions_leave_out() {
+        let fx = Fx::new();
+        let excluded = [
+            ".git/config",
+            "node_modules/pkg/index.js",
+            "target/debug/app",
+            ".env",
+            "deploy/key.pem",
+            ".ssh/id_rsa",
+        ];
+        for path in excluded {
+            let full = fx.tree().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, format!("original {path}")).unwrap();
+        }
+        let base = fx.snap(SnapshotReason::Base, None);
+        let manifest = fx.p.manifest(&base.record).unwrap();
+        for path in excluded {
+            assert!(
+                manifest.entries.iter().any(|e| e.path() == path),
+                "the snapshot holds {path}, which the exclusions leave out of the context"
+            );
+        }
+        // An action changes each, and a new excluded file appears.
+        for path in excluded {
+            std::fs::write(fx.tree().join(path), "changed").unwrap();
+        }
+        std::fs::write(fx.tree().join("target/debug/extra"), "new").unwrap();
+        fx.p.restore(fx.task, &base.record).unwrap();
+        for path in excluded {
+            assert_eq!(
+                std::fs::read_to_string(fx.tree().join(path)).unwrap(),
+                format!("original {path}"),
+                "a restore undoes the change to {path}"
+            );
+        }
+        assert!(
+            !fx.tree().join("target/debug/extra").exists(),
+            "a restore removes what an action added under an excluded path"
+        );
+        assert_eq!(walk(&fx).hash(), base.record.manifest_hash);
+    }
+
     /// REQ-WS-004, REQ-SEC-012 (handoff 008c): the hashes of a walked tree are those
     /// 0.9.0 computed, on a short file and on a file of several read blocks.
     #[test]

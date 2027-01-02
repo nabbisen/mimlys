@@ -4,6 +4,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        **A vulnerability does not go here, and not in any public issue.** A way past one of mimlys's boundaries is [reported privately](https://github.com/nabbisen/mimlys/security/advisories/new).
+
         A change of design goes through an RFC, which starts from an issue like this one. See [CONTRIBUTING.md](https://github.com/nabbisen/mimlys/blob/main/CONTRIBUTING.md).
   - type: textarea
     id: goal

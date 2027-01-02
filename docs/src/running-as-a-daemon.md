@@ -126,8 +126,9 @@ The flags and the exit codes of these commands, and their `--json` output, are i
 
 `daemon stop` does three things, in this order.
 
-1. **It pauses the running tasks at their next boundary.** An execution is ended within two seconds.
-   An action that cannot be undone, such as a call to an external tool that writes, is waited
+1. **It pauses the running tasks at their next boundary.** A step that can be undone and is still
+   running four seconds after the stop is interrupted and rolled back; its execution ends within two
+   seconds of that. An action that cannot be undone, such as a call to an external tool that writes, is waited
    for until its own deadline: the command says which action of which task it waits for and until
    when at the latest, and says again when the wait is over.
 2. **It lists** every task it paused and every task that waited in line, with the command that
@@ -269,7 +270,7 @@ succeeds.
 
 ### Starting one without asking: `serve = "on_demand"`
 
-```toml
+```toml,fragment
 [runtime]
 serve = "on_demand"      # "manual" is the default
 ```
@@ -426,8 +427,9 @@ counts the waits for a slot. How long the line is, and who is connected, are not
 `mimlys daemon status` shows them.
 
 **The line lives in the daemon, not in the store.** If a daemon ends in any way but `stop`, the
-tasks that waited in line are left `created`, and `status` lists them as `not started`, with the
-command that starts each. `daemon stop` lists them, and `daemon restart` puts them back in line.
+tasks that waited in line are left as they were (`created`, `paused` or `halted`; `status` lists a
+`created` one as `not started`, with the command that starts each), and a task that waited to be
+driven is recovered by the next command that writes. `daemon stop` lists them, and `daemon restart` puts them back in line.
 
 ### When the daemon ends after a defect
 
@@ -435,7 +437,7 @@ A daemon that meets a defect of mimlys's own ends **at once** (see [mimlys ended
 
 - It removes its socket first (on Windows the pipe goes with the process), writes two lines to its log, and exits with 101 (see [Command line](./reference/cli.md)).
 - A command that was talking to it, or following a task of it, ends with `unavailable` and `detail.component: "daemon"` (`answer_lost` when its request had been sent), and never waits for a daemon that is not there.
-- A task that was running stays `running` in the store: `mimlys daemon start`, or any other command, finds it and halts it with the reason `recovered`. The tasks that waited in line are left `created`, as when a daemon ends in any way but `stop`.
+- A task that was running stays `running` in the store: `mimlys daemon start`, or any other command that writes, finds it and halts it `recovered` (or `unknown_outcome`, naming the action, when what was in flight could not be undone). The tasks that waited in line are left as they were, as when a daemon ends in any way but `stop`.
 
 ## Repeats
 
@@ -444,6 +446,10 @@ the connection again and sends the same request once more, under the same reques
 with **what the store recorded**. A request that was applied is applied once. Only when that
 second sending gets no answer either, because the daemon is gone, does the command say that the
 request may have taken effect (`answer_lost`, [above](#when-a-command-fails-beside-a-daemon-stop)).
+
+Two commands are not sent again after a broken connection: `model probe` (a cut probe stopped and
+removed what it made; ask again) and `toolchain revoke --all` (the daemon stops as it runs it). Each
+says how to run it again.
 
 One thing follows from that. A repeated creation finds its task as long as the task's record
 stays, deleted or not. After `mimlys task delete --audit` nothing of the task is left, so a repeat

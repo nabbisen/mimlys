@@ -273,7 +273,8 @@ fn req_cli_011_without_a_terminal_or_yes_it_refuses_and_makes_nothing() {
     );
 }
 
-/// REQ-CLI-011 (external design §19.6, "nothing of yours is touched"): the person's store, their
+/// REQ-CLI-011 (external design §19.6: the demo "reads nothing else of the person's configuration,
+/// and never opens the person's store"): the person's store, their
 /// tasks, their files and their configuration are what they were: the demo's task is in a store of
 /// its own, and the person's `task list` does not show it.
 #[test]

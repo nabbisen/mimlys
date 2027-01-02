@@ -24,7 +24,7 @@ A control that needs more than a sentence has a note under the table.
 | THR-09 | Capability escalation through model text, plan revision or tool chaining | B2 | Broader permissions | REQ-CAP-001, REQ-CAP-006, REQ-SEC-002 | REQ-TEST-006, REQ-TEST-017 |
 | THR-10 | Malicious tool output steering the model | B3, B6 | Unsafe proposal | REQ-CTX-002, REQ-CTX-009, REQ-MCP-006 | REQ-TEST-010, REQ-TEST-012 |
 | THR-11 | Network exfiltration from generated code or the worker | B5 | Data leaves the host | REQ-SBX-004, REQ-SEC-006, REQ-CONF-002, REQ-CONF-012 (`io_uring` denied; Landlock TCP rules) | REQ-TEST-008, REQ-TEST-013 |
-| THR-12 | Supply chain: a vulnerable dependency, engine drift, a hostile interpreter build, a tampered release archive | — | Any of the above | REQ-SEC-012, REQ-ARCH-007, REQ-SBX-007, REQ-ENG-007 (the signed tag, the attestation) | REQ-TEST-014; tests of REQ-ENG-007 |
+| THR-12 | Supply chain: a vulnerable dependency, engine drift, a hostile interpreter build, a tampered release archive (the crates are THR-42) | — | Any of the above | REQ-SEC-012, REQ-ARCH-007, REQ-SBX-007, REQ-ENG-007 (the signed tag, the attestation) | REQ-TEST-014; tests of REQ-ENG-007 |
 | THR-13 | Policy misconfiguration: a ceiling or profile that grants too much | B9 | Excess authority | REQ-CFG-001, REQ-CFG-004, REQ-CAP-009, REQ-SEC-014 | tests of REQ-CFG-001 |
 | THR-14 | Compromise of the runtime process or the operating system | — | Everything | Out of scope beyond REQ-SEC-008, REQ-CONF-002 and REQ-ARCH-008 | accepted residual |
 | THR-15 | Task flooding and scheduler exhaustion | B1 | Resource consumption | REQ-SCHED-001, REQ-TASK-012 | REQ-TEST-011 |
@@ -35,7 +35,7 @@ A control that needs more than a sentence has a note under the table.
 | THR-20 | Approval spoofing: model-authored text on the approval screen | B1 | The user approves the wrong thing | REQ-APR-002, REQ-APR-008 | REQ-TEST-006 |
 | THR-21 | Approval display spoofing with control, invisible or bidirectional characters | B1 | The user approves the wrong thing | REQ-APR-003, REQ-CTX-008 | REQ-TEST-006 |
 | THR-22 | Approval swap: action content or grants change after approval | B7 | Unapproved execution | REQ-APR-004, REQ-APR-005, REQ-CAP-007 | REQ-TEST-006 |
-| THR-23 | Host tools execute project code (build scripts, macros, tests) with the user's privileges | B5 | Arbitrary code execution | REQ-CONF-001, REQ-CONF-004, REQ-CONF-005, REQ-CONF-011, REQ-CONF-012, REQ-SBX-010 | REQ-TEST-013 |
+| THR-23 | Host tools execute project code (build scripts, macros, tests) with the user's privileges | B5 | Arbitrary code execution | REQ-CONF-001, REQ-CONF-004, REQ-CONF-005, REQ-CONF-011, REQ-CONF-012, REQ-SBX-010 (no compiler in the runtime process; a host tool's runs are confined, in the worker) | REQ-TEST-013 |
 | THR-24 | Secret leakage through child environments | B4, B6 | Credential theft | REQ-PRIV-003, REQ-MCP-001, REQ-SBX-004, REQ-CONF-011, REQ-CONF-012 | REQ-TEST-015, REQ-TEST-013 |
 | THR-25 | Tool-description poisoning and definition drift from MCP servers | B6 | Prompt injection; silent behaviour change | REQ-MCP-002, REQ-MCP-003, REQ-CTX-005 | REQ-TEST-012 |
 | THR-26 | Misdeclared effects: a destructive external tool presented as read-only | B6 | Unapproved destructive call | REQ-MCP-004, REQ-APR-001 | REQ-TEST-012 |
@@ -49,17 +49,19 @@ A control that needs more than a sentence has a note under the table.
 | THR-34 | Approval fatigue: routine prompts train the user to approve without reading | B1 | Human control erodes | REQ-APR-001, REQ-SEC-014 | review (REQ-SEC-014) |
 | THR-35 | The dependency step as an egress channel: a declared host tool with `network = true` reaches any destination, so project content (a crafted manifest, a build script's request) can leave the host without a destination check | B5 | Disclosure | REQ-CONF-007, REQ-CAP-001, REQ-CONF-004, REQ-SEC-006 (it states the exception); see the note | REQ-TEST-013 (the offline tool cannot connect; the step runs in its own worker) |
 | THR-36 | Lasting permission changes on the user's directories (Windows): `toolchain grant` writes an entry for the container on a directory the user names, two installations writing one directory's permissions at once could drop an entry, and the entries and the container profile could outlive the installation | B5, B9 | A container that can read more than intended, for longer than intended; a tool unresolvable without a reason | REQ-CONF-008, REQ-CONF-011, a named mutex per directory, `mimlys toolchain revoke --all` (see the note) | REQ-TEST-013 (`revoke` leaves the entries as they were) |
-| THR-37 | Several runtimes of one user exhaust the machine's memory, CPU or model engine, each within its own bounds | B5, B9 | A machine unusable for its user; every task slow | REQ-SCHED-006 (admission, LIM-X5), REQ-SCHED-007 (engine gate), REQ-CONF-013 (CPU part, LIM-H7), REQ-OBS-009; see the note | RFC 013's tests; [the M7b report](./m7b-report.md) |
-| THR-38 | A stale or crafted admission-registry entry (same user) blocks or bypasses admission | B9 | Work stopped, or the machine-wide bound defeated | REQ-SCHED-006; the registry is outside every confinement's write set (see the note) | RFC 013's tests |
-| THR-39 | Another process of the same user drives the daemon through its socket; or a process of another user poses as the daemon (a socket or pipe made first) | B1 | Actions in the user's name; a client's requests read by another user | REQ-SEC-016 (see the note) | RFC 014's tests |
-| THR-40 | The fitness probe's scope or tools reach a user's file, or the probe sends to a remote backend unasked | B8 | A user's project changed by a probe; a request to another machine the user did not name | REQ-MDL-011 (see the note) | RFC 015's tests |
+| THR-37 | Several runtimes of one user exhaust the machine's memory, CPU or model engine, each within its own bounds | B5, B9 | A machine unusable for its user; every task slow | REQ-SCHED-006 (admission, LIM-X5), REQ-SCHED-007 (engine gate), REQ-CONF-013 (CPU part, LIM-H7), REQ-OBS-009; see the note | tests of REQ-SCHED-006, REQ-SCHED-007, REQ-CONF-013 and REQ-OBS-009; [the M7b report](./m7b-report.md) |
+| THR-38 | A stale or crafted admission-registry entry (same user) blocks or bypasses admission | B9 | Work stopped, or the machine-wide bound defeated | REQ-SCHED-006; the registry is outside every confinement's write set (see the note) | tests of REQ-SCHED-006 |
+| THR-39 | Another process of the same user drives the daemon through its socket; or a process of another user poses as the daemon (a socket or pipe made first) | B1 | Actions in the user's name; a client's requests read by another user | REQ-SEC-016 (see the note) | tests of REQ-SEC-016 |
+| THR-40 | The fitness probe's scope or tools reach a user's file, or the probe sends to a remote backend unasked | B8 | A user's project changed by a probe; a request to another machine the user did not name | REQ-MDL-011 (see the note) | tests of REQ-MDL-011 |
+| THR-41 | A tool server's own process acts with the user's rights: what it reads, writes or sends is not confined (a query the model wrote for a search server leaves the machine through it with no `network` grant) | B6 | What the user's account can reach is read, changed or sent by a program the user declared, at the model's request | REQ-MCP-001, REQ-MCP-004, REQ-MCP-005, REQ-MCP-009, REQ-APR-001, THR-39's refusal of the daemon's own tree (see the note) | tests of REQ-MCP-001 |
+| THR-42 | The crates on crates.io: what `cargo install mimlys` builds is what a maintainer uploaded, and nothing but the procedure ties it to the signed tag | — | A user who installs from the registry runs code that the signed tag does not vouch for | REQ-TEST-014 (the `package` job), the crates' exact `=` pins, `cargo publish --workspace --locked` from a clean checkout of the signed tag and the checks after it ([Landing and releasing](./releasing.md#how-a-release-is-cut)); see the note | REQ-TEST-014 (the `package` job); the procedure is not verified by a test |
 
 ## Notes on threats
 
 A control that needs more than a sentence is described here.
 
 **THR-06.**
-A stream's whole copy is bounded by LIM-S4 or LIM-H4, and is cleaned and redacted before it is written, so no secret reaches the disk (REQ-PERS-005).
+A stream's whole copy is bounded by three times LIM-S4 or LIM-H4 (a replaced byte becomes at most three), and is cleaned and redacted before it is written, so no secret reaches the disk (REQ-PERS-005).
 A result is bounded in total by LIM-I19 (REQ-MCP-006).
 
 **THR-30.**
@@ -94,7 +96,7 @@ Entries are reaped at every take, and the files are owner-only.
 An entry that cannot be parsed, is a link or is another user's is refused.
 `status` names the entries, `waiting` ones included.
 The registry is under the user's runtime directory, outside every confinement's write set (a test on each platform's job), so a host tool can neither forge nor remove an entry.
-**Residual:** a same-user process can always spend the user's own resources.
+**Residual:** a same-user process can always spend the user's own resources, and a tool server is one (THR-41).
 
 **THR-39.**
 The socket has mode 0600 in a directory of mode 0700, and both ends check both.
@@ -105,9 +107,28 @@ The audit names the client's pid from the system's peer credentials, never the c
 **Residual:** a process of the user outside the daemon's tree has the user's authority already, as it has over the user's files; a descendant that leaves its session (on Windows, one that a tool server starts in the instant before the daemon marks it) is not caught.
 
 **THR-40.**
-The probe works in a scope made by the runtime under the data directory, with the built-in read and write tools only and a profile that cannot promote.
+The probe works in a scope made by the runtime under the data directory, with the built-in read and write tools only, and it never promotes: a promotion is the user's command under any profile.
 The scope is deleted at the end, and the probe is refused while the store is in use.
 Only local backends are probed, unless a remote one is named and allowed; the mini-task is fixed.
+
+**THR-41.**
+A tool server is a program the administrator declares.
+mimlys starts it as a child with a cleared environment (only the variables its `env_allow` names and the secrets it declares), in a session of its own (a Job Object on Windows), with the data directory as its working directory, and nothing else.
+It is not confined: it has the user's rights, as any program the user starts does (RFC 014 accepted this).
+mimlys controls which of its tools are shown, the effect each declares, the approval of every `external_write` and the domains it passes on as arguments.
+It does not control what the server process itself reads, writes or sends.
+A search server's query is the model's own text, and it leaves the machine through the server without a `network` grant.
+The daemon refuses a client that stands in the server's tree, and records the refusal (THR-39).
+**Residual:** the server has the user's authority.
+It is revisited with the measurement of what confining a server would cost on each platform, with the network it needs (RFC 022, decision 16).
+
+**THR-42.**
+The archives are signed, attested and checked (THR-12); the crates are not.
+A maintainer publishes them with `cargo publish --workspace --locked` from a clean checkout of the signed tag, and checks the registry's versions and a clean `cargo install mimlys --version X.Y.Z --locked` afterwards.
+The `package` job runs `cargo publish --workspace --dry-run` on every change.
+The registry token is the maintainer's and is never in CI.
+**Residual:** what the registry holds is what a maintainer uploads, and nothing ties it to the signed tag but the procedure.
+The Install page says so in one line.
 
 ## Residual risks, accepted
 
@@ -127,6 +148,9 @@ Only local backends are probed, unless a remote one is named and allowed; the mi
 | The Linux dependency step's worker reads `/etc/resolv.conf` and the system's certificate bundle | Both are world-readable by design and needed to resolve and verify a registry; no other worker reads anything of `/etc` or `/opt` | Administrator |
 | A workspace size limit that is best-effort between step boundaries | No portable kernel quota; the worker's OS limits add a ceiling where available | Administrator |
 | Information in the model's `reason` that the user chooses to believe | Labelled untrusted and separated on the screen | User |
+| The audit can be rewritten or deleted by an unconfined process of the same user | Cryptographic audit integrity is deferred (DR-010); no host tool, script or built-in tool reaches the store. A tool server is such an unconfined process, and the model drives it (THR-41) | User, maintainers (DR-010) |
+| A tool server reads, writes or sends anything the user's account can | A tool server is the user's own program, declared by the administrator, and runs with the user's rights as any program the user starts does; mimlys controls what it is shown and what it asks for, not what the process does | User, administrator |
+| A crate of the registry is not the tagged source | The crates are published by a maintainer from a clean checkout of the signed tag; the registry gives no proof of it, and the archives, which are attested, are the other way to install | Maintainers, user |
 | A release archive is not signed for an operating system, and neither the checksum nor the attestation proves the source free of defect or malice | The archive is built by the release workflow from a signed tag and attested; macOS and Windows warn of a program that is not signed, and the Install page says what they show | Maintainers, user |
 | `mimlys init`'s look at an engine: another program on the engine's port answers in its place | The look is made only when asked and only to this machine (loopback); the program that answers is sent nothing secret | User |
 | A killed `mimlys demo` leaves its directory until the next demo | The demo has no engine and no network, and its directory holds no task and no file of the user's | User |
@@ -134,4 +158,4 @@ Only local backends are probed, unless a remote one is named and allowed; the mi
 | A name is read as written, so a loopback port can be a tunnel to another machine | The configuration is the user's own; a backend behind a tunnel is declared `remote` (THR-30) | User |
 | Fuel accounting of `call_ref` is not exact in the engine's long-term-support line, and `call_ref` is reachable through `run_wasm` | Fuel is a budget, not a bound: every run is still bounded by its deadline and its memory limit | Maintainers, through pinning |
 | A tool server that ends between two calls fails the next call once, before its connection is marked ended | The call is not retried, since its effect is unknown; the call after it restarts the server | Maintainers |
-| ring's TLS provider has no post-quantum key exchange: a session to a remote backend, or a download, could be recorded now and decrypted later | A local engine is on loopback, and a download is public and checked against its pinned digest; the provider with those groups is C code in every `cargo install` and would change what is sent; revisited when a pure-Rust provider has the hybrid groups | Maintainers |
+| ring's TLS provider has no post-quantum key exchange: a session to a remote backend, or a download, could be recorded now and decrypted later | A local engine is on loopback, and a download is public and checked against its pinned digest; the provider with those groups is C code in every `cargo install` and would change what is sent; revisited when rustls drops ring's default provider (0.24), or when a pure-Rust provider has the hybrid groups | Maintainers |

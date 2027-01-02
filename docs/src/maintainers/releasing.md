@@ -8,23 +8,26 @@ The other checks are in [Repository guards](./repository-guards.md).
 
 ## Landing a change
 
-- **A change is a pull request.**
+- **A change is reviewed as a pull request.**
   Every commit carries the author's sign-off (see [The sign-off](#the-sign-off)), none is a merge commit, and the history of `main` stays linear: a branch is rebased, never merged.
   A change of design goes through an RFC first.
   A maintainer reviews every change.
+  A maintainer lands a series of commits by fast-forward, after `scripts/check-dco.sh` accepts them: the `dco` job runs on pull requests only, so a series landed without a pull request of its own is checked by the script.
 - **No job is a required status check on `main`.**
   A maintainer lands commits by fast-forward, often as a series rebuilt to be linear that has no run of its own, and a required check would block those pushes.
+  If merging ever moves to pull requests, every job becomes a required check together, as one decision.
   The jobs are watched instead, at no extra cost:
   - **before landing,** a maintainer checks the result of every job on the run being landed, `verus` included;
     a red job stops the landing;
   - **after every push to `main`,** a maintainer checks `main`'s run, `verus` included;
     a red job is fixed or reverted before the next landing;
-  - **at each release,** the candidate's `verus` result and the age of the Verus pin are part of the readiness check.
+  - **at each release,** the candidate's `verus` result and the age of the Verus pin are part of [the readiness check](#the-readiness-check).
 - **Upgrades of Verus and its toolchain are deliberate:** at most one per release, as their own change, never to fix a red job.
 - **A developer needs nothing more.**
   Only a change to `crates/mimlys-exec/src/confine/dacl_wait.rs` or to `verify/` asks for `sh verify/run.sh` locally, and CI runs it either way.
 - **The rules of the workflows:**
   - tools are pinned to a version (`mdbook`, `cargo-deny`, Verus, the rypsok the book names), never `latest`;
+  - the Rust compiler is not pinned: it is `stable` as it is when the job runs, except in the `msrv` and `verus` jobs, so a new lint under `-D warnings` can turn `main` red with no change of its own;
   - actions are pinned by commit hash, with the release in a comment;
   - a new job never changes what an existing job runs;
   - a job has `contents: read` unless it says otherwise, and only the jobs named below have more;
@@ -40,7 +43,7 @@ The signed tag is the human approval: everything after it is automated, and noth
   - on every pull request that changes `.github/workflows/release.yml`, `.github/release-signing-key.asc`, `scripts/verify-release-tag.sh` or `scripts/test-verify-release-tag.sh`: every job but the publication, so that a tag is never the workflow's first run.
     The archives and `SHA256SUMS` are kept as the run's artifacts for three days, and nothing more runs.
 - **A pre-release tag** (`0.15.0-rc.1`, for example) is checked as any other: its name is the workspace version at its commit on `main`, so that commit says `version = "0.15.0-rc.1"`.
-  Its draft is marked pre-release.
+  Its draft is marked pre-release, is never published as the latest, and is deleted when its walk-through is done.
   Its archives are what a walk-through before the release installs.
   A maintainer decides per release whether to sign one.
 - **Holds:** REQ-ENG-007.
@@ -136,7 +139,8 @@ It checks nothing out and builds nothing:
   `gh attestation verify <archive>` checks one archive against it;
 - **a draft GitHub release** titled `<version>` on the tag, with the archives and `SHA256SUMS`, created with `--draft --verify-tag`.
 
-**A maintainer publishes the draft** with its notes (`gh release edit <version> --draft=false --latest --notes-file …`) after checking it.
+**A maintainer publishes the draft** with its notes (`gh release edit <version> --draft=false --latest --notes-file …`) after checking it ([How a release is cut](#the-draft-is-checked-before-it-is-published) says how).
+A release with a `-` in its tag is a pre-release, and is not published as the latest.
 The workflow never publishes a release, a crate or the book.
 
 ### Permissions
@@ -188,6 +192,7 @@ One read-only job `build`, in this order:
    A refused tag fails the run, and the site stays as it was.
 3. **mdbook 0.5.4** is installed from crates.io with `cargo install --locked` in every run, and **never restored from a cache:** what is deployed is built by a tool installed in the same run.
    That checks the crate's checksum against the index; a release binary is never downloaded.
+   The version is tied to the reader's options by a test (`book::MDBOOK_CHECKED`): to move mdbook, check the options again (the comment in `crates/mimlys/tests/book/mod.rs` says how), then move the workflows and the constant together.
    (The `rules` job of `ci.yml` publishes nothing, and keeps its cache.)
 4. **The two books are built,** each with its own `site-url` (`/mimlys/` for the root, the tag's tree; `/mimlys/dev/` for `/dev/`, `main`'s tree), so that its 404 page and its search work.
 5. **`scripts/book/check-links.py`** reads `/dev/`'s book as mdbook built it, before the decoration, in every build and every dry run, and fails, naming each page, on a link or an anchor that does not resolve inside the book: a file that is not there, an `id` that the target page does not have, a link that leaves the book.
@@ -211,6 +216,85 @@ The job `deploy` is the only one with `pages: write` and `id-token: write` (envi
 It runs on a push or an on-demand run of `refs/heads/main`, and on nothing else: never a pull request, another branch or the release event itself.
 The build job has `contents: read` and uploads with `actions/upload-pages-artifact`.
 Every action is pinned by hash.
+
+## How a release is cut
+
+This is the order of a release, from its commit to the crates.
+The workflow that turns the tag into a draft is [The release](#the-release); the book's is [The book](#the-book).
+A maintainer does each step by hand, and the steps before the tag are reviewed as any change is.
+
+### The release commit
+
+One commit, which goes as a pull request and changes only what a release changes:
+
+- **The version:** `[workspace.package] version` in `Cargo.toml` and the five `=` pins between the crates (`mimlys-core`, `mimlys-persist`, `mimlys-exec`, `mimlys-model` and `mimlys-mcp`); `Cargo.lock` follows.
+- **The CHANGELOG:** the release's date and its lead.
+- **The pages that name the release:** its section of the Upgrading page, the version in the blocks of the Install page, and the roadmap's status line and table of releases.
+- **The records' as-of lines:** the contract page's line that says which releases change no covered part, and the "Record" line of [Baseline and milestones](./milestones.md) (with its list of releases that carry no milestone) and of [Threat reviews](./threat-reviews.md).
+- **The threat reviews' row:** one row of one line, which links to the CHANGELOG or the RFC for the rest.
+- **The RFCs:** each one the release completes moves from `rfcs/accepted/` to `rfcs/done/`, with its status line and the index of `rfcs/README.md`.
+- **`RELEASE_RUSTC`** in `.github/workflows/release.yml`, and the comment above it, which names the green `ci.yml` run of the candidate's pull request and the `rustc -vV` line of that run ([The builds](#the-builds)).
+
+The commit changes `.github/workflows/release.yml`, so its pull request runs the release workflow's dry run: every job but the publication, with the archives kept for three days ([The release](#the-release)).
+
+### The readiness check
+
+The readiness check is what a maintainer reads before the tag is signed:
+
+- `main`'s CI is green on the release commit, on every platform and in every job;
+- the skip baselines are unchanged: the counts of skipped tests that the `check` job prints for each platform (`skipped tests on <os>`, `not served on <os>`, `other skips of the served run on <os>`);
+- the `verus` job's result, and the age of the Verus pin ([Landing a change](#landing-a-change));
+- the `deny` job: `cargo deny` finds no advisory, license, ban or source that fails;
+- the walk of the candidate, when there is one.
+
+### A release candidate
+
+A maintainer decides per release whether to sign a candidate, a tag `X.Y.Z-rc.N` on a commit whose workspace version is that name.
+It goes through the same steps, up to the draft, which is checked as any draft is.
+Its rule is [The release](#the-release)'s: its draft is marked pre-release, is never published as the latest, and is deleted when the walk-through is done.
+A candidate that is published at all is published with `gh release edit <version> --draft=false --prerelease`, and never with `--latest`.
+
+### The signed tag
+
+- `git tag -s X.Y.Z` on the release commit, once it is on `main`: the name is the workspace version, with no `v`.
+- The key is the one that `.github/release-signing-key.asc` holds, and `git tag -v X.Y.Z` shows the signature before anything is pushed.
+- Then the tag is pushed: the push starts the release workflow, whose first job refuses a tag that is not signed by that key ([The tag is checked](#the-tag-is-checked)).
+- **To change the key,** change the key file and `RELEASE_KEY_FINGERPRINT` in `release.yml` and in `book.yml`, in one reviewed change.
+  The pull request runs the dry run and the test of the tag check, and the book's build compares the two fingerprints.
+
+### The draft is checked before it is published
+
+The workflow leaves a draft with the five archives and `SHA256SUMS`.
+A maintainer checks it before publishing:
+
+- each archive against its line of `SHA256SUMS` (`sha256sum -c`);
+- each archive with `gh attestation verify <archive> --repo nabbisen/mimlys --signer-workflow nabbisen/mimlys/.github/workflows/release.yml --source-ref refs/tags/<version>`, which names the workflow and the tag that must have made it;
+- the notes.
+
+Then `gh release edit <version> --draft=false --latest --notes-file …`.
+A pre-release is published with `--prerelease` and not `--latest`, as above.
+
+### The crates
+
+- `cargo publish --workspace --locked`, from a clean checkout of the tag; cargo orders the six crates.
+- The registry's versions are checked: all six crates are at the release's version.
+- A clean `cargo install mimlys --version X.Y.Z --locked` builds and runs.
+
+The registry token is the maintainer's, and is never in CI: the release workflow holds no secret and never publishes a crate.
+[The `package` job](./repository-guards.md#the-package-job) runs the dry run, `cargo publish --workspace --dry-run`, on every change.
+What the registry holds is what a maintainer uploads, and nothing ties it to the signed tag but this procedure (THR-42).
+
+### The book, after the release
+
+The book's workflow is run by hand after the release is published (`workflow_dispatch`, from `main`).
+Publishing the release starts a run of its own ([The book](#the-book)).
+A maintainer then checks the root: it is the book of the new release, and every page names its version.
+
+### The monthly rebuild of the interpreter
+
+The `interpreters` workflow rebuilds the pinned interpreter every month and on demand, and compares the hash with `tools/interpreters/quickjs/expected.sha256` ([The pinned interpreter](./repository-guards.md#the-pinned-interpreter)).
+A red run is a review item and not a release blocker: the pin is what the binary verifies, and a pin moves only through a reviewed change (REQ-ARCH-007).
+A maintainer reads the run, which prints the two hashes, and brings a mismatch to review.
 
 ## The tested blocks
 
@@ -268,6 +352,8 @@ A command block is therefore exactly one of these:
 
 `unix-only`, `windows-only` and `both-shells` exclude one another, are written last (a platform word is the last word of the info string), and `both-shells` is written on a `sh` block only, so that a command has one spelling.
 Output and configuration blocks (`text`, `toml`, `json`, `diff`) are not command blocks and carry no label.
+A `toml` block is one of three, and the test `book_toml.rs` holds it: a whole file that the configuration loader reads (no mark), a part of a file (`toml,fragment`, with no `config_version`), or a file of another program, such as rypsok's (`toml,other`, which the loader does not read).
+A secret named `env:NAME` in a whole file is given a fixed value in that test, so that a sample loads where the variable is not set.
 
 ### A command is shown once
 
@@ -426,7 +512,7 @@ The repair itself is not asked of the small model: a 7B-class model's repair is 
 ### The job `model-pins`
 
 - **Runs:** Linux, on every push to `main` and every pull request, with `contents: read` and no stored credentials.
-  The first steps of the model job run the same test on Linux and macOS before they download anything (not on Windows: its `curl` reads `file://` addresses another way than the test writes them).
+  The first steps of the model job run the same test on Linux and macOS before they download the model and the engines (not on Windows: its `curl` reads `file://` addresses another way than the test writes them).
 - **Checks:** `scripts/test-model-pins.sh`.
   `scripts/model-pins.sh` downloads to a temporary name, checks the size and the SHA-256, and only then moves the file into place or unpacks it.
   A mismatch exits 1, says both hashes and leaves nothing (no `.part`, no file in place); a file already in place is read again and used only if it matches; an archive whose hash does not match is not unpacked; a pins file that cannot be read (a SHA-256 that is not 64 hexadecimal digits, an address that is not `https`, an id given twice, a line of another kind) is refused with exit 2.

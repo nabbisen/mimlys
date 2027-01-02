@@ -300,6 +300,10 @@ fn own_clauses(serving: bool) -> BTreeMap<String, ClauseState> {
         "SystemRoot",
         "SYSTEMROOT",
     ];
+    if cfg!(debug_assertions) {
+        // The seam the runtime forwards in a debug build (`worker_env`); no release build has it.
+        allowed.push("MIMLYS_DEBUG_PANIC_AT");
+    }
     if cfg!(target_os = "macos") {
         allowed.push("__CF_USER_TEXT_ENCODING");
     }
@@ -568,6 +572,10 @@ fn serve(state: State) {
                 let state = Arc::clone(&state);
                 std::thread::spawn(move || {
                     let result = mimlys_core::guard::contain(|| {
+                        // A test seam of debug builds: a panic in the handling of one request
+                        // (`MIMLYS_DEBUG_PANIC_AT=worker_execution`), which the containment ends as
+                        // `host_fault` (RFC 020 decision 2; REQ-SEC-011).
+                        mimlys_core::debug_seam::panic_at("worker_execution");
                         execute(
                             &state,
                             execution_id,

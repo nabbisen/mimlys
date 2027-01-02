@@ -363,7 +363,7 @@ fn req_ctx_001_a_request_never_ends_with_an_assistant_message() {
     }
 }
 
-/// REQ-CTX-003 (amended): the budget counts everything sent, the `tools` array
+/// REQ-CTX-003: the budget counts everything sent, the `tools` array
 /// included. The same history costs the `tools` array more in the
 /// `tool_calls` transport, and a budget the messages alone meet is exceeded
 /// once the array is counted.
@@ -500,7 +500,7 @@ fn req_ctx_010_prefix_stability_is_recorded_for_both_transports() {
     }
 }
 
-/// REQ-CTX-002 (amended): both transports' instructions keep the three
+/// REQ-CTX-002: both transports' instructions keep the three
 /// statements, in the same order; the `tool_calls` text says to call exactly
 /// one of the provided functions and describes no envelope; the envelope
 /// text is the one of 0.8, byte for byte.

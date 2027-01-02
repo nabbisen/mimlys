@@ -97,6 +97,26 @@ fn req_apr_002_the_pending_request_holds_every_argument() {
     );
 }
 
+/// REQ-APR-006: a request carries no expiry in this release (LIM-A1 is `none`): the wait does not end
+/// by itself.
+#[test]
+fn req_apr_006_a_request_the_loop_makes_carries_no_expiry() {
+    let tool = external_tool("mail.send_message", &["body", "subject", "to"]);
+    let h = harness(
+        tool,
+        json!({"body": "b", "subject": "s", "to": "ada@example.org"}),
+    );
+    let id = h.create();
+    assert_eq!(h.step(id).outcome, StepOutcome::Waited);
+    let approval = h
+        .runtime
+        .get_task(id)
+        .unwrap()
+        .pending_approval
+        .expect("a pending request");
+    assert_eq!(approval.expires_at, None, "{approval:?}");
+}
+
 /// REQ-APR-002: a request recorded without the arguments (one that waited
 /// across an upgrade) shows them from the action.
 #[test]
