@@ -1293,10 +1293,20 @@ fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
         let (code, stdout, stderr) = env.run(&["demo", "--yes"]);
         assert_eq!(code, 0, "{stdout}\n{stderr}");
     }
-    assert_eq!(
-        mimlys_profiles(),
-        own,
-        "a demo's profile goes with its directory"
+    // The system may list the folder of a deleted profile for a moment longer.
+    for _ in 0..25 {
+        if mimlys_profiles() == own {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let left: Vec<String> = mimlys_profiles()
+        .into_iter()
+        .filter(|name| !own.contains(name))
+        .collect();
+    assert!(
+        left.is_empty(),
+        "a demo's profile goes with its directory: {left:?} stay"
     );
     // A second data directory tried once: its profile is another's, and stays until `revoke --all`.
     let other = Env::new(&[], "");

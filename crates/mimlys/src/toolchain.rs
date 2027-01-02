@@ -931,9 +931,20 @@ pub fn other_profiles(_own: &str) -> Vec<String> {
 /// directory goes, since the profile's name comes from the directory's identity.
 #[cfg(windows)]
 pub fn delete_profile_of(dir: &Path) {
-    let _ = mimlys_exec::confine::windows::delete_profile(
-        &mimlys_exec::confine::windows::profile_name(dir),
-    );
+    let name = mimlys_exec::confine::windows::profile_name(dir);
+    // A program that ran in the container has only just ended: the system may still hold the
+    // profile for a moment, so it is asked again a few times before it is given up (and said).
+    let mut last = Ok(());
+    for _ in 0..10 {
+        last = mimlys_exec::confine::windows::delete_profile(&name);
+        if last.is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    if let Err(reason) = last {
+        tracing::warn!(profile = %name, %reason, "the container profile of a removed directory stays");
+    }
 }
 
 /// No profile on this platform.
