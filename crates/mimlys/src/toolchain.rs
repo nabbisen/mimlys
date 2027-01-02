@@ -796,6 +796,13 @@ pub struct Outcome {
     pub failed: Vec<(Planned, String)>,
     /// The container profile was deleted.
     pub profile_deleted: bool,
+    /// The profiles other data directories made (a demo's, a directory tried once), deleted too
+    /// (REQ-CONF-008, RFC 022 decision 13). Windows.
+    #[serde(default)]
+    pub other_profiles: Vec<String>,
+    /// Those that could not be deleted, with the reason.
+    #[serde(default)]
+    pub other_profiles_failed: Vec<(String, String)>,
     /// The record file was deleted.
     pub record_deleted: bool,
     /// The per-task entries (handoff 011o), found on disk and removed.
@@ -805,7 +812,9 @@ pub struct Outcome {
 impl Outcome {
     /// Everything on the list was removed.
     pub fn complete(&self) -> bool {
-        self.failed.is_empty() && self.tasks.failed.is_empty()
+        self.failed.is_empty()
+            && self.tasks.failed.is_empty()
+            && self.other_profiles_failed.is_empty()
     }
 
     /// The documented JSON shape. `per_task_entries` is there only when there
@@ -878,6 +887,14 @@ pub fn revoke_all(container: &Container, data_dir: &Path, plan: &[Planned]) -> O
     }
     // The tasks' own entries are on their directories, not in the record.
     outcome.tasks = revoke_task_entries(data_dir);
+    // The profiles of other data directories (a demo's, one tried once): found by the name's
+    // fixed part, not by this directory's record, which never held them.
+    for name in other_profiles(&container.profile) {
+        match delete_profile(&name) {
+            Ok(()) => outcome.other_profiles.push(name),
+            Err(reason) => outcome.other_profiles_failed.push((name, reason)),
+        }
+    }
     match record_after(&container.record, &outcome) {
         Some(kept) => {
             let _ = kept.save(data_dir);
@@ -892,6 +909,36 @@ pub fn revoke_all(container: &Container, data_dir: &Path, plan: &[Planned]) -> O
     }
     outcome
 }
+
+/// The AppContainer profiles of mimlys's other than `own` that exist for this user (Windows): what
+/// the directories of demos and of every data directory tried once left (REQ-CONF-008).
+#[cfg(windows)]
+pub fn other_profiles(own: &str) -> Vec<String> {
+    mimlys_exec::confine::windows::mimlys_profiles()
+        .into_iter()
+        .filter(|name| name != own)
+        .collect()
+}
+
+/// No profile on this platform.
+#[cfg(not(windows))]
+pub fn other_profiles(_own: &str) -> Vec<String> {
+    Vec::new()
+}
+
+/// Deletes the AppContainer profile the directory `dir` made, when it made one (Windows): a
+/// directory that is removed for good, as a demo's, takes its profile with it. Called before the
+/// directory goes, since the profile's name comes from the directory's identity.
+#[cfg(windows)]
+pub fn delete_profile_of(dir: &Path) {
+    let _ = mimlys_exec::confine::windows::delete_profile(
+        &mimlys_exec::confine::windows::profile_name(dir),
+    );
+}
+
+/// No profile on this platform.
+#[cfg(not(windows))]
+pub fn delete_profile_of(_dir: &Path) {}
 
 /// Nothing to remove on this platform (the command says so before it gets here).
 #[cfg(not(windows))]

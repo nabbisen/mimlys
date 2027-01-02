@@ -212,6 +212,15 @@ pub fn profile_name_for_spelling(spelling: &str) -> String {
     profile_hash(&spelling.to_lowercase())
 }
 
+/// Whether `name` is the name of an AppContainer profile mimlys made: the fixed part and the
+/// sixteen lower-case hex digits of [`profile_hash`]. What `toolchain revoke --all` finds by
+/// (REQ-CONF-008): a profile of any other program is never this.
+pub fn is_profile_name(name: &str) -> bool {
+    name.strip_prefix("mimlys-").is_some_and(|hex| {
+        hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 fn profile_hash(text: &str) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(text.as_bytes());

@@ -152,6 +152,8 @@ fn req_conf_008_outcome_json_has_the_documented_shape() {
         )],
         profile_deleted: false,
         record_deleted: false,
+        other_profiles: Vec::new(),
+        other_profiles_failed: Vec::new(),
         tasks: super::TaskRevoke {
             removed: 2,
             failed: vec![("/t/tree".into(), "denied".into())],

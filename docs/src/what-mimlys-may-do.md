@@ -45,7 +45,7 @@ The model runs wherever you start it. By default mimlys talks only to an engine 
 - **Your configuration file**, only when you run `mimlys init`, which never overwrites a file.
 - **The registry of running runtimes:** a few small files, no task content. [Storage](./reference/storage.md) says where it is (its `run/` row).
 - **On Windows, the sandbox's profile and its permissions on folders.** [Uninstalling](./uninstalling.md) says how to remove them.
-- **Nothing else:** no installer, no service, no automatic update, no `curl | sh`. mimlys sends nothing anywhere on its own but what you configure (your model engine, the tools you grant) and the one download `init` or `interpreters install` names before it starts. The `demo` makes a folder of its own in the data directory, and removes it when it ends (`--keep` keeps it).
+- **Nothing else:** no installer, no service, no automatic update, no `curl | sh`. mimlys sends nothing anywhere on its own but what you configure (your model engine, the tools you grant) and the one download `init` or `interpreters install` names before it starts. The `demo` makes a folder of its own in the data directory, and removes it, and on Windows its sandbox profile, when it ends (`--keep` keeps it).
 
 ## What the confinement is, on each platform
 

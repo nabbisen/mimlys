@@ -251,6 +251,8 @@ pub fn revoke_all(
         let (plan, task_entries) = revoke_all_plan(app, container);
         (container.profile.clone(), plan, task_entries)
     };
+    // The profiles of other data directories (Windows): named with the plan, deleted with the rest.
+    let others = crate::toolchain::other_profiles(&profile);
     let rows: Vec<(String, &str, &str)> = plan
         .iter()
         .map(|p| {
@@ -258,7 +260,7 @@ pub fn revoke_all(
             (p.path.clone(), source, found)
         })
         .collect();
-    for line in messages::toolchain_revoke_all_plan(&profile, &rows, task_entries) {
+    for line in messages::toolchain_revoke_all_plan(&profile, &rows, task_entries, &others) {
         out.line(line);
     }
     // A daemon that holds the store stops first: it cannot go on without the permissions it runs
@@ -272,6 +274,7 @@ pub fn revoke_all(
             && interaction.confirm(&messages::toolchain_revoke_all_confirm(
                 plan.len() + task_entries.unwrap_or(0),
                 &profile,
+                others.len(),
             )));
     if !confirmed {
         if !interaction.interactive() || out.json() {
@@ -303,6 +306,15 @@ pub fn revoke_all(
     for (path, reason) in &outcome.tasks.failed {
         out.line(messages::toolchain_revoke_all_failed(path, reason));
     }
+    for name in &outcome.other_profiles {
+        out.line(messages::toolchain_revoke_all_other_profile_removed(name));
+    }
+    for (name, reason) in &outcome.other_profiles_failed {
+        out.line(messages::toolchain_revoke_all_failed(
+            &format!("container {name}"),
+            reason,
+        ));
+    }
     out.line(messages::toolchain_revoke_all_profile(
         outcome.profile_deleted,
         outcome.record_deleted,
@@ -318,8 +330,8 @@ pub fn revoke_all(
     };
     let failed = (!outcome.complete()).then(|| {
         format!(
-            "{} permission(s) could not be removed; run `mimlys toolchain revoke --all` again to retry exactly those",
-            outcome.failed.len() + outcome.tasks.failed.len()
+            "{} permission(s) or container profile(s) could not be removed; run `mimlys toolchain revoke --all` again to retry exactly those",
+            outcome.failed.len() + outcome.tasks.failed.len() + outcome.other_profiles_failed.len()
         )
     });
     match revoke_all_end(&outcome, daemon, failed) {

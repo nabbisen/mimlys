@@ -610,6 +610,95 @@ fn m6a_cancel_kills_the_whole_tree_on_the_subreaper_rung() {
     cancel_kills_the_whole_tree(true, "1235", Some("subreaper"));
 }
 
+/// REQ-CONF-009, clause K (RFC 022 decision 14): a host tool's whole tree ends when the runtime
+/// does. The runtime is killed (`SIGKILL`: nothing of its own runs) while a tool and its `setsid`
+/// child sleep; the worker's input ends, and no process of the tool is left.
+#[test]
+fn req_conf_009_a_tools_tree_ends_when_the_runtime_is_killed() {
+    tree_ends_when_the_runtime_is_killed(false, "1237", None, "probe");
+}
+
+/// The same, on the `subreaper` rung (no delegated cgroup), where the worker itself sweeps the
+/// descendants a tool left, since nothing else holds them.
+#[test]
+fn req_conf_009_a_tools_tree_ends_when_the_runtime_is_killed_on_the_subreaper_rung() {
+    tree_ends_when_the_runtime_is_killed(true, "1238", Some("subreaper"), "probe");
+}
+
+/// The same for the dependency step, whose worker is a worker of its own (RFC 022 decision 14).
+#[test]
+fn req_conf_009_the_dependency_steps_tree_ends_when_the_runtime_is_killed() {
+    tree_ends_when_the_runtime_is_killed(false, "1239", None, "fetch_sleep");
+}
+
+fn tree_ends_when_the_runtime_is_killed(
+    no_cgroup: bool,
+    secs: &str,
+    primitive: Option<&str>,
+    tool: &str,
+) {
+    let name = format!(
+        "req_conf_009_a_tools_tree_ends_when_the_runtime_is_killed ({tool}, {})",
+        if no_cgroup {
+            "subreaper"
+        } else {
+            "default rung"
+        }
+    );
+    let name = name.as_str();
+    // `fetch_sleep` is the dependency step (the network) that can sleep, as `probe` can.
+    let extra = format!(
+        "[host_tools.fetch_sleep]\ncommand = {tool:?}\nread_paths = [{tooldir:?}]\nallowed_args = [\"setsid-sleep\"]\narg_pattern = \"[0-9]+\"\nmax_args = 2\neffect = \"external_read\"\ntimeout_ms = 60000\nnetwork = true\n",
+        tool = probe_tool().to_string_lossy(),
+        tooldir = probe_tool().parent().unwrap().to_string_lossy(),
+    );
+    let step = json!({"decision": "act", "tool": "run_host_tool", "arguments": {"tool": tool, "args": ["setsid-sleep", secs]}});
+    let mut env = Env::new(&[step, complete()], &extra);
+    if no_cgroup {
+        env = env.env("MIMLYS_PROBE_NO_CGROUP", "1");
+    }
+    let (tier, table) = clauses(&env);
+    if tier != "full" {
+        common::skip(name, &format!("tier {tier}"));
+        return;
+    }
+    if let Some(primitive) = primitive {
+        assert_eq!(
+            table["termination"]["primitive"], primitive,
+            "the knob selects the rung under test: {table:?}"
+        );
+    }
+    let scope = env.scope();
+    let err_path = env.data.path().join("run.stderr");
+    let mut run = env
+        .command(&[
+            "--json",
+            "run",
+            "sleep",
+            "--scope",
+            scope.to_str().unwrap(),
+            "--grant",
+            &format!("host_tool:{tool}"),
+        ])
+        .stdout(std::fs::File::create(env.data.path().join("run.stdout")).unwrap())
+        .stderr(std::fs::File::create(&err_path).unwrap())
+        .spawn()
+        .unwrap();
+    let running = wait_for(std::time::Duration::from_secs(60), || sleepers(secs) >= 2);
+    // The runtime dies with no chance to end anything: the worker's input ends.
+    let _ = run.kill();
+    let _ = run.wait();
+    let gone = running && wait_for(std::time::Duration::from_secs(30), || sleepers(secs) == 0);
+    let left = sleepers(secs);
+    kill_sleepers(secs);
+    assert!(running, "the host tool and its setsid child run");
+    assert!(
+        gone,
+        "{left} process(es) of the tool outlived the runtime:\n{}",
+        std::fs::read_to_string(&err_path).unwrap_or_default()
+    );
+}
+
 fn cancel_kills_the_whole_tree(no_cgroup: bool, secs: &str, primitive: Option<&str>) {
     let name = if no_cgroup {
         "m6a_cancel_kills_the_whole_tree_on_the_subreaper_rung"
@@ -2240,6 +2329,59 @@ fn m6a_orphans_are_reaped_at_startup() {
     );
     let _ = orphan.wait();
     assert!(!data.join("worker.json").exists());
+    let (_, metrics) = env.json(&["metrics"]);
+    assert_eq!(metrics["events_by_name"]["runtime.orphans_killed"], 1);
+}
+
+/// REQ-CONF-009 (RFC 022 decision 14): the dependency step's worker keeps a record as the task
+/// worker does, so that the next start finds and ends a tree a killed runtime left: a tree
+/// the record names dies at the start of a command that writes, `runtime.orphans_killed` says so
+/// once, and the record goes.
+#[test]
+fn req_conf_009_a_tree_the_dependency_steps_worker_left_is_ended_at_the_next_start() {
+    let env = Env::new(&[], "");
+    let data = env.data.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "sleep 4322 & sleep 4322"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut orphan = cmd.spawn().unwrap();
+    assert!(
+        wait_for(std::time::Duration::from_secs(60), || sleepers("4322") >= 2),
+        "the leftover tree starts"
+    );
+    let pid = orphan.id();
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let start_time: u64 = stat
+        .rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .nth(19)
+        .unwrap()
+        .parse()
+        .unwrap();
+    std::fs::write(
+        data.join("worker-dependency-step.json"),
+        json!({"pid": pid, "start_time": start_time}).to_string(),
+    )
+    .unwrap();
+    // A reader reaps nothing (REQ-PERS-013); a command that writes does, at startup.
+    let (_, _) = env.json(&["status"]);
+    assert!(sleepers("4322") >= 1, "a reader does not reap a worker");
+    assert!(data.join("worker-dependency-step.json").exists());
+    let (_, _) = env.json(&["interpreters", "list"]);
+    let gone = wait_for(std::time::Duration::from_secs(60), || sleepers("4322") == 0);
+    kill_sleepers("4322");
+    let _ = orphan.wait();
+    assert!(gone, "the leftover tree of the dependency step is gone");
+    assert!(!data.join("worker-dependency-step.json").exists());
     let (_, metrics) = env.json(&["metrics"]);
     assert_eq!(metrics["events_by_name"]["runtime.orphans_killed"], 1);
 }

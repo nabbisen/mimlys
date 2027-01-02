@@ -140,6 +140,9 @@ impl Dir {
             return Vec::new();
         }
         self.removed = true;
+        // The container profile the demo made goes with its directory (Windows; REQ-CONF-008):
+        // its name comes from the directory, so before the directory is removed.
+        crate::toolchain::delete_profile_of(&self.path);
         let stayed = crate::workspace::remove_made_dir(&self.path, &self.data_dir);
         // The lock goes last: a scan that finds the lock free finds the directory gone.
         drop(self.lock.take());
@@ -196,6 +199,7 @@ fn sweep(data_dir: &Path, out: &Output) {
         if matches!(&held, Some((false, _))) {
             continue;
         }
+        crate::toolchain::delete_profile_of(&path);
         let stayed = crate::workspace::remove_made_dir(&path, data_dir);
         drop(held);
         if stayed.is_empty() {

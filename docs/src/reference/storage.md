@@ -33,6 +33,7 @@ outside it: the registry (see [The registry](#the-registry)).
 | `demo/<id>/` | A demo's store and sample project, made by `mimlys demo` | Nothing: removed at the demo's end, unless it was stopped or kept with `--keep` |
 | `probe-results.json` | The latest result of `mimlys model probe`, one entry for each backend | Nothing (a few bytes) |
 | `worker.json` | The record of the running worker, by which the next runtime ends a worker that this one left | Nothing (a few bytes) |
+| `worker-dependency-step.json` | The same for the worker of the dependency step (a host tool with `network = true`) | Nothing (a few bytes) |
 | `toolchain-acls.json` | Windows only: the permissions mimlys added to folders, kept so that `toolchain revoke` can remove each | The folders you grant |
 | `run/` | The registry of your runtimes, and a daemon's socket. Here only with the default data directory (see [The registry](#the-registry)) | A few small files for each runtime |
 
@@ -112,8 +113,10 @@ once on disk but fully here. The log, the registry and the demos are not in the 
 
 Each task works on a private copy of your project. Where the filesystem can share blocks between a
 file and its copy (a reflink), the copy takes no extra space until a file changes; elsewhere it is
-a full copy. mimlys copies each file through the operating system where it can, so the sharing is
-the filesystem's doing. `status --storage` names the filesystem and says whether it can:
+a full copy. **Only on Linux does mimlys's copy use it:** the copy is handed to the operating
+system there, so the sharing is the filesystem's doing. **On macOS and on Windows every workspace
+is a full copy**, whatever the filesystem: a copy takes the size of your project, on APFS and on
+ReFS as on any other. `status --storage` names the filesystem and says what the copy does on it:
 
 | Filesystem | Can share blocks | `status --storage` says |
 |---|---|---|
@@ -121,17 +124,15 @@ the filesystem's doing. `status --storage` names the filesystem and says whether
 | XFS (Linux) | yes when it was made with `reflink=1`, which `mkfs.xfs` does by default since xfsprogs 5.1 | `unknown` |
 | ZFS (Linux) | depends on the version and its settings | `unknown` |
 | ext4, tmpfs, f2fs (Linux) | no | `no` |
-| APFS (macOS) | yes | `yes` |
-| HFS+, FAT, exFAT (macOS) | no | `no` |
-| ReFS, including a Dev Drive (Windows) | yes | `yes` |
-| NTFS (Windows) | no | `no` |
-| Network filesystems (NFS, SMB) | no | `no` |
-| Overlay, FUSE, anything else | depends | `unknown` |
+| Network filesystems (NFS, SMB), Linux | no | `no` |
+| Overlay, FUSE, anything else (Linux) | depends | `unknown` |
+| Any filesystem on macOS, including APFS | not used by the copy | `no` |
+| Any filesystem on Windows, including ReFS and a Dev Drive | not used by the copy | `no` |
 
-It judges from the filesystem's type and does not write a test file to find out; where the type
-cannot be told, it says that the filesystem is not known on this platform, with `unknown`. A place
-that says `no` is not a problem, only larger: size the disk for one copy of your project per task
-you keep.
+On Linux it judges from the filesystem's type and does not write a test file to find out; where the
+type cannot be told, it says that the filesystem is not known on this platform, with `unknown`. A
+place that says `no` is not a problem, only larger: size the disk for one copy of your project per
+task you keep.
 
 ## What grows, and what does not
 

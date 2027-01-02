@@ -599,6 +599,28 @@ pub fn profile_name(data_dir: &Path) -> String {
     }
 }
 
+/// The AppContainer profiles of mimlys's that exist for this user, whichever data directory made
+/// them (REQ-CONF-008): the names in the folder the system keeps a profile's data in
+/// (`%LOCALAPPDATA%\Packages\<name>`) that are a mimlys profile's name ([`is_profile_name`]).
+/// A profile of another program is never listed. Sorted.
+///
+/// [`is_profile_name`]: super::acl_rules::is_profile_name
+pub fn mimlys_profiles() -> Vec<String> {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(Path::new(&local).join("Packages")) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| super::acl_rules::is_profile_name(name))
+        .collect();
+    names.sort();
+    names
+}
+
 /// The name 0.10 and earlier gave the container: the configured spelling's
 /// hash (see [`profile_name`]), to find and remove what that container held.
 pub fn legacy_profile_name(data_dir: &Path) -> String {

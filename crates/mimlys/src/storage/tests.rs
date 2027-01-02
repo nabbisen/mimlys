@@ -1,23 +1,70 @@
 use super::*;
 
-/// REQ-WS-013: the reflink word follows the filesystem's type: the types that
-/// always can, the ones that never can, and the ones that depend.
+/// REQ-WS-013: where the copy shares blocks, the reflink word follows the filesystem's type: the
+/// types that always can, the ones that never can, and the ones that depend.
 #[test]
 fn req_ws_013_reflink_follows_the_filesystem_type() {
     for yes in ["btrfs", "bcachefs", "apfs", "refs"] {
-        assert_eq!(reflink_of(yes), Reflink::Yes, "{yes}");
+        assert_eq!(reflink_on(true, yes), Reflink::Yes, "{yes}");
     }
     for no in [
         "ext4", "tmpfs", "ntfs", "vfat", "exfat", "nfs4", "msdos", "hfs",
     ] {
-        assert_eq!(reflink_of(no), Reflink::No, "{no}");
+        assert_eq!(reflink_on(true, no), Reflink::No, "{no}");
     }
     for depends in ["xfs", "zfs", "overlay", "fuseblk", "", "something-new"] {
-        assert_eq!(reflink_of(depends), Reflink::Unknown, "{depends}");
+        assert_eq!(reflink_on(true, depends), Reflink::Unknown, "{depends}");
     }
     assert_eq!(Reflink::Yes.word(), "yes");
     assert_eq!(Reflink::No.word(), "no");
     assert_eq!(Reflink::Unknown.word(), "unknown");
+}
+
+/// REQ-WS-013, P10 (RFC 022 decision 12): where the copy of a workspace never shares blocks
+/// (macOS, Windows: the standard library hands the copy to the kernel on Linux and Android only),
+/// `status --storage` says `no` whatever the filesystem, APFS and ReFS included.
+#[test]
+fn req_ws_013_where_the_copy_never_shares_blocks_no_filesystem_says_yes() {
+    for name in [
+        "btrfs",
+        "bcachefs",
+        "apfs",
+        "refs",
+        "xfs",
+        "zfs",
+        "ext4",
+        "ntfs",
+        "overlay",
+        "",
+        "something-new",
+    ] {
+        assert_eq!(reflink_on(false, name), Reflink::No, "{name}");
+    }
+}
+
+/// REQ-WS-013, P10: what this platform reports is what its copy does, by `cfg`: the filesystem's
+/// type on Linux and Android; `no` on macOS and on Windows, for the filesystems that can share
+/// blocks and for a name that is not known.
+#[test]
+fn req_ws_013_the_reported_word_is_the_platforms() {
+    assert_eq!(
+        COPY_SHARES_BLOCKS,
+        cfg!(any(target_os = "linux", target_os = "android"))
+    );
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        assert_eq!(reflink_of("btrfs"), Reflink::Yes);
+        assert_eq!(reflink_of("ext4"), Reflink::No);
+        assert_eq!(reflink_of(""), Reflink::Unknown);
+    }
+    #[cfg(target_os = "macos")]
+    for name in ["apfs", "hfsplus", "", "something-new"] {
+        assert_eq!(reflink_of(name), Reflink::No, "{name}");
+    }
+    #[cfg(windows)]
+    for name in ["refs", "ntfs", "", "something-new"] {
+        assert_eq!(reflink_of(name), Reflink::No, "{name}");
+    }
 }
 
 /// REQ-WS-013: the sizes the view measures are the regular files' bytes, links

@@ -21,7 +21,7 @@ On Windows, mimlys runs its worker in an AppContainer: a restricted identity tha
 
 The ones on the toolchain folders you declared are written on **your folders**, outside mimlys's own. Deleting mimlys's program and data does not remove them: they would stay on your folders, naming an identity that does not exist.
 
-`mimlys toolchain revoke --all` removes every one: the permissions mimlys's own folders hold and those on the declared read paths (found by a bounded scan if the record of them was lost), the entries of every task (found on disk), and then the container's profile and the record. It lists what it will remove and asks; `--yes` answers. **Run it before you delete anything else**, because it needs the data directory's record and mimlys itself to find them. mimlys applies the entries of its own folders again at its next start, so this is the last mimlys command you run. With a daemon running it stops the daemon first, as `daemon stop` does.
+`mimlys toolchain revoke --all` removes every one: the permissions mimlys's own folders hold and those on the declared read paths (found by a bounded scan if the record of them was lost), the entries of every task (found on disk), and then the container's profile, every other profile mimlys made on this machine (a demo's, a data directory you tried once) and the record. It lists what it will remove and asks; `--yes` answers. **Run it before you delete anything else**, because it needs the data directory's record and mimlys itself to find them. mimlys applies the entries of its own folders again at its next start, so this is the last mimlys command you run. With a daemon running it stops the daemon first, as `daemon stop` does.
 
 ```sh,untested=machine,both-shells
 mimlys toolchain revoke --all
@@ -79,4 +79,4 @@ It is not inside a data directory that `runtime.data_dir` names, and not on Linu
 
 Projects you worked on are untouched by all of this, and so are the folders you made yourself, such as a model's files: mimlys never downloaded one.
 
-On Windows, the sandbox's profile (`%LOCALAPPDATA%\Packages\mimlys-<hash>`) is deleted by step 2's command. Without it, the system keeps the profile until you remove it: that is why step 2 comes first.
+On Windows, the sandbox's profiles (`%LOCALAPPDATA%\Packages\mimlys-<hash>`: one for each data directory mimlys ran in) are all deleted by step 2's command, whichever directory made them. Without it, the system keeps them until you remove them: that is why step 2 comes first.

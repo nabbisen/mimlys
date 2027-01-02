@@ -431,8 +431,10 @@ impl LocalWorkspaces {
 
 /// Copies a regular file of the scope into the tree: the source is opened without blocking and
 /// looked at through the handle, so that a named pipe put at the path since the walk is refused
-/// by name instead of waited for. The content is copied by the operating system where it can
-/// (a reflink on a filesystem that has them); the permissions follow the file.
+/// by name instead of waited for. The content is copied by
+/// `std::io::copy`, which hands the copy to the kernel on Linux and Android only (a reflink on a
+/// filesystem that has them there); on macOS and on Windows every file is a full copy, and
+/// `status --storage` says so (`storage::COPY_SHARES_BLOCKS`). The permissions follow the file.
 fn copy_file(src: &Dir, dst: &Dir, rel: &str) -> Result<(), WorkspaceError> {
     let mut from = snapshot::open_file(src, rel)?.into_std();
     let permissions = from

@@ -1188,6 +1188,67 @@ fn req_conf_008_revoke_all_asks_and_reports() {
     }
 }
 
+/// REQ-CONF-008 (RFC 022 decision 13): every data directory a runtime starts in makes a container
+/// profile. A demo removes its own when it ends, and `toolchain revoke --all` removes every profile
+/// of mimlys's, whichever directory made it, and lists what it removed; a profile of another
+/// program is never touched. The test reads the folders the system keeps the profiles in, and it
+/// runs only where there is no profile of mimlys's yet: `revoke --all` deletes the person's own.
+#[test]
+fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
+    use mimlys_exec::confine::windows::{delete_profile, ensure_profile, mimlys_profiles};
+    let name = "req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all";
+    if !mimlys_profiles().is_empty() {
+        common::skip(
+            name,
+            "this user already has profiles of mimlys's: `revoke --all` would delete them",
+        );
+        return;
+    }
+    let foreign = "other-program-req-conf-008";
+    ensure_profile(foreign).expect("a profile of another program");
+    let env = Env::new(&[], "");
+    let (code, stdout, stderr) = env.run(&["status"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let own = mimlys_profiles();
+    // Two demos, each in a fresh directory of its own: each ends with nothing of its profile.
+    for _ in 0..2 {
+        let (code, stdout, stderr) = env.run(&["demo", "--yes"]);
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+    }
+    assert_eq!(
+        mimlys_profiles(),
+        own,
+        "a demo's profile goes with its directory"
+    );
+    // A second data directory tried once: its profile is another's, and stays until `revoke --all`.
+    let other = Env::new(&[], "");
+    let (code, stdout, stderr) = other.run(&["status"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let both = mimlys_profiles();
+    assert!(both.len() > own.len(), "{own:?} then {both:?}");
+
+    // The command names each profile it removes, its own and the other directory's.
+    let (code, text, stderr) = env.run(&["toolchain", "revoke", "--all", "--yes"]);
+    assert_eq!(code, 0, "{text}\n{stderr}");
+    for name in &both {
+        assert!(text.contains(name.as_str()), "{name} is named in:\n{text}");
+    }
+    assert!(
+        mimlys_profiles().is_empty(),
+        "no profile of mimlys's is left: {:?}",
+        mimlys_profiles()
+    );
+    // The other program's profile was never touched.
+    let packages =
+        std::path::Path::new(&std::env::var_os("LOCALAPPDATA").unwrap()).join("Packages");
+    let foreign_left = packages.join(foreign).exists();
+    let _ = delete_profile(foreign);
+    assert!(
+        foreign_left,
+        "a profile of another program is never touched"
+    );
+}
+
 // ---------------------------------------------------------------------
 // Handoff 011f (REQ-CONF-008, LIM-O7): the writers of one directory's
 // permissions wait for one another and never write on a stale base.

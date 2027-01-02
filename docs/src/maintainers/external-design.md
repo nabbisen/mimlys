@@ -863,7 +863,7 @@ Every host-tool approval carries a `Tier` line with the same text, so the user a
 A declaration admits the name to `policy.ceiling.host_tools`;
 `run_host_tool{tool, args}` is visible through a `host_tool{name}` grant alone (a profile's `host_tools` issues them at creation; the gateway is never granted by name, §9.1), validated at stage 7 against the grant and the declaration (`denied{argument_not_allowed}` with the `argument` position and `value`, or `max`), its effect derived at stage 9 from the declaration.
 Host tools run offline;
-a declaration with `network = true` is the dependency step (REQ-CONF-007): effect `external_read`, approval per profile, run by a one-shot worker whose confinement keeps every clause but N. The worker's record under the data directory (`worker.json`: the pid, on Linux its start time, on macOS its marker, each optional) lets the next runtime terminate what a crash left (`runtime.orphans_killed{count}`).
+a declaration with `network = true` is the dependency step (REQ-CONF-007): effect `external_read`, approval per profile, run by a one-shot worker whose confinement keeps every clause but N. The worker's record under the data directory (`worker.json`, and `worker-dependency-step.json` for this worker: the pid, on Linux its start time, on macOS its marker, each optional) lets the next runtime terminate what a crash left (`runtime.orphans_killed{count}`).
 `mimlys toolchain list` shows the read set in force.
 A declared `read_paths` entry that is a filesystem root, the home directory or an ancestor of it, or that directly holds a name of LIM-H5 (`~/.cargo` holds `credentials.toml`), or that is the data directory,
 lies inside it or contains it (`data_directory`: each path compared by its longest existing ancestor resolved, case-insensitively on Windows and macOS, and the data directory named as configured),
@@ -881,6 +881,8 @@ A task's own entries (on its `tree` and `tmp`, for its capability) are written w
 until it has, `status` says so in one line (`permissions_migration_pending` in `--json`, present only when true) and `toolchain list --json` carries `container.migration_pending`.
 After a complete `revoke --all` the record is gone, and the next start migrates again.
 Orphan reaping is Linux and macOS work: on Windows the job's kill-on-close ends the tree when the runtime's handle closes, a crash included.
+A worker whose input ends (the runtime was killed) does not leave its tool's tree running: with an execution in flight it cancels it as a cancel does, and ends only when the execution's tree has been ended by the path every end of a tool takes (clause K), on each rung, the subreaper's included (REQ-CONF-009).
+The dependency step's worker has a record of its own, `worker-dependency-step.json`, reaped at the next start beside `worker.json`.
 
 ---
 
