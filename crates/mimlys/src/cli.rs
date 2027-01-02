@@ -417,10 +417,10 @@ pub enum TaskCommand {
     Resume {
         /// Task id or a unique prefix.
         task: String,
-        /// Raise the step budget (from `halted`).
+        /// The new step limit, above the current one (after a budget halt).
         #[arg(long, value_name = "N")]
         extend_steps: Option<u32>,
-        /// Move the deadline, e.g. `30m` (from `halted`).
+        /// The deadline becomes this long from now, e.g. `30m` (after a budget halt).
         #[arg(long, value_name = "DURATION")]
         extend_deadline: Option<String>,
         /// Return when the task is running, without following it (a daemon runs it; it needs one).

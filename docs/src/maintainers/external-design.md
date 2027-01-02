@@ -82,7 +82,7 @@ The model has no channel to any operation of the control API (REQ-SEC-007).
 | Tier | Consumers | Content |
 |---|---|---|
 | Control API | Clients | The verbs of §4 |
-| Adapter SPI | Implementations | `ModelBackend` with `BackendDirectory`, `ToolProvider`, `WorkspaceProvider` with `WorkspaceRead` (the snapshot store of REQ-ARCH-004, with materialization, promotion, fork and deletion), `Persistence` with `PersistenceRead`, and `Admission` |
+| Adapter SPI | Implementations | `ModelBackend` with `BackendDirectory`, `ToolProvider`, `WorkspaceProvider` with `WorkspaceRead` (the snapshot store of REQ-ARCH-001, with materialization, promotion, fork and deletion), `Persistence` with `PersistenceRead`, and `Admission` |
 | Loop API | The CLI path, and an embedding | `run_step`, `run_until_wait`, with the same validation as the CLI path |
 
 **The tiers are the boundaries of the design, not a promise in Rust.**
@@ -198,7 +198,8 @@ WorkspaceProvider materialize ; open ; tools ; snapshot ; seal ; restore ; mater
       Only after `delete --audit` does a repeat make a new task.
       It takes a creation, an end and a deletion between a request and its repeat, which follows a reconnection at once, and [the daemon's page](../running-as-a-daemon.md#repeats) says so.
 - **A repeated request** is the client's own, with its own id, after a broken connection.
-  A client never tells the user that it does not know whether a request took effect.
+  It is answered with what the store recorded of the request, when a daemon answers.
+  When no daemon does, the client says what it is certain of: `not_sent`, that nothing of the request left, or `answer_lost`, that the request may have taken effect and which command shows it (§19.5).
 
 ---
 
@@ -223,7 +224,7 @@ created ──▶ running ──▶ completed | failed | cancelled        termin
 | `running` | `paused` | `pause_task`, at the next step boundary | user |
 | `running` | `halted` | a halt reason of §5.2 | runtime |
 | `running` | `completed` | `complete` decision, check passed or absent | runtime |
-| `running` | `failed` | `give_up` decision; unrecoverable error | runtime |
+| `running` | `failed` | `give_up` decision | runtime |
 | `running` | `cancelled` | `cancel_task` | user |
 | `waiting_user` | `running` | `approve_action` (an action, or a plan: the task may now act); `reject_action` without halt (for a plan: the model is asked for another, and the task stays gated); `answer_question` | user |
 | `waiting_user` | `halted` | `reject_action` with halt; the expiry of the pending item (LIM-A1: this release sets none, so a wait for you does not expire) | user, runtime |
@@ -234,7 +235,7 @@ created ──▶ running ──▶ completed | failed | cancelled        termin
 | `halted` | `cancelled` | `cancel_task` | user |
 | `running` | `recovering` | runtime start | runtime |
 | `recovering` | `halted` | disposition of §16.3 (default) | runtime |
-| `recovering` | `running` | `recovery.auto_resume`, a clean disposition, and a daemon's start (an embedded command's recovery halts the task `recovered`, §19) | runtime |
+| `recovering` | `running` | `recovery.auto_resume`, a disposition that restored the snapshot or needed nothing restored (`clean` or `rolled_back`), and a daemon's start (an embedded command's recovery halts the task `recovered`, §19) | runtime |
 | `recovering` | `cancelled` | `cancel_task` | user |
 
 **Plan first (REQ-TASK-015).**
@@ -252,7 +253,7 @@ A task created with `--plan-first` (`task.created` records `plan_first: true`) i
   An approval's note reaches the model as a labelled `user` segment (`kind: approval_note`), bounded as a rejection's note is (LIM-D2, 500 characters).
 
 `waiting_user`, `paused`, `halted` and `created` keep their state across a restart.
-A pause requested during a step is a visible `pause_requested` flag until the boundary.
+A pause requested during a step is noted at once, and written as `task.pause_requested` when the step ends, which it does in full: nothing in flight is cancelled by a pause.
 
 A terminal task holds no worker, backend, lock or scheduler resource (REQ-SCHED-005).
 
@@ -268,7 +269,7 @@ a halt `backend_unavailable` of a task whose backend is not configured carries `
 | State | Field | Values |
 |---|---|---|
 | `completed` | `completion` | `verified` (the completion check passed), `asserted` (no check configured) |
-| `failed` | `failure_reason` | `model_gave_up`, `unrecoverable` (with detail), `workspace_lost` |
+| `failed` | `failure_reason` | `model_gave_up` (with the model's `reason`); `unrecoverable` (with detail) and `workspace_lost` are covered words that this release never sends: a fault leaves the task `running` (§4) |
 | `cancelled` | none | the session that cancelled is the `actor` of the `task.state_changed` event (§17.1) |
 
 ### 5.4 Fork (REQ-TASK-004)
@@ -314,6 +315,8 @@ Examples:
 
 Unknown fields are refused.
 The whole object is bounded by LIM-D1.
+In the `tool_calls` transport (§15.4) the object is made from the reply's one structured call: a tool's function gives `{"decision": "act", "tool", "arguments"}`, with no `reason` (a native `act` carries none), and a reserved function gives its own decision with its arguments as the fields.
+The bytes so made pass stage 1 on, and nothing is repaired.
 `reason` is the model's text: shown separately on approval screens, never used by the runtime for any decision.
 
 ### 6.3 Validation order (REQ-DEC-004)
@@ -327,13 +330,13 @@ The whole object is bounded by LIM-D1.
 | 5 | Arguments against the tool's input schema | `schema` |
 | 6 | Canonicalization: paths lexically normalized against the workspace root, NFC, case per filesystem; invalid names refused | `invalid_argument` |
 | 7 | Authorization: paths inside the workspace and not excluded (an absolute path or a `..` escape is `path_outside_workspace`, identically whether or not it exists); destination arguments covered by a `network` grant; a host tool granted and its arguments within its declaration (§13.5). What a profile allows reaches this stage as the grants issued from it (§9.2); the profile has no effect rule of its own here, and its part in approval is stage 9's | `denied` |
-| 8 | Semantic bounds: numeric ranges, pattern validity, size of `content` ≤ LIM-W3 | `invalid_argument` |
+| 8 | Semantic bounds: membership of an enumeration, string lengths, numeric ranges, pattern validity, size of `content` ≤ LIM-W3 (`detail` carries `allowed`, `min` or `max`) | `invalid_argument` |
 | 9 | Effect, `reversible`, `idempotent` and the approval requirement derived (§7.2) | — |
 | 10 | Budget reservation: the deadline, and the workspace quota for a write (the step budget halts at the step boundary, §6.5; the executions of an action, LIM-T3, bound its retries, §7.1) | `budget` |
-| 11 | Approval or question: the task waits; a rejection yields `approval_rejected` | `approval_rejected` |
+| 11 | Approval or question: the task waits; a rejection yields `approval_rejected`; an action whose arguments cannot all be named on the card within LIM-I6 is refused here, before anything is recorded | `approval_rejected`, or `denied{arguments_do_not_fit}` |
 | 12 | Execution through the executor; existence of paths established here | failure causes of §7.5 |
 
-No filesystem access happens before stage 12.
+No path that an argument names is touched before stage 12 (the workspace's size for the quota is measured before stage 1 and reads no argument).
 Stage 7 produces the same `denied` whether or not a path exists (REQ-DEC-007).
 The gate of a plan-first task (§5.1) is decided once the decision has parsed, after stage 3 and before stage 4: an `act` or a `complete` is rejected `state{reason: plan_required}`; `plan`, `ask_user` and `give_up` act on nothing and pass.
 
@@ -342,17 +345,18 @@ The gate of a plan-first task (§5.1) is decided once the decision has parsed, a
 | Code | When | `detail` keys | Hint |
 |---|---|---|---|
 | `malformed` | Not exactly one JSON object; too large; duplicate keys | `problem` from `not_object`, `multiple_values`, `trailing_text`, `duplicate_key`, `too_large`; `limit` | Return exactly one JSON object with a `decision` field |
-| `schema` | Missing or unknown field, wrong type, bad enumeration | `path`, `expected`, `allowed` | The field at `path` must be `expected` |
+| `schema` | Missing or unknown field, wrong type, bad enumeration in a decision field (in a tool's argument it is `invalid_argument`) | `path`, `expected`, `allowed` | The field at `path` must be `expected` |
 | `unknown_tool` | Tool not visible | `tool`, `visible_tools` | Use one of `visible_tools` |
 | `invalid_argument` | Out of bounds or invalid | `path`, `min`, `max`, `allowed` | Change the argument at `path` |
 | `denied` | Outside the workspace or grants; excluded path; destination not granted; arguments whose names cannot all be put to the user within LIM-I6; a host-tool argument outside its declaration | `reason` from `path_outside_workspace`, `path_excluded`, `grant_missing`, `destination_not_granted`, `scheme_not_https`, `destination_not_canonical`, `promote_not_allowed` (covered; no stage of this release produces it), `arguments_do_not_fit`, `argument_not_allowed`; `grant_kind`; for `argument_not_allowed` the `argument` position and `value`, or `max`; for `destination_not_canonical` the canonical form in `value` (bounded by LIM-I9 like every string of a detail) | One fixed hint per reason: a relative path; other files; ask for the missing grant (its kind in `grant_kind` when there is one); a granted domain; the `https` form of the URL; the declared literals and pattern; for `arguments_do_not_fit`, another tool or a question to the user |
-| `state` | Decision not allowed now | `reason` from `not_running`, `pending_user_item`, `completion_check_running`, `plan_required` (an `act` or a `complete` before the plan of a plan-first task is approved) | Wait for the pending item; for `plan_required`: state your plan first (decide `plan`) |
+| `state` | Decision not allowed now | `reason` from `not_running`, `pending_user_item`, `completion_check_running` (covered; no stage of this release produces it), `plan_required` (an `act` or a `complete` before the plan of a plan-first task is approved) | Wait for the pending item; for `plan_required`: state your plan first (decide `plan`) |
 | `budget` | Would exceed a budget | `budget` from `deadline`, `workspace` | Finish or give up |
 | `approval_rejected` | The user rejected the action, or the plan of a plan-first task | none: the user's note (optional) reaches the model as its own `user` segment (`rejection_note`), never inside runtime feedback | Choose another approach |
 
 `promote_not_allowed` is a covered `denied` reason that no stage of this release produces: a promotion is the user's verb (REQ-WS-007) and no tool proposes one, so the word stays in the vocabulary and is never sent.
 Hints are at most LIM-I5 characters and come from a fixed table; a `denied` hint is chosen by its `reason`, so the model is told what to change, never a generic sentence (CLR-5).
 A hint names only keys its detail always carries.
+In the `tool_calls` transport the hints of `malformed` and `unknown_tool` say to call exactly one of the provided functions, with its arguments as one JSON object, and that a call written into the text is not read.
 The model reads a rejection as the feedback segment `{code, hint, detail}`: the detail's fixed keys above, each string and list bounded by LIM-I9.
 The detail is stored with the step, so the request after a restart is the one the live run would have sent; a step stored without a detail has the code and its hint only.
 A fork's history and a compressed step keep their fixed summaries (REQ-CTX-004).
@@ -377,6 +381,8 @@ proposed ──▶ rejected
    │
    ├──▶ waiting_approval ──▶ rejected | authorized
    └──▶ authorized ──▶ running ──▶ succeeded | failed{cause} | cancelled | unknown
+                  ▲                       │
+                  └───────────────────────┘  failed{cause}: a runtime retry (§7.5), while executions < LIM-T3
 ```
 
 `unknown` is terminal for the action; its task-level disposition is §16.3.
@@ -420,7 +426,7 @@ The figure is recorded for `exited`, `fuel_exhausted`, `unreachable` and for an 
 | `fuel_exhausted` | LIM-S1 reached | absent |
 | `deadline` | LIM-S2, LIM-O4, LIM-O5 or LIM-H1 reached | absent |
 | `memory_limit` | LIM-S3 or LIM-H2 reached | absent |
-| `output_limit` | LIM-S4 or LIM-H4 reached | absent |
+| `output_limit` | LIM-S4 reached (a host tool's output past LIM-H4 is cut, not ended) | absent |
 | `process_limit` | LIM-H3 reached where the tree is ended for it (the macOS count watchdog); where the kernel refuses the extra process instead (Linux, Windows), the tool sees a failed `fork` and its own ending is reported | absent |
 | `cancelled` | Cancelled by the user or by a task transition | absent |
 | `host_fault` | The worker, sandbox or tool infrastructure failed (detail: `invalid_module`, `unavailable`, `worker_died`) | absent |
@@ -431,10 +437,12 @@ The figure is recorded for `exited`, `fuel_exhausted`, `unreachable` and for an 
 |---|---|---|
 | `tool_error` | `exited` with non-zero code; a tool's structured failure; `trapped`; MCP `isError` | feedback |
 | `timeout` | `deadline` | retry when idempotent and executions < LIM-T3, else feedback |
-| `resource_exhausted{limit}` | `fuel_exhausted`, `memory_limit`, `output_limit`, `process_limit`, workspace quota | feedback; workspace quota halts |
+| `resource_exhausted{limit}` | `fuel_exhausted`, `memory_limit`, `output_limit`, `process_limit` | feedback |
 | `sandbox_fault{detail}` | `host_fault` | retry once for `worker_died` when idempotent, else feedback; `unavailable` halts with `tool_unavailable` |
 | `tool_unavailable` | an MCP server or host tool not reachable | retry per REQ-TOOL-009, then halt `tool_unavailable` |
 | `output_invalid` | result violates the output schema | feedback |
+
+The workspace quota is not a cause of an execution: a built-in write over it is rejected `budget{workspace}` at stage 10 (§6.3), and an execution that grows the tree past LIM-W1 succeeds and keeps its writes, after which the task halts `workspace_quota` at the step boundary (§5.2).
 
 **An action that cannot be undone and was ended by the runtime** (an external write, a host write, an external read that is not idempotent: "After `unknown`" halt `unknown_outcome` in §7.2) has an unknown outcome when its execution started and the runtime,
 not the tool, ended it: at `deadline`, `fuel_exhausted`, `memory_limit`, `output_limit`, `process_limit`, `cancelled` or `host_fault{worker_died}`, or by an MCP connection lost after the call was sent,
@@ -477,13 +485,15 @@ An observation may carry `full_payload` (an external tool's whole cleaned result
 A result whose structure alone exceeds LIM-I19 reaches the model as `{"truncated": "…", "total_chars": N}`.
 `content_truncated.total_chars` is the sum of the full lengths of the strings and keys a result's bound cut, or its serialized size when it was replaced.
 
-Notice codes: `output_truncated{stream, total_bytes, captured_bytes?, copy_cut?}` (`captured_bytes`, the bytes kept, only on the notice the worker sends when the capture itself was cut: a script's stream past LIM-S4, a host tool's past LIM-H4; `copy_cut`, only on the excerpt's notice and only when true, the user's stored copy itself cut by a redaction that lengthened the text),
+Notice codes: `output_truncated{stream, total_bytes, captured_bytes?, copy_cut?}` (`captured_bytes`, the bytes kept, only on the notice the worker sends when the capture itself was cut: a script's stream past LIM-S4, a host tool's past LIM-H4; a script is stopped at the bound, so its `total_bytes` equals its `captured_bytes`, and a host tool's `total_bytes` is the stream's whole size; `copy_cut`, only on the excerpt's notice and only when true, the user's stored copy itself cut by a redaction that lengthened the text),
 `content_truncated{total_chars}`, `entries_truncated{total}`, `entries_skipped{reason, count}` (reason from `symlink`, `too_large`, `unreadable`), `invalid_utf8_replaced{stream}`, `characters_removed{count}`,
 `symlink_omitted{path}` (in the vocabulary, which is covered; nothing sends it, because the workspace is made before any observation exists: a link left out of a workspace is said as §14.2 and §15.1 say), `secret_redacted{name}`, `rolled_back`, `retried{attempt}`, `host_tool_not_started{reason}` (with `host_fault{unavailable}`: the command, its temporary directory or the spawn),
-`content_omitted{count}` (the content blocks of an MCP result that are not passed on as its payload, wherever they stand), `stopped_before_start` (with status `cancelled` and no execution: a stop signal came after the action's step had begun and before the action began, §19.2; or after the action was recorded begun but before anything was sent, when a wait before the send (an MCP server's pin check) ends at the first stop signal).
+`content_omitted{count}` (the content blocks of an MCP result that are not passed on as its payload, wherever they stand), `stopped_before_start` (with status `cancelled` and no execution: a stop signal came after the action's step had begun and before the action began, §19.2; or the task's deadline passed while the action waited for an execution slot, and the task then halts `budget_deadline`; or after the action was recorded begun but before anything was sent, when a wait before the send (an MCP server's pin check) ends at the first stop signal).
 Every code carries at most the keys named here.
 
-Only the workspace and the granted host paths can enter an observation; the goal and the user's answers are the user's own text (REQ-PRIV-001).
+Only the task's workspace and the results of the tools it was granted can enter an observation: what a built-in tool, a script or a module reads in the workspace, the result of a tool server, and the output of a host tool, which reads the workspace and the read paths its declaration names (§13.5).
+`host_read` and `host_write` grants are reserved and refused, so no granted host path enters one.
+The goal and the user's answers are the user's own text (REQ-PRIV-001).
 
 What a built-in tool (`read_file`, `list_dir`, `search_files`) reads from the workspace is the user's project: its `payload` loses only the tag characters (U+E0000 to U+E007F), from every string, and says so in one `characters_removed{count}` (REQ-CTX-008, CLR-11).
 Every other character reaches the model as it is in the file: the joiners and variation selectors that Persian, Indic scripts, emoji and Japanese names need, a byte-order mark, a form feed, a direction control.
@@ -507,19 +517,23 @@ A path in `list_dir` or `search_files` that held a tag character reaches the mod
 Implicit, never granted explicitly: reading and writing inside the task's own workspace.
 A reserved kind is part of the vocabulary (REQ-CAP-002) but not of the interface until a tool uses it: the CLI refuses to issue it and the configuration refuses a non-empty `host_read_roots` or `host_write_roots`, each with the reason, so that no grant ever changes nothing.
 A grant record carries `grant_id`, `task_id`, `kind`, `scope`, `issued_by`, `issued_at`, `status` (`active`, `revoked`, `expired`), `valid_until?`.
+No request of this release sets `valid_until`, so `expired` is a covered word that no grant reaches.
 
 ### 9.2 Ceiling and profiles (REQ-CAP-003, REQ-CAP-009)
 
-The ceiling lists, per profile, the tools, host roots, domains and host tools a task may be granted, and the maximum budgets.
+One ceiling, `[policy.ceiling]`, bounds every task whatever its profile: the host roots, the network domains, the tools and host tools a task may be granted, and `max_steps`, `cpu_share` and `effort_max`; the other budgets are bounded by the ranges of the limits register.
+A request beyond it is `denied`, whoever makes it.
+A profile is the set a task starts with, within that ceiling.
 Shipped profiles:
 
 | Profile | Tools | Writes | Approvals | Budgets |
 |---|---|---|---|---|
 | `read_only` | `read_file`, `list_dir`, `search_files` | none | — | defaults |
 | `workspace` (default) | the eight built-in tools (§11) | workspace only | tools listed by the administrator | defaults |
-| `project` | `workspace` plus promotion | workspace; promotion with confirmation | promotion always | defaults |
+| `project` | the eight built-in tools (§11), as `workspace` | workspace only | as `workspace` | defaults |
 
 The user's view of the profiles is [Profiles](../reference/configuration.md#profiles).
+Promotion is the user's command under every profile, asks first, and is no tool (REQ-SEC-015); the profile key `promote` is accepted and has no effect.
 A profile's `tools` are the `tool` grants issued at creation and its `host_tools` the `host_tool` grants (none in any shipped profile); the user adds within the ceiling.
 `approval_tools` may name `run_host_tool`: approval then covers every host tool.
 
@@ -527,7 +541,7 @@ A task records the policy's content hash and `config_version` at creation (REQ-C
 
 ### 9.3 Grant lifecycle
 
-`active → revoked | expired`.
+`active → revoked | expired` (`expired` is reached by no grant of this release).
 A grant never widens (REQ-CAP-006).
 The active set's hash (REQ-CAP-007) is recorded on every action and approval.
 
@@ -541,7 +555,7 @@ The active set's hash (REQ-CAP-007) is recorded on every action and approval.
 Approval required · task 018f… · step 7
 Tool         delete_path
 Effect       workspace_write · reversible: yes · idempotent: yes
-Will         delete 3 files under the workspace
+Will         delete "build" from the workspace
 Arguments    path = "build" (resolved: …/workspaces/018f…/tree/build) · recursive = true
 Grants used  tool:delete_path
 Model's stated reason (untrusted): "remove stale build outputs"
@@ -586,7 +600,8 @@ The answer enters the next step labelled `user`.
 
 ### 10.4 A decision names what it answers (REQ-APR-007)
 
-A card can stop being the pending request while a person reads it: a grant from another terminal, or a revoke of a grant the action did not use, asks the request again under a new `approval_id` (§16.2), and a plan rejected elsewhere is followed by another version.
+A card can stop being the pending request while a person reads it: a grant from another terminal, or a revoke of a tool grant for another tool than the action's, asks the request again under a new `approval_id` (§16.2), and a plan rejected elsewhere is followed by another version.
+A grant is **used** by an action when it is the grant of the action's own tool; a grant of any other kind counts as used by every action, so the revoke of one withdraws the request and the action is rejected `denied`.
 A decision sent for "the task" would then answer a request its person never saw.
 The reason is given in RFC 019.
 
@@ -617,17 +632,18 @@ All paths are relative to the workspace root; absolute paths and `..` segments t
 
 | Tool | Input | Output | Effect |
 |---|---|---|---|
-| `read_file` | `path`, `start_line?` (≥ 1), `max_chars?` (≤ LIM-I19; a ceiling, not a promise: the longest prefix whose serialized payload fits LIM-I19 is returned, with `truncated`, the `line_range` actually returned and `content_truncated`) | `content`, `truncated`, `total_chars`, `line_range`; `tool_error{line_out_of_range}` with `total_lines` when `start_line` is past the end | `workspace_read` |
+| `read_file` | `path`, `start_line?` (≥ 1), `max_chars?` (≤ LIM-I19, default LIM-C2's head plus tail; a ceiling, not a promise: the longest prefix whose serialized payload fits LIM-I19 is returned, with `truncated`, the `line_range` actually returned and `content_truncated`) | `content`, `truncated`, `total_chars`, `line_range`; `tool_error{line_out_of_range}` with `total_lines` when `start_line` is past the end; a file over LIM-W3 is refused `tool_error{too_large}` with `max_bytes` | `workspace_read` |
 | `write_file` | `path`, `content` (≤ LIM-W3) | `bytes_written`, `created`, `parents_created` (missing parent directories are created) | `workspace_write` |
 | `replace_in_file` | `path`, `find`, `replace`, `occurrences?` (default 1; 0 = all) | `replaced` | `workspace_write` |
 | `list_dir` | `path`, `depth?` (1–3) | `entries[]{path, type (file, dir, symlink), size}`, `truncated` (LIM-I7); links are listed without their target and never descended | `workspace_read` |
 | `search_files` | `pattern` (regex), `glob?`, `max_results?` (≤ LIM-I7) | `matches[]{path, line, text, truncated?}`, `truncated`; links, files over LIM-W3 and unreadable files are skipped and counted in `entries_skipped` | `workspace_read` |
-| `delete_path` | `path`, `recursive?` | `deleted` | `workspace_write` |
+| `delete_path` | `path`, `recursive?` (the root is refused, `is_root`; a directory that is not empty needs `recursive`, else `not_empty`) | `deleted` | `workspace_write` |
 | `run_script` | `language` (a language of a configured interpreter; `javascript` is the one that ships, §12), `source`, `stdin?`, `args?`, `mode` (`read_only`, `read_write`; default `read_write`) | execution result (§7.4 fields) | `workspace_read` or `workspace_write` by `mode` |
 | `run_wasm` | `module` (path), `args?`, `stdin?`, `mode` | execution result | by `mode` |
 | `run_host_tool` | `tool` (a declared name the task holds a `host_tool` grant for), `args?` | execution result | as declared (§13.5) |
 
 `run_host_tool` is visible through `host_tool` grants (§9.1), at tier `full` only.
+Every built-in tool that opens a file looks at the path first, opens it without blocking and looks again through the handle, and refuses what is not a regular file (`tool_error{not_a_file}`, `tool_error{is_directory}`), so that a named pipe or a device at a path is refused by name and never waited for.
 `replace_in_file` fails with `tool_error{no_match}` or `tool_error{ambiguous}` when `find` matches a different number of times than requested.
 Every tool is idempotent except `run_*`; every built-in tool's resource profile is `builtin` except `run_*` (`sandbox`, `host`).
 
@@ -641,18 +657,19 @@ The rest follows RFC 009:
   a dead server is restarted at the next need, at most LIM-X3 times per task in one runtime process (a new process, such as a `task resume` from the CLI, starts with the whole allowance, as the worker's does): a task's first need of the server is free, and every start made for that task after it counts, the one made by the pin check before a call included;
   a start made for no task (a listing, `status`, the import) never counts for any task, a refusal once given stays for the task's life, and the counts are cleared when the task ends;
   whatever ended the process (its death, or the kill after LIM-O2: a server that does not honour a cancellation is a fault too).
-  A listing made for no task (`status`, the import at startup) is never counted, and a start it attempts that fails makes no later start a restart; a start that succeeds, for anyone, does.
+  A listing made for no task (`status`, the import at startup) is never counted: whether a start counts for a task depends only on whether it is that task's first need of the server, and what a listing or another task did before changes nothing.
   A server that cannot be reached or started at the pin check is `tool_unavailable`, not a changed definition: the tool stays pinned.
   Past the limit its tools fail `host_fault{unavailable}` with the cause `tool_unavailable` and the reason `restart_limit_reached`: no call was made, so no outcome is unknown (§7.5).
   Standard error is logged through the redactor; `server.started{server, version}` and `server.stopped{server, reason}` are recorded.
 - **Import at task creation.**
-  Each listed tool becomes `<server>.<tool>`: description sanitized and cut to LIM-I2 (`description_truncated` in the import record), the input schema converted to the flat parameter model (string, integer, boolean, enum, string array, one nested object; at most LIM-I3 parameters, depth LIM-I4), the output schema kept whole for validation, annotations recorded and never used, the server's instructions recorded and never placed in the context.
+  Each listed tool becomes `<server>.<tool>`: description sanitized and cut to LIM-I2 (`description_truncated` in the import record), the input schema converted to the flat parameter model (string, integer, boolean, enum, string array, one nested object; at most LIM-I3 parameters, depth LIM-I4; a parameter may not use `anyOf`, `oneOf`, `allOf`, `$ref`, `not` or `patternProperties`), the output schema kept whole for validation (it may use `anyOf`, `oneOf` and a local `$ref`, `#/$defs/…` or `#/definitions/…`), annotations recorded and never used, the server's instructions recorded and never placed in the context.
   A tool outside the model is **unavailable with a named reason** (`schema_unsupported`, `too_many_parameters`, `destination_unknown`, `destination_not_string`, `output_schema_unsupported`, `definition_invalid`, `definition_too_large` past LIM-I20, `too_many_enum_values` past LIM-I21), shown by `status`, never shown to the model.
   A parameter's name and a nested key are ASCII letters, digits, `_`, `.` or `-`, at most LIM-I10;
   an enumeration value is sanitized and cut to LIM-I5;
   an output schema is held to LIM-I13, LIM-I14 and LIM-I15, and validating one result to LIM-I16 visits (`output_invalid`: "the schema was too costly to check").
-  A listing reads at most LIM-I11 pages and LIM-I12 tools, the whole listing within LIM-O6;
-  its reasons, which `status` and `tool_unavailable`'s payload show, are `list:timeout`, `list:cancelled`, `list:too_many_pages`, `list:too_many_tools`, `startup_timeout` and `startup_cancelled`.
+  A listing reads at most LIM-I11 pages and LIM-I12 tools, the whole listing within LIM-O6.
+  Every listing asks the server: the SDK's response cache is off, so a failed listing is `unavailable`, never an earlier list (THR-25).
+  Its reasons, which `status` and `tool_unavailable`'s payload show, are `list:<kind>` (the kind of an SDK error: `protocol`, `transport`, `closed`, `response_shape`, `cancelled`, `timeout` or `other`), `list:too_many_pages`, `list:too_many_tools`, `startup_timeout`, `startup_cancelled`, `shutting_down`, and `restart_limit_reached`, which keeps the reason of the last start when that one failed (`restart_limit_reached (last: list:protocol)`).
   Every definition is hashed (LIM-U6) and pinned with `tool.pinned`; the records sit on the task's versions (`tool_imports`).
 - **Every request to a server is bounded:** a listing, each of its pages and a call each have a deadline (LIM-O6 for a listing, LIM-O5 for a call) and observe the task's interruption;
   a listing has a bound on its pages and tools;
@@ -661,7 +678,7 @@ The rest follows RFC 009:
   at stage 7 a destination argument present with another type is `destination_not_granted`.
 - **A destination is judged as it is sent:** a destination argument is admitted only when its parse serializes back to the same text (an empty path's `/` aside) and holds no user information;
   otherwise it is `denied` with `destination_not_canonical`, whose hint gives the canonical form, so the grant check and the server read one address.
-  The same holds for a `redirected` result.
+  A destination is judged again before every call, including the call the model proposes after a `redirected` result: the runtime never follows or reads a redirect itself.
   The string is never rewritten: the user approved what the model wrote.
 - **What a server writes on standard error is bounded:** a line is cut at a length bound and marked, and the lines past a rate bound are counted in one line;
   the bounds are LIM-I17, LIM-I18 and LIM-O18.
@@ -714,7 +731,7 @@ mimlys exposes no MCP server (REQ-MCP-010).
 | Output | stdout and stderr captured, LIM-S4 each; `output_limit` on overflow |
 | Clocks | granularity LIM-S6; fixed clock and random seed in replay mode |
 | Host functions | WASI only |
-| Interpreters | pinned builds verified by SHA-256 and stored under `<data_dir>/interpreters/<sha256>.wasm`; the binary carries each shipped build's artifact and hash (`mimlys interpreters install`); JavaScript (QuickJS-NG, wasip1) ships, and another language is added by a configured module with its SHA-256 (`[interpreters.<language>]`, §19.1); compiled once per worker process and shared read-only by its executions |
+| Interpreters | pinned builds verified by SHA-256 and stored under `<data_dir>/interpreters/<sha256>.wasm`; the binary carries each shipped build's URL and SHA-256, and `mimlys interpreters install` downloads the artifact; JavaScript (QuickJS-NG, wasip1) ships, and another language is added by a configured module with its SHA-256 (`[interpreters.<language>]`, §19.1); compiled once per worker process and shared read-only by its executions |
 | Modules | ≤ LIM-S5; validated before instantiation |
 | Overhead | setup time measured per execution; target LIM-S8 |
 
@@ -729,7 +746,7 @@ never `internal`, which says the runtime is at fault.
 
 ### 13.1 Worker (REQ-ARCH-008)
 
-One worker process per runtime, spawned through the confinement interface at the first execution (its start, including the compilation of the interpreters, is bounded by LIM-X4), talking over its standard input and output in frames of a 4-byte big-endian length followed by one JSON object whose first field is `version`: the requests `probe`,
+One worker at a time serves a runtime's executions, spawned through the confinement interface at the first execution (on macOS and Windows a worker per task: the first execution of another task replaces it, §13.3; beside it run the dependency step's one-shot worker, §13.5, and the confinement probe's worker, §13.4) (its start, including the compilation of the interpreters, is bounded by LIM-X4), talking over its standard input and output in frames of a 4-byte big-endian length followed by one JSON object whose first field is `version`: the requests `probe`,
 `execute` (with an optional `replay{seed, clock_ms}`), `cancel`, `shutdown`, and the responses `probe_result{clauses, engine_version, interpreters, interpreter_errors, cgroup?}`, `execution_record`, `error` (message types in `mimlys-exec::protocol`).
 The protocol is version 2: an `execution_record`'s streams travel as standard padded base64 text, at about a byte a byte.
 A frame is at most `2 × base64(max(LIM-S4 as configured, LIM-H4)) + 64 KiB`, LIM-S4 held within its range, and both sides derive the limit from the same bounds;
@@ -739,13 +756,13 @@ One execution is in flight at a time (LIM-X2); `cancel` names it and must end it
 The worker's death ends in-flight executions with `host_fault{worker_died}` and is counted against LIM-X3; beyond LIM-X3 the task's executions are `host_fault{unavailable}`.
 The `mimlys-worker` binary is built by the `mimlys` crate from `mimlys-exec::worker_main`, so one install ships both.
 
-The runtime's worst-case memory is LIM-X2 × LIM-S3 plus a base per worker: 177 MiB in a release build, the compiled interpreter included (REQ-SCHED-003).
+The runtime's worst-case memory is LIM-X2 × LIM-S3 plus a base per worker: 177 MiB in a release build (measured on the development of 0.7, 2026-10), the compiled interpreter included (REQ-SCHED-003).
 
 ### 13.2 Confinement contract (REQ-CONF-001)
 
 | Clause | Guarantee | Mandatory |
 |---|---|---|
-| F | Explicit read set (data directory subtree, temp, declared toolchain and system paths) and explicit write set (the worker: the workspaces and temp; a host tool: its own task's workspace only, its tree and its temporary directory); nothing else visible or writable, and no Unix socket reachable outside the write set (§13.3) | yes |
+| F | Explicit read set (data directory subtree, temp, declared toolchain and system paths) and explicit write set (the worker: the workspaces and temp, and on Unix `/dev/null`; a host tool: its own task's workspace only, its tree and its temporary directory); nothing else visible or writable, and no Unix socket reachable outside the write set (§13.3) | yes |
 | N | No network, loopback included | yes |
 | E | Explicit environment; nothing inherited | yes |
 | K | Whole process tree terminated when an execution ends, by itself or on cancel, deadline or runtime exit | yes |
@@ -755,12 +772,12 @@ The runtime's worst-case memory is LIM-X2 × LIM-S3 plus a base per worker: 177 
 
 ### 13.3 Backends (REQ-CONF-005)
 
-The worker confines itself at start from a specification the runtime passes (the read set: the interpreters, the worker binary as a file (RFC 017), the declared toolchain paths, the system's directories; the write set: the workspaces and the temporary directory; whether network is denied; LIM-H2 and LIM-H3), before reading its first frame and before any thread exists, and reports per clause what held with the primitive's name.
+The worker confines itself at start from a specification the runtime passes (the read set: the interpreters, the worker binary as a file (RFC 017), the declared toolchain paths, the system's directories; the write set: the workspaces and the temporary directory, and on Unix `/dev/null`; whether network is denied; LIM-H2 and LIM-H3), before reading its first frame and before any thread exists, and reports per clause what held with the primitive's name.
 Each rung is tried from the strongest down:
 
 | Platform | F | N | E | K | P | M | C |
 |---|---|---|---|---|---|---|---|
-| Linux | Landlock, at the kernel's ABI, abstract Unix sockets scoped where the ABI allows (`landlock`); the read set holds no `/proc` entry that shows another process (REQ-CONF-011) | seccomp denying `socket` outside `AF_UNIX` and, always, `io_uring_setup`, `io_uring_enter` and `io_uring_register` (`seccomp`); with Landlock ABI 4 or later also TCP `bind` and `connect` handled with an empty allow-set (`seccomp+landlock_net`); the dependency step's worker keeps the `io_uring` denial and omits the rest (REQ-CONF-012) | explicit environment | `cgroup.kill` of the `tool` sub-cgroup of the worker's own cgroup, which every process a host tool starts joins before it runs (`cgroup_kill`); else the worker as child subreaper with a `/proc` walk that kills every descendant within LIM-O2 (`subreaper`): re-parenting cannot escape a subreaper | `no_new_privs` and the seccomp filter denying `ptrace`, `process_vm_readv`, `process_vm_writev`, `mount`, `keyctl`, `bpf`, `unshare`, `setns`, module and kexec loads (`no_new_privs+seccomp`); the runtime and the worker are non-dumpable (`PR_SET_DUMPABLE` 0), so a same-user process cannot read their memory or environment (REQ-CONF-012) | `memory.max` of the worker's cgroup where the session delegates the controller (`cgroup_memory_max`), else `RLIMIT_AS` set in each host tool's process between fork and exec, never in the worker (`rlimit_as`, best-effort) | `pids.max` of the worker's cgroup where delegated (`cgroup_pids_max`), else the runtime's wall clock alone (`wall_clock`, best-effort) |
+| Linux | Landlock, at the kernel's ABI, abstract Unix sockets scoped where the ABI allows (`landlock_resolve_unix`, or `landlock+seccomp_no_unix_socket` below ABI 9); the read set holds no `/proc` entry that shows another process (REQ-CONF-011) | seccomp denying `socket` outside `AF_UNIX` and, always, `io_uring_setup`, `io_uring_enter` and `io_uring_register` (`seccomp`); with Landlock ABI 4 or later also TCP `bind` and `connect` handled with an empty allow-set (`seccomp+landlock_net`); the dependency step's worker keeps the `io_uring` denial and omits the rest (REQ-CONF-012) | explicit environment | `cgroup.kill` of the `tool` sub-cgroup of the worker's own cgroup, which every process a host tool starts joins before it runs (`cgroup_kill`); else the worker as child subreaper with a `/proc` walk that kills every descendant within LIM-O2 (`subreaper`): re-parenting cannot escape a subreaper | `no_new_privs` and the seccomp filter denying `ptrace`, `process_vm_readv`, `process_vm_writev`, `mount`, `keyctl`, `bpf`, `unshare`, `setns`, module and kexec loads (`no_new_privs+seccomp`); the runtime and the worker are non-dumpable (`PR_SET_DUMPABLE` 0), so a same-user process cannot read their memory or environment (REQ-CONF-012) | `memory.max` of the worker's cgroup where the session delegates the controller (`cgroup_memory_max`), else `RLIMIT_AS` set in each host tool's process between fork and exec, never in the worker (`rlimit_as`, best-effort) | `pids.max` of the worker's cgroup where delegated (`cgroup_pids_max`), else the runtime's wall clock alone (`wall_clock`, best-effort) |
 | Windows | an AppContainer per installation (`mimlys-<hash of the data directory's identity>`: its volume's serial number and file id, so every spelling of the directory names one container), the container SID granted read on the toolchain paths, the interpreters and, as files with an entry that nothing inherits, the worker binary and each configured interpreter module (RFC 017: their directories are never written), and read on `<data>/tmp` and on the system's own directories that the runtime reads from its environment (`SystemRoot`, `ProgramFiles`, `ProgramFiles(x86)`: `fixed_read_paths`), and nothing on the workspaces: each task's `tree` and `tmp` carry that task's capability with read, write, execute and delete, never `WRITE_DAC`, `WRITE_OWNER` or `GENERIC_ALL`, so a tool can change no file's permissions, by access-control entries that `toolchain grant` and `revoke` add and remove (`appcontainer`) | no network capability on the container (`appcontainer`); the dependency step's worker carries the internet client capability (loopback stays closed to containers) | explicit block; `TEMP`, `TMP`, `USERPROFILE`, `LOCALAPPDATA`, `APPDATA` inside the workspace's temporary directory, `SystemRoot` forwarded | a Job Object with kill-on-close and breakaway forbidden, joined before the first instruction runs (`job_object`); every host tool in a job of its own nested in the worker's | a restricted, low-integrity primary token together with the container where the system accepts one (`restricted_token+appcontainer`), else the container's own lowbox token (`appcontainer`) | `JobMemoryLimit` of the worker's job (`job_object`) | `ActiveProcessLimit` of the worker's job (`job_object`) |
 | macOS | one Seatbelt profile for the worker and its tools, self-applied, `(deny default)`, canonical read and write sets, the active developer directory read-only; other processes' information and `kern.procargs*` refused (`seatbelt`) | `(deny network*)`, DNS refused, Unix sockets only under the write set (`seatbelt`); the dependency step's own worker adds exactly outbound TCP to port 443, the name-lookup socket and the system's certificate file | explicit environment | every member of the worker's sandbox but the worker, found by listing the pids and keeping those the profile lets it inspect, killed until none remains within LIM-O2: the tool's tree, re-parented orphans included (`seatbelt_membership`); and, whenever the worker ends, the runtime's own sweep of the same members from outside the sandbox (the sweep rule below) | the kernel refuses a setuid `execve` from a sandboxed process (`seatbelt`) | the members' memory above LIM-H2, each member's the larger of its resident size and its physical footprint, polled every LIM-H6 (`rss_watchdog`, best-effort) | the members' count above LIM-H3 (`process_count_watchdog`, best-effort) |
 
@@ -830,7 +847,16 @@ An MCP server child is `exec`'d and so dumpable again; what protects its environ
   When a host tool's process exits by itself, its tree is terminated as on a cancel (`cgroup.kill` of `tool`, or the descendant walk);
   a process that survives within LIM-O2 is reported (`tree_kill_incomplete`, logged at `warn`) on every platform, and the tool layer has no right on the worker's cgroup.
 
-The macOS read set holds one more file, the `xcrun` cache.
+The macOS read set (REQ-CONF-011) is: `/usr`, `/bin` and `/sbin`; the files `/private/etc/ssl/openssl.cnf` and `/System/Library/CoreServices/SystemVersion.plist`; the devices `/dev/urandom`, `/dev/random` and `/dev/zero`; the active developer directory, which the runtime reads from the `/private/var/db/xcode_select_link` link without running a command (else `/Library/Developer/CommandLineTools`), with an Xcode's `Contents/SharedFrameworks`; where Rosetta is installed, `/Library/Apple/usr/libexec/oah`; the declared toolchain paths; and the `xcrun` cache.
+Beyond the sets, the profile lets a process read the metadata of any file and the root directory itself (the loader reads it), and execute what the read and write sets hold.
+It admits one mach service, `com.apple.bsd.dirhelper`, and the worker's own marker name (`com.mimlys.marker.` and 32 hexadecimal characters), which only its profile allows.
+`process-info*` and `signal` are denied for other processes, the denial made `(with no-report)` because the membership loop and the watchdogs inspect every pid at every poll, and allowed for the sandbox's members; the pid listing has no restricted form; `kern.procargs*` and `kern.proc.` are denied.
+The `mDNSResponder` socket is denied explicitly, after the allows, so that no write path can reopen it; the dependency step's worker adds outbound TCP to port 443, a connect to that socket and the system's certificate file (`/private/etc/ssl/cert.pem`), and omits the explicit denial.
+A command is judged against these paths and its own tool's `read_paths`, never against another tool's (§13.5).
+The worker applies the profile, then checks it: every clause is `unavailable` with `seatbelt_missing` (no Seatbelt to apply) or `seatbelt_rejected` (the profile was refused); F, N and P with `seatbelt_ineffective` when a directory that must be unreadable, or the network, was not held back; K, M and C with `membership_unverified` when the sandbox's members cannot be told from an outsider.
+M and C are the watchdogs of the table, best-effort, with no resource limit of the kernel (`RLIMIT_NPROC` counts every process of the user and is not used).
+
+The `xcrun` cache is the one file of that set that the runtime makes.
 `xcrun` resolves the developer tools through a cache file in the per-user temporary directory, which the profile admits read-only;
 where the active developer directory is an Xcode and the cache is absent (a Mac where `xcrun` never ran), the tools fail without it (measured).
 The cache holds one entry per tool asked for, keyed with the asker's environment (measured).
@@ -844,7 +870,9 @@ The cgroup rung is tried control by control: the worker creates `<own cgroup>/mi
 the directories are removed when the worker ends, swept at the next start when a crash left them, and a probe's own cgroup goes with the probe.
 Host tools run as children of the confined worker in the task's workspace tree, with `HOME` and `TMPDIR` in the workspace's temporary directory, `PATH` built from the declared read paths that are themselves a `bin` directory (`~/.cargo/bin`) or hold one, then `/usr/bin:/bin`, unless the declaration's `env` sets `PATH`, and the declaration's environment;
 their standard streams are captured to LIM-H4 each;
+their standard input is closed on every platform (the null device on Unix, on Windows a pipe whose writing end is closed before the tool starts), so a tool that reads it finds the end at once, and a tool that waits for input from the model cannot be a host tool;
 the deadline and a cancellation terminate the tree.
+On Windows `cargo test` cannot be a host tool: `cargo` opens the `NUL` device for the standard input of every `rustc` it starts, and a container cannot open it (measured; [the host-tools reference](../reference/host-tools.md#cargo-and-the-nul-device)).
 
 ### 13.4 Probe and tier (REQ-CONF-003)
 
@@ -866,7 +894,7 @@ Host tools run offline;
 a declaration with `network = true` is the dependency step (REQ-CONF-007): effect `external_read`, approval per profile, run by a one-shot worker whose confinement keeps every clause but N. The worker's record under the data directory (`worker.json`: the pid, on Linux its start time, on macOS its marker, each optional) lets the next runtime terminate what a crash left (`runtime.orphans_killed{count}`).
 `mimlys toolchain list` shows the read set in force.
 A declared `read_paths` entry that is a filesystem root, the home directory or an ancestor of it, or that directly holds a name of LIM-H5 (`~/.cargo` holds `credentials.toml`), or that is the data directory,
-lies inside it or contains it (`data_directory`: each path compared by its longest existing ancestor resolved, case-insensitively on Windows and macOS, and the data directory named as configured),
+lies inside it or contains it (each path compared by its longest existing ancestor resolved, case-insensitively on Windows and macOS, and the data directory named as configured; the message names the data directory),
 is refused by `check`, at load and by `toolchain grant` with the entry named and the narrower path suggested (`~/.cargo/bin`) (REQ-CONF-011).
 On Windows a declared `read_paths` entry that lacks the container's access-control entry makes its tool unavailable with `acl_not_applied: <path>`: `status` and `toolchain list` say so and name `mimlys toolchain grant <path>`, a `host_tool` grant for it is refused with the reason, and the model never sees it;
 `grant` and `revoke` are confirmed, recorded under `<data>/toolchain-acls.json` (written by a replace, never in place; a record found corrupt or unreadable stops the start and the read commands that show it, `status` and `toolchain list`, naming the file and the remedy, and is never rewritten; a permission counts as applied only when the directory's own entry, not an inherited one, holds the wanted rights and no `WRITE_DAC` or `WRITE_OWNER`) so that `revoke` leaves the path as it was,
@@ -891,10 +919,10 @@ Orphan reaping is Linux and macOS work: on Windows the job's kill-on-close ends 
 What the data directory holds, file by file, is the table [What lives where](../reference/storage.md#what-lives-where) of the storage page, with the default data directory of each platform.
 The design relies on these facts of it:
 
-- The data directory is owner-only (mode 0700; an owner-only DACL on Windows), and so is every directory below it that mimlys makes.
+- The data directory is owner-only (mode 0700; an owner-only DACL on Windows), and so are the directories mimlys makes directly in it; a task's own directories keep the process's umask on Unix and are reachable only through those (on Windows the DACL is inherited).
 - `snapshots/objects/<hash>` holds content-addressed objects, read-only, one for each content and shared across snapshots and tasks; `snapshots/manifests/<id>.json` holds the manifests.
 - `snapshots/pending/<id>` is the journal of a snapshot being written (§14.3); `snapshots/deleting/<task_id>.json` is the journal of a task's deletion (§14.6).
-- `workspaces/<task_id>/tree` is the task's working tree and `workspaces/<task_id>/tmp` its ephemeral per-execution temporary directory; `tmp/` of the data directory is the temporary directory of the worker and the host tools, which is the write set with `workspaces/`.
+- `workspaces/<task_id>/tree` is the task's working tree and `workspaces/<task_id>/tmp` its ephemeral per-execution temporary directory; `tmp/` of the data directory is the temporary directory of the worker and the host tools, which is the write set with `workspaces/` (and, on Unix, `/dev/null`).
 - `worker.json` is the record of the live worker, which the next start reads to end what a crash left (§13.5); `toolchain-acls.json` is the container's permission record (§13.5; Windows).
 - `run/`, the registry of the runtimes and a daemon's socket, is inside the data directory only when the default data directory is used: [The registry](../reference/storage.md#the-registry).
 
@@ -936,6 +964,10 @@ A snapshot stores a link as a link, and a restore recreates it as a link; a link
 The target is judged as the system would resolve it, through the workspace's own links:
 `x -> ..` in a directory and `y -> dir/x/..` leave the workspace, though `dir/x/..` is lexically inside it.
 A chain is followed through at most 40 links, and a loop is refused at that bound.
+
+**One walk reads a tree.**
+The snapshot, the restore, the quota check, the measure, the copy of a scope and the look at what a promotion would remove all read a tree through it.
+It keeps the directories still to read in a list and never on the thread's stack, so a tree of any depth is read in the same stack, and it sees every kind of entry (a named pipe, a socket or a device is named and never opened).
 A target that is absolute (it begins with `/` or `\`, or with a drive) leaves the workspace.
 A link's target is kept exactly as the system holds it: a backslash in it stays a backslash on Linux and macOS, and it separates components when the target is judged, on every platform.
 
@@ -971,19 +1003,19 @@ diff(base, current) ──▶ conflicts? (target differs from base) ──▶ re
 **The order:** nothing in the project is written before the backup is committed and the promotion is recorded, and nothing is removed that the plan does not list, so that every promotion can be undone.
 A promotion found `applying` at start is reverted from its backup, recorded `failed` and listed (§16.3).
 **There is always a way back:** a promotion whose own restore failed stays reversible from its kept backup by `mimlys rollback <task> --promotion <id>`, and the message names that command.
-`rollback --promotion` lists what it restores and asks; a path edited since the promotion refuses it unless `--overwrite-edited`.
+`rollback --promotion` lists what it restores and asks; a path edited since the promotion is asked about at a terminal, after the first confirmation: whether to overwrite it; without a terminal, or under `--json`, only `--overwrite-edited` allows it, and otherwise the reversal is refused (`conflict`, `detail.paths`).
 Promotion is reversible through the backup snapshot.
 A promoted file keeps the project file's own mode, except that a change of its executable bit made by the task is carried over (where the mode allows reading, as `chmod +x` does);
 a new file takes the workspace file's mode without the group's and others' write bits.
 The plan shows exactly the mode changes the promotion makes, and no other.
 A path of the project that is not a regular file, a directory or a link (a named pipe, a socket, a device) is refused in the plan, never opened.
 A link of the workspace whose target leaves the project, directly or through the workspace's own links (§14.3), refuses the plan, naming the link and its target.
-It is the only operation that writes to the project scope (INV-10).
+Promotion and the rollback of a promotion, each the user's command, are the only operations that write to the project scope (INV-10).
 LIM-W4 paths and LIM-W5 patterns are never promoted: a path of that kind that the task made stays in its workspace.
 
 ### 14.6 Quotas and lifecycle (REQ-WS-008, REQ-WS-009)
 
-LIM-W1, LIM-W2 and LIM-W3 are checked at the step boundary by one walk of the task's tree: the bytes reach LIM-W1, the files exceed LIM-W2, or a file exceeds LIM-W3. A breach of any of the three halts the task `workspace_quota` (the same halt, which has no `halt_detail`: that is for `policy` and the backend); a tree that cannot be read halts it `workspace_unreadable`, naming the path.
+LIM-W1, LIM-W2 and LIM-W3 are checked at the step boundary by one walk of the task's tree, which measures the tree as it is, build outputs included, and never reads a figure from the latest snapshot; the same walk measures the tree before a write, for the quota of stage 10 (§6.3): the bytes reach LIM-W1, the files exceed LIM-W2, or a file exceeds LIM-W3. A breach of any of the three halts the task `workspace_quota` (the same halt, which has no `halt_detail`: that is for `policy` and the backend); a tree that cannot be read halts it `workspace_unreadable`, naming the path.
 `allocated → active → archived → deleted`: `archived` is the task's terminal state (nothing removed);
 `deleted` is the user's `task delete`, valid for a terminal task only, which removes the workspace, the snapshots, the objects no remaining manifest references (reference counts in the same transactions as the rows), the blobs and the promotion backups, after showing what will go;
 the audit stays unless `--audit`.
@@ -1017,6 +1049,8 @@ A directory not removed completely ends the command with exit 1.
 | 7 | Recent steps in full (decisions, observations, rejections, answers) | mixed, each labelled | every step |
 | 8 | Latest observation or feedback; after a resumption, `feedback kind="resumed"`; in the first context, `feedback kind="links_omitted"` (both below) | tool or runtime | every step |
 | 9 | Decision request and schema reminder | runtime | never |
+
+When a tool was unpinned or is unavailable, a `feedback kind="tool_unavailable"` message (a JSON array of `{tool, reason, hint}`) comes after the recent steps and the latest observation, before the notices of segment 8 and the decision request of segment 9 (it is the last but for those notices in the `tool_calls` transport, which has no segment 9).
 
 **A resumed task's notice (REQ-TASK-005; RFC 022 decision 5).**
 A runtime notice never goes inside an observation: an observation is the envelope of one tool's result (§8), and what happened to the task is not a result.
@@ -1091,6 +1125,7 @@ The same segments, in the same order and with the same provenance labels, with t
 
 - Segment 1's text replaces the description of the envelope with "call exactly one of the provided functions" and keeps every other statement of REQ-CTX-002.
 - Segment 2 is not a system segment: the definitions travel as the request's `tools`, one function per pinned tool (its name with `.` written as `__`) plus the reserved `plan`, `ask_user`, `complete` and `give_up`.
+  A tool whose function name does not match `^[A-Za-z0-9_-]{1,64}$` (`function_name_invalid`), equals a reserved function (`function_name_reserved`) or equals another tool's (`function_name_collision`, for both tools) is left out, and is reported `unavailable` with that reason.
 - An earlier decision is an `assistant` message carrying its call (with the call's id).
   Its observation, or its rejection, is the `tool` message answering that id, still labelled (`<<observation …>>`, `<<feedback kind="rejection">>`).
 - The stored plan (segment 5) is an earlier `plan` call with its acknowledgement as the `tool` message.
@@ -1135,11 +1170,12 @@ An output stream whose excerpt is not its whole text is stored whole as a blob, 
 Each line is one transaction, durable when it returns (LIM-P1), and carries the events that record it: line 3's `approval.requested` and `approval.decided`, line 8's `step.finished` and `task.state_changed` (REQ-PERS-003; [RFC 019](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/019-the-contract-kept.md) decision 1).
 A person's verb that ends pending work outside the loop (`reject`, a revoke that withdraws an approval in use, `task cancel`) writes lines 3, 7 and 8 of the actions it ends as one transaction, with their events in this order: no kill leaves a task `waiting_user` whose approval is decided and that has nothing pending.
 A cancel of a task that waits for a question withdraws the question in the same write (`question.withdrawn`, then `task.state_changed`).
-A request asked again because the grant set changed (a grant, or a revoke of a grant the action did not use) is line 3 once: the request withdrawn and the new one, with `approval.invalidated` and `approval.requested`, in one transaction.
+A request asked again because the grant set changed (a grant, or a revoke of a tool grant for another tool than the action's) is line 3 once: the request withdrawn and the new one, with `approval.invalidated` and `approval.requested`, in one transaction.
 Execution starts only after line 5.
 
 **A creation (REQ-PERS-003; [RFC 019](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/019-the-contract-kept.md) decision 2).**
-One transaction commits the task's row, its grants, `task.created`, `workspace.materialized`, `tool.pinned`, the workspace's state (`active`) and the row of the snapshot it starts from (its base, or a fork's), after that snapshot's files are written and synced (REQ-PERS-009).
+One transaction commits the task's row, its grants, `task.created`, `workspace.materialized`, `tool.pinned`, `workspace.snapshot` (with the reason `base`, or `fork` for a fork), the workspace's state (`active`) and the row of the snapshot it starts from (its base, or a fork's), after that snapshot's files are written and synced (REQ-PERS-009).
+The `server.started` events of the tool servers that the creation started are written before the transaction, not in it.
 No task exists without the snapshot it starts from.
 A creation that never committed leaves what a refused creation leaves: a workspace copy no task claims (`task prune`, §14.6) and snapshot files the journal undoes (§16.3).
 A task found without its starting snapshot (one an earlier release made) is named as such by every command that needs it, with the way out (`task cancel`, then `task delete`), never as `not found`.
@@ -1147,8 +1183,10 @@ A task found without its starting snapshot (one an earlier release made) is name
 ### 16.3 Recovery at startup (REQ-PERS-006, REQ-PERS-007)
 
 ```text
-integrity check (LIM-P5) ──▶ CONS-01 … CONS-08 ──▶ for every task in running: recovering
+what a fitness probe left (its task, its workspace copy, its scope) → removed, before the recovery that would report the task as recovered
+for every task in running: recovering
    action in running → unknown
+     effect that can be run again (none, workspace_read, host_read, idempotent external_read) → nothing restored → halted(recovered), disposition clean
      effect reversible (workspace_write) → restore snapshot_before → halted(recovered)
      effect that cannot be undone (external_write; host_write, with or without the tool's backup; external_read not idempotent) → halted(unknown_outcome), action listed
      no action in flight → halted(recovered)
@@ -1157,8 +1195,14 @@ integrity check (LIM-P5) ──▶ CONS-01 … CONS-08 ──▶ for every task 
    recovery.auto_resume = true and a restored or empty disposition → running instead of halted, at a daemon's start only (an embedded command has no process to drive it, so it halts the task recovered)
 approvals and questions past their expiry → rejected(expired) → halted (this release gives none an expiry: LIM-A1)
 orphan processes of a previous runtime → terminated where identifiable
+deletion journals → a task deletion that committed and did not finish is finished
 pending snapshot journals → finished when their row exists, undone otherwise (no orphan, nothing collected)
+blob files that no record names → removed
+integrity check (LIM-P5) ──▶ CONS-01 … CONS-08 (the first violation names its rule, and the runtime refuses to run tasks)
 ```
+
+The start recovers first and checks after, because the check reads the snapshot rows that the journals repair, and a restore verifies its backup's manifest and every object's hash before it changes anything.
+A task that holds a word of a newer release is left exactly as it is, and the start says so once per task (REQ-MAIN-006).
 
 ### 16.4 Retention (REQ-PERS-010)
 
@@ -1169,7 +1213,7 @@ pending snapshot journals → finished when their row exists, undone otherwise (
 | Audit | events | until `task delete --audit` |
 | Durable | configuration, secrets by reference | until changed |
 
-No timer and no collector: everything on disk belongs to one task ([RFC 006](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/006-workspace-snapshots-and-promotion.md) §6).
+No timer and no collector: what a task holds goes with its `task delete`; an object shared with other tasks goes with the last task that references it (§14.6; [RFC 006](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/006-workspace-snapshots-and-promotion.md) §6).
 
 ---
 
@@ -1187,7 +1231,7 @@ The events, by what they record:
   - `task.admission_changed{state: waiting | admitted | unadmitted, slots_taken?, waited_ms?, reason?}` (§19.3): `waited_ms` is on `admitted`; `reason` is free text, why the registry was not used.
     A wait that the stop request or the deadline ends records no closing event: the action's `stopped_before_start` and the task's pause or halt say how it ended.
   - `task.line_changed{state: waiting | started | left, behind?, waited_ms?}` (§19.5): a task that waits in a daemon's line, the task it waits behind, and, when it starts or leaves the line, how long it waited.
-  - `task.pause_requested`, `task.deleted{audit}`, `task.recovered{disposition}`.
+  - `task.pause_requested`, `task.deleted{audit}`, `task.recovered{disposition}`: `disposition` is `clean`, `rolled_back` or `unknown_outcome` (§16.3).
   - `task.model_changed{backend, was, now}`: written in the write that records the first step decided by another model than the task's last step recorded, or than its creation recorded when no step did; the backend's name and both models ([RFC 019](https://github.com/nabbisen/mimlys/blob/main/rfcs/done/019-the-contract-kept.md) decision 4).
 - **Steps and decisions.**
   - `step.started`, `step.finished{outcome}`.
@@ -1198,14 +1242,14 @@ The events, by what they record:
   - `execution.finished{attempt, termination}`: `termination` is a termination of §7.4.
   - `action.finished{status, cause?}`: `status` is a status of §7.1, `cause` a failure cause of §7.5.
 - **Approvals, plans, questions and grants.**
-  - `approval.requested`, `approval.decided{decision}`, `approval.invalidated`.
+  - `approval.requested{approval_id}`, `approval.decided{approval_id, decision}` (`decision` is `approved`, `rejected` or `expired`), `approval.invalidated{approval_id}`.
   - `plan.approval_requested{version}` and `plan.approval_decided{version, decision}` (plan first).
     An approval's or a rejection's note is not in the event, as for an action.
-  - `question.asked`, `question.answered`, `question.withdrawn` (the task was cancelled while the question waited).
-  - `grant.issued`, `grant.revoked`.
+  - `question.asked`, `question.answered`, `question.withdrawn` (the task was cancelled while the question waited), each with `{question_id}`.
+  - `grant.issued{grant_id}`, `grant.revoked{grant_id}`.
 - **The workspace.**
-  - `workspace.materialized`, `workspace.snapshot{reason}`: `reason` is `base`, `before`, `after`, `backup` or `fork` (§14.3).
-  - `workspace.rollback`.
+  - `workspace.materialized`, `workspace.snapshot{snapshot_id, reason}`: `reason` is `base`, `before`, `after`, `backup` or `fork` (§14.3).
+  - `workspace.rollback{snapshot_id}`.
   - `workspace.unreadable{path, kind?}`: `path` and `kind` are free text; `kind` is the words of the input/output error.
   - `workspace.promotion_started{files}`, `workspace.promoted{files}`.
   - `workspace.promotion_failed{reason, error_kind?, error_detail?}`: `reason` is free text, the failure's own words; `error_kind` and `error_detail` are the error kind (§18) and detail the failure was answered with, so that a repeated request answers the same (§4).
@@ -1213,7 +1257,7 @@ The events, by what they record:
     The event also follows a backup with no `workspace.promotion_started` when the promotion stopped before it began to apply: nothing of the project was touched.
   - `snapshot.journals_recovered{finished, undone, objects_removed}`: the start finished or undid snapshot journals a crash left (REQ-WS-012); recorded only when it did.
 - **Tools and servers.**
-  - `tool.pinned`, `tool.unpinned`.
+  - `tool.pinned{tool, hash}`, `tool.unpinned{tool}`.
   - `server.started{server, version?}`, `server.stopped{server, reason}`: `reason` is `shutdown`, `died` or `killed`.
 - **The runtime and the daemon.**
   - `runtime.started{tier, backend}`, `runtime.stopped`, `runtime.orphans_killed{count}`.
@@ -1271,7 +1315,7 @@ The one residual error is a line written during one call and read only during th
 | `conflict` | overlapping project scope; promotion conflicts; the store held by another process | `paths`, `holder_pid`, `with` |
 | `unavailable` | a component that cannot be used: the model backend, the tools' provider, a directory's permissions, a download, a daemon; a store that a newer release wrote | `component`, `reason`, `url`, `last_status` |
 | `interrupted` | a stop signal ended the command before its work was done (§19.2) | `request` (only when a request was left in flight) |
-| `internal` | a defect of mimlys, or a failure of this machine that mimlys did not expect (a write that failed, a resource the system refused) | none; a promotion that failed while applying carries `paths` and `kept` |
+| `internal` | a defect of mimlys, or a failure of this machine that mimlys did not expect (a write that failed, a resource the system refused) | none; a promotion that failed while applying carries `paths` and `kept`; never a stack trace |
 
 What each kind says, beyond its row:
 
@@ -1320,7 +1364,7 @@ The `error` object is added to the report, and no field of the report changes.
 
 ### 19.1 Configuration (REQ-CFG-001 to REQ-CFG-007)
 
-One TOML file, located by `--config`, `MIMLYS_CONFIG` or the platform default ([where the file is](../reference/configuration.md#where-the-file-is)).
+One TOML 1.0 file, located by `--config`, `MIMLYS_CONFIG` or the platform default ([where the file is](../reference/configuration.md#where-the-file-is)).
 Every key, with its type, default and range, is in [Configuration](../reference/configuration.md): its annotated sample ([the file, annotated](../reference/configuration.md#the-file-annotated)), then a table for each section.
 Every default is a value of the [limits register](./limits-and-defaults.md).
 What stays here is how the file is validated and what the configuration decides at a task's creation and at every start.
@@ -1396,7 +1440,7 @@ A command that finds no configuration file names the path it looked at (`configu
 0 success, 1 a runtime or configuration error, 2 a usage error (a command line that does not parse).
 These three are covered by [the contract](./contract.md).
 A defect of mimlys's own ends the process with 101, which is not covered; §20.1 says what a defect is and what the process writes.
-The one exception is the panic hook's: an ending held up for five seconds is aborted, so the process ends by `SIGABRT` instead of 101 (§20.1).
+The one exception is the panic hook's: an ending held up for five seconds is aborted, so the process ends by `SIGABRT` (on Linux and macOS) instead of 101 (§20.1).
 
 **Output to a closed pipe (REQ-CLI-009).**
 A command whose standard output is closed by its reader (`mimlys events <task> | head`) ends quietly with the exit code its work earned, never a panic or a broken-pipe message.
@@ -1556,9 +1600,9 @@ A level name that is not one of the three is a usage error (exit 2).
   A later change of `[effort.*]` applies to new tasks; `resume --extend-steps` and `--extend-deadline` extend the task, and `task show` shows both the envelope and the extension.
 - The backend is resolved by its name at every start (§20).
   The step records `backend`, `model` and `transport` (REQ-PERS-015; a step that sent no request records no `transport`), so that a task whose backend's model changed shows it.
-  The notice of a changed model is printed by the command that starts the task; a task that recovery resumes on its own has none, and `task show` lists every model.
+  The notice of a changed model is said once per command, in the start's words, by the command that starts the task or by any command that follows it (from `task.model_changed`, whichever of the two meets it first), a task that recovery resumes on its own included; `task show` lists every model.
 - **A task found `running` whose backend is not configured** (recovery resumed it before the file changed) is halted `backend_unavailable`, with `halt_detail` `backend_not_configured` naming the backend and the configured ones.
-  **A task found `running` whose backend is configured but cannot be made** (for example a key by reference that the environment does not hold) is halted the same way, with `halt_detail` `backend_unusable` and the reason.
+  **A task found `running` whose backend is configured but cannot be made** (for example a fake backend whose `script` cannot be read; a key by reference that the environment does not hold stops the whole configuration at load, §19.1) is halted the same way, with `halt_detail` `backend_unusable` and the reason.
   Neither is ever left `running`, and nothing is sent.
   The line printed gives both remedies: fix the configuration and resume, or fork the task onto another level (`task new --from-task <task> --effort <level>`).
 - A task record without `effort` reads as `standard`, `chosen_by: default`, with the envelope of its own budgets.
@@ -1748,7 +1792,7 @@ The rules the design owns:
   - **Ctrl-C** in a following client sends the stop requests of §4, as in embedded mode.
   - **A client that goes away** leaves the task running, and the daemon goes on.
 - **A broken connection:** the client reconnects within LIM-O14 and sends the same request once more, with the same id (§4), and answers with what the store recorded.
-  It never says that it does not know whether a request took effect.
+  When no daemon answers the repeat, the client says what it is certain of: `not_sent` or `answer_lost`, as "What a command says when the daemon goes away under it" above says (§4).
 
 **The daemon's log** is a file under the data directory (`logs/daemon.log`).
 The file is bounded by LIM-O20 and its rotated copies by LIM-O21, the oldest dropped.
@@ -1843,7 +1887,8 @@ The reasons are those of [RFC 018](https://github.com/nabbisen/mimlys/blob/main/
   - the book's address, `https://nabbisen.github.io/mimlys/` (the published book, §22.2).
 - **Without a terminal:**
   - **with `--engine`:** the flags answer the questions, and `--yes` answers yes to the rest (looking, the interpreter's download, the probe);
-  - **with `--engine` alone:** no download and no probe;
+  - **with `--engine` and `--model`, no `--yes`:** no look, no download and no probe;
+  - **with `--engine` and neither `--model` nor `--yes`:** refused, saying to name the model or add `--yes`;
   - **with `--url` and no `--engine`:** the engine is `other`;
   - **an engine listing several models with no `--model`:** refused, naming them;
   - **with no flags:** the commented template is written, as "none yet".
@@ -1913,7 +1958,7 @@ The store is the truth: each transition is one transaction, and the recovery of 
 - **One exception: an ending that is held up is aborted.**
   The ending writes its lines on threads of its own, each waited for at most 1.5 seconds, so that a lock another thread holds delays one step and no other.
   A watchdog thread, started first, aborts the process if the ending has not finished after five seconds.
-  The process then ends by `SIGABRT` (the system's abort, where it has no such signal) and not by the code 101.
+  The process then ends by `SIGABRT` on Linux and macOS, and by the system's own abort where it has no such signal, and not by the code 101.
   This is the only case in which the code differs.
 
 ---
@@ -1979,11 +2024,11 @@ A part that only two processes of one release ever exchange (the worker protocol
 A test reads the page and fails when a version constant of the code is missing from it, or is given another value.
 
 **The environment is part of the contract where a release reads or sets it.**
-A variable that a release build reads (`MIMLYS_CONFIG`, a secret named by `env:NAME`, `XDG_RUNTIME_DIR`, …) or sets for a process it starts is named in the book and is covered.
+A variable that a release build reads (`MIMLYS_CONFIG`, a secret named by `env:NAME`, `XDG_RUNTIME_DIR`, …) or sets for a process it starts is named in the book; it is covered only where the contract's page marks it covered, as every other part is (§22.6): `MIMLYS_WORKER`, the marker of the worker, is not covered, like the worker protocol.
 A variable that only a debug build, a test or a binary no release ships reads is a test seam, and is not covered (`MIMLYS_RUN_DIR`, `MIMLYS_PRETEND_VERSION` and `MIMLYS_WORKER_BIN`: a release runs the worker that stands beside its own executable, which is why the worker protocol is not covered).
 
 Every task records the decision, event and action schema versions, the policy hash, the tool-definition hashes and the runtime version in force at creation (`task.versions`).
-A task record that lacks the event and action versions reads with the values of the release that wrote it, taken from its `runtime_version`.
+A task record that lacks the event and action versions reads with the values of the release that wrote it, taken from its `runtime_version`: the event schema is 1 for a task written by a release up to 0.8.0 and 2 for one written by 0.9.0 and after, and the action schema is 1 for a release up to 0.7.1 and 2 for 0.8.0 and after (a `runtime_version` that is not a release reads as the current version).
 
 **A store from a newer release is refused, and it is not a defect of mimlys (REQ-PERS-002, REQ-CLI-010).**
 A store whose persistence schema is newer than the release's is refused by every command, without a change to it, with the kind `unavailable`: the message names both versions and says that a newer release wrote the store and that it reads with that release or a later one.
@@ -2017,7 +2062,7 @@ Input from outside the store (the configuration, the model's reply, a tool's res
   `task.state_changed`'s `from` and `to` are task states, and every other event field that holds a fixed word (§17.1) is documented with its words.
   Each is written from one typed list, so that no other word can be written, and is read as every vocabulary is: a word a newer release wrote is shown marked, as above.
   The words are the strings written, byte for byte.
-  **A word an earlier release wrote stays known:** a store of an earlier release reads with no mark.
+  **A word an earlier release wrote stays known:** a store of 0.9.0 or later reads with no mark.
 
 ### 22.1 The release archives (REQ-ENG-007)
 

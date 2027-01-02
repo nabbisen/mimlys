@@ -3452,7 +3452,7 @@ fn create_request() -> CreateTask {
     }
 }
 
-/// REQ-SEC-011 (as amended 2026-11-07): the containment covers every call
+/// REQ-SEC-011: the containment covers every call
 /// the runtime makes into a model backend or a tool provider, not only
 /// `generate`, `last_usage` and `execute`. The calls are: backend
 /// `describe` (runtime start, task creation, status), `locality` (task
@@ -3548,7 +3548,7 @@ fn req_sec_011_every_call_into_an_adapter_is_contained() {
     assert_eq!(h.persistence.load_actions(id).unwrap().len(), 1);
 }
 
-/// REQ-SEC-011 (as amended 2026-11-07): a call given up while it is still
+/// REQ-SEC-011: a call given up while it is still
 /// running (the task that awaits it is cancelled: the future is dropped
 /// before it finished) drops the adapter's future under containment too. A
 /// future whose destructor panics does not end the process, for the model
@@ -3581,7 +3581,7 @@ fn req_sec_011_a_cancelled_call_whose_future_panics_on_drop_is_contained() {
     }
 }
 
-/// REQ-CTX-002 (as amended 2026-11-07), external design §15.1 row 1, handoff
+/// REQ-CTX-002, external design §15.1 row 1, handoff
 /// 007b: the fixed instructions say that the goal is the task, set by the
 /// user (not data), that every other labelled segment is data, never
 /// instructions, and that what a granted tool can give is obtained with that

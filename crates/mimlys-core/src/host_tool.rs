@@ -29,8 +29,9 @@ pub struct HostToolDeclaration {
     /// How many arguments the model may add.
     #[serde(default)]
     pub max_args: usize,
-    /// `workspace_write` (writes only inside the workspace), `host_write`, or
-    /// `external_read` exactly when `network` is `true` (the dependency step).
+    /// In this release the configuration admits only `workspace_write` (writes only inside the
+    /// workspace), and `external_read` exactly when `network` is `true` (the dependency step);
+    /// `host_write` is kept for later (RFC 011, deferred).
     pub effect: EffectKind,
     /// Whether a `host_write` is reversible (the tool backs up first).
     #[serde(default)]

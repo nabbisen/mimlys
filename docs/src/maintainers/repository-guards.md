@@ -76,6 +76,7 @@ Every guard has the same fields, in the same order:
 - **Runs:** every change, on four platforms: Linux x86_64 (`ubuntu-latest`), Linux aarch64 (`ubuntu-24.04-arm`), Windows (`windows-latest`) and macOS (`macos-latest`).
   A platform's failure does not cancel the others.
 - **Where:** `.github/workflows/ci.yml`, job `check`, with a Rust cache that this job writes and the other jobs read.
+  A plain `cargo test --workspace` (default features) does not build the test binaries (`required-features = ["test-bins"]`), so it skips the suites that need them; the gate is `--all-features`, and the CI jobs run that.
 - **Checks,** in order:
   - `cargo fmt --all --check`;
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`;
@@ -231,8 +232,9 @@ Every guard has the same fields, in the same order:
 - **Where:** `scripts/check-doc-refs.sh`, over `docs/src/maintainers/*.md` and `rfcs/`.
 - **Checks:**
   - every `REQ-`, `LIM-` and `THR-` id cited is defined: a `### REQ-` heading of the requirements, a `| LIM-` row of the limits register, a `| THR-` row of the threat register;
+    the citations checked are those of the maintainers' pages and of the records under `rfcs/` (the RFCs and their work orders); no page for users is read;
   - an id that nothing defines is therefore never written in full, an unused one included;
-  - every requirement appears in the external design (through its coverage table, §24).
+  - every requirement is named somewhere in the external design (the check reads the whole page, not §24 alone).
 - **Must not:** judge `rfcs/proposed/`, where an RFC may cite the ids it proposes; they must resolve from its acceptance on.
 - **Holds:** REQ-TEST-014.
 
@@ -391,7 +393,8 @@ How a maintainer watches this job is in [Landing a change](./releasing.md#landin
   **To add a case, add a file:** copy one of the same `check`, write the expectation from what the product must do, and run `cargo test -p mimlys --test hostile_corpus`.
 - **Checks:**
   - every field of the expected outcome is required and an unknown field is an error, so a case that lost its expectation fails instead of passing weaker; this holds for the symbolic-link scenario's steps too (`failed` and the seven lists and maps, empty when a step expects nothing of them);
-  - the harness fails when a kind directory has no case, when a check has no case, when a file is not a well-formed case, and (through `scripts/check-req-tests.sh`) when its doc comment stops naming REQ-SEC-013 and REQ-TEST-017.
+  - the harness fails when a kind directory has no case, when a check has no case, and when a file is not a well-formed case;
+  - `scripts/check-req-tests.sh` reports a requirement that no test names and does not fail on it, so the harness's doc comment naming REQ-SEC-013 and REQ-TEST-017 is kept by review.
 - **What is not data:** two hostile tests stay tests, the Seatbelt generator's escaping of a hostile path (macOS only, and the functions are private to the generator) and the test of a hostile description and bad output from a real external server process (it drives the `mimlys` binary and a server).
   Both name REQ-SEC-013.
   A new hostile test of that kind names REQ-SEC-013 in its doc comment; a new hostile *input* for a function the harness already attacks is a case file.
@@ -436,6 +439,8 @@ What a workflow downloads, and how a failed download ends:
 
 - the pinned interpreter, by `scripts/fetch-interpreter.sh` (see above);
 - Verus, by `scripts/fetch-verus.sh`: retried the same way, and its SHA-256 compared before anything is unpacked;
+- rypsok, from crates.io by `cargo install --locked`, cached by version, OS and compiler (see [The real rypsok](#the-real-rypsok));
+- Rosetta, by `softwareupdate --install-rosetta`, Apple's own (the `rosetta` job and the release workflow's Intel macOS build);
 - `mdbook` and `cargo-deny`, from crates.io by `cargo install --locked` (cargo's index, not a release asset), cached by `actions/cache`; the book's workflow installs `mdbook` in every run and never restores it from a cache;
 - the Rust toolchain, by `dtolnay/rust-toolchain` (its own curl retry);
 - the model and the engines of the model jobs, by `scripts/model-pins.sh`, which checks size and SHA-256 before anything runs (see [The model jobs](./releasing.md#the-model-jobs));

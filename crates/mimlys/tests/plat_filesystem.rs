@@ -5,9 +5,7 @@
 //! a runner without it skips through `common::skip`, which the CI counts) and
 //! the case-sensitivity probe (the mode the workspace records is the mode of
 //! the filesystem it sits on, found by a probe that is not the product's, and
-//! the exclusion patterns follow it). The requirement stays listed in
-//! `scripts/req-test-map.txt`'s report until every clause is tested on every
-//! platform, so these tests do not carry its identifier.
+//! the exclusion patterns follow it).
 
 mod common;
 

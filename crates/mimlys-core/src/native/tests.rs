@@ -148,7 +148,7 @@ fn mapped(functions: &[Function], calls: &[ReplyCall]) -> Result<Decision, Reply
     Ok(parse_strict(&bytes).expect("a mapped call passes stage 1"))
 }
 
-/// REQ-DEC-003 (amended): exactly one call naming an offered function with
+/// REQ-DEC-003: exactly one call naming an offered function with
 /// one JSON object as `arguments` is the decision; the tool's name comes
 /// from the offered set.
 #[test]
@@ -197,7 +197,7 @@ fn req_dec_003_one_call_is_the_mapped_decision() {
     );
 }
 
-/// REQ-DEC-003 (amended): zero calls, several, an unknown name, `arguments`
+/// REQ-DEC-003: zero calls, several, an unknown name, `arguments`
 /// that is not a string or not exactly one object, an object above LIM-D1,
 /// and a `decision` field smuggled into a reserved call are all refused.
 #[test]

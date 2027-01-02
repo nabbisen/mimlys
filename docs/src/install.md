@@ -1,6 +1,6 @@
 # Install
 
-mimlys is two programs that live side by side: `mimlys`, which you run, and `mimlys-worker`, which `mimlys` starts to run `run_script`, `run_wasm` and host tools. The built-in file tools run in `mimlys` itself, through a handle that reaches only the task's copy of the project. Install both in the same folder: without the worker those three cannot run, and `status` says why. Nothing else is installed: no service, no installer, no update by itself.
+mimlys is two programs that live side by side: `mimlys`, which you run, and `mimlys-worker`, which `mimlys` starts to run `run_script`, `run_wasm` and host tools. The built-in file tools run in `mimlys` itself, through a handle that reaches only the task's copy of the project. Install both in the same folder: without the worker those three cannot run, and `status` says why. A task whose model calls one of them then halts (`tool_unavailable`); put the worker beside `mimlys` and resume the task. Nothing else is installed: no service, no installer, no update by itself.
 
 There are two ways: a ready-made archive, or building it with `cargo`. Whichever you take, check what you got before you run it.
 
@@ -65,7 +65,7 @@ Expand-Archive $archive -DestinationPath .
 ```
 
 - **The checksum** (`sha256sum -c SHA256SUMS --ignore-missing` does the same on Linux when the file lists archives you did not download) tells you that the file is the one the release lists. It does not tell you who made the release: both files come from the same place.
-- **The attestation** is the check that matters. `gh attestation verify` (the [GitHub command line](https://cli.github.com/), signed in once with `gh auth login`) confirms that GitHub recorded this very file, by its digest, as built from this repository's release workflow at the commit of the release's signed tag. It prints what it verified; it exits non-zero if it cannot. **Do not run a program whose attestation fails.**
+- **The attestation** is the check that matters. `gh attestation verify` (the [GitHub command line](https://cli.github.com/), signed in once with `gh auth login`) confirms that GitHub recorded this very file, by its digest, as built in this repository (`--repo` names it). Only this repository's release workflow attests, and only for a tag; the command does not itself require that, so read in what it prints the workflow and the tag it found: they are the release workflow and the tag of the version you took. It exits non-zero if it cannot verify. **Do not run a program whose attestation fails.**
 - **Without `gh`,** the checksum is what you have. Take the same two files from the release page in your browser, and weigh that accordingly.
 
 Then put the two programs where your shell finds them, together:
@@ -123,6 +123,8 @@ On Linux there is nothing to do here.
 ```sh,untested=install,both-shells
 cargo install mimlys --locked
 ```
+
+This builds what crates.io holds for the version. That is what a maintainer uploaded, and nothing ties it to the release's signed tag but the maintainers' own procedure ([Landing and releasing](./maintainers/releasing.md)); of the two ways, only the archive has an attestation that you can check.
 
 You need a Rust toolchain (version 1.97 or later, from [rustup.rs](https://rustup.rs)) and a C compiler (on Windows, the Visual Studio Build Tools), and the build takes a while: Wasmtime is large. `--locked` builds with the dependency versions this release was tested with; without it every dependency is resolved to whatever is newest on the day you install. `cargo` puts both programs in `~/.cargo/bin` (`%USERPROFILE%\.cargo\bin`), together. It does not install the JavaScript interpreter either: the next section does.
 

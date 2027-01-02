@@ -71,7 +71,7 @@ A `denied` rejection names its reason, and its hint follows the reason.
 | `destination_not_granted` | a destination is not covered by a `network` grant |
 | `scheme_not_https` | only `https` addresses are admitted |
 | `destination_not_canonical` | the address is not written the way it parses, or holds user information; the rejection's `value` is the form to write instead |
-| `promote_not_allowed` | promotion is yours, not the model's |
+| `promote_not_allowed` | promotion is yours, not the model's (this release never sends it) |
 | `argument_not_allowed` | a host tool's argument is not one its declaration allows |
 | `arguments_do_not_fit` | the names of a tool's arguments are too long to put to you for approval, so the action is refused before it is recorded; the hint tells the model to use another tool or ask you |
 
@@ -91,9 +91,10 @@ The model reads the code, its own hint and its detail,
 | `budget` | `budget` (`deadline` or `workspace`) |
 | `approval_rejected` | none: your note, if you gave one, reaches the model as your own words |
 
-A `denied` for `argument_not_allowed` also carries `argument` (its position),
-`value` (the refused argument) and `max` (how many arguments may be added); a
-`denied` for `destination_not_canonical` carries `value`, the form to write.
+A `denied` for `argument_not_allowed` also carries `argument` (its position) and
+`value` (the refused argument) when one argument is refused, or `max` (how many
+arguments may be added) when there are too many; a `denied` for
+`destination_not_canonical` carries `value`, the form to write.
 
 Every string is cut to 200 characters and every list to 32 entries. A hint
 names only keys that its segment carries. The rejected decision is not
@@ -125,6 +126,9 @@ All paths are relative to the workspace root.
 | `run_host_tool` | `tool` (a declared host tool the task was granted), `args?` | `termination`, `exit_code?`, stdout and stderr excerpts | as declared (`workspace_write`; `external_read` for the dependency step) |
 | `<server>.<tool>` | as imported from the MCP server | as the server's output schema says | as the administrator declared |
 
+`delete_path` never deletes the workspace root (`is_root`), and needs `recursive: true` for a directory that is
+not empty (`not_empty`).
+
 The first eight rows are the **built-in tools**. `run_host_tool` is not one of
 them: it is shown to the model only under a `host_tool` grant, and for the
 declared tool the grant names.
@@ -152,7 +156,9 @@ most 8 000 characters of JSON ([LIM-I19](../maintainers/limits-and-defaults.md))
   less than `max_chars`.
 - Then `truncated` is `true` and `line_range` is what was returned.
   `total_chars` is the number of characters from `start_line` to the end of
-  the file, so the next read starts at the line after `line_range`.
+  the file. `line_range` includes the last line even when it was cut: to read the
+  rest of a cut line, start the next read at the last line of `line_range`. A single
+  line longer than what fits cannot be read whole with `read_file`.
 - `list_dir` and `search_files` drop whole entries from the end of the list
   until it fits and say so with `truncated`; a path is never cut, so none
   names a file that does not exist.
@@ -270,7 +276,7 @@ reads:
 | Field | Holds |
 |---|---|
 | `status` | `succeeded`, `failed`, `cancelled` or `unknown` |
-| `cause` | `null`, or when failed: `tool_error`, `timeout`, `resource_exhausted`, `sandbox_fault`, `tool_unavailable` or `output_invalid` |
+| `cause` | `null`, or when failed an object whose `cause` is one of `tool_error`, `timeout`, `resource_exhausted`, `sandbox_fault`, `tool_unavailable` or `output_invalid`, with `detail` for `tool_error` and `sandbox_fault` and `limit` for `resource_exhausted` (for example `{"cause": "tool_error", "detail": "exit_code:1"}`) |
 | `rolled_back` | whether the action's changes were undone |
 | `payload` | the tool's result |
 | `stdout`, `stderr` | excerpts of the streams |
@@ -291,7 +297,7 @@ and `mimlys task output` shows it (see [the command line](./cli.md), under
 ## Snapshots and rollback
 
 Every action with a write effect is a transaction over the workspace: the
-four write tools (`write_file`, `replace_in_file`, `delete_path`), `run_script`
+three write tools (`write_file`, `replace_in_file`, `delete_path`), `run_script`
 and `run_wasm` in `read_write` mode, and `run_host_tool` for a host tool
 declared `workspace_write`. A snapshot is taken before it and, when it
 succeeds, after it.

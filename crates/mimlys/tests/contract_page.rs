@@ -231,16 +231,24 @@ fn req_main_002_a_release_build_does_not_read_the_worker_bin_variable() {
 }
 
 /// The variables the page lists that the sources of the six crates do not name, because a library
-/// reads them for us: the proxy variables (`reqwest`, for `interpreters install`) and
-/// `XDG_DATA_HOME` and `XDG_CONFIG_HOME` (`directories`, for the data directory's and the
-/// configuration's place).
-const READ_BY_A_LIBRARY: [&str; 6] = [
+/// reads them for us: the proxy variables and `REQUEST_METHOD` (`reqwest`'s proxy support, for
+/// `interpreters install`), `XDG_DATA_HOME` and `XDG_CONFIG_HOME` (`directories`, for the data
+/// directory's and the configuration's place), and the colour variables (`anstyle-query`, for the
+/// command line parser's colour: `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`, `COLORTERM`, `TERM`, `CI`).
+const READ_BY_A_LIBRARY: [&str; 13] = [
     "HTTPS_PROXY",
     "HTTP_PROXY",
     "ALL_PROXY",
     "NO_PROXY",
+    "REQUEST_METHOD",
     "XDG_DATA_HOME",
     "XDG_CONFIG_HOME",
+    "NO_COLOR",
+    "CLICOLOR",
+    "CLICOLOR_FORCE",
+    "COLORTERM",
+    "TERM",
+    "CI",
 ];
 
 /// What the audit of 019e-2 found and 019e-3 named: the variables that a release reads, which the

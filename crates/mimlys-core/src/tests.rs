@@ -48,7 +48,7 @@ fn visit(dir: &Path, f: &mut dyn FnMut(&Path, &str)) {
     }
 }
 
-/// REQ-ENG-004 (external design §21): release builds unwind, which is what
+/// REQ-ENG-004 (external design §20.1): release builds unwind, which is what
 /// lets the runtime contain an adapter's panic. No profile of the workspace
 /// sets `panic`, and no cargo configuration in the repository sets a
 /// `-C panic` flag (the containment itself is shown by the REQ-SEC-011 tests

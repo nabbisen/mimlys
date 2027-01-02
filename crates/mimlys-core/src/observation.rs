@@ -29,7 +29,8 @@ pub enum Notice {
     OutputTruncated {
         /// Which stream.
         stream: Stream,
-        /// Its full size.
+        /// The stream's size when known (a host tool's); for a script stopped at its bound, the
+        /// bytes kept.
         total_bytes: u64,
         /// Present only when the tool printed more than the capture holds (LIM-S4, LIM-H4):
         /// the bytes of the stream that were kept (handoff 004d-4). The notice that says the

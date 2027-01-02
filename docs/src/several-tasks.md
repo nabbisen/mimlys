@@ -42,7 +42,7 @@ mimlys status
 - **The registry.** The runtimes find each other through a small registry: a
   directory that holds a pair of small files for each slot taken, each engine gate held, each
   runtime that waits for either, and each daemon. It holds no task content, and nothing else on
-  your machine, a tool a task runs included, can write to it. Where it is is in the `run/` row
+  your machine that mimlys confines (a script, a module, a host tool) can write to it. A program you run yourself can, as it can write your files, and so can a tool server you declare, which is such a program ([What mimlys may do](./what-mimlys-may-do.md#tool-servers-run-with-your-rights)). Where it is is in the `run/` row
   of [Storage](./reference/storage.md).
 - **What `waiting` means.** When every slot is taken, the next execution
   waits for one. The task stays `running`, and `mimlys task show <id>` says why,
@@ -194,7 +194,9 @@ A daemon runs one task at a time and puts the next ones in line.
 
 [Running mimlys as a daemon](./running-as-a-daemon.md) is the whole account.
 
-## Answering, pausing and stopping from another terminal
+## Answering, pausing and stopping a task
+
+From another terminal you can answer, pause or stop a task only when a daemon serves the store, or after the command that ran the task has ended. While a `run` without a daemon still drives the task, a second terminal can look at it but not act on it ("One job runs at a time", above).
 
 From any terminal you can look at a task (`mimlys task show <id>`, `mimlys events <id>`,
 `mimlys metrics`) and at the machine (`mimlys status`, which shows every backend with what its

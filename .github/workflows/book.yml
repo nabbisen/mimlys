@@ -2,7 +2,7 @@
 # https://nabbisen.github.io/mimlys/, whose root is the book of the latest release (the one GitHub
 # marks latest) and whose /dev/ is the book of `main`, every page naming its version and every
 # /dev/ page carrying a banner. What each job verifies is written in
-# docs/src/maintainers/repository-guards.md.
+# docs/src/maintainers/releasing.md ("The book").
 #
 # When it runs: on every push to `main`, on `release: published` and on demand. On a pull request
 # that changes this workflow, the decoration scripts, the tag check or the book itself, it runs as

@@ -200,7 +200,7 @@ fn req_sec_016_a_peer_of_another_uid_is_refused() {
     assert!(Peer { uid: 0, pid: None }.check(1000).is_err());
 }
 
-/// REQ-SEC-016 (amended): the session is the peer's process as the system reports it; where the
+/// REQ-SEC-016: the session is the peer's process as the system reports it; where the
 /// system gives none, the record says that it is not known, and never a claim.
 #[test]
 fn req_sec_016_the_session_is_the_systems_word_and_unknown_when_it_gives_none() {

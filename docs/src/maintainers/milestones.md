@@ -8,7 +8,7 @@ What holds today is in the [requirements](./requirements.md) and the [external d
 The baseline is the set of documents of 2026-10-02: the requirements, the external design, the glossary, the limits register and the threat register, with RFCs 001 to 004 accepted.
 It replaced the draft documents of the startup phase, which are kept outside the repository; [Disposition of the draft requirements](#disposition-of-the-draft-requirements) accounts for every identifier of the draft requirements.
 The baseline gave each requirement a milestone, the one in which it was first verified, and a verification method.
-The requirements page does not name the milestone; a row below that says "every requirement marked M1" means those marks.
+The requirements page does not name the milestone; a row below that says "every requirement marked M1" means those marks, which [The requirements of each milestone](#the-requirements-of-each-milestone) lists.
 
 The milestones M1 to M11 were delivered by these releases, as the CHANGELOG and the RFCs record:
 
@@ -80,6 +80,45 @@ When each milestone counted as accepted.
 | M11 | REQ-PERS-003, REQ-CLI-005, REQ-APR-007, REQ-ENG-009, REQ-MAIN-001 and REQ-ARCH-007, as RFC 019 amended them, pass on the three platforms; the demonstration above |
 
 RFC 019 also amended REQ-ARCH-004 (its second amendment), REQ-MDL-010 (decision 4) and REQ-CFG-007 (decision 7), which the M11 row does not list.
+
+## The requirements of each milestone
+
+The baseline gave each requirement one or more milestones, in its heading.
+This list is those marks, as the headings carried them at commit `1ab0b16`, before they left the requirements page.
+A requirement with two marks is listed under both.
+The rows of [Acceptance per milestone](#acceptance-per-milestone) that say "every requirement marked M1", or "every M2 requirement", mean these lists.
+
+**M0** (5): REQ-ARCH-002, REQ-SEC-012, REQ-ENG-001, REQ-ENG-002, REQ-TEST-014.
+
+**M1** (116): REQ-ARCH-001, REQ-ARCH-004, REQ-ARCH-006, REQ-TASK-001, REQ-TASK-002, REQ-TASK-003, REQ-TASK-005, REQ-TASK-006, REQ-TASK-007, REQ-TASK-008, REQ-TASK-009, REQ-TASK-010, REQ-TASK-011, REQ-TASK-012, REQ-DEC-001, REQ-DEC-002, REQ-DEC-003, REQ-DEC-004, REQ-DEC-005, REQ-DEC-006, REQ-DEC-007, REQ-DEC-008, REQ-DEC-009, REQ-DEC-010, REQ-DEC-011, REQ-DEC-012, REQ-CAP-002, REQ-CAP-003, REQ-CAP-004, REQ-CAP-005, REQ-CAP-007, REQ-CAP-008, REQ-CAP-009, REQ-CAP-010, REQ-APR-001, REQ-APR-002, REQ-APR-003, REQ-APR-004, REQ-APR-005, REQ-APR-006, REQ-APR-007, REQ-APR-009, REQ-APR-010, REQ-TOOL-001, REQ-TOOL-002, REQ-TOOL-003, REQ-TOOL-004, REQ-TOOL-005, REQ-TOOL-006, REQ-TOOL-007, REQ-TOOL-008, REQ-TOOL-009, REQ-WS-001, REQ-WS-002, REQ-WS-003, REQ-WS-008, REQ-WS-011, REQ-CTX-002, REQ-CTX-005, REQ-CTX-006, REQ-CTX-007, REQ-CTX-008, REQ-CTX-009, REQ-PERS-001, REQ-PERS-002, REQ-PERS-003, REQ-PERS-004, REQ-PERS-005, REQ-PERS-006, REQ-PERS-007, REQ-PERS-012, REQ-SCHED-001, REQ-SCHED-002, REQ-SCHED-004, REQ-SCHED-005, REQ-OBS-001, REQ-OBS-002, REQ-OBS-003, REQ-OBS-004, REQ-OBS-008, REQ-SEC-005, REQ-SEC-008, REQ-SEC-009, REQ-SEC-013, REQ-PRIV-001, REQ-PRIV-002, REQ-PRIV-003, REQ-PRIV-004, REQ-MDL-001, REQ-MDL-002, REQ-CFG-001, REQ-CFG-002, REQ-CFG-003, REQ-CFG-004, REQ-CFG-005, REQ-CFG-006, REQ-CLI-001, REQ-CLI-002, REQ-CLI-003, REQ-CLI-004, REQ-CLI-005, REQ-PLAT-002, REQ-PLAT-004, REQ-ENG-004, REQ-TEST-002, REQ-TEST-003, REQ-TEST-004, REQ-TEST-005, REQ-TEST-006, REQ-TEST-007, REQ-TEST-011, REQ-TEST-015, REQ-TEST-016, REQ-TEST-017, REQ-MAIN-001, REQ-MAIN-002.
+
+**M2** (27): REQ-ARCH-007, REQ-ARCH-008, REQ-TOOL-003, REQ-SBX-001, REQ-SBX-002, REQ-SBX-003, REQ-SBX-004, REQ-SBX-005, REQ-SBX-006, REQ-SBX-007, REQ-SBX-008, REQ-SBX-009, REQ-SBX-010, REQ-SBX-011, REQ-SBX-012, REQ-CONF-001, REQ-CONF-002, REQ-CONF-003, REQ-CONF-009, REQ-CONF-010, REQ-SCHED-003, REQ-OBS-006, REQ-SEC-006, REQ-CLI-006, REQ-PLAT-003, REQ-TEST-008, REQ-TEST-013.
+
+**M3** (17): REQ-TASK-004, REQ-TOOL-010, REQ-WS-004, REQ-WS-005, REQ-WS-006, REQ-WS-007, REQ-WS-009, REQ-WS-010, REQ-WS-012, REQ-PERS-007, REQ-PERS-009, REQ-PERS-010, REQ-PERS-011, REQ-OBS-005, REQ-PRIV-006, REQ-TEST-007, REQ-TEST-009.
+
+**M4** (14): REQ-CTX-001, REQ-CTX-003, REQ-CTX-004, REQ-CTX-010, REQ-OBS-003, REQ-OBS-007, REQ-SEC-010, REQ-PRIV-005, REQ-MDL-003, REQ-MDL-004, REQ-MDL-005, REQ-MDL-006, REQ-MDL-009, REQ-TEST-010.
+
+**M5** (12): REQ-ARCH-007, REQ-PRIV-005, REQ-MCP-001, REQ-MCP-002, REQ-MCP-003, REQ-MCP-004, REQ-MCP-005, REQ-MCP-006, REQ-MCP-007, REQ-MCP-008, REQ-MCP-009, REQ-TEST-012.
+
+**M6a** (8): REQ-CONF-004, REQ-CONF-005, REQ-CONF-006, REQ-CONF-007, REQ-CONF-008, REQ-CONF-011, REQ-CONF-012, REQ-TEST-013.
+
+**M6b** (3): REQ-CONF-005, REQ-CONF-011, REQ-TEST-013.
+
+**M6c** (2): REQ-CONF-005, REQ-TEST-013.
+
+**M6 (without a letter)** (1): REQ-PLAT-003.
+
+**M7a** (4): REQ-WS-013, REQ-WS-014, REQ-PERS-013, REQ-CLI-007.
+
+**M7b** (4): REQ-CONF-013, REQ-SCHED-006, REQ-SCHED-007, REQ-OBS-009.
+
+**M8** (9): REQ-TASK-013, REQ-TASK-015, REQ-PERS-015, REQ-OBS-010, REQ-MDL-010, REQ-MDL-011, REQ-CFG-007, REQ-CLI-009, REQ-MAIN-006.
+
+**M9** (5): REQ-ARCH-009, REQ-PERS-014, REQ-SCHED-008, REQ-SEC-016, REQ-CLI-008.
+
+**M10** (7): REQ-CLI-010, REQ-CLI-011, REQ-CLI-012, REQ-ENG-007, REQ-ENG-008, REQ-ENG-009, REQ-ENG-010.
+
+**All (the requirement holds at every milestone)** (26): REQ-ARCH-003, REQ-ARCH-005, REQ-CAP-001, REQ-CAP-006, REQ-APR-008, REQ-PERS-008, REQ-SEC-001, REQ-SEC-002, REQ-SEC-003, REQ-SEC-004, REQ-SEC-007, REQ-SEC-011, REQ-SEC-014, REQ-SEC-015, REQ-MDL-007, REQ-MDL-008, REQ-MCP-010, REQ-PLAT-001, REQ-ENG-003, REQ-ENG-005, REQ-ENG-006, REQ-TEST-001, REQ-TEST-018, REQ-MAIN-003, REQ-MAIN-004, REQ-MAIN-005.
 
 ## Disposition of the draft requirements
 

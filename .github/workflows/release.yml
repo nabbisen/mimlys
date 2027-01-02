@@ -4,7 +4,7 @@
 # the owner's key, and the only credentials anywhere in it are the job's GITHUB_TOKEN and the OIDC
 # token of the publication job. It never publishes a release, a crate or the book: the architect
 # publishes the draft after checking it. What each job verifies is written in
-# docs/src/maintainers/repository-guards.md.
+# docs/src/maintainers/releasing.md ("The release").
 #
 # On a pushed tag X.Y.Z (or X.Y.Z-<pre>, no `v`): every job, and a draft release. On a pull request
 # that changes this workflow, its key file or its scripts: every job but the publication (a dry run,
@@ -492,4 +492,4 @@ jobs:
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
           gh release create "$TAG" dist/* --draft --verify-tag $pre --title "$VERSION" \
-            --notes "Draft made by the release workflow from the tag ${TAG}, which the owner signed. The notes and the publication are the architect's."
+            --notes "Draft made by the release workflow from the signed tag ${TAG}. Its notes are written before it is published."

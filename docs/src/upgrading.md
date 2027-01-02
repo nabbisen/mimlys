@@ -5,16 +5,15 @@ mimlys never updates itself. You move to a newer release when you choose to, by 
 ## How to upgrade
 
 1. **Read this page's section for the release you move to** (below), and the [changelog](https://github.com/nabbisen/mimlys/blob/main/CHANGELOG.md). A release says what you must read first, and what it changed that a script of yours may read.
-2. **If a daemon runs, you will restart it at the end** (step 4). A daemon runs the version of mimlys that started it, and a client and a daemon of different versions do not talk to each other: the command says so, naming both versions.
+2. **If a daemon runs (`mimlys daemon status`), stop it before you replace the files:** `mimlys daemon stop`, which lists the tasks it paused. Until step 4, run no other mimlys command, and no task in another terminal. A program that runs cannot be overwritten on every system (Linux says `Text file busy`, Windows refuses), and a copy that replaces one of the two programs and not the other leaves the mixed pair that step 3 forbids. A daemon runs the version of mimlys that started it, and a client and a daemon of different versions do not talk to each other: the command says so, naming both versions.
 3. **Install the new release, the same way you installed:** the archive of the new release, checked as [Install](./install.md) says, with `mimlys` and `mimlys-worker` replaced **together**; or `cargo install mimlys --locked --force`.
-4. **Check the version, and restart the daemon if you use one:**
+4. **Check the version:**
 
 ```sh,tested,both-shells
 mimlys --version
-mimlys daemon restart
 ```
 
-`daemon restart` is a stop, a start and the resumption of exactly the tasks the stop paused; with no daemon running it just starts one, which is harmless. It works whatever the versions of the client and the daemon: any client can stop any daemon, because `daemon stop` is the one request that never changes, so an old daemon is never stuck for want of a client that can end it. What a daemon does is in [Running mimlys as a daemon](./running-as-a-daemon.md).
+If you use a daemon, start it with `mimlys daemon start`, then run `mimlys task resume <task>` for each task the stop listed: nothing resumes by itself. (`mimlys daemon restart` is a stop, a start and the resumption of exactly the tasks the stop paused; with no daemon running it starts one, and from then on every command goes through that daemon, so run it only if you use a daemon.) Any client can stop any daemon, whatever their versions, because `daemon stop` is the one request that never changes, so an old daemon is never stuck for want of a client that can end it. What a daemon does is in [Running mimlys as a daemon](./running-as-a-daemon.md).
 
 **Going back.** Your data is not changed by an upgrade until a command that writes runs. A newer release may migrate the store, and an older one then refuses it, saying so: each section below says whether the release before it can open what this one wrote, and what to remove from your configuration first. Copying the data directory while mimlys is not running is a complete backup, and the way back that never fails. How a release shows a word that a newer one wrote is in [Storage](./reference/storage.md#going-back-to-an-older-release).
 
@@ -28,7 +27,7 @@ Each section is a release, with what to do when you move to it from the release 
 
 **Read first.**
 
-- **A missing worker is named.** When `mimlys-worker` is not beside `mimlys`, `mimlys status` says so for each clause: `` `mimlys-worker` is not at `<path>`: put it beside `mimlys` (Install) ``, where it printed the system's error. The tier (`core`) and what it allows are as they were. The built-in file tools never run in the worker, so they work without it; `run_script`, `run_wasm` and host tools need it.
+- **A missing worker is named.** When `mimlys-worker` is not beside `mimlys`, `mimlys status` says so for each clause: `` `mimlys-worker` is not at `<path>`: put it beside `mimlys` (Install) ``, where it printed the system's error. The tier (`core`) and what it allows are as they were. The built-in file tools never run in the worker, so they work without it; `run_script`, `run_wasm` and host tools need it, and a task that calls one of them without it halts `tool_unavailable`.
 - **Two messages name the page [Your model](./model.md)** when they send you to set up a local model.
 - **If you install from crates.io:** each crate now carries its license files, and `mimlys` has a README on its page.
 
@@ -46,10 +45,10 @@ Each section is a release, with what to do when you move to it from the release 
 
 **Read first.**
 
-- **A defect of mimlys now ends the process, and says so.** A panic outside the few places that contain one (a model backend's or a tool provider's call, one execution in the worker, one request of a daemon) ends the command or the daemon at once: on standard error, and in a daemon's log, the panic's line, then a line saying that mimlys ended after a defect of its own and what to do. The exit code is 101. Run the next command, or `mimlys daemon start`: the tasks that were running are recovered, `halted` with `recovered`, as after any end of the process.
+- **A defect of mimlys now ends the process, and says so.** A panic outside the few places that contain one (a model backend's or a tool provider's call, one execution in the worker, one request of a daemon) ends the command or the daemon at once: on standard error, and in a daemon's log, the panic's line, then a line saying that mimlys ended after a defect of its own and what to do. The exit code is 101. Run the next command that writes, or `mimlys daemon start`: the tasks that were running are recovered as after any end of the process (`halted` with `recovered`, or `unknown_outcome` naming an action that could not be undone).
 - **What it replaces:** such a panic could leave a daemon that went on without serving any write (`storage failure: connection_poisoned`, an error that is gone), or that never ended by idleness.
 - **A resumed task is held to the definitions it pinned.** Every release with external tools, through 0.16.0, showed a task that was resumed in another process (`mimlys task resume`, or any task after the daemon restarted) the server's *new* definition of a tool, and sent its calls. 0.17.0 shows a task only the tools it pinned, with the hash it pinned, whether or not a server runs at that step; a call is checked against the pin; a tool the task did not pin is not shown to it. `tool.unpinned` is written once for each tool and task, across processes, and the model is named every tool that changed.
-- **If you build mimlys** (`cargo install`): the bundled SQLite is 3.55.0, and TLS is as it was (ring, the built-in Mozilla roots, HTTP/1.1; the system's trust store and proxy settings are not read). `Cargo.lock` holds more crates, for a platform's certificate verifier that the program compiles and never uses; they need no C compiler. The Rust floor is unchanged (1.97).
+- **If you build mimlys** (`cargo install`): the bundled SQLite is 3.55.0, and TLS is as it was (ring, the built-in Mozilla roots, HTTP/1.1; the system's trust store and the operating system's proxy settings are not read; `interpreters install` honours the proxy environment variables, and a model backend never uses a proxy, see [Configuration](./reference/configuration.md#interpreters)). `Cargo.lock` holds more crates, for a platform's certificate verifier that the program compiles and never uses; they need no C compiler. The Rust floor is unchanged (1.97).
 
 **If you script mimlys.**
 
