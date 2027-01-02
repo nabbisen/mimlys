@@ -1237,8 +1237,17 @@ running they run embedded and start none, even under `serve = "on_demand"`.
 Windows, before an uninstall: remove every permission the container holds
 (mimlys's own directories and the declared read paths included, found by a
 bounded scan if the record lost them), remove the per-task entries of every task
-(found on disk), and delete the container profile and the record. Elsewhere
-nothing was changed outside the data directory and the command says so.
+(found on disk), and delete the container profile and the record. It deletes
+every other profile of mimlys's on the machine too (a demo's, a data directory
+you tried once, **one still in use by a data directory of another project or a
+daemon**); the plan names each as made by another data directory. A directory
+that is still in use makes its profile again at its next start: a profile's SID
+is derived from its name, so the same name is the same SID and the entries that
+directory granted keep working. A profile the system will not delete (a program
+of that directory may be using it) is printed as `FAILED container <name>` with
+the system's answer, and the command exits 1; end that program and run it
+again. Elsewhere nothing was changed outside the data directory and the command
+says so.
 
 **Options**
 

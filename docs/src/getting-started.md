@@ -271,7 +271,7 @@ If the task is not done, or your project moved on, [How a task runs](./how-a-tas
 
 ## 8. Tidying up
 
-Nothing expires: a task keeps its workspace, its snapshots and what its tools printed until you remove them. `mimlys status --storage` shows what is stored and where; `mimlys task prune` and `mimlys task delete` remove tasks ([Storage](./reference/storage.md)). The try-out's folder holds its own data, so removing the folder removes everything of it:
+Nothing expires: a task keeps its workspace, its snapshots and what its tools printed until you remove them. `mimlys status --storage` shows what is stored and where; `mimlys task prune` and `mimlys task delete` remove tasks ([Storage](./reference/storage.md)). The try-out's folder holds its own data, so removing the folder removes everything of it (on Windows but for the sandbox's profile, which `mimlys toolchain revoke --all` removes: [Uninstalling](./uninstalling.md)):
 
 On Linux and macOS:
 

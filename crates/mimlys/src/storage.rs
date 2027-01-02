@@ -41,9 +41,30 @@ impl Reflink {
     }
 }
 
-/// Whether the filesystem named `name` (as `mountinfo`, `mount` or the volume
-/// names it, lowercase) can reflink. The book's Storage page states the same table.
+/// Whether a task's copy of a file hands the content to the operating system, which shares
+/// blocks where the filesystem can: `std::io::copy` does so on Linux and Android only, so on
+/// macOS and Windows every workspace is a full copy, whatever the filesystem (REQ-WS-013, P10).
+pub const COPY_SHARES_BLOCKS: bool = cfg!(any(target_os = "linux", target_os = "android"));
+
+/// What `status --storage` says of the filesystem named `name` (as `mountinfo`, `mount` or the
+/// volume names it, lowercase): whether the copy of a task's workspace shares blocks there. On a
+/// platform whose copy never does, `no` whatever the filesystem; elsewhere the filesystem's type
+/// decides ([`filesystem_reflinks`]). The book's Storage page states the same.
 pub fn reflink_of(name: &str) -> Reflink {
+    reflink_on(COPY_SHARES_BLOCKS, name)
+}
+
+/// [`reflink_of`] for a platform whose copy does (`copy_shares`) or does not share blocks.
+fn reflink_on(copy_shares: bool, name: &str) -> Reflink {
+    if copy_shares {
+        filesystem_reflinks(name)
+    } else {
+        Reflink::No
+    }
+}
+
+/// Whether the filesystem named `name` can share blocks between a file and its copy, by its type.
+pub fn filesystem_reflinks(name: &str) -> Reflink {
     match name {
         "btrfs" | "bcachefs" | "apfs" | "refs" => Reflink::Yes,
         "ext2" | "ext3" | "ext4" | "tmpfs" | "ramfs" | "f2fs" | "vfat" | "fat" | "msdos"
@@ -155,7 +176,9 @@ pub fn build(app: &ReadApp, now: Instant) -> Result<StorageView, AppError> {
     let data = &app.data_dir;
     let fs_name = mimlys_exec::fsinfo::filesystem_name(data);
     let filesystem = Filesystem {
-        reflink: fs_name.as_deref().map_or(Reflink::Unknown, reflink_of),
+        // A filesystem whose name could not be told is `unknown` where the copy may share
+        // blocks, and `no` where it never does.
+        reflink: reflink_of(fs_name.as_deref().unwrap_or("")),
         name: fs_name,
     };
     let mut bytes = Bytes {

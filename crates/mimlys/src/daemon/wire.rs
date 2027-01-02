@@ -315,7 +315,7 @@ pub enum ToolchainAnswer {
     /// `revoke --all` ran.
     RevokedAll {
         /// What it removed, and what it could not.
-        outcome: crate::toolchain::Outcome,
+        outcome: Box<crate::toolchain::Outcome>,
         /// Where a daemon ran it: the daemon stopped first, and ends after this answer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stopped: Option<DaemonStopped>,

@@ -58,6 +58,72 @@ fn account(obs: &[Value]) -> String {
 
 const BUILTIN: &str = r#""read_file", "write_file", "replace_in_file", "list_dir", "search_files", "delete_path", "run_script", "run_wasm""#;
 
+/// Who may run a runtime in this binary, and who may remove every profile. `toolchain revoke --all`
+/// removes every container profile of mimlys's on the machine (RFC 022 decision 13), the profiles
+/// of the runtimes other tests of this binary have running included: a test that runs it holds
+/// the lock alone, and every `Env` holds it shared (a thread holds it once, whatever number of
+/// `Env`s it makes). It runs only on CI, or where `MIMLYS_TEST_REVOKE_ALL` is set, because it
+/// deletes the profiles of the person's own data directories too.
+static PROFILES: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+thread_local! {
+    static SHARED: std::cell::RefCell<(usize, Option<std::sync::RwLockReadGuard<'static, ()>>)> =
+        const { std::cell::RefCell::new((0, None)) };
+    static ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A runtime of this test is alive.
+struct Shared;
+
+impl Shared {
+    fn take() -> Self {
+        SHARED.with(|held| {
+            let mut held = held.borrow_mut();
+            if held.0 == 0 && !ALONE.get() {
+                held.1 = Some(PROFILES.read().unwrap_or_else(|e| e.into_inner()));
+            }
+            held.0 += 1;
+        });
+        Shared
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        SHARED.with(|held| {
+            let mut held = held.borrow_mut();
+            held.0 -= 1;
+            if held.0 == 0 {
+                held.1 = None;
+            }
+        });
+    }
+}
+
+/// No other runtime of this binary runs while this is held.
+struct Alone(#[allow(dead_code)] std::sync::RwLockWriteGuard<'static, ()>);
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        ALONE.set(false);
+    }
+}
+
+/// The lock of a test that removes every profile, taken before its first `Env`; `None` (and the
+/// test says so) where it may not run.
+fn every_profile(test: &str) -> Option<Alone> {
+    if std::env::var_os("CI").is_none() && std::env::var_os("MIMLYS_TEST_REVOKE_ALL").is_none() {
+        common::skip(
+            test,
+            "`revoke --all` removes every profile of mimlys's, the person's own included: set MIMLYS_TEST_REVOKE_ALL to run it",
+        );
+        return None;
+    }
+    let guard = PROFILES.write().unwrap_or_else(|e| e.into_inner());
+    ALONE.set(true);
+    Some(Alone(guard))
+}
+
 struct Env {
     registry: common::Registry,
     data: tempfile::TempDir,
@@ -66,6 +132,7 @@ struct Env {
     /// A folder of its own holding a copy of the probe tool: the tools are not
     /// beside the worker, so (RFC 017) their folder is declared and granted.
     tools: tempfile::TempDir,
+    _runtime: Shared,
 }
 
 impl Env {
@@ -152,6 +219,7 @@ network = true
             config,
             extra_env: vec![],
             tools,
+            _runtime: Shared::take(),
         }
     }
 
@@ -1003,6 +1071,11 @@ fn same(a: &str, b: &str) -> bool {
 /// are gone.
 #[test]
 fn req_conf_008_revoke_all_leaves_the_directories_as_they_were() {
+    let Some(_every_profile) =
+        every_profile("req_conf_008_revoke_all_leaves_the_directories_as_they_were")
+    else {
+        return;
+    };
     let tc_a = tempfile::tempdir().unwrap();
     let tc_b = tempfile::tempdir().unwrap();
     let (a, b) = (plain(tc_a.path()), plain(tc_b.path()));
@@ -1126,6 +1199,11 @@ fn req_conf_008_revoke_all_leaves_the_directories_as_they_were() {
 /// declared read paths and removed.
 #[test]
 fn req_conf_008_revoke_all_finds_entries_without_a_record() {
+    let Some(_every_profile) =
+        every_profile("req_conf_008_revoke_all_finds_entries_without_a_record")
+    else {
+        return;
+    };
     let toolchain = tempfile::tempdir().unwrap();
     let a = plain(toolchain.path());
     let gated_tool = Path::new(&a).join(probe_tool().file_name().unwrap());
@@ -1164,6 +1242,9 @@ fn req_conf_008_revoke_all_finds_entries_without_a_record() {
 /// and the message names `--yes`; with it the JSON has the documented shape.
 #[test]
 fn req_conf_008_revoke_all_asks_and_reports() {
+    let Some(_every_profile) = every_profile("req_conf_008_revoke_all_asks_and_reports") else {
+        return;
+    };
     let env = Env::new(&[], "");
     let (code, refused) = env.json(&["toolchain", "revoke", "--all"]);
     assert_eq!(code, 1, "{refused}");
@@ -1186,6 +1267,143 @@ fn req_conf_008_revoke_all_asks_and_reports() {
             Some("record" | "scan")
         ));
     }
+}
+
+/// REQ-CONF-008 (RFC 022 decision 13): every data directory a runtime starts in makes a container
+/// profile. A demo removes its own when it ends, and `toolchain revoke --all` removes every profile
+/// of mimlys's, whichever directory made it, and lists what it removed; a profile of another
+/// program is never touched. The test reads the folders the system keeps the profiles in, and it
+/// runs only where there is no profile of mimlys's yet: `revoke --all` deletes the person's own.
+#[test]
+fn req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all() {
+    let Some(_every_profile) =
+        every_profile("req_conf_008_no_profile_of_mimlys_outlives_a_demo_or_a_revoke_all")
+    else {
+        return;
+    };
+    use mimlys_exec::confine::windows::{delete_profile, ensure_profile, mimlys_profiles};
+    let foreign = "other-program-req-conf-008";
+    ensure_profile(foreign).expect("a profile of another program");
+    let env = Env::new(&[], "");
+    let (code, stdout, stderr) = env.run(&["status"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    // The directory a demo is started from gets a profile of its own with the first demo (seen on
+    // CI: the profile that stayed after two demos was named by that directory, and was the same
+    // after each; it is the directory's, not a demo's, and `revoke --all` removes it). The first
+    // demo is run before the list is taken, so that the list holds it.
+    let env_profile = mimlys_exec::confine::windows::profile_name(env.data.path());
+    let data_profile = mimlys_exec::confine::windows::profile_name(&env.data.path().join("data"));
+    let (code, stdout, stderr) = env.run(&["demo", "--yes"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let own = mimlys_profiles();
+    // Two demos, each in a fresh directory of its own: each ends with nothing of its profile.
+    let mut said = Vec::new();
+    let mut after_each = Vec::new();
+    for _ in 0..2 {
+        let (code, stdout, stderr) = env.run(&["demo", "--yes"]);
+        assert_eq!(code, 0, "{stdout}\n{stderr}");
+        said.push(stdout);
+        after_each.push(
+            mimlys_profiles()
+                .into_iter()
+                .filter(|name| !own.contains(name))
+                .collect::<Vec<_>>(),
+        );
+    }
+    // The system may list the folder of a deleted profile for a moment longer.
+    for _ in 0..25 {
+        if mimlys_profiles() == own {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let left: Vec<String> = mimlys_profiles()
+        .into_iter()
+        .filter(|name| !own.contains(name))
+        .collect();
+    if !left.is_empty() {
+        // What made the profile that stayed: a demo kept, and the profile each of its directories
+        // would be named by, of those that now exist.
+        let before_kept = mimlys_profiles();
+        let (_, kept) = env.json(&["demo", "--yes", "--keep"]);
+        let dir = PathBuf::from(kept["demo_dir"].as_str().unwrap_or_default());
+        let now = mimlys_profiles();
+        let made: Vec<&String> = now.iter().filter(|n| !before_kept.contains(n)).collect();
+        let named: Vec<(String, bool)> = ["", "data", "project"]
+            .iter()
+            .map(|sub| {
+                let path = dir.join(sub);
+                let name = mimlys_exec::confine::windows::profile_name(&path);
+                (format!("{}: {name}", path.display()), now.contains(&name))
+            })
+            .collect();
+        // Which directory names the profile that stayed: every directory of the test's tree and of
+        // the places a runtime could read a name from, each by the name it would give.
+        let mut candidates: Vec<PathBuf> = vec![
+            std::env::temp_dir(),
+            PathBuf::from(env!("CARGO_BIN_EXE_mimlys-worker"))
+                .parent()
+                .unwrap()
+                .to_path_buf(),
+        ];
+        for var in ["LOCALAPPDATA", "APPDATA", "USERPROFILE"] {
+            if let Some(dir) = std::env::var_os(var) {
+                candidates.push(PathBuf::from(&dir));
+                candidates.push(PathBuf::from(&dir).join("mimlys"));
+            }
+        }
+        let mut walk = vec![(env.data.path().to_path_buf(), 0)];
+        while let Some((dir, depth)) = walk.pop() {
+            candidates.push(dir.clone());
+            if depth < 4 {
+                for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    if entry.path().is_dir() {
+                        walk.push((entry.path(), depth + 1));
+                    }
+                }
+            }
+        }
+        let named_by: Vec<String> = candidates
+            .iter()
+            .filter(|dir| dir.is_dir())
+            .filter(|dir| mimlys_exec::confine::windows::profile_name(dir) == left[0])
+            .map(|dir| dir.display().to_string())
+            .collect();
+        let deleted = delete_profile(&left[0]);
+        panic!(
+            "a demo's profile goes with its directory: {left:?} stay (the data directory's own is \
+             {env_profile}, the real one {data_profile}); new after each demo: {after_each:?}; a \
+             kept demo made {made:?}; its directories: {named:?}; the directories that name it: \
+             {named_by:?}; deleting the first that stayed: {deleted:?}; what the demos said: {said:?}"
+        );
+    }
+    // A second data directory tried once: its profile is another's, and stays until `revoke --all`.
+    let other = Env::new(&[], "");
+    let (code, stdout, stderr) = other.run(&["demo", "--yes"]);
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let both = mimlys_profiles();
+    assert!(both.len() > own.len(), "{own:?} then {both:?}");
+
+    // The command names each profile it removes, its own and the other directory's.
+    let (code, text, stderr) = env.run(&["toolchain", "revoke", "--all", "--yes"]);
+    assert_eq!(code, 0, "{text}\n{stderr}");
+    for name in &both {
+        assert!(text.contains(name.as_str()), "{name} is named in:\n{text}");
+    }
+    assert!(
+        mimlys_profiles().is_empty(),
+        "no profile of mimlys's is left: {:?}",
+        mimlys_profiles()
+    );
+    // The other program's profile was never touched.
+    let packages =
+        std::path::Path::new(&std::env::var_os("LOCALAPPDATA").unwrap()).join("Packages");
+    let foreign_left = packages.join(foreign).exists();
+    let _ = delete_profile(foreign);
+    assert!(
+        foreign_left,
+        "a profile of another program is never touched"
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -1902,6 +2120,11 @@ fn req_conf_006_a_host_tool_reaches_only_its_own_task() {
 /// holds none), says so in one line, and the next start gives them back.
 #[test]
 fn req_conf_008_revoke_all_removes_the_per_task_entries_and_list_counts_them() {
+    let Some(_every_profile) =
+        every_profile("req_conf_008_revoke_all_removes_the_per_task_entries_and_list_counts_them")
+    else {
+        return;
+    };
     use mimlys_exec::confine::windows::{acl, task_capability};
     let env = Env::new(&[probe(&["ok"]), complete()], "").ready();
     let ids = two_tasks(&env);

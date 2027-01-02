@@ -109,7 +109,8 @@ pub fn apply(spec: &ConfinementSpec) -> Applied {
         &landlock,
         Ok(Landlock {
             status: RulesetStatus::FullyEnforced,
-            net: true
+            net: true,
+            ..
         })
     );
     let landlock_full = matches!(
@@ -186,6 +187,17 @@ fn filesystem_state(landlock: &Result<Landlock, String>, guard: Option<&str>) ->
             Some(guard) => ClauseState::enforced(&format!("landlock+{guard}")),
             None => ClauseState::unavailable("no_unix_socket_guard"),
         },
+        // Partly enforced because the ABI has no abstract socket scope (below 6, Linux before
+        // 6.12), with every filesystem right handled as a hard requirement: the filesystem is
+        // whole, and the filter that refuses `socket(AF_UNIX, ..)` there stands for the scope (no
+        // socket of that family can be made, so none can be abstract).
+        Ok(Landlock {
+            status: RulesetStatus::PartiallyEnforced,
+            scope_dropped: true,
+            ..
+        }) if guard == Some(UNIX_GUARD_SECCOMP) => {
+            ClauseState::enforced(&format!("landlock+{UNIX_GUARD_SECCOMP}"))
+        }
         Ok(Landlock {
             status: RulesetStatus::PartiallyEnforced,
             ..
@@ -690,6 +702,11 @@ struct Landlock {
     status: RulesetStatus,
     /// TCP `bind` and `connect` were handled with an empty allow-set.
     net: bool,
+    /// The abstract Unix socket scope, the one part of the worker's ruleset asked for as best
+    /// effort, was left out because the ABI (below 6) does not have it. Every other part is a hard
+    /// requirement, so a ruleset that is only partly enforced for this reason holds the whole of
+    /// the filesystem rights (handoff 022c, item 4).
+    scope_dropped: bool,
 }
 
 /// What only the worker itself reads: `/proc`, where its subreaper walk finds
@@ -827,6 +844,8 @@ fn apply_landlock(
     Ok(Landlock {
         status: status.ruleset,
         net,
+        // The scope is asked for by the worker's ruleset, and Landlock has it from ABI 6.
+        scope_dropped: abi < ABI::V6,
     })
 }
 

@@ -832,10 +832,16 @@ pub fn toolchain_revoke_all_plan(
     profile: &str,
     rows: &[(String, &str, &str)],
     tasks: Option<usize>,
+    other_profiles: &[String],
 ) -> Vec<String> {
     let mut lines = vec![format!(
         "container       {profile} (the AppContainer profile will be deleted)"
     )];
+    for name in other_profiles {
+        lines.push(format!(
+            "container       {name} (made by another data directory: a demo's, one tried once, or one still in use; its profile will be deleted, and a directory still in use makes it again at its next start)"
+        ));
+    }
     if rows.is_empty() && tasks.unwrap_or(0) == 0 {
         lines.push("no directory carries a permission for the container".to_owned());
     }
@@ -863,8 +869,18 @@ pub fn task_entries_summary(count: usize) -> String {
 /// `status`: the one-time migration of 0.11 has not finished (Windows).
 pub const MIGRATION_PENDING: &str = "permissions     not yet moved to this release's layout (the container and the per-task entries): the next command that starts mimlys does it once, which can take a while on a data directory with many tasks; a tool whose permission is read from the new container may show as unavailable until then";
 /// `toolchain revoke --all`: the question.
-pub fn toolchain_revoke_all_confirm(count: usize, profile: &str) -> String {
-    format!("Remove {count} permission(s) and delete the container profile {profile}?")
+pub fn toolchain_revoke_all_confirm(count: usize, profile: &str, others: usize) -> String {
+    if others == 0 {
+        format!("Remove {count} permission(s) and delete the container profile {profile}?")
+    } else {
+        format!(
+            "Remove {count} permission(s) and delete the container profile {profile} and {others} made by other data directories?"
+        )
+    }
+}
+/// `toolchain revoke --all`: a profile made by another data directory, deleted.
+pub fn toolchain_revoke_all_other_profile_removed(name: &str) -> String {
+    format!("removed         container {name} (made by another data directory)")
 }
 /// `toolchain revoke --all` while a daemon holds the store: said with the plan, before the question.
 pub const TOOLCHAIN_REVOKE_ALL_STOPS_THE_DAEMON: &str = "a daemon runs for this data directory: it stops first, as `mimlys daemon stop` does, because the permissions its tasks run under are removed; start it again afterwards with `mimlys daemon start`";

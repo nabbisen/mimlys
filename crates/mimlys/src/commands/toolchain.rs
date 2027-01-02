@@ -96,7 +96,11 @@ pub fn apply(app: &App, request: &ToolchainRequest) -> Result<ToolchainAnswer, A
             ToolchainRequest::RevokeAll => {
                 let (plan, _) = revoke_all_plan(app, container);
                 ToolchainAnswer::RevokedAll {
-                    outcome: crate::toolchain::revoke_all(container, &app.data_dir, &plan),
+                    outcome: Box::new(crate::toolchain::revoke_all(
+                        container,
+                        &app.data_dir,
+                        &plan,
+                    )),
                     stopped: None,
                 }
             }
@@ -251,6 +255,8 @@ pub fn revoke_all(
         let (plan, task_entries) = revoke_all_plan(app, container);
         (container.profile.clone(), plan, task_entries)
     };
+    // The profiles of other data directories (Windows): named with the plan, deleted with the rest.
+    let others = crate::toolchain::other_profiles(&profile);
     let rows: Vec<(String, &str, &str)> = plan
         .iter()
         .map(|p| {
@@ -258,7 +264,7 @@ pub fn revoke_all(
             (p.path.clone(), source, found)
         })
         .collect();
-    for line in messages::toolchain_revoke_all_plan(&profile, &rows, task_entries) {
+    for line in messages::toolchain_revoke_all_plan(&profile, &rows, task_entries, &others) {
         out.line(line);
     }
     // A daemon that holds the store stops first: it cannot go on without the permissions it runs
@@ -272,6 +278,7 @@ pub fn revoke_all(
             && interaction.confirm(&messages::toolchain_revoke_all_confirm(
                 plan.len() + task_entries.unwrap_or(0),
                 &profile,
+                others.len(),
             )));
     if !confirmed {
         if !interaction.interactive() || out.json() {
@@ -287,7 +294,7 @@ pub fn revoke_all(
     let (outcome, stopped) = match ask(app, ToolchainRequest::RevokeAll)? {
         ToolchainAnswer::RevokedAll { outcome, stopped } => (outcome, stopped),
         // A platform that needs nothing said so before it got here.
-        _ => (crate::toolchain::Outcome::default(), None),
+        _ => (Box::default(), None),
     };
     for p in &outcome.removed {
         out.line(messages::toolchain_revoke_all_removed(&p.path));
@@ -303,6 +310,17 @@ pub fn revoke_all(
     for (path, reason) in &outcome.tasks.failed {
         out.line(messages::toolchain_revoke_all_failed(path, reason));
     }
+    for name in &outcome.other_profiles {
+        out.line(messages::toolchain_revoke_all_other_profile_removed(name));
+    }
+    for (name, reason) in &outcome.other_profiles_failed {
+        out.line(messages::toolchain_revoke_all_failed(
+            &format!("container {name}"),
+            &format!(
+                "{reason}; a program of the directory that made it may be using it: end it, and run this again"
+            ),
+        ));
+    }
     out.line(messages::toolchain_revoke_all_profile(
         outcome.profile_deleted,
         outcome.record_deleted,
@@ -317,9 +335,22 @@ pub fn revoke_all(
         None => None,
     };
     let failed = (!outcome.complete()).then(|| {
+        // The first reason is in the message too, so that a run whose lines were not read says why.
+        let first = outcome
+            .failed
+            .first()
+            .map(|(p, reason)| (p.path.clone(), reason.clone()))
+            .or_else(|| outcome.tasks.failed.first().cloned())
+            .or_else(|| {
+                outcome
+                    .other_profiles_failed
+                    .first()
+                    .map(|(name, reason)| (format!("container {name}"), reason.clone()))
+            });
         format!(
-            "{} permission(s) could not be removed; run `mimlys toolchain revoke --all` again to retry exactly those",
-            outcome.failed.len() + outcome.tasks.failed.len()
+            "{} permission(s) or container profile(s) could not be removed{}; run `mimlys toolchain revoke --all` again to retry exactly those",
+            outcome.failed.len() + outcome.tasks.failed.len() + outcome.other_profiles_failed.len(),
+            first.map_or_else(String::new, |(what, reason)| format!(" (the first: {what}: {reason})"))
         )
     });
     match revoke_all_end(&outcome, daemon, failed) {

@@ -946,6 +946,11 @@ impl App {
             record: Some(record),
         });
         // RFC 011 §8: the dependency step's worker keeps every clause but N.
+        // Its record is kept like the task worker's, so that the next start finds and ends what
+        // a runtime that was killed left (REQ-CONF-009; RFC 022 decision 14).
+        let fetch_record = data_dir.join("worker-dependency-step.json");
+        let fetch_orphans = mimlys_exec::worker::reap_orphans(&fetch_record);
+        let orphans = orphans + fetch_orphans;
         let fetch_worker = host_tools.iter().any(|d| d.network).then(|| {
             mimlys_exec::worker::Worker::new(mimlys_exec::worker::WorkerConfig {
                 program: worker_binary(),
@@ -957,7 +962,7 @@ impl App {
                     ..confinement_spec(&data_dir, &interpreters, &host_tools, false)
                 }),
                 host_tools: host_tools.clone(),
-                record: None,
+                record: Some(fetch_record),
             })
         });
         // Before the first worker starts (the probe is one; the dependency

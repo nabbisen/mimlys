@@ -112,6 +112,13 @@ pub fn demo_not_removed(dir: &Path, paths: &[String]) -> String {
         super::bounded(&paths.join(", "))
     )
 }
+/// The container profile of the demo's runtime (Windows) could not be deleted: what the system said.
+pub fn demo_profile_stays(reason: &str) -> String {
+    format!(
+        "The demo's sandbox profile stays ({}); `mimlys toolchain revoke --all` removes it.",
+        super::bounded(reason)
+    )
+}
 /// With `--keep`: where it is and the commands that look at it.
 pub fn demo_kept(dir: &Path, config: &Path, task: &str) -> Vec<String> {
     vec![

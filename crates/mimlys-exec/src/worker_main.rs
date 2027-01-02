@@ -491,13 +491,22 @@ fn serve(state: State) {
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
     let mut in_flight: Option<(mimlys_core::ids::ExecutionId, Interrupt)> = None;
     let mut shutting_down = false;
+    // The runtime's end of the pipe closed (it ended, or was killed): nothing is there to answer.
+    let mut input_ended = false;
     for incoming in rx {
         match incoming {
             Incoming::Frame(Err(FrameError::Eof)) => {
-                if let Some((_, interrupt)) = &in_flight {
-                    interrupt.fire(InterruptReason::Cancelled);
+                // An execution in flight is cancelled as a cancel does it, and the worker goes on
+                // until it has ended: a host tool's whole tree is ended by the path every end of
+                // the tool takes (clause K), and is not left running when the runtime is gone.
+                match &in_flight {
+                    Some((_, interrupt)) => {
+                        interrupt.fire(InterruptReason::Cancelled);
+                        shutting_down = true;
+                        input_ended = true;
+                    }
+                    None => return,
                 }
-                return;
             }
             Incoming::Frame(Err(FrameError::Version(theirs))) => {
                 // A runtime of another build: refused by name, before any work is taken.
@@ -613,6 +622,10 @@ fn serve(state: State) {
             }
             Incoming::Done(response) => {
                 in_flight = None;
+                // Nobody reads the answer of a runtime that is gone.
+                if input_ended {
+                    return;
+                }
                 send(&stdout, &response, limit);
                 if let Response::ExecutionRecord { execution_id, .. } = &*response {
                     crate::trace::line(|| format!("execution {execution_id}: record sent"));

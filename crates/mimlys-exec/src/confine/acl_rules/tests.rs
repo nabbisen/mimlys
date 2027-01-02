@@ -295,3 +295,32 @@ fn req_conf_008_the_profile_name_follows_the_identity_not_the_spelling() {
     );
     assert_ne!(name, profile_name_for_spelling(r"C:\Data\Mimlys"));
 }
+
+/// REQ-CONF-008 (RFC 022 decision 13): a profile of mimlys's is found by the fixed part of its
+/// name and the sixteen hex digits of the hash, whichever directory made it, and a profile of
+/// another program, or a name that only starts alike, is never taken for one.
+#[test]
+fn req_conf_008_a_profile_of_mimlys_is_told_by_its_name_alone() {
+    for made in [
+        profile_name_for_identity(0xAB, [7u8; 16]),
+        profile_name_for_identity(0xAC, [9u8; 16]),
+        profile_name_for_spelling(r"C:\Data\Mimlys"),
+    ] {
+        assert!(is_profile_name(&made), "{made}");
+    }
+    for other in [
+        "",
+        "mimlys",
+        "mimlys-",
+        "mimlys-0123456789abcde",
+        "mimlys-0123456789abcdef0",
+        "mimlys-0123456789ABCDEF",
+        "mimlys-0123456789abcdeg",
+        "Mimlys-0123456789abcdef",
+        "mimlys-task-0123456789abcdef",
+        "other-0123456789abcdef",
+        "Microsoft.Windows.Cortana",
+    ] {
+        assert!(!is_profile_name(other), "{other}");
+    }
+}
